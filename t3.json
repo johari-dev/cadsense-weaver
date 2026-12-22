@@ -1,0 +1,18 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "apps/web/public/apple-touch-icon.png",
+  "scripts": [
+    {
+      "name": "Dev",
+      "command": "vp run dev",
+      "icon": "play",
+      "stopOnSettle": true
+    },
+    {
+      "name": "Setup Worktree",
+      "command": "vp i --frozen-lockfile",
+      "icon": "configure",
+      "runOnWorktreeCreate": true
+    }
+  ]
+}

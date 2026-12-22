@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.johari.cadsense-weaver</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Cadsense Weaver</name>
+  <summary>Work with AI agents on this computer</summary>
+  <developer id="dev.johari">
+    <name>Cadsense Weaver</name>
+  </developer>
+  <description>
+    <p>
+      Cadsense Weaver is a desktop app for working with AI agents. It runs
+      entirely on this computer and uses the agent subscriptions you already
+      have.
+    </p>
+  </description>
+  <launchable type="desktop-id">cadsense-weaver.desktop</launchable>
+  <icon type="stock">cadsense-weaver</icon>
+  <provides>
+    <binary>cadsense-weaver</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+  </categories>
+</component>

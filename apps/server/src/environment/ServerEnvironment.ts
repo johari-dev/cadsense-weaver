@@ -1,0 +1,258 @@
+import {
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  type ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import packageJson from "../../package.json" with { type: "json" };
+import * as ServerConfig from "../config.ts";
+import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
+
+export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
+  "ServerEnvironmentIdPersistenceError",
+  {
+    operation: Schema.Literals(["check", "read", "write", "initialize"]),
+    environmentIdPath: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    if (this.operation === "initialize") {
+      return `Server environment ID file is missing or empty after initialization at '${this.environmentIdPath}'.`;
+    }
+    return `Server environment ID ${this.operation} failed at '${this.environmentIdPath}'.`;
+  }
+}
+
+export class ServerEnvironment extends Context.Service<
+  ServerEnvironment,
+  {
+    readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
+    readonly getDescriptor: Effect.Effect<ExecutionEnvironmentDescriptor>;
+  }
+>()("t3/environment/ServerEnvironment") {}
+
+export class ServerEnvironmentIdentity extends Context.Service<
+  ServerEnvironmentIdentity,
+  {
+    readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
+  }
+>()("t3/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
+
+function platformOs(platform: NodeJS.Platform): ExecutionEnvironmentDescriptor["platform"]["os"] {
+  switch (platform) {
+    case "darwin":
+      return "darwin";
+    case "linux":
+      return "linux";
+    case "win32":
+      return "windows";
+    default:
+      return "unknown";
+  }
+}
+
+function platformArch(
+  architecture: NodeJS.Architecture,
+): ExecutionEnvironmentDescriptor["platform"]["arch"] {
+  switch (architecture) {
+    case "arm64":
+      return "arm64";
+    case "x64":
+      return "x64";
+    default:
+      return "other";
+  }
+}
+
+const makeIdentity = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const random = yield* SecureRandom.SecureRandom;
+
+  const readPersistedEnvironmentId = Effect.gen(function* () {
+    const exists = yield* fileSystem.exists(serverConfig.environmentIdPath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ServerEnvironmentIdPersistenceError({
+            operation: "check",
+            environmentIdPath: serverConfig.environmentIdPath,
+            cause,
+          }),
+      ),
+    );
+    if (!exists) {
+      return null;
+    }
+
+    const raw = yield* fileSystem.readFileString(serverConfig.environmentIdPath).pipe(
+      Effect.map((value) => value.trim()),
+      Effect.mapError(
+        (cause) =>
+          new ServerEnvironmentIdPersistenceError({
+            operation: "read",
+            environmentIdPath: serverConfig.environmentIdPath,
+            cause,
+          }),
+      ),
+    );
+
+    return raw.length > 0 ? raw : null;
+  });
+
+  const persistEnvironmentId = Effect.fn("ServerEnvironmentIdentity.persistEnvironmentId")(
+    function* (value: string, mode: "create" | "recover") {
+      const destinationPath =
+        mode === "recover"
+          ? `${serverConfig.environmentIdPath}.recovery`
+          : serverConfig.environmentIdPath;
+      const tempPath = yield* fileSystem.makeTempFileScoped({
+        directory: serverConfig.stateDir,
+        prefix: ".environment-id-",
+      });
+      yield* fileSystem.writeFileString(tempPath, `${value}\n`);
+      // Publish the completed file without replacing an ID created by another process.
+      yield* fileSystem.link(tempPath, destinationPath).pipe(
+        Effect.catchIf(
+          (cause) => cause.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+      );
+      if (mode === "recover") {
+        // Keep the recovery ID so delayed initializers also publish the same winner.
+        yield* fileSystem.remove(tempPath);
+        yield* fileSystem.copyFile(destinationPath, tempPath);
+        yield* fileSystem.rename(tempPath, serverConfig.environmentIdPath);
+      }
+    },
+    Effect.scoped,
+    Effect.mapError(
+      (cause) =>
+        new ServerEnvironmentIdPersistenceError({
+          operation: "write",
+          environmentIdPath: serverConfig.environmentIdPath,
+          cause,
+        }),
+    ),
+  );
+
+  let environmentIdRaw = yield* readPersistedEnvironmentId;
+  if (!environmentIdRaw) {
+    const generated = yield* random.uuidV4();
+    yield* persistEnvironmentId(generated, "create");
+    let winner = yield* readPersistedEnvironmentId;
+    if (winner === null) {
+      yield* persistEnvironmentId(generated, "recover");
+      winner = yield* readPersistedEnvironmentId;
+    }
+    if (winner === null) {
+      return yield* new ServerEnvironmentIdPersistenceError({
+        operation: "initialize",
+        environmentIdPath: serverConfig.environmentIdPath,
+      });
+    }
+    environmentIdRaw = winner;
+  }
+
+  const environmentId = EnvironmentId.make(environmentIdRaw);
+  return ServerEnvironmentIdentity.of({
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const identity = yield* ServerEnvironmentIdentity;
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostArchitecture = yield* HostProcess.Architecture;
+  const environmentId = yield* identity.getEnvironmentId;
+  const cwdBaseName = path.basename(serverConfig.cwd).trim();
+  // The host label probe spawns OS commands; run it beside startup and join on descriptor reads.
+  const labelFiber = yield* resolveServerEnvironmentLabel({ cwdBaseName }).pipe(Effect.forkScoped);
+
+  const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
+  const windowsDrivePaths = yield* opensWindowsDrivePaths();
+  const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
+    environmentId,
+    serverVersion: packageJson.version,
+    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    ...(databaseMigration === undefined ? {} : { databaseMigration }),
+    capabilities: {
+      connectionProbe: true,
+      attachmentUploads: true,
+      questionAttachments: true,
+      fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+      sideChats: true,
+      inlineMessageContext: true,
+      threadSettlement: true,
+      threadAutoSettlement: true,
+      storageCleanup: true,
+      storageCleanupRun: true,
+      databaseStorage: true,
+      otlpEndpointCheck: true,
+      textGeneratorUpdates: true,
+      agentMcpServerUpdates: true,
+      secretSourceCheck: true,
+      threadAutoSettlementScope: true,
+      threadRestartContinuation: true,
+      projectSettingsOverrides: true,
+      projectProviderInstanceOverrides: true,
+      threadSnooze: true,
+      threadForceStop: true,
+      hostPressure: true,
+      providerWorkspaceSnapshotsOnDemand: true,
+      modelCatalogRefresh: true,
+      threadPinning: true,
+      threadPinReorder: true,
+      threadActiveReorder: true,
+      threadAutoSettleOptOut: true,
+      threadProjectFromScratch: true,
+      threadTitleRegeneration: true,
+      commandOutputStreaming: true,
+      threadVisitedTracking: true,
+      serverResolvedCommandContext: true,
+      threadStop: true,
+      threadWorkspaceMoves: true,
+      projectOrganization: true,
+      windowsDrivePaths,
+      freshContext: true,
+      serverBrowser: true,
+      shellThreadFamilies: true,
+      shellOlderSettled: true,
+      htmlPreviewTheme: true,
+    },
+  };
+
+  return ServerEnvironment.of({
+    getEnvironmentId: Effect.succeed(environmentId),
+    getDescriptor: Fiber.join(labelFiber).pipe(
+      Effect.map((label) => ({
+        ...baseDescriptor,
+        label,
+        platform: { os: platformOs(hostPlatform), arch: platformArch(hostArchitecture) },
+      })),
+    ),
+  });
+});
+
+export const layerIdentity = Layer.effect(ServerEnvironmentIdentity, makeIdentity);
+
+export const layer = Layer.effect(ServerEnvironment, make).pipe(
+  Layer.provideMerge(layerIdentity),
+  Layer.provide(ProcessRunner.layer),
+);
