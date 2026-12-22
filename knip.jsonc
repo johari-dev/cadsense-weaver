@@ -7,10 +7,6 @@
   "workspaces": {
     ".": {
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
-      "entry": [
-        // scripts/i18n-untranslated.ts passes it to `vp lint --config`.
-        "vite.i18n-audit.config.ts",
-      ],
     },
     "scripts": {
       // electron-builder loads the macOS signer and the Linux afterPack hook by path, release.yml bundles the Windows verify script

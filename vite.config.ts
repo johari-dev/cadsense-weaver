@@ -211,7 +211,7 @@ const EFFECT_RULES = {
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
-export const lintIgnorePatterns = [
+const lintIgnorePatterns = [
   "dist",
   "dist-electron",
   "node_modules",
@@ -221,8 +221,7 @@ export const lintIgnorePatterns = [
 ];
 
 // Registered always so a disable comment for intentional English counts as used.
-// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
-export const untranslatedCopy = {
+const untranslatedCopy = {
   files: ["apps/web/src/**", "packages/client-runtime/src/**"],
   excludeFiles: [
     "**/*.{test,spec,story,bench}.{ts,tsx}",
