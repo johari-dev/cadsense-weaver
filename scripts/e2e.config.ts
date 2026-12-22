@@ -1,4 +1,4 @@
-// Scenarios: e2e tests that run against the real dev stack. See docs/internals/15_testing.md#scenarios.
+// Scenarios: e2e tests that run against the real dev stack.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { web } from "@e2e-dev/web";
 import * as HostProcess from "@t3tools/shared/HostProcess";
