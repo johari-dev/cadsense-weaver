@@ -316,14 +316,6 @@ export default defineConfig({
       "**/routeTree.gen.ts",
     ],
     sortPackageJson: {},
-    overrides: [
-      {
-        files: [".devcontainer/devcontainer.json"],
-        options: {
-          trailingComma: "none",
-        },
-      },
-    ],
   },
   lint: {
     ignorePatterns: lintIgnorePatterns,

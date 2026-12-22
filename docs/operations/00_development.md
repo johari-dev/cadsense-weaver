@@ -16,7 +16,7 @@ vp i
 vp run dev
 ```
 
-Open the pairing URL printed by the dev runner (the bare origin does not authenticate a new browser). Prefer a container? See [Dev container](./01_devcontainer.md).
+Open the pairing URL printed by the dev runner (the bare origin does not authenticate a new browser).
 
 ## Forge mirror (optional)
 

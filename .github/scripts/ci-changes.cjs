@@ -5,12 +5,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 
-const INERT = [
-  /^docs\//,
-  /^\.(agents|cursor|vscode|devcontainer|repos)\//,
-  /^[^/]+\.md$/,
-  /^LICENSE$/,
-];
+const INERT = [/^docs\//, /^[^/]+\.md$/, /^LICENSE$/];
 
 // Shared test setup affects every package.
 const RUNS_EVERYTHING =
