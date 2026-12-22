@@ -6,7 +6,6 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
-  "**/.repos/**",
   "**/.t3/**",
   "**/.cadsense-weaver/**",
   "**/node_modules/**",
@@ -213,8 +212,6 @@ const EFFECT_RULES = {
 } as const;
 
 export const lintIgnorePatterns = [
-  ".repos",
-  ".repos/**",
   "dist",
   "dist-electron",
   "node_modules",
@@ -311,7 +308,6 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
-      ".repos/**",
       "dist",
       "dist-electron",
       "node_modules",

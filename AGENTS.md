@@ -20,7 +20,7 @@ One Electron app starts its own bundled server on `127.0.0.1` and stops it on qu
 - `packages/client-runtime`: UI-side connection and state.
 - `packages/provider-*`: one adapter per agent. Provider quirks stay here.
 - `packages/shared`: shared utilities, imported by subpath.
-- `.repos/effect`: read-only reference for Effect.
+- `apps/server/node_modules/effect`: Effect's installed source and docs. Start with its `AGENTS.md`.
 
 ## Working here
 
