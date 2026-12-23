@@ -69,14 +69,13 @@ export function writePick(source: PickSource, entity: Entity): WrittenPick {
 }
 
 function written(source: PickSource, entity: Entity): string {
-  const { state } = source;
   // Planes and the origin, named by their feature: what the panel's own picks of them hold too.
   if (entity.construction && entity.type !== "EDGE" && !entity.sketch) {
     const [featureId, ...inside] = entity.createdBy;
     if (featureId === undefined || inside.length) return refuse("It isn't a feature's own plane.");
     return `qCreatedBy(makeId(${JSON.stringify(featureId)}), EntityType.${entity.type})`;
   }
-  return `qCompressed(1.0,${JSON.stringify(writeSavedPick(described({ ...source, state }, entity)))},id)`;
+  return `qCompressed(1.0,${JSON.stringify(writeSavedPick(described(source, entity)))},id)`;
 }
 
 /** How Onshape describes `entity` in a saved pick. */

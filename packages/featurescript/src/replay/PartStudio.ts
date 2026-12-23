@@ -1,9 +1,11 @@
 import type { GeometryState } from "../geometry/Model.ts";
 import type { Oc } from "../geometry/occt.ts";
 import type { FeatureRun, FeatureStep } from "../Runtime.ts";
+import { writePick, type WrittenPick } from "../geometry/WritePick.ts";
+import { FsFault, FsThrow } from "../runtime/Errors.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import type { ModuleInstance } from "../runtime/Modules.ts";
-import { FsBuiltin, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
+import { formatValue, FsBuiltin, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import {
   functionName,
   type FeatureListJson,
@@ -45,6 +47,12 @@ export interface Rebuild {
   readonly oc: Oc | null;
   /** For queries about what's built. Running features in it doesn't change the studio. */
   readonly context: FsValue;
+  /**
+   * The query to save for a face or edge someone picked on this shape, by its entity's id, or why
+   * there's none. It's the one Onshape would save, so it names the same thing there, and it still
+   * does once sizes change (see `writePick`). It was resolved here, and found just that entity.
+   */
+  readonly pick: (entityId: string) => WrittenPick;
 }
 
 /** What a studio needs from the runtime. */
@@ -56,6 +64,8 @@ interface Engine {
     references: SketchReferences | undefined,
   ) => { readonly module: ModuleInstance; readonly features: readonly ReplayFeature[] };
   readonly run: (context: FsValue, step: FeatureStep, index: number) => FeatureRun;
+  /** The ids of the entities a query, as a feature list holds it, finds. Throws if it can't be read. */
+  readonly find: (context: FsValue, query: string) => readonly string[];
 }
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
@@ -120,7 +130,29 @@ export class PartStudio {
       geometry: model.oc ? model.geometry : null,
       oc: model.oc,
       context,
+      pick: (entityId) => this.pick(context, entityId),
     };
+  }
+
+  private pick(context: FsValue, entityId: string): WrittenPick {
+    const model = (untag(context) as FsBuiltin<ModelContext>).native;
+    const entity = model.geometry.entities.get(entityId);
+    if (!entity) return { refused: "It isn't part of this shape." };
+    const written = writePick(
+      { state: model.geometry, operation: (id) => model.operation(id) },
+      entity,
+    );
+    if ("refused" in written) return written;
+    try {
+      const found = this.engine.find(context, written.query);
+      return found.length === 1 && found[0] === entityId
+        ? written
+        : { refused: "Its description fits something else too." };
+    } catch (error) {
+      if (error instanceof FsFault) return { refused: error.message };
+      if (error instanceof FsThrow) return { refused: formatValue(error.value) };
+      throw error;
+    }
   }
 
   /** How many leading features are as they were in the last rebuild. */
