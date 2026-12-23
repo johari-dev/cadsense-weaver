@@ -1571,11 +1571,18 @@ const make = Effect.gen(function* () {
     { accountId, apiVersion }: CadManifest,
   ) => jobFor(threadId, ref, { ...previous, accountId, apiVersion });
 
-  /** Whether main holds the part, or some of it, from any batch. False when main's Part Studio is gone. */
-  const isPartInMain = (job: Job) => {
+  /**
+   * Whether main holds something that a batch added, and that is not in it as it was `synced`. False when
+   * main's Part Studio is gone.
+   */
+  const isPartInMain = (job: Job, synced: OnshapeMicroversionId) => {
     const made = new Set(partFeatureIds(job.saved));
-    return job.onshape.features(job.mainId).pipe(
-      Effect.map(({ features }) => features.some(({ featureId }) => made.has(featureId))),
+    return Effect.gen(function* () {
+      // An unchanged main costs no feature list.
+      if ((yield* job.onshape.microversion(job.mainId)) === synced) return false;
+      const { features } = yield* job.onshape.features(job.mainId);
+      return features.some(({ featureId }) => made.has(featureId));
+    }).pipe(
       Effect.catchIf(
         (error) => BatchOnshape.isRejected(error) && error.status === 404,
         () => Effect.succeed(false),
@@ -1633,7 +1640,8 @@ const make = Effect.gen(function* () {
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
         if (placed !== null && previous.earlierFeatureIds !== undefined) {
           const job = jobAsNow(threadId, ref, previous, placed);
-          if (yield* isPartInMain(job)) return yield* requestError(landed);
+          if (yield* isPartInMain(job, placed.source.microversionId))
+            return yield* requestError(landed);
         }
       }
       return yield* mirror.setTarget(input);
@@ -1672,16 +1680,18 @@ const make = Effect.gen(function* () {
         }
         const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
-        // The draft holds nothing from main, so only main can say whether the part is in it. The branches
-        // are gone by now, so it cannot land any later.
-        if (draft.baseFeatures.length === 0 && plan.source.elementId === source.elementId) {
-          earlierFeatureIds = partFeatureIds(previous);
+        // The draft may hold features that an earlier batch put into main, unseen or after a sync of another
+        // tab, and would add them again. The branches are gone by now, so none can land any later.
+        const synced = new Set(idsOf(draft.baseFeatures));
+        const made = partFeatureIds(previous).filter((id) => !synced.has(id));
+        if (made.length > 0 && plan.source.elementId === source.elementId) {
+          if (draft.baseFeatures.length === 0) earlierFeatureIds = made;
           // For a failed batch of this version, main has just been asked.
           const isOnlyOne = previous.earlierFeatureIds === undefined;
           const isAsked = state._tag === "failed" && sameSource && isOnlyOne;
           const job = jobAsNow(threadId, ref, previous, manifest);
           // Which of several batches main has, and so whether it has all of the draft, nobody knows.
-          if (earlierFeatureIds.length > 0 && !isAsked && (yield* isPartInMain(job)))
+          if (!isAsked && (yield* isPartInMain(job, source.microversionId)))
             return yield* requestError(isOnlyOne ? landed : "edited-since-merge");
         }
       }
@@ -1899,6 +1909,11 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         yield* adoptForDiscard(job);
         yield* removeBranches(job, { onlyUnchanged: false });
+        // A lost merge may have landed until its branch was gone. Now it cannot any more.
+        if (job.saved.mergeSentAt !== null) {
+          mayBeInMain = (yield* settleIfThere(job, input)).isUnknown;
+          if (hasLanded(job.saved.batch.state)) return;
+        }
         yield* job.setState({ _tag: "discarded", mayBeInMain });
         yield* dropShape(job);
       }).pipe(
