@@ -966,6 +966,11 @@ it.live(
         assert.isTrue((yield* world.rebuildMilestone(milestone)).hasModel);
         assert.isTrue(world.savedMilestones.has(mine));
         assert.strictEqual(drops, 2);
+
+        // As in a thread that was deleted: nothing stored for it stays.
+        world.afterSave(Effect.sync(() => void world.savedMilestones.delete(mine)));
+        const failed = yield* Effect.flip(world.rebuildMilestone(milestone));
+        assert.deepInclude(failed, { _tag: "CadRequestError", reason: "storage-failed" });
       }),
     ),
 );
@@ -982,6 +987,7 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       const looking = yield* Effect.forkScoped(world.rebuildMilestone(milestone));
       yield* isStuck;
       const draft = yield* Effect.forkScoped(world.rebuild());
+      yield* world.until(mine, ({ rebuilding }) => rebuilding !== null);
       yield* Fiber.interrupt(looking);
       assert.isFalse(world.savedMilestones.has(mine));
       assert.isTrue((yield* Fiber.join(draft)).hasModel);

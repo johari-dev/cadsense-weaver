@@ -621,6 +621,7 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
       expect(yield* saveLocal(null, milestone)).toBe(true);
       expect((yield* read("started here", milestone)).source).toEqual(milestone);
+      expect((yield* models.shapesOf(threadId)).milestoneId).toBe(milestone.milestoneId);
       const another = { ...milestone, milestoneId: CadMilestoneId.make("another") };
       expect(yield* reasonOf(read("started here", another))).toBe("no-model");
       yield* models.dropLocal(threadId, "local");

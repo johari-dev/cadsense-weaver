@@ -453,6 +453,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const buildMilestone = Effect.fn("CadLocalRebuilds.buildMilestone")(function* (
     input: CadReadMilestoneInput,
+    triesLeft = 3,
   ): Effect.fn.Return<CadLocalResult, CadLocalError | PlatformError.PlatformError> {
     const { threadId, milestoneId } = input;
     const { draft, canRestore } = yield* mirror.milestoneDraft(input);
@@ -478,10 +479,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const shapes = yield* models.shapesOf(threadId);
     const isStill =
       now.canRestore &&
-      (!result.hasModel || shapes.milestoneId === milestoneId) &&
       sameJson(yield* baseRequest(threadId, now.draft, shapes.onshapePath), base.request) &&
-      sameJson(now.draft.workingFeatures, draft.workingFeatures);
-    return isStill ? result : yield* buildMilestone(input);
+      sameJson(now.draft.workingFeatures, draft.workingFeatures) &&
+      // Last, because any of the above can wait for what drops it.
+      (!result.hasModel || (yield* models.shapesOf(threadId)).milestoneId === milestoneId);
+    if (isStill) return result;
+    // A shape that goes each time, as a deleted thread's does, would keep this going forever.
+    if (triesLeft === 1) return yield* new CadRequestError({ reason: "storage-failed" });
+    return yield* buildMilestone(input, triesLeft - 1);
   });
 
   const rebuildMilestone: CadLocalRebuilds["Service"]["rebuildMilestone"] = (input) =>
