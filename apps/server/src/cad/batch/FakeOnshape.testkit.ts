@@ -90,6 +90,8 @@ export const isAskWhy = (call: OnshapeCall) => call.path.endsWith("/featurescrip
 const isWrite = (call: OnshapeCall) => call.method !== "GET" && !isAskWhy(call);
 export const isListRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.endsWith("/features");
+/** Faces, edges and colors, which come over the read route. */
+export const isShapeRead = (call: OnshapeCall) => call.route === "read";
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isAdd = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/features");
@@ -264,6 +266,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
 
+    const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
+    if (pinned !== undefined) {
+      const isKnown = [...workspaces.values()].some((one) => one.microversion === pinned);
+      if (!isKnown) return refuse(404, "Not found.");
+      const accept = "accept" in call ? call.accept : undefined;
+      return accept === undefined
+        ? ok([])
+        : { ...ok(), bytes: new TextEncoder().encode(`${accept} at ${pinned}`) };
+    }
+
     const id = /\/(?:w|workspaces)\/([0-9a-f]{24})/.exec(call.path)?.[1];
     const workspace = workspaces.get(OnshapeWorkspaceId.make(id ?? ""));
     if (workspace === undefined) return refuse(404, "Not found.");
@@ -362,6 +374,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   const describe = (call: OnshapeCall) => {
+    if (isShapeRead(call)) return "read the rebuilt shape";
     const where = call.path.includes(mainId) ? "main" : "branch";
     if (isCreateBranch(call)) return "create the temporary branch";
     if (isDeleteBranch(call)) return `delete workspace (${where})`;
@@ -441,6 +454,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       events.push(
         `Someone else: leaves the rollback bar at ${rollbackIndex} (${id === mainId ? "main" : "branch"})`,
       );
+    },
+    /** Gives main's references new node ids, as writing the feature again does. */
+    rewriteReferences: (id: string) => {
+      const main = workspaces.get(mainId)!;
+      const features = main.studio.features.map((feature) =>
+        feature.featureId === id ? decodeFeature(stored(feature)) : feature,
+      );
+      save(main, { ...main.studio, features });
     },
     /** Onshape reports other ids for a feature's picks, as an earlier edit can cause. */
     renumberIds: (name: string) => {

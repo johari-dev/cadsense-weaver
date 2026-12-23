@@ -95,9 +95,7 @@ export const modelRevision = (
   copy: NonNullable<CadLocalCopyStatus["copy"]>,
   batch: CadBatch | null,
 ): string =>
-  source._tag === "batch"
-    ? (batch?.branchWorkspaceId ?? source.batchId)
-    : copy.source.microversionId;
+  source._tag === "batch" ? (batch?.checkedBranch ?? source.batchId) : copy.source.microversionId;
 
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>
