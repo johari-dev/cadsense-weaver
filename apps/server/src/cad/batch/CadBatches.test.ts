@@ -63,6 +63,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  SV: "What Onshape answered is lost, taken twice, or the panel is told something old.",
   RB: "The rollback bar runs out of moves, or puts a feature in the wrong place.",
   L1: "Main and the draft changed the same field, and one side wins silently.",
   L2: "One side deleted a feature the other edited, and the deletion wins silently.",
@@ -221,6 +222,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     "cad-batches",
     `${encodeURIComponent(threadId)}.json`,
   );
+  const records = file.replace(/json$/, "steps.jsonl");
   NodeFS.rmSync(file, { force: true });
 
   const syncs = yield* Queue.unbounded<number | undefined>();
@@ -231,26 +233,35 @@ const startWorld = Effect.fn("startWorld")(function* (
   let goodSavesLeft = Number.POSITIVE_INFINITY;
   let saveFailed = yield* Deferred.make<void>();
   const isDead = () => savesLeft <= 0;
+  /** One save, unless the process has died or the disk is full. */
+  const counted = <E>(save: Effect.Effect<void, E>, saveOnFullDisk: Effect.Effect<void, E>) =>
+    Effect.suspend(() => {
+      if (isDead()) return Effect.void;
+      if (goodSavesLeft === 0) {
+        return Deferred.succeed(saveFailed, undefined).pipe(Effect.andThen(saveOnFullDisk));
+      }
+      goodSavesLeft -= 1;
+      saves += 1;
+      savesLeft -= 1;
+      return save.pipe(
+        Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)),
+      );
+    });
   const layerDyingFileSystem = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
       rename: (from: string, to: string) =>
-        Effect.suspend(() => {
-          if (to !== file) return fs.rename(from, to);
-          if (isDead()) return Effect.void;
-          if (goodSavesLeft === 0) {
-            return Deferred.succeed(saveFailed, undefined).pipe(
-              Effect.andThen(fs.rename(`${from}-the-disk-is-full`, to)),
-            );
-          }
-          goodSavesLeft -= 1;
-          saves += 1;
-          savesLeft -= 1;
-          return fs
-            .rename(from, to)
-            .pipe(Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)));
-        }),
+        to === file
+          ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
+          : fs.rename(from, to),
+      writeFileString: (path, data, options) =>
+        path === records
+          ? counted(
+              fs.writeFileString(path, data, options),
+              fs.writeFileString(`${path}/the-disk-is-full`, data),
+            )
+          : fs.writeFileString(path, data, options),
     })),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
@@ -401,6 +412,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   return {
     onshape,
     file,
+    records,
     read,
     settled,
     landed,
@@ -496,6 +508,21 @@ const startWorld = Effect.fn("startWorld")(function* (
       modelsFail = how;
     },
     saves: () => saves,
+    /** What the panel is told, as it is told. */
+    told: Effect.suspend(() => {
+      const heard: Array<CadBatch> = [];
+      return batches()
+        .latest({ threadId })
+        .pipe(
+          Stream.runForEach((batch) =>
+            Effect.sync(() => {
+              if (batch !== null) heard.push(batch);
+            }),
+          ),
+          Effect.forkScoped,
+          Effect.as(heard),
+        );
+    }),
     failSavesAfter: Effect.fn("failSavesAfter")(function* (count: number) {
       saveFailed = yield* Deferred.make<void>();
       goodSavesLeft = count;
@@ -2359,14 +2386,14 @@ scenario("the plain path makes the number of calls the scenarios above cut off",
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 20, () => undefined],
+  ["a batch that merges", 16, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 20 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 16 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -2383,7 +2410,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 20) {
+          if (saveCount === 16) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -2410,6 +2437,170 @@ for (const [title, saveCount, prepare] of [
     }),
   );
 }
+
+// One small record for each answer
+
+/** Weaver dies while it sends the last step of `everyKind`. Returns the records there are by then. */
+const dieBeforeTheLast = Effect.fn("dieBeforeTheLast")(function* (world: World) {
+  const { onshape } = world;
+  world.change(everyKind);
+  const reached = yield* Deferred.make<void>();
+  onshape.interfere({
+    on: isDeleteFeature,
+    before: Deferred.succeed(reached, undefined).pipe(Effect.andThen(never)),
+  });
+  yield* world.apply;
+  yield* Deferred.await(reached);
+  const lines = NodeFS.readFileSync(world.records, "utf8").split("\n").filter(Boolean);
+  assert.isAtLeast(lines.length, 2);
+  return lines;
+});
+const mergesAll = Effect.fn("mergesAll")(function* (world: World) {
+  assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
+  assert.isFalse(NodeFS.existsSync(world.records), "the last full save holds them");
+});
+
+for (const [title, damage] of [
+  ["cut off in the middle", (last: string) => last.slice(0, last.length / 2)],
+  ["gone", () => ""],
+  ["not JSON", () => "\u0000\u0000"],
+] as const) {
+  scenario(`SV the record of the last answer is ${title}`, (world) =>
+    Effect.gen(function* () {
+      const lines = yield* dieBeforeTheLast(world);
+      const kept = [...lines.slice(0, -1), damage(lines.at(-1)!)];
+      NodeFS.writeFileSync(world.records, `\n${kept.join("\n")}`);
+      yield* world.restart;
+      assert.deepEqual((yield* world.read)!.state, { _tag: "interrupted", during: "applying" });
+      yield* mergesAll(world);
+    }),
+  );
+}
+
+scenario("SV every answer is on record, and only the check is left after a crash", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(
+        setValue("Vheight", "lengthValue", "35 mm"),
+        addLast(extrude("new", "New", "Boss", "1 mm")),
+      ),
+    );
+    const reached = yield* Deferred.make<void>();
+    const hang = Deferred.succeed(reached, undefined).pipe(Effect.andThen(never));
+    onshape.interfere({ on: isListRead, before: hang });
+    yield* world.apply;
+    yield* Deferred.await(reached);
+    // As if the save that says "checking" had come too late.
+    const full = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+    const { answers, createdFeatureIds, batch } = full;
+    const records = [
+      { _tag: "updated", answer: answers.Vheight },
+      { _tag: "added", placeholder: "new", answer: answers[createdFeatureIds[0]] },
+    ].map((result, index) =>
+      JSON.stringify({ batchId: batch.batchId, branchId: batch.branchWorkspaceId, index, result }),
+    );
+    NodeFS.writeFileSync(world.records, `\n${records.join("\n")}`);
+    NodeFS.writeFileSync(
+      world.file,
+      JSON.stringify({
+        ...full,
+        answers: {},
+        createdFeatureIds: [],
+        landedSteps: 0,
+        batch: { ...batch, featureIds: {}, state: { _tag: "applying", appliedOperations: 0 } },
+      }),
+    );
+    yield* world.restart;
+    const writes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call)).length;
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(
+      onshape.calls.filter((call) => isAdd(call) || isUpdate(call)).length,
+      writes,
+      "sent a step again",
+    );
+  }),
+);
+
+scenario("SV records left behind by an older branch are not taken for new ones", (world) =>
+  Effect.gen(function* () {
+    const old = yield* dieBeforeTheLast(world);
+    yield* world.restart;
+    const { onshape } = world;
+    onshape.clearInterference();
+    const reached = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isUpdate,
+      before: Effect.sync(() => NodeFS.writeFileSync(world.records, `\n${old.join("\n")}`)).pipe(
+        Effect.andThen(Deferred.succeed(reached, undefined)),
+        Effect.andThen(never),
+      ),
+    });
+    yield* world.apply;
+    yield* Deferred.await(reached);
+    yield* world.restart;
+    onshape.clearInterference();
+    yield* mergesAll(world);
+  }),
+);
+
+scenario("SV the disk is full when an answer has to be recorded", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    let failed: Effect.Effect<void> = Effect.void;
+    onshape.interfere({
+      on: isUpdate,
+      after: Effect.gen(function* () {
+        failed = yield* world.failSavesAfter(0);
+      }),
+    });
+    yield* world.apply;
+    yield* world.settled;
+    yield* failed;
+    assert.isFalse(onshape.calls.some(isAdd), "went on without a record");
+    yield* world.allowSaves;
+    yield* mergesAll(world);
+  }),
+);
+
+scenario(
+  "SV the panel hears every state at once, and progress in between without the details",
+  (world) =>
+    Effect.gen(function* () {
+      const heard = yield* world.told;
+      world.change(everyKind);
+      yield* applyAndMerge(world);
+      const states = heard.map(({ state }) => state._tag);
+      const inOrder = states.filter((tag, index) => tag !== states[index - 1]);
+      const last = [
+        "applying",
+        "checking",
+        "ready-to-merge",
+        "merging",
+        "merged-unverified",
+        "merged",
+      ];
+      assert.deepEqual(inOrder.slice(-last.length), last);
+      const counts = heard.flatMap(({ state }) =>
+        state._tag === "applying" ? [state.appliedOperations] : [],
+      );
+      assert.deepEqual(
+        counts,
+        counts.toSorted((a, b) => a - b),
+        "progress went back",
+      );
+      for (const { state, plan } of heard) {
+        const isAtWork = state._tag === "applying" || state._tag === "checking";
+        const hasDetails = plan.operations.some(
+          (one) => one._tag !== "delete-feature" && one.feature.parameters !== undefined,
+        );
+        assert.strictEqual(hasDetails, !isAtWork, state._tag);
+        assert.strictEqual(plan.operations.length, 4);
+      }
+    }),
+);
 
 // What became of a merge
 
