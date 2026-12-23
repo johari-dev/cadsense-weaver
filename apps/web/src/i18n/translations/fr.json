@@ -2580,6 +2580,7 @@
     ". Vérifie si c'est toujours le cas, trouve pourquoi et corrige-les dans le brouillon."
   ],
   "f615a29453a4740b": "Vérifier et continuer",
+  "2d83267f45347171": "Weaver n'a pas pu confirmer ce qu'est devenue une fusion précédente. Certaines de ces modifications sont peut-être déjà dans votre espace de travail principal.",
   "d5dd03e1977ecd1b": "Cela ne modifie pas votre espace de travail principal.",
   "ad9dca0eaba4e32b": "Onshape avait déjà ce problème avant cette vérification.",
   "220dd709fd1254db": "Onshape n'a pas donné de raison.",

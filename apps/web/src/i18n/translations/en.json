@@ -2570,6 +2570,7 @@
     ". Check whether they still are, find out why and fix them in the draft."
   ],
   "f615a29453a4740b": "Check and continue",
+  "2d83267f45347171": "Weaver could not confirm what became of an earlier merge. Some of these changes may already be in your main workspace.",
   "d5dd03e1977ecd1b": "This does not change your main workspace.",
   "ad9dca0eaba4e32b": "Onshape already had this problem before this check.",
   "220dd709fd1254db": "Onshape gave no reason.",

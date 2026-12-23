@@ -2575,6 +2575,7 @@
     ". Comprueba si siguen fallando, averigua por qué y corrígelas en el borrador."
   ],
   "f615a29453a4740b": "Comprobar y continuar",
+  "2d83267f45347171": "Weaver no pudo confirmar qué pasó con una fusión anterior. Es posible que algunos de estos cambios ya estén en tu espacio de trabajo principal.",
   "d5dd03e1977ecd1b": "Esto no cambia tu espacio de trabajo principal.",
   "ad9dca0eaba4e32b": "Onshape ya tenía este problema antes de esta comprobación.",
   "220dd709fd1254db": "Onshape no dio ningún motivo.",
