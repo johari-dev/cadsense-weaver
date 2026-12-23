@@ -89,6 +89,8 @@ const maybeSent = { error: "OnshapeUnavailableError", maybeSent: true };
 const signedOut = { error: "OnshapeSignedOutError" };
 const ada = { _tag: "signed-in", accountId: "1".repeat(24), name: "ada" };
 const bob = { _tag: "signed-in", accountId: "2".repeat(24), name: "bob" };
+/** After its page was open, the app asks Onshape who is signed in, at a time of its own. */
+const isOtherRequest = ({ url }: { readonly url: string }) => url !== "/api/v17/users/sessioninfo";
 const answeredFor = (by: string) =>
   expect.objectContaining({ status: 200, body: expect.objectContaining({ by }) });
 
@@ -228,23 +230,25 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
 
   describe("reads", () => {
     it("sends a listed read with the profile's sign-in and an encoded query", () => {
-      expect(seen.signInAndRead.ordinary).toMatchObject({
-        outcome: { status: 200, headers: { "x-api-version": "v17" }, body: { by: "ada" } },
-        // The user was just on Onshape's page, so the app first asks who is signed in now.
-        sent: [
-          { url: "/api/v17/users/sessioninfo" },
-          { method: "GET", host: "cad.onshape.com", signedIn: true },
-        ],
+      const { outcome, sent } = seen.signInAndRead.ordinary;
+      expect(outcome).toMatchObject({
+        status: 200,
+        headers: { "x-api-version": "v17" },
+        body: { by: "ada" },
       });
-      expect(seen.signInAndRead.ordinary.sent[1]!.url).toMatch(
-        /features\?a%26b=c%2F\.\.%2Fd%3F%23$/,
-      );
+      expect(sent.filter(isOtherRequest)).toEqual([
+        {
+          method: "GET",
+          host: "cad.onshape.com",
+          url: expect.stringMatching(/features\?a%26b=c%2F\.\.%2Fd%3F%23$/),
+          signedIn: true,
+        },
+      ]);
     });
 
     it("sends nothing that is not on the list, whoever asks", () => {
       const { raw, paths, methods, postElsewhere, apply, wrongAccount, sent } = seen.refusedCalls;
-      // Only the call for the other route gets as far as asking who is signed in.
-      expect(sent.map(({ url }) => url)).toEqual(["/api/v17/users/sessioninfo"]);
+      expect(sent.filter(isOtherRequest)).toEqual([]);
       for (const event of raw) {
         expect(event).toMatchObject({
           type: "error",

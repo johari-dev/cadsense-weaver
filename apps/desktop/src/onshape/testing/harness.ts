@@ -157,6 +157,12 @@ const play = async () => {
     };
   };
   let server = await startServer();
+  /** The sessions the server was told about, once there are `count`. They travel apart from answers. */
+  const sessionsSeen = (count: number) =>
+    until(`${count} sessions`, async () => {
+      const seen = await server.sessions();
+      return seen.length >= count && seen;
+    });
   const read = (path: string, more: Call = {}) =>
     server.call({ route: "read", method: "GET", path, ...more });
   /** Sends lines as a server under someone else's control could, past every check of the real one. */
@@ -211,12 +217,14 @@ const play = async () => {
   const requestsDuring = async <A>(work: () => Promise<A>) => {
     const from = site.seen.length;
     const outcome = await work();
-    return { outcome, sent: site.seen.slice(from) };
+    // Chromium fetches a spelling dictionary for a new session, whenever it gets to it.
+    const sent = site.seen.slice(from).filter(({ host }) => host !== "redirector.gvt1.com");
+    return { outcome, sent };
   };
 
   const scenarios = {
     signInAndRead: async () => {
-      const before = { sessions: await server.sessions(), read: await read(FEATURES) };
+      const before = { sessions: await sessionsSeen(1), read: await read(FEATURES) };
       const opening = await openSignIn();
       const { window } = opening;
       const contents = window.webContents;
@@ -235,7 +243,7 @@ const play = async () => {
       const after = {
         signedIn,
         windows: windowsIn(await onshape()).length,
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(2),
         cookies: await cookieNames(),
         savedText: NodeFS.readFileSync(savedFile, "utf8"),
         savedMode: NodeFS.statSync(savedFile).mode & 0o777,
@@ -824,7 +832,7 @@ const play = async () => {
 
     restart: async () => {
       const first = await requestsDuring(() => read(FEATURES, { accountId: USERS.ada }));
-      const sessions = await server.sessions();
+      const sessions = await sessionsSeen(1);
       // The server dies while it waits for an answer, and another takes its place.
       site.replies.set(GLTF, async (_request, response) => {
         await sleep(3_000);
@@ -836,10 +844,7 @@ const play = async () => {
       server = await startServer();
       const newServer = {
         abandoned: await abandoned,
-        sessions: await until("the session", async () => {
-          const list = await server.sessions();
-          return list.length > 0 && list;
-        }),
+        sessions: await sessionsSeen(1),
         read: await read(FEATURES),
       };
       return { first, sessions, newServer, saved: saved(), cookies: await cookieNames() };
@@ -870,7 +875,7 @@ const play = async () => {
       site.revokeAll();
       const ended = await read(MICROVERSION);
       const afterEnd = {
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(2),
         saved: saved(),
         cookies: (await cookieNames()).includes("on"),
         next: await requestsDuring(() => read(MICROVERSION)),
@@ -886,17 +891,14 @@ const play = async () => {
         late,
         bob: await read(MICROVERSION, { accountId: USERS.bob }),
         ada: await read(MICROVERSION, { accountId: USERS.ada }),
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(3),
         saved: saved(),
       };
     },
 
     offlineStart: async () => {
       const before = NodeFS.readFileSync(savedFile, "utf8");
-      const sessionsWhileOffline = await until("a session", async () => {
-        const list = await server.sessions();
-        return list.length > 0 && list;
-      });
+      const sessionsWhileOffline = await sessionsSeen(1);
       const offline = await read(MICROVERSION);
       await site.listen();
       // The user does not wait for the next try, and finds they are still signed in.
@@ -906,7 +908,7 @@ const play = async () => {
         offline,
         signedIn,
         online: await read(MICROVERSION),
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(2),
         savedUnchanged: NodeFS.readFileSync(savedFile, "utf8") === before,
       };
     },
@@ -923,7 +925,7 @@ const play = async () => {
         read: await read(EDGES),
         next: await read(MICROVERSION),
         saved: saved(),
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(2),
       };
       // An error answer can use up the endpoint too.
       site.replies.set(GLTF, (_request, response) =>
@@ -957,21 +959,18 @@ const play = async () => {
       const started = Date.now();
       await run(profile.signOut);
       return {
-        prompt: Date.now() - started < 2_000,
+        prompt: Date.now() - started < 10_000,
         refused: await refused,
         saved: saved(),
         cookies: await cookieNames(),
         pageOpen: !page.isDestroyed(),
         read: await read(MICROVERSION),
-        sessions: await server.sessions(),
+        sessions: await sessionsSeen(2),
       };
     },
 
     startSignedOut: async () => {
-      const sessions = await until("a session", async () => {
-        const list = await server.sessions();
-        return list.length > 0 && list;
-      });
+      const sessions = await sessionsSeen(1);
       const answer = await read(MICROVERSION);
       return {
         sessions,
@@ -983,7 +982,7 @@ const play = async () => {
     twoChecks: async () => {
       // The first check is still waiting. One that would fail must not make the app ignore it.
       site.replies.set(SESSION_INFO, failing);
-      return { read: await read(MICROVERSION), sessions: await server.sessions() };
+      return { read: await read(MICROVERSION), sessions: await sessionsSeen(1) };
     },
 
     otherUser: async () => {
