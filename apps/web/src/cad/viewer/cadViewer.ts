@@ -1,0 +1,204 @@
+import { projectPoint } from "./cadCamera";
+import type { CadViewerCalls, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
+import { CadViewerError, type CadViewer, type CadViewerFailure } from "./cadViewerTypes";
+
+/** Pointer movement, in CSS pixels, that turns a click into a drag. */
+const CLICK_SLOP = 4;
+/** A line and a page of scrolling, in pixels, for devices that do not report pixels. */
+const WHEEL_UNITS = [1, 16, 400];
+
+function createListeners<Arguments extends ReadonlyArray<unknown>>() {
+  const listeners = new Set<(...args: Arguments) => void>();
+  return {
+    emit: (...args: Arguments) => {
+      for (const listener of listeners) listener(...args);
+    },
+    subscribe: (listener: (...args: Arguments) => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+type ListenerArguments<Name extends "onHover" | "onSelect" | "onMeasure"> = Parameters<
+  Parameters<CadViewer[Name]>[0]
+>;
+
+/**
+ * Starts the worker that draws, and forwards input to it. Drag with the left or right button to
+ * orbit, with the middle button or while holding Ctrl or Shift to pan, and scroll to zoom.
+ */
+export function createCadViewer(): CadViewer {
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+  const worker = new Worker(new URL("./cadViewer.worker.ts", import.meta.url), {
+    type: "module",
+    name: "cad-viewer",
+  });
+  const send = (message: CadViewerMessage, transfer: Array<Transferable> = []) =>
+    worker.postMessage(message, transfer);
+  const offscreen = canvas.transferControlToOffscreen();
+  send({ type: "start", canvas: offscreen }, [offscreen]);
+
+  let drawn: Extract<CadViewerReply, { type: "drawn" }> | null = null;
+  const viewChange = createListeners<[]>();
+  const settled = createListeners<[]>();
+  const lost = createListeners<[]>();
+  const hover = createListeners<ListenerArguments<"onHover">>();
+  const select = createListeners<ListenerArguments<"onSelect">>();
+  const measure = createListeners<ListenerArguments<"onMeasure">>();
+
+  let ended: CadViewerFailure | null = null;
+  let calls = 0;
+  const pending = new Map<
+    number,
+    { resolve: (output: never) => void; reject: (cause: Error) => void }
+  >();
+  const call = <Name extends keyof CadViewerCalls>(
+    name: Name,
+    input: CadViewerCalls[Name]["input"],
+    transfer?: Array<Transferable>,
+  ) =>
+    new Promise<CadViewerCalls[Name]["output"]>((resolve, reject) => {
+      if (ended) return reject(new CadViewerError({ reason: ended }));
+      const id = ++calls;
+      pending.set(id, { resolve, reject });
+      send({ type: "call", call: id, name, input } as CadViewerMessage, transfer);
+    });
+  const end = (reason: CadViewerFailure) => {
+    ended ??= reason;
+    for (const { reject } of pending.values()) reject(new CadViewerError({ reason }));
+    pending.clear();
+  };
+  const lose = () => {
+    if (ended) return;
+    end("lost");
+    lost.emit();
+  };
+
+  worker.addEventListener("error", lose);
+  worker.addEventListener("message", ({ data }: MessageEvent<CadViewerReply>) => {
+    switch (data.type) {
+      case "answer":
+        pending.get(data.call)?.resolve(data.output as never);
+        return void pending.delete(data.call);
+      case "failure":
+        pending
+          .get(data.call)
+          ?.reject(new CadViewerError({ reason: data.reason, detail: data.detail }));
+        return void pending.delete(data.call);
+      case "drawn":
+        drawn = data;
+        return viewChange.emit();
+      case "blank":
+        drawn = null;
+        return viewChange.emit();
+      case "settled":
+        return settled.emit();
+      case "hover":
+        return hover.emit(data.pick);
+      case "select":
+        return select.emit(data.pick);
+      case "measure":
+        return measure.emit(data.measurement);
+      case "lost":
+        return lose();
+    }
+  });
+
+  // The shared observer misses a move to a display with another pixel ratio.
+  // oxlint-disable-next-line t3code/no-raw-resize-observer
+  const resizes = new ResizeObserver(([entry]) => {
+    const ratio = window.devicePixelRatio;
+    const pixels = entry!.devicePixelContentBoxSize?.[0];
+    send({
+      type: "resize",
+      width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
+      height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
+      ratio,
+    });
+  });
+  try {
+    resizes.observe(canvas, { box: "device-pixel-content-box" });
+  } catch {
+    // Safari cannot report device pixels.
+    resizes.observe(canvas);
+  }
+
+  let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
+  const release = (event: PointerEvent) => {
+    if (event.pointerId !== press?.id) return;
+    if (press.dragging) {
+      send({ type: "dragEnd" });
+      send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    } else if (event.type === "pointerup" && event.button === 0)
+      send({ type: "click", at: [event.offsetX, event.offsetY] });
+    press = null;
+  };
+  canvas.addEventListener("pointerdown", (event) => {
+    // A second finger. The same pointer again means its release never arrived.
+    if (press && press.id !== event.pointerId) return;
+    if (press) release(event);
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+    canvas.setPointerCapture(event.pointerId);
+    // Stops the middle button from starting to scroll the page.
+    if (event.button === 1) event.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!press) return send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    if (event.pointerId !== press.id) return;
+    // Released where the canvas could not see it, such as while it moved to another parent.
+    if (event.buttons === 0) return release(event);
+    const by = [event.clientX - press.x, event.clientY - press.y] as const;
+    if (!press.dragging && Math.hypot(...by) < CLICK_SLOP) return;
+    press = { id: press.id, x: event.clientX, y: event.clientY, dragging: true };
+    const pans = (event.buttons & 4) !== 0 || event.ctrlKey || event.shiftKey;
+    send({ type: "drag", action: pans ? "pan" : "orbit", by });
+  });
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  canvas.addEventListener("pointerleave", () => send({ type: "hover", at: null }));
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      const delta = event.deltaY * WHEEL_UNITS[event.deltaMode]!;
+      send({ type: "wheel", at: [event.offsetX, event.offsetY], delta });
+    },
+    { passive: false },
+  );
+
+  return {
+    canvas,
+    load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
+    show: async (modelId, camera) => void (await call("show", { modelId, camera })),
+    camera: () => drawn && drawn.camera,
+    capture: () => call("capture", null),
+    suspend: () => send({ type: "suspend" }),
+    resume: () => send({ type: "resume" }),
+    release: (modelId) => send({ type: "release", modelId }),
+    dispose: () => {
+      end("disposed");
+      resizes.disconnect();
+      worker.terminate();
+      canvas.remove();
+    },
+    setView: (view) =>
+      send({
+        type: "view",
+        view,
+        animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      }),
+    setPickMode: (mode) => send({ type: "pickMode", mode }),
+    select: (ids) => send({ type: "select", ids }),
+    setExplode: (amount) => send({ type: "explode", amount }),
+    setMeasuring: (on) => send({ type: "measuring", on }),
+    project: (point) => drawn && projectPoint(drawn.camera, point, drawn.width, drawn.height),
+    onViewChange: viewChange.subscribe,
+    onCameraSettled: settled.subscribe,
+    onHover: hover.subscribe,
+    onSelect: select.subscribe,
+    onMeasure: measure.subscribe,
+    onLost: lost.subscribe,
+  };
+}

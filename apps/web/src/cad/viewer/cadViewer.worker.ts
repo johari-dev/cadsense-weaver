@@ -1,0 +1,493 @@
+import {
+  CadViewerError,
+  isCadViewerError,
+  type CadCamera,
+  type CadPickMode,
+} from "./cadViewerTypes";
+import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
+import {
+  approach,
+  cameraFrame,
+  cameraRay,
+  add,
+  dot,
+  fitCamera,
+  looksSame,
+  orbit,
+  pan,
+  retarget,
+  STANDARD_VIEWS,
+  TAN_HALF_FOV,
+  zoom,
+} from "./cadCamera";
+import { findEntities, partCorners, pickModel, readCadModel, type CadHit } from "./cadGeometry";
+import { measure } from "./cadMeasure";
+import { createCadRenderer, NO_HIGHLIGHTS, type CadGpuModel, type CadScene } from "./cadRenderer";
+
+/** How long, in milliseconds, the camera takes to cover most of the way to where it is headed. */
+const EASE = { drag: 22, wheel: 45, view: 90 };
+/** How close to an edge, in CSS pixels, still picks it. */
+const EDGE_REACH = 5;
+/** A pause this long, in milliseconds, starts a new scroll gesture. */
+const WHEEL_PAUSE = 200;
+
+const post = (reply: CadViewerReply, transfer: Array<Transferable> = []) =>
+  self.postMessage(reply, { transfer });
+
+let renderer: ReturnType<typeof createCadRenderer> | null = null;
+/** Why there is no renderer. */
+let unavailable: CadViewerError | null = null;
+const models = new Map<string, CadGpuModel>();
+let canvas: OffscreenCanvas;
+/** What the canvas should measure. It is resized just before drawing, so it never shows blank. */
+let size = { width: 0, height: 0, ratio: 1 };
+let suspended = false;
+let pickMode: CadPickMode = "geometry";
+
+interface Shown extends CadScene {
+  readonly modelId: string;
+  readonly model: CadGpuModel;
+  readonly measuring: boolean;
+  /** Up to two picks being measured. */
+  readonly measured: ReadonlyArray<CadHit>;
+}
+/** What was asked for. The next frame draws it. */
+let shown: Shown | null = null;
+/** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
+let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
+/** What the canvas holds, and the size it was drawn for. */
+let onCanvas: { model: CadGpuModel; camera: CadCamera; size: typeof size } | null = null;
+/** Where the camera is headed. The scene's own camera follows it. */
+let goal: CadCamera | null = null;
+let ease = EASE.view;
+let dragging = false;
+let hoverAt: readonly [number, number] | null = null;
+let hoverPending = false;
+let lastWheel = 0;
+
+let frame = 0;
+/** The frame that last moved the camera. Null when it is about to start. */
+let movedAt: number | null = null;
+let dirty = false;
+/** A `show` waiting for its picture to reach the canvas. `keeps` is whether it asked for "current". */
+let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
+/** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
+let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
+
+/** The direction to fit a newly shown model from, once the canvas has the size the fit depends on. */
+let fitFrom: Pick<CadCamera, "azimuth" | "elevation"> | null = null;
+
+const moving = () => goal !== null;
+const hasSize = () => size.width > 0 && size.height > 0;
+const aspect = () => size.width / size.height;
+
+/** Every change ends up here, and no change means no frame. */
+function requestFrame(redraw = true) {
+  dirty ||= redraw;
+  if (frame === 0 && !suspended) frame = requestAnimationFrame(onFrame);
+}
+
+function onFrame(now: number) {
+  frame = 0;
+  if (showing?.drawn) {
+    // A new frame begins once the last one was handed over for display.
+    post({ type: "answer", call: showing.call, output: null });
+    showing = null;
+  }
+  if (!renderer || !shown || !hasSize()) return;
+
+  let settled = false;
+  if (fitFrom) {
+    shown = { ...shown, camera: fitted(shown.model, fitFrom, shown.explode) };
+    fitFrom = null;
+    dirty = true;
+  }
+  if (nextView && !showing) {
+    const view = nextView;
+    nextView = null;
+    receive(view);
+  }
+  // `show` promises its own camera's picture, so nothing moves before that is drawn.
+  if (goal && !showing) {
+    // Counted between frames, because a frame's own time can be older than the input that led to it.
+    const elapsed = movedAt === null ? 16 : now - movedAt;
+    const next = approach(shown.camera, goal, 1 - Math.exp(-elapsed / ease));
+    const arrived = looksSame(next, goal);
+    shown = { ...shown, camera: arrived ? goal : next };
+    if (arrived) goal = null;
+    settled = arrived && !dragging;
+    // What is under a resting pointer changed.
+    if (settled) hoverPending = true;
+    dirty = true;
+  }
+  if (hoverPending && !moving() && !dragging) {
+    hoverPending = false;
+    const hit = hoverAt && pick(hoverAt);
+    const { highlights } = shown;
+    if (
+      hit?.entity.kind !== highlights.hovered?.kind ||
+      hit?.entity.part !== highlights.hovered?.part ||
+      hit?.entity.index !== highlights.hovered?.index
+    ) {
+      shown = { ...shown, highlights: { ...highlights, hovered: hit?.entity ?? null } };
+      post({ type: "hover", pick: hit?.pick ?? null });
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    dirty = false;
+    try {
+      renderer.draw(shown.model, shown, size);
+    } catch (cause) {
+      const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
+      if (!showing && !outOfMemory) throw cause;
+      // The last picture stays, and the next change tries again.
+      goal = null;
+      if (showing) abandonShow(cause);
+      return;
+    }
+    if (showing) showing.drawn = true;
+    replaced = null;
+    const { model, camera } = shown;
+    const news = onCanvas?.camera !== camera || onCanvas.size !== size;
+    onCanvas = { model, camera, size };
+    if (news) {
+      const [width, height] = [size.width / size.ratio, size.height / size.ratio];
+      post({ type: "drawn", camera, width, height });
+    }
+  }
+  if (settled) post({ type: "settled" });
+  movedAt = now;
+  if (moving() || nextView || showing?.drawn) requestFrame(false);
+}
+
+/** Goes back to what `show` replaced, because what it asked for will never be drawn. */
+function abandonShow(cause: unknown) {
+  if (showing) fail(showing.call)(cause);
+  showing = null;
+  goal = replaced?.goal ?? null;
+  movedAt = null;
+  fitFrom = null;
+  nextView = replaced?.nextView ?? null;
+  shown = replaced?.scene ?? null;
+  replaced = null;
+  hoverPending = true;
+  requestFrame();
+}
+
+function pick([x, y]: readonly [number, number]): CadHit | null {
+  if (!shown || !hasSize()) return null;
+  const [width, height] = [size.width / size.ratio, size.height / size.ratio];
+  const ray = cameraRay(shown.camera, (x / width) * 2 - 1, 1 - (y / height) * 2, aspect());
+  return pickModel(shown.model.geometry, ray, {
+    mode: pickMode,
+    explode: shown.explode,
+    edgeReach: (EDGE_REACH * 2 * TAN_HALF_FOV) / height,
+  });
+}
+
+function fitted(
+  model: CadGpuModel,
+  direction: Pick<CadCamera, "azimuth" | "elevation">,
+  explode: number,
+) {
+  return fitCamera(
+    direction,
+    model.geometry.center,
+    partCorners(model.geometry, explode),
+    aspect(),
+  );
+}
+
+function moveTo(camera: CadCamera, milliseconds: number) {
+  if (!moving()) movedAt = null;
+  goal = camera;
+  ease = milliseconds;
+  requestFrame();
+}
+
+function clearHover() {
+  if (!shown?.highlights.hovered) return;
+  shown = { ...shown, highlights: { ...shown.highlights, hovered: null } };
+  post({ type: "hover", pick: null });
+  requestFrame();
+}
+
+function setMeasured(measuring: boolean, hits: Shown["measured"]) {
+  if (!shown) return;
+  const [first, second] = hits;
+  const measurement = first
+    ? measure(shown.model.geometry, second ? [first, second] : [first])
+    : null;
+  shown = {
+    ...shown,
+    measuring,
+    measured: hits,
+    highlights: {
+      ...shown.highlights,
+      selected: hits.map(({ entity }) => entity),
+      measured:
+        first && second && measurement?.distance
+          ? [
+              { point: measurement.distance.from, part: first.entity.part },
+              { point: measurement.distance.to, part: second.entity.part },
+            ]
+          : null,
+    },
+  };
+  post({ type: "measure", measurement });
+  requestFrame();
+}
+
+function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
+  const model = models.get(modelId);
+  if (!model) throw new CadViewerError({ reason: "not-loaded" });
+  if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
+  const neverDrawn = showing !== null && !showing.drawn;
+  if (!neverDrawn) {
+    clearHover();
+    replaced = shown && { scene: shown, goal, nextView };
+  }
+  // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
+  const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
+  const kept = asked === "current" ? last : null;
+  const camera = asked === "current" ? null : asked;
+  showing = { call, drawn: false, keeps: kept !== null };
+  if (!kept || kept !== shown) {
+    goal = kept ? (replaced?.goal ?? null) : null;
+    nextView = kept ? (replaced?.nextView ?? null) : null;
+    movedAt = null;
+    fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
+  }
+  const before = kept ?? shown;
+  if (before?.modelId !== modelId) {
+    shown = {
+      modelId,
+      model,
+      explode: kept?.explode ?? 0,
+      highlights: NO_HIGHLIGHTS,
+      measuring: false,
+      measured: [],
+      // Until the next frame, which fits it.
+      camera: kept?.camera ?? camera ?? NO_CAMERA,
+    };
+  } else shown = { ...before, camera: camera ?? before.camera };
+  hoverPending = true;
+  requestFrame();
+}
+
+const NO_CAMERA: CadCamera = { target: [0, 0, 0], azimuth: 0, elevation: 0, distance: 1 };
+
+function read(bytes: ArrayBuffer) {
+  try {
+    return readCadModel(bytes);
+  } catch (cause) {
+    // Reading past the end of a cut-off file throws a RangeError, and a damaged header a SyntaxError.
+    throw isCadViewerError(cause)
+      ? cause
+      : new CadViewerError({ reason: "invalid-model", detail: String(cause) });
+  }
+}
+
+function answer(message: CadViewerCall) {
+  const { call } = message;
+  if (!renderer) throw unavailable ?? new CadViewerError({ reason: "unsupported" });
+  switch (message.name) {
+    case "load": {
+      const { modelId, bytes } = message.input;
+      if (!models.has(modelId)) models.set(modelId, renderer.upload(read(bytes)));
+      const { gpuBytes } = models.get(modelId)!;
+      return post({ type: "answer", call, output: { gpuBytes } });
+    }
+    case "show":
+      return show(message.input.modelId, message.input.camera, call);
+    case "capture": {
+      // A picture that `show` has yet to draw is not the current one.
+      const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
+      if (!shown || !hasSize() || waiting || shown.explode > 0)
+        return post({ type: "answer", call, output: null });
+      const { camera, highlights } = shown;
+      renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size);
+      const captured = createImageBitmap(canvas);
+      // Put the live picture back in the same task, so the one without highlights never shows.
+      if (highlights.hovered || highlights.selected.length > 0)
+        renderer.draw(shown.model, shown, size);
+      if (suspended) renderer.freeTargets();
+      return void captured.then(
+        (image) => post({ type: "answer", call, output: { image, camera } }, [image]),
+        fail(call),
+      );
+    }
+  }
+}
+
+const fail = (call: number) => (cause: unknown) => {
+  const { reason, detail = "" } = isCadViewerError(cause)
+    ? cause
+    : { reason: "unsupported" as const, detail: String(cause) };
+  post({ type: "failure", call, reason, detail });
+};
+
+function receive(message: CadViewerMessage) {
+  switch (message.type) {
+    case "start":
+      canvas = message.canvas;
+      canvas.addEventListener("webglcontextlost", () => {
+        renderer = null;
+        unavailable = new CadViewerError({ reason: "lost" });
+        post({ type: "lost" });
+      });
+      try {
+        renderer = createCadRenderer(canvas);
+      } catch (cause) {
+        unavailable = isCadViewerError(cause)
+          ? cause
+          : new CadViewerError({ reason: "unsupported", detail: String(cause) });
+      }
+      return;
+    case "call":
+      try {
+        answer(message);
+      } catch (cause) {
+        fail(message.call)(cause);
+      }
+      return;
+    case "resize":
+      size = message;
+      return requestFrame();
+    case "suspend":
+      suspended = true;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      renderer?.freeTargets();
+      return;
+    case "resume":
+      suspended = false;
+      return requestFrame();
+    case "release": {
+      const model = models.get(message.modelId);
+      if (!model) return;
+      models.delete(message.modelId);
+      renderer?.forget(model);
+      if (replaced?.scene.model === model) replaced = null;
+      if (onCanvas?.model === model) {
+        onCanvas = null;
+        renderer?.clear();
+        post({ type: "blank" });
+      }
+      if (shown?.model !== model) return;
+      clearHover();
+      return abandonShow(new CadViewerError({ reason: "superseded" }));
+    }
+    case "pickMode":
+      pickMode = message.mode;
+      hoverPending = true;
+      return requestFrame(false);
+    case "hover":
+      hoverAt = message.at;
+      hoverPending = true;
+      return requestFrame(false);
+    case "dragEnd":
+      dragging = false;
+      hoverPending = true;
+      requestFrame(false);
+      // Already at rest when the button came up, so nothing else would report it.
+      if (shown && !moving()) post({ type: "settled" });
+      return;
+  }
+  // The rest act on the model on screen.
+  if (!shown) return;
+  switch (message.type) {
+    case "view": {
+      if (!hasSize() || showing) {
+        goal = null;
+        // A standard view that is waiting fits the model already.
+        if (message.view !== "fit" || !nextView) nextView = message;
+        return requestFrame(false);
+      }
+      const direction =
+        message.view === "fit" ? (goal ?? shown.camera) : STANDARD_VIEWS[message.view];
+      return moveTo(
+        fitted(shown.model, direction, shown.explode),
+        message.animate ? EASE.view : 1e-3,
+      );
+    }
+    case "select":
+      shown = {
+        ...shown,
+        highlights: {
+          ...shown.highlights,
+          selected: findEntities(shown.model.geometry, message.ids),
+        },
+      };
+      return requestFrame();
+    case "explode":
+      shown = { ...shown, explode: message.amount };
+      hoverPending = true;
+      return requestFrame();
+    case "measuring":
+      return setMeasured(message.on, []);
+  }
+  // And these say where the pointer is on it, which takes a picture to point at.
+  if (!hasSize() || fitFrom) return;
+  switch (message.type) {
+    case "click": {
+      const hit = pick(message.at);
+      if (shown.measuring) {
+        const first = shown.measured.length === 1 ? shown.measured : [];
+        return setMeasured(true, hit ? [...first, hit] : []);
+      }
+      shown = { ...shown, highlights: { ...shown.highlights, selected: hit ? [hit.entity] : [] } };
+      post({ type: "select", pick: hit?.pick ?? null });
+      return requestFrame();
+    }
+    case "drag": {
+      clearHover();
+      dragging = true;
+      const [dx, dy] = message.by;
+      const from = goal ?? shown.camera;
+      return moveTo(
+        message.action === "orbit"
+          ? orbit(from, dx, dy)
+          : pan(from, dx, dy, size.height / size.ratio),
+        EASE.drag,
+      );
+    }
+    case "wheel": {
+      const now = performance.now();
+      let from = goal ?? shown.camera;
+      if (now - lastWheel > WHEEL_PAUSE) {
+        // Zoom toward the surface under the pointer, by bringing the target to its depth.
+        const hit = pick(message.at);
+        if (hit) {
+          const { eye, back } = cameraFrame(shown.camera);
+          const point = add(
+            hit.pick.point,
+            shown.model.geometry.explodeOffsets[hit.entity.part]!,
+            shown.explode,
+          );
+          shown = { ...shown, camera: retarget(shown.camera, dot(add(eye, point, -1), back)) };
+          from = shown.camera;
+        }
+      }
+      lastWheel = now;
+      const { diagonal } = shown.model.geometry;
+      const distance = Math.min(
+        diagonal * 20,
+        Math.max(diagonal * 1e-3, from.distance * Math.exp(message.delta * 0.0015)),
+      );
+      const [x, y] = message.at;
+      const { right, up } = cameraFrame(from);
+      const half = TAN_HALF_FOV * from.distance;
+      const [width, height] = [size.width / size.ratio, size.height / size.ratio];
+      const anchor = add(
+        add(from.target, right, ((x / width) * 2 - 1) * half * aspect()),
+        up,
+        (1 - (y / height) * 2) * half,
+      );
+      return moveTo(zoom(from, distance / from.distance, anchor), EASE.wheel);
+    }
+  }
+}
+
+self.addEventListener("message", (event: MessageEvent<CadViewerMessage>) => receive(event.data));
