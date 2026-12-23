@@ -272,14 +272,20 @@ const query = (json: QueryJson): string => {
     ? `qUnion([${defaults.join(", ")}])`
     : unreplayable("A pick saved only as a transient id");
 };
-/** A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`). */
-const picked = (parameterId: string, text: string, index: number) =>
-  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${parameterId} ${index + 1}`)}}) as Query)`;
+/**
+ * A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`).
+ * `input` tells it from every other pick in the list: the feature, then the input within it.
+ */
+const picked = (input: string, text: string, index: number) =>
+  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}}) as Query)`;
 
+/** `owner` says whose input it is: a feature's id, then a constraint or list item in it, by `/`. */
 function parameterValue(
   parameter: ParameterJson,
+  owner: string,
   reference: (parameterId: string) => string | undefined = () => undefined,
 ): string {
+  const input = `${owner}/${parameter.parameterId}`;
   switch (kindOf(parameter)) {
     case "ParameterEnum":
       return parameter.namespace
@@ -297,12 +303,14 @@ function parameterValue(
       const given = reference(parameter.parameterId);
       return given === undefined
         ? `qUnion([${(parameter.queries ?? [])
-            .map((pick, index) => picked(parameter.parameterId, query(pick), index))
+            .map((pick, index) => picked(input, query(pick), index))
             .join(", ")}])`
-        : picked(parameter.parameterId, safeQuery(given), 0);
+        : picked(input, safeQuery(given), 0);
     }
     case "ParameterArray":
-      return `[${(parameter.items ?? []).map((item) => definition(item.parameters)).join(", ")}]`;
+      return `[${(parameter.items ?? [])
+        .map((item, index) => definition(item.parameters, `${input}/${index + 1}`))
+        .join(", ")}]`;
     case "ParameterLookupTablePath":
       return `lookupTablePath({${Object.entries(parameter.value ?? {})
         .map(([key, value]) => `${literal(key)} : ${literal(String(value))}`)
@@ -317,11 +325,12 @@ function parameterValue(
 }
 const definition = (
   parameters: readonly ParameterJson[],
+  owner: string,
   reference?: (parameterId: string) => string | undefined,
   extra: readonly string[] = [],
 ) =>
   `{${[
-    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, reference)}`),
+    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference)}`),
     ...extra,
   ].join(", ")}}`;
 
@@ -379,13 +388,13 @@ function sketchEntity(entity: SketchEntityJson): string {
 
 function sketchBody(feature: FeatureJson, references: SketchReferences): string {
   const lines = [
-    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters)});`,
+    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters, feature.featureId)});`,
     ...(feature.entities ?? []).map(sketchEntity),
     ...(feature.constraints ?? []).map((constraint) => {
       const reference = (parameterId: string) =>
         references.get(referenceKey(feature.featureId, constraint.entityId, parameterId));
       const type = `"constraintType" : ConstraintType.${identifier(constraint.constraintType)}`;
-      return `skConstraint(sketch, ${literal(constraint.entityId)}, ${definition(constraint.parameters, reference, [type])});`;
+      return `skConstraint(sketch, ${literal(constraint.entityId)}, ${definition(constraint.parameters, `${feature.featureId}/${constraint.entityId}`, reference, [type])});`;
     }),
     "skSolve(sketch);",
   ];
@@ -439,7 +448,7 @@ export function featureListModule(
             ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
             kindOf(one) === "Sketch"
               ? sketchBody(one, references)
-              : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters))});`,
+              : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId)});`,
           ].join("\n    ");
         body = run(feature);
         // A syntax error stops this feature; in the module it would stop them all.

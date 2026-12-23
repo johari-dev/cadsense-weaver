@@ -1823,6 +1823,40 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const result = replay([...block, rounded("Round_1", "3 mm", upright, gone)]);
     expect(result.last.fault?.message).toMatch(/"entities 2" finds nothing/);
     expect(result.volumes[0]).toBeCloseTo(8000, 6);
+    // So does one in a list input, whose other items found theirs.
+    const profiles = (...queries: string[]) =>
+      replay([
+        block[0]!,
+        feature("High_1", "cPlane", [
+          choice("cplaneType", "CPlaneType", "OFFSET"),
+          byId("entities", "JDC"),
+          amount("offset", "10 mm"),
+        ]),
+        sketch("High_2", made("DUMMY", "FACE", "High_1/planeOp"), [
+          line("s1", [0, 0], [40, 0]),
+          line("s2", [40, 0], [40, 20]),
+          line("s3", [40, 20], [0, 20]),
+          line("s4", [0, 20], [0, 0]),
+        ]),
+        feature("Loft_1", "loft", [
+          choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+          choice("operationType", "NewBodyOperationType", "NEW"),
+          {
+            btType: "BTMParameterArray-2025",
+            parameterId: "sheetProfilesArray",
+            items: queries.map((query) => ({
+              parameters: [written("sheetProfileEntities", query)],
+            })),
+          },
+        ]),
+      ]);
+    const [low, high] = ['qSketchRegion(makeId("Block_1"))', 'qSketchRegion(makeId("High_2"))'];
+    const lofted = profiles(low, high);
+    expect(lofted.last.status, why(lofted)).toBe("OK");
+    expect(lofted.volumes[0]).toBeCloseTo(8000, 6);
+    expect(why(profiles(low, high, 'qSketchRegion(makeId("Gone_1"))'))).toMatch(
+      /"sheetProfilesArray\/3\/sheetProfileEntities 1" finds nothing/,
+    );
     // Deleting a body uses its pick up: what it found is gone by the time std looks again.
     const deleted = replay([
       ...block,
