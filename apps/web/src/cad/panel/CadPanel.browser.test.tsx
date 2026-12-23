@@ -749,12 +749,23 @@ it("takes a part to another link only after its old branch is gone", async () =>
   await expect.element(linkField).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/another-link.png" });
   await expect.element(linkField).toHaveFocus();
-  await linkField.fill(LINK);
+  await linkField.fill(`${LINK}9`);
+  {
+    // The link is saved, and the old batch is of another Part Studio from then on.
+    using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
+      Effect.fail(new OnshapeUnavailableError({ maybeSent: false })),
+    );
+    await button("Send").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/could not reach Onshape/);
+    await expect.element(linkField).toHaveValue(`${LINK}9`);
+    await expect.element(button("Apply")).not.toBeInTheDocument();
+  }
   await button("Send").click();
   await expect.element(linkField).not.toBeInTheDocument();
   expect(cad.calls.map(({ method }) => method)).toEqual([
     "discard",
     "discard",
+    "setTarget",
     "setTarget",
     "apply",
   ]);
@@ -875,7 +886,9 @@ it("sends to the link in the field and to no other", async () => {
     { method: "setTarget", input: { revision: 54, url: `${LINK}5` } },
   ]);
   // It did arrive, and the form makes way for it.
-  await act(() => cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 1 }) }));
+  const { plan } = batchOf({ _tag: "checking" });
+  const sent = { plan: { ...plan, draftRevision: 56 } };
+  await act(() => cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 1 }, sent) }));
   await expect.element(page.getByRole("region", { name: "Checking in Onshape" })).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
   await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }, cleared) }));
@@ -919,6 +932,37 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
   await act(() => cad.set({ draft: { ...draftOf(CHANGES, 74), baseFeatures: [] } }));
   await expect.element(page.getByRole("region", { name: "CAD: Gearbox plate" })).toBeVisible();
   await isOwn();
+});
+
+it("keeps the typed link while a batch of another part is discarded", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({
+    draft: newPart(83),
+    batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
+  });
+  await using _app = await openPanel(WIDE);
+  await button("Send to Onshape").click();
+  await linkField.fill(LINK);
+  await button("Discard").click();
+  await button("Delete branch").click();
+  await expect.element(button("Discard")).not.toBeInTheDocument();
+  await expect.element(linkField).toHaveValue(LINK);
+});
+
+it("lets the user put away a merge into another workspace of the same document", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const { manifest } = draft;
+  const workspaceId = OnshapeWorkspaceId.make("7".repeat(24));
+  const elsewhere = { ...manifest!, source: { ...manifest!.source, workspaceId } };
+  using _cad = installFakeCad({
+    draft: { ...draft, revision: 93, manifest: elsewhere },
+    batch: batchOf({ _tag: "merged", ...merge }, cleared),
+  });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Done")).not.toBeInTheDocument();
 });
 
 it("does not doubt the draft only because it is still being read", async () => {

@@ -402,7 +402,24 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       work({ method: "startPart", input }, Effect.void),
     ),
     answerRpc(CAD_WS_METHODS.setTarget, (input: CadSetTargetInput) =>
-      work({ method: "setTarget", input }, Effect.succeed({ revision: input.revision + 1 })),
+      work(
+        { method: "setTarget", input },
+        Effect.gen(function* () {
+          const revision = input.revision + 1;
+          const { manifest } = draftOf([], revision);
+          // Any link but this one is of another Part Studio.
+          const elementId = input.url.endsWith("/e/3") ? source.elementId : id("9");
+          const linked = {
+            ...manifest!,
+            source: { ...source, elementId: OnshapeElementId.make(elementId) },
+          };
+          yield* SubscriptionRef.update(world, (state) => ({
+            ...state,
+            draft: state.draft && { ...state.draft, revision, manifest: linked },
+          }));
+          return { revision };
+        }),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.sync, (input: CadSyncInput) =>
       work({ method: "sync", input }, Effect.void),

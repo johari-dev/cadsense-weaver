@@ -99,7 +99,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
   });
   const threadKey = scopedThreadKey(threadRef);
-  const stopAsking = () => setAsking((now) => (now?.threadKey === threadKey ? null : now));
+  /** With a batch, only if the question waits for that one. */
+  const stopAsking = (after?: CadBatchId) =>
+    setAsking((now) =>
+      now?.threadKey === threadKey && (after === undefined || now.after === after) ? null : now,
+    );
 
   const content = () => {
     if (localCopy.data === null) {
@@ -163,7 +167,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isAsking =
       asking?.threadKey === threadKey &&
       !isSending &&
-      (asking.after === null || (batch?.batchId === asking.after && !hasBranches(batch)));
+      (asking.after === null ||
+        // Of another part as soon as this one is linked elsewhere, so not only among its own.
+        (latest?.batchId === asking.after &&
+          latest.state._tag === "discarded" &&
+          !hasBranches(latest)));
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const row =
@@ -236,7 +244,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             syncing={syncing}
             isAsking={isAsking}
             onAsk={() => setAsking({ threadKey, after: null })}
-            onClose={stopAsking}
+            onClose={() => stopAsking()}
           />
         )}
       </div>
@@ -456,7 +464,7 @@ function OpenedPartStudio(props: {
   readonly isAskingForLink: boolean;
   /** At once, or when this batch is discarded. */
   readonly onAskForLink: (after?: CadBatchId) => void;
-  readonly onStopAsking: () => void;
+  readonly onStopAsking: (after: CadBatchId) => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -592,14 +600,14 @@ function OpenedPartStudio(props: {
   const discard = async (asked: CadBatch, asksForLink: boolean) => {
     // An earlier wish ends here too: whoever goes back to the draft does not want another link.
     if (asksForLink) props.onAskForLink(asked.batchId);
-    else props.onStopAsking();
+    else props.onStopAsking(asked.batchId);
     const result = await actions.discard(asked);
     // The branch may still be there after an answer. Without one, the batch will say so itself.
     const isKept =
       result._tag === "Success"
         ? result.value.state._tag !== "discarded"
         : !isAtomCommandOutcomeUnknown(result);
-    if (asksForLink && isKept) props.onStopAsking();
+    if (asksForLink && isKept) props.onStopAsking(asked.batchId);
   };
   const card =
     batch === null ? null : (

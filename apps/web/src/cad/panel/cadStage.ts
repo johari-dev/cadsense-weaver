@@ -16,21 +16,24 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
 
+/** Every workspace of a document has the same element ids. */
+const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
+  one.documentId === other.documentId &&
+  one.workspaceId === other.workspaceId &&
+  one.elementId === other.elementId;
+
 /** The local copy at `source` still starts from the version the batch was made from. */
 export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
-  source.elementId === batch.plan.source.elementId &&
+  isSamePart(source, batch.plan.source) &&
   source.microversionId === batch.plan.source.microversionId;
 
 /**
- * Importing or starting a part can leave an unfinished batch of another one behind. Every workspace of a
- * document has the same element ids. A batch newer than the copy is its own: the news that a part was
- * linked can come after the batch that went there.
+ * Importing or starting a part can leave an unfinished batch of another one behind. A batch newer than
+ * the copy is its own: the news that a part was linked can come after the batch that went there.
  */
 export const isOfOtherPart = ({ plan }: CadBatch, { onshape, draftRevision }: LocalCopy) =>
   plan.draftRevision <= draftRevision &&
-  (onshape?.source.documentId !== plan.source.documentId ||
-    onshape.source.workspaceId !== plan.source.workspaceId ||
-    onshape.source.elementId !== plan.source.elementId);
+  (onshape === null || !isSamePart(onshape.source, plan.source));
 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
@@ -138,11 +141,7 @@ export const openingSource = (shapes: ReadonlyArray<CadModelSource>): CadModelSo
  * source is from before a part was in Onshape, and stays with it afterwards.
  */
 export const isOfPart = ({ source, canRestore }: CadMilestone, { onshape }: LocalCopy) =>
-  canRestore ||
-  source === null ||
-  (source.documentId === onshape?.source.documentId &&
-    source.workspaceId === onshape.source.workspaceId &&
-    source.elementId === onshape.source.elementId);
+  canRestore || source === null || (onshape !== null && isSamePart(source, onshape.source));
 
 /** The draft's features that are not in this computer's shape, in build order. */
 export const missingFeatures = ({ features, stop }: CadLocalResult) =>
