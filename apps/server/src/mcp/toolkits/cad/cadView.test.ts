@@ -123,6 +123,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           }),
           Layer.succeed(CadBatches.CadBatches)({
             latest: () => Stream.make(world.batch),
+            setTarget: () => Effect.die("Looking links nothing."),
             apply: () => Effect.die("Looking applies nothing."),
             merge: () => Effect.die("Looking merges nothing."),
             checkMerge: () => Effect.die("Looking asks Onshape nothing."),

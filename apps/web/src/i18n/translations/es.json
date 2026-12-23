@@ -2509,6 +2509,7 @@
   "50c9c58a16e62511": "Los cambios no se pudieron reconstruir",
   "774362878616028a": [["name"], " no se pudo reconstruir"],
   "3048e6f34e67028e": [["count"], " operaciones no se pudieron reconstruir"],
+  "f61eb3c3e9e442a9": "El Part Studio ya no está vacío",
   "3b875e4979a798c4": "Los cambios no se aplicaron",
   "e611e51dc36f7a0d": "No se pudieron comprobar los cambios",
   "e02a11db9a4f23d0": "Esta fusión no se completó",
@@ -4085,6 +4086,7 @@
     },
     ")."
   ],
+  "726c6f21572a3e44": "Ahora contiene operaciones, y Weaver solo añade una pieza nueva a un Part Studio vacío. Tu pieza está a salvo aquí.",
   "6be0ba08a9c11595": "Todos los cambios están en la rama temporal, y al reintentar se continúa desde ahí.",
   "ebdad1f4c4b54fc9": "Puedes descartar estos cambios cuando esto termine.",
   "9f22ff07f313d901": "Lo mismo cambió en Onshape desde tu última sincronización.",
@@ -4275,6 +4277,7 @@
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
+  "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",
   "618565bc477744cc": "El borrador tiene cambios que se perderían.",
   "e8abd55ae337cb96": "El borrador acaba de cambiar. Revisa los cambios e inténtalo de nuevo.",
   "197c19b16bd8486d": "Esta edición es de una operación que ya no está en el borrador.",
@@ -4292,6 +4295,18 @@
   "08482aed8a52f62c": "El estado de estos cambios es otro desde que los viste. Vuelve a mirarlos antes de decidir.",
   "5b2a10b3ed33e2fb": "Estos cambios ya se fusionaron. Sincroniza antes de volver a aplicar.",
   "c3f79d31f6fd36ea": "Tus cambios anteriores se fusionaron, y el borrador se editó después de aplicarlos. Al sincronizar se pierden las ediciones más recientes.",
+  "3169b7dff23bd2fe": [
+    "Ese Part Studio no está vacío. Ya tiene ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " operación"],
+        "other": [["count"], " operaciones"]
+      }
+    ],
+    ". No se envió nada y tu pieza está a salvo aquí."
+  ],
   "0ff098528b476c91": "Esta versión de la aplicación aún no puede hacer esto.",
   "8edf81fc41a4fafd": "Has cerrado sesión en Onshape. Inicia sesión para continuar.",
   "b9b28f2f7853bc91": "Este Part Studio se abrió con otra cuenta de Onshape. Inicia sesión con esa cuenta.",
