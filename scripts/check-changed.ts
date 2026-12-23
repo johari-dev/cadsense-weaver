@@ -695,7 +695,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     );
   }
   const ciOnly = Object.entries({
-    "full test suites": outputs.test_server || outputs.test_web || outputs.test_filters !== "",
+    "full test suites": outputs.test_server || outputs.test_web || outputs.test,
     build: outputs.build,
     rust: outputs.rust,
   }).flatMap(([job, runs]) => (runs ? [job] : []));

@@ -11,14 +11,15 @@ const root = path.resolve(__dirname, "../..");
 
 const INERT = [/^[^/]+\.md$/, /^LICENSE$/];
 
-// Shared test setup affects every package.
-const RUNS_EVERYTHING =
-  /^packages\/shared\/src\/(HostProcess|testing\/(longTempDir|providerEnv|gitEnv|gitRepositoryEnv))\.ts$/;
+// The root test config loads these, so they reach packages that do not depend on them.
+const RUNS_EVERYTHING = /^(packages\/shared\/|scripts\/lib\/(cached-tests|cli-test-files)\.ts$)/;
 
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/web", "t3"]],
+  // The Build job launches the desktop app with these.
+  [/^scripts\/(smoke-desktop-app\.ts$|fixtures\/desktop-launch\/)/, ["@t3tools/desktop"]],
 ];
 const RUST = /^native\/resource-monitor\//;
 
@@ -34,11 +35,12 @@ function readWorkspace() {
   const patterns = [];
   let inPackages = false;
   for (const line of fs.readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
-    if (/^\S/.test(line)) inPackages = line.startsWith("packages:");
+    if (/^[^\s#]/.test(line)) inPackages = line.startsWith("packages:");
     const entry = inPackages && line.match(/^\s+-\s+["']?([^"'\s]+)/);
     if (entry) patterns.push(entry[1]);
   }
 
+  if (patterns.length === 0) throw new Error("No packages found in pnpm-workspace.yaml");
   const dirs = patterns.flatMap((pattern) => {
     if (!pattern.endsWith("/*")) return [pattern];
     const parent = pattern.slice(0, -2);
@@ -134,17 +136,18 @@ function decide(files, packages) {
   const leftToMain = (name) =>
     files !== null && ONLY_WHEN_TOUCHED.includes(name) && !related.has(name);
   const has = (name) => affected.has(name);
+  const testFilters = packages
+    .filter((pkg) => pkg.hasTest && has(pkg.name) && !OWN_JOB.includes(pkg.name))
+    .filter((pkg) => !leftToMain(pkg.name))
+    .map((pkg) => `--filter=${pkg.name}`);
   return {
     affected: [...affected].sort(),
     outputs: {
       build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web"),
       test_server: has("t3"),
       test_web: has("@t3tools/web"),
-      test_filters: packages
-        .filter((pkg) => pkg.hasTest && has(pkg.name) && !OWN_JOB.includes(pkg.name))
-        .filter((pkg) => !leftToMain(pkg.name))
-        .map((pkg) => `--filter=${pkg.name}`)
-        .join(" "),
+      test: testFilters.length > 0,
+      test_filters: testFilters.join(" "),
       rust: everything || rust,
     },
   };

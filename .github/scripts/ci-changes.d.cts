@@ -16,6 +16,7 @@ export function decide(
     build: boolean;
     test_server: boolean;
     test_web: boolean;
+    test: boolean;
     test_filters: string;
     rust: boolean;
   };
