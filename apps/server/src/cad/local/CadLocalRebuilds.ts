@@ -64,8 +64,11 @@ interface Base {
   readonly request: BaseRequest;
   /** Null while nothing is known. */
   comparison: Comparison | null;
-  /** The feature at which the worker ended instead, the last time. */
-  endedAt: OnshapeFeatureId | null;
+  /**
+   * The feature at which the worker ended instead, the last time. Null when it was loading or drawing,
+   * undefined when it did not end yet.
+   */
+  endedAt: OnshapeFeatureId | null | undefined;
   /** It ended there twice, so trying again would only cost time. */
   isInVain: boolean;
 }
@@ -116,6 +119,23 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   "out-of-time": "This took too long to build on this computer, so it was stopped.",
   "out-of-memory": "This needs more memory than a rebuild on this computer may use.",
   crashed: "The rebuild on this computer stopped working here.",
+};
+
+/**
+ * Whether the draft got past where the unedited part ended, built from the same features up to there.
+ * Then it ended by chance. Past loading and drawing means that all of the draft was built.
+ */
+const isBuiltAsInBase = (
+  { baseFeatures, workingFeatures }: CadDraft,
+  { features, stop }: Pick<CadLocalResult, "features" | "stop">,
+  endedAt: Base["endedAt"],
+) => {
+  if (endedAt === undefined || endedAt === null) return endedAt === null && stop === null;
+  const end = baseFeatures.findIndex(({ featureId }) => featureId === endedAt) + 1;
+  return (
+    features[end - 1]?.status !== "NOT_BUILT" &&
+    sameJson(baseFeatures.slice(0, end), workingFeatures.slice(0, end))
+  );
 };
 
 /** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
@@ -194,7 +214,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       base.comparison = last.comparison;
       return;
     }
-    base.isInVain = last.featureId !== null && last.featureId === base.endedAt;
+    base.isInVain = last.featureId === base.endedAt;
     base.endedAt = last.featureId;
   });
 
@@ -262,11 +282,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       },
     });
 
-    // The draft got past the feature that ended the worker, so that was chance.
-    if (
-      built.features.some((one) => one.featureId === base.endedAt && one.status !== "NOT_BUILT")
-    ) {
-      base.endedAt = null;
+    if (isBuiltAsInBase(draft, built, base.endedAt)) {
+      base.endedAt = undefined;
       base.isInVain = false;
     }
 
@@ -329,7 +346,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const isSameBase = known !== null && sameJson(known.request, request);
     const base: Base = isSameBase
       ? known
-      : { request, comparison: null, endedAt: null, isInVain: false };
+      : { request, comparison: null, endedAt: undefined, isInVain: false };
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
     // Before anything is changed for the new one, or the older could still have the last word.

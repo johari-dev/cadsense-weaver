@@ -7,6 +7,7 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadManifest,
   type CadMilestone,
   type CadMilestoneDraft,
   CadMilestoneId,
@@ -203,7 +204,7 @@ const make = Effect.gen(function* () {
   const readSketchText = Effect.fn("CadMirror.readSketchText")(function* (
     threadId: ThreadId,
     reads: ReturnType<typeof PartStudioReads.make>,
-    microversionId: OnshapeMicroversionId,
+    source: CadManifest["source"],
     features: LocalCopies.OpenCopy["baseFeatures"],
   ) {
     const older = readingText.get(threadId);
@@ -211,15 +212,12 @@ const make = Effect.gen(function* () {
     readingText.delete(threadId);
     if (wordlessReferences(features).size === 0) return;
     // The same version can be synced again, and its text is the same.
-    const known = yield* Effect.orElseSucceed(
-      copies.sketchTextPath(threadId, microversionId),
-      () => null,
-    );
+    const known = yield* Effect.orElseSucceed(copies.sketchTextPath(threadId, source), () => null);
     if (known !== null) return;
-    const reading = yield* reads.sketchText(microversionId).pipe(
+    const reading = yield* reads.sketchText(source.microversionId).pipe(
       Effect.timeout(TEXT_TIMEOUT),
       Effect.flatMap((bytes) =>
-        bytes === null ? Effect.void : copies.saveSketchText(threadId, microversionId, bytes),
+        bytes === null ? Effect.void : copies.saveSketchText(threadId, source, bytes),
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Onshape did not say what the sketches refer to.", { cause }),
@@ -356,7 +354,7 @@ const make = Effect.gen(function* () {
         },
         { author: "user", history },
       );
-      yield* readSketchText(threadId, reads, microversionId, baseFeatures);
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
     }).pipe((replace) => copyLock.withLock(threadId, replace));
   });
 
@@ -722,7 +720,7 @@ const make = Effect.gen(function* () {
       const { manifest } = yield* copyLock.withLock(threadId, openExisting(threadId));
       // A part started here has no sketches that Onshape listed.
       if (manifest === null) return null;
-      return yield* copies.sketchTextPath(threadId, manifest.source.microversionId);
+      return yield* copies.sketchTextPath(threadId, manifest.source);
     },
     Effect.catch((error) =>
       Effect.logWarning("Could not find what the CAD sketches refer to.", { error }).pipe(

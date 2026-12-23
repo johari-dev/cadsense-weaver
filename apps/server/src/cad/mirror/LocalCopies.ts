@@ -99,6 +99,8 @@ export class DamagedCopyError extends Schema.TaggedError<DamagedCopyError>()(
   {},
 ) {}
 
+type SketchTextOf = Pick<CadManifest["source"], "elementId" | "microversionId">;
+
 /** What `save` replaces a copy with. The revision is chosen here. */
 export type NextCopy = Pick<
   StoredCopy,
@@ -478,16 +480,20 @@ export const make = Effect.gen(function* () {
       : yield* storageFailed(Cause.squash(features.failure));
   });
 
-  const sketchTextFile = (threadId: ThreadId, microversionId: string) =>
-    path.join(path.dirname(pathsOf(threadId).stored), `sketch-text-${microversionId}.json`);
+  /** Named by all that decides what is in it: a microversion is of the document, with every tab. */
+  const sketchTextFile = (threadId: ThreadId, { elementId, microversionId }: SketchTextOf) =>
+    path.join(
+      path.dirname(pathsOf(threadId).stored),
+      `sketch-text-${elementId}-${microversionId}.json`,
+    );
 
   /** Keeps the text for one version of main, and drops the one before. */
   const saveSketchText = Effect.fn("LocalCopies.saveSketchText")(function* (
     threadId: ThreadId,
-    microversionId: string,
+    source: SketchTextOf,
     bytes: Uint8Array,
   ) {
-    const file = sketchTextFile(threadId, microversionId);
+    const file = sketchTextFile(threadId, source);
     const folder = path.dirname(file);
     yield* fs.writeFile(`${file}.new`, bytes);
     yield* fs.rename(`${file}.new`, file);
@@ -499,9 +505,9 @@ export const make = Effect.gen(function* () {
   /** Null when there is none for this version. */
   const sketchTextPath = Effect.fn("LocalCopies.sketchTextPath")(function* (
     threadId: ThreadId,
-    microversionId: string,
+    source: SketchTextOf,
   ) {
-    const file = sketchTextFile(threadId, microversionId);
+    const file = sketchTextFile(threadId, source);
     return (yield* fs.exists(file)) ? file : null;
   });
 

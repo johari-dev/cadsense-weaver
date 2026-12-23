@@ -48,6 +48,7 @@ import recordedFeatures from "./fixtures/features.json" with { type: "json" };
 const DOCUMENT = "d".repeat(24);
 const WORKSPACE = "a".repeat(24);
 const ELEMENT = "e".repeat(24);
+const OTHER_TAB = "f".repeat(24);
 const URL = `https://cad.onshape.com/documents/${DOCUMENT}/w/${WORKSPACE}/e/${ELEMENT}`;
 const ACCOUNT = OnshapeUserId.make("c".repeat(24));
 const threadId = ThreadId.make("mcp:launch:thread/1");
@@ -127,7 +128,10 @@ const makeOnshape = () => {
         },
       ];
     if (path.endsWith("/elements"))
-      return [{ id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType }];
+      return [
+        { id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType },
+        { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
+      ];
     if (path.endsWith("/featurescript"))
       return {
         result: {
@@ -2601,6 +2605,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const second = yield* mirror.sketchText({ threadId });
         assert.notStrictEqual(second, first);
         assert.isFalse(yield* fs.exists(first!));
+
+        // Another tab at the same version of the document.
+        yield* mirror.importPartStudio({ threadId, url: URL.replace(ELEMENT, OTHER_TAB) });
+        const other = yield* mirror.sketchText({ threadId });
+        assert.notStrictEqual(other, second);
+        assert.include(yield* fs.readFileString(other!), OTHER_TAB);
       }),
   );
 

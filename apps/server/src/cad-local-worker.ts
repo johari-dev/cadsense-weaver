@@ -29,9 +29,11 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
   if (sketchText === null) return [];
   const { path, keys } = sketchText;
   if (text?.path !== path) {
+    // Failing here ends the worker, and it is tried again: a disk can fail by chance, the text cannot.
+    const content = NodeFS.readFileSync(path, "utf8");
     let references: ReadonlyMap<string, string> = new Map();
     try {
-      references = sketchReferences(JSON.parse(NodeFS.readFileSync(path, "utf8")));
+      references = sketchReferences(JSON.parse(content));
     } catch (error) {
       // The sketches that need it stop, and say so.
       process.stderr.write(`Could not read what the sketches refer to: ${String(error)}\n`);

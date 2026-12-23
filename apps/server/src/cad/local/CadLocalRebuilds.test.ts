@@ -658,6 +658,8 @@ it.live(
           assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
           assert.isFalse(hasModel);
         }
+        // Their own trouble says nothing about the part without them.
+        assert.strictEqual(yield* world.timesCompared(file), 2);
       }),
     ),
 );
