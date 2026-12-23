@@ -266,6 +266,7 @@ it.each([380, 580, 760])(
         batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
       }),
     );
+    await expect.element(button("Merge 3 changes"), SLOW).toBeEnabled();
     await button("5 features").click(REACH);
     const card = page.getByRole("region", { name: "Features and variables" });
     await button("Synced").click(REACH);
@@ -347,6 +348,11 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
   await expect.element(button("Merge 3 changes")).toBeDisabled();
   await expect.element(button("Discard")).toBeEnabled();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-waiting-wide.png" });
+  // Comparing models is no way around the check.
+  await button("Synced").click();
+  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
+  await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await expect.element(held).toBeVisible();
   clicked(0.03);
   await act(() => app.cad.set(ready("misplaced-again")));
   await expect.element(warning, SLOW).toBeVisible();

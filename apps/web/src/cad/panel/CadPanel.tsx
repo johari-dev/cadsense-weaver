@@ -379,8 +379,9 @@ function OpenedPartStudio(props: {
       ) : null}
     </>
   );
-  const canMeasure = source._tag === "batch" && phase !== "empty" && phase !== "failed";
-  const rebuiltModel = canMeasure ? viewer : NO_MODEL;
+  const isUnreadable = phase === "empty" || phase === "failed";
+  // Comparing with the synced model does not end the wait for the rebuilt one.
+  const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
   const hasNotices =
     signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
 

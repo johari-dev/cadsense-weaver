@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { misplacedHoles } from "./batchFindings";
 import type { CadEditViewer } from "./cadEditing";
 
-/** The model a batch rebuilt, null while it loads. */
+/** The model a batch rebuilt, null while it loads or another one is on screen. */
 export type RebuiltModel = Pick<CadEditViewer, "boundsOf"> | null;
 
 /** Stands in for a rebuilt model that is not there to measure. It knows nothing about any feature. */
