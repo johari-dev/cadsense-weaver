@@ -135,13 +135,16 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.texParameteri(gl.TEXTURE_2D, size, filter);
     return created;
   }
-  function framebuffer(color: WebGLTexture | null, depth: WebGLTexture | null) {
+  function framebuffer(
+    color: WebGLTexture | null,
+    depth: WebGLTexture | null,
+    depthAttachment: number = gl.DEPTH_ATTACHMENT,
+  ) {
     const created = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, created);
     if (color)
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
-    if (depth)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+    if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, depthAttachment, gl.TEXTURE_2D, depth, 0);
     return created;
   }
   const bindTexture = (unit: number, bound: WebGLTexture, at: WebGLUniformLocation | null) => {
@@ -158,7 +161,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const buffers = (
       [
         [gl.RGBA8, gl.COLOR_ATTACHMENT0],
-        [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT],
+        [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT],
       ] as const
     ).map(([format, attachment]) => {
       const buffer = gl.createRenderbuffer();
@@ -169,9 +172,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     });
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     const picture = texture(width, height, gl.RGBA8);
-    const depth = texture(width, height, gl.DEPTH_COMPONENT24);
+    const depth = texture(width, height, gl.DEPTH24_STENCIL8);
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
-    const flat = framebuffer(picture, depth);
+    const flat = framebuffer(picture, depth, gl.DEPTH_STENCIL_ATTACHMENT);
     const occlusionBuffers = occlusion.map((each) => framebuffer(each, null));
     return {
       width,
@@ -468,6 +471,37 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return { model, explode, section, center, radius, matrix, floor, reach };
   }
 
+  /**
+   * Moves the marked places to the cutting plane's depth, so edges inside a part do not show through
+   * its cut face.
+   */
+  function drawCutDepth(
+    { normal, offset }: CadSection,
+    { center, radius }: NonNullable<typeof shadows>,
+    matrix: Float32Array,
+  ) {
+    const { right, up } = cameraFrame({
+      target: center,
+      azimuth: Math.atan2(normal[1], normal[0]),
+      elevation: Math.atan2(normal[2], Math.hypot(normal[0], normal[1])),
+      distance: 0,
+    });
+    const at = use("cut");
+    gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
+    gl.uniform3f(at("center"), ...add(center, normal, offset - dot(normal, center)));
+    gl.uniform3f(at("across"), ...add([0, 0, 0], right, radius * 1.1));
+    gl.uniform3f(at("along"), ...add([0, 0, 0], up, radius * 1.1));
+    gl.stencilFunc(gl.EQUAL, 1, 1);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.depthFunc(gl.ALWAYS);
+    gl.colorMask(false, false, false, false);
+    gl.bindVertexArray(empty);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.colorMask(true, true, true, true);
+    gl.depthFunc(gl.LEQUAL);
+    gl.disable(gl.STENCIL_TEST);
+  }
+
   // What the highlight buffers currently hold.
   let highlighted: ReturnType<typeof writeHighlights> | null = null;
   function writeHighlights(model: CadGpuModel, explode: number, highlights: CadHighlights) {
@@ -544,7 +578,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.viewport(0, 0, width, height);
     gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
     gl.depthMask(true);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     // Lets a highlighted face draw again exactly where it already is.
     gl.depthFunc(gl.LEQUAL);
@@ -552,6 +586,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1, 1);
 
+    if (section) {
+      // Marks where the nearest surface is the inside of a part, which is where the cut shows.
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.ALWAYS, 1, 1);
+      gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.ZERO);
+      gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.REPLACE);
+    }
     const surface = use("surface", section);
     gl.uniformMatrix4fv(surface("viewProjection"), false, matrix);
     gl.uniform1f(surface("explode"), explode);
@@ -574,6 +615,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.uniform1f(surface("faceState"), 0);
     };
     if (model.translucent.length === 0) drawFaces();
+    if (section) drawCutDepth(section, shadows, matrix);
 
     if (CAD_LOOK.floor && eye[2] > shadows.floor) {
       const at = use("floor");

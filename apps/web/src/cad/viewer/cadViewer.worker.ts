@@ -59,7 +59,8 @@ let lastWheel = 0;
 /** What the main thread was last told is on the canvas. */
 let reported: { camera: CadCamera; size: typeof size } | null = null;
 let frame = 0;
-let lastFrame = 0;
+/** When the camera last moved, or when it started to. */
+let movedAt = 0;
 let dirty = false;
 /** A `show` waiting for its picture to reach the canvas. */
 let showing: { call: number; drawn: boolean } | null = null;
@@ -84,9 +85,7 @@ function onFrame(now: number) {
 
   let settled = false;
   if (goal) {
-    // After a rest the time since the last frame says nothing about this motion.
-    const elapsed = now - lastFrame > 100 ? 16 : now - lastFrame;
-    const next = approach(shown.camera, goal, 1 - Math.exp(-elapsed / ease));
+    const next = approach(shown.camera, goal, 1 - Math.exp((movedAt - now) / ease));
     const arrived = looksSame(next, goal);
     shown = { ...shown, camera: arrived ? goal : next };
     if (arrived) goal = null;
@@ -122,7 +121,7 @@ function onFrame(now: number) {
     }
   }
   if (settled) post({ type: "settled" });
-  lastFrame = now;
+  movedAt = now;
   if (moving() || showing?.drawn) requestFrame(false);
 }
 
@@ -152,6 +151,8 @@ function fitted(
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
+  // A frame is about 16 ms. Counting from now would leave the first one still.
+  if (!moving()) movedAt = performance.now() - 16;
   goal = camera;
   ease = milliseconds;
   requestFrame();
@@ -386,7 +387,7 @@ function receive(message: CadViewerMessage) {
             shown.explode,
           );
           shown = { ...shown, camera: retarget(shown.camera, dot(add(eye, point, -1), back)) };
-          from = goal = shown.camera;
+          from = shown.camera;
         }
       }
       lastWheel = now;
