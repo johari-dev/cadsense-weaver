@@ -175,8 +175,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
       }
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
-        setStill(hasStill ? last : null);
-        if (!hasStill) onState({ phase: "loading" });
+        const current = hasStill ? last : null;
+        if (current !== still) setStill(current);
+        if (current === null) onState({ phase: "loading" });
       }
 
       const { viewer, models } = await getViewer();
