@@ -36,10 +36,17 @@ export interface QueryEnv {
   /** The feature an id means where the query is asked (see `ModelContext.locate`). */
   readonly locate: (id: readonly string[]) => readonly string[];
   /**
+   * The operation an id names by its own name too, as Onshape files what an operation made:
+   * `Plate` for `makeId("Plate") + "opExtrude"`. Null when it's an id like any other.
+   */
+  readonly namedOperation?: (id: readonly string[]) => readonly string[] | null;
+  /**
    * Told whether a replayed feature's pick, by its input, found anything. One that never did stops
    * the feature: built without it, the feature would be another one than Onshape's.
    */
   readonly picked?: (pick: string, found: boolean) => void;
+  /** The replayed pick being evaluated: every part of it that names something must find it too. */
+  readonly pick?: string;
 }
 
 /** Field of a query map, untagged. */
@@ -171,6 +178,16 @@ function continuations(state: GeometryState, id: string, type: EntityType): Enti
   return ordered(state, from);
 }
 
+/** Query types that name what a feature or operation made by its id. */
+const BY_ID = new Set([
+  "CREATED_BY",
+  "CAP_ENTITY",
+  "SWEPT_FACE",
+  "SKETCH_REGION",
+  "SKETCH_ENTITY",
+  "IMPRINT",
+]);
+
 /**
  * Entities a std query (a map tagged `Query`) resolves to. std leaves the order open except for
  * `qUnion`, which keeps its subqueries' order; everything else comes in creation order.
@@ -178,6 +195,26 @@ function continuations(state: GeometryState, id: string, type: EntityType): Enti
 export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const map = untag(query);
   if (!(map instanceof FsMap)) return env.fail("Expected a Query.");
+  const pick = map.getField("replayedPick");
+  if (typeof pick === "string") {
+    const found = evaluateQuery({ ...env, pick }, map.set("replayedPick", undefined));
+    env.picked?.(pick, found.length > 0);
+    return found;
+  }
+  // Saved picks stop by themselves unless each thing they name is there.
+  if (map.getField("savedPick") === true) return evaluatePick({ ...env, pick: undefined }, map);
+  const found = matches(env, map);
+  const type = text(map.getField("queryType"));
+  if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
+    if (map.getField("disambiguationData") !== undefined)
+      return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
+    const id = idOf(map.getField("featureId") ?? map.getField("operationId"));
+    env.picked?.(`${env.pick}, ${type} of ${joined(id)}`, found.length > 0);
+  }
+  return found;
+}
+
+function matches(env: QueryEnv, map: FsMap): Entity[] {
   const type = text(map.getField("queryType"));
   const all = (filter: (entity: Entity) => boolean) => ordered(env.state, filter);
   const sub = (name = "subquery") => evaluateQuery(env, map.getField(name));
@@ -186,13 +223,15 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const ofType = (entities: readonly Entity[]) =>
     entityType ? entities.filter((entity) => entity.type === entityType) : [...entities];
 
-  const pick = map.getField("replayedPick");
-  if (typeof pick === "string") {
-    const found = evaluateQuery(env, map.set("replayedPick", undefined));
-    env.picked?.(pick, found.length > 0);
-    return found;
-  }
-  if (map.getField("savedPick") === true) return evaluatePick(env, map);
+  /** Whether an id belongs to the feature or operation named by a field of the query. */
+  const madeBy = (name: string) => {
+    const id = locatedId(name);
+    const operation = env.namedOperation?.(id);
+    // An operation's own name leaves out what others of its feature made, such as its boolean.
+    return operation
+      ? (creator: readonly string[]) => joined(creator) === joined(operation)
+      : (creator: readonly string[]) => continues(joined(creator), joined(id));
+  };
 
   switch (type) {
     case "NOTHING":
@@ -215,13 +254,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       return entity ? [entity] : [];
     }
     case "CREATED_BY": {
-      const id = joined(locatedId("featureId"));
+      const made = madeBy("featureId");
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
       return all(
         (entity) =>
-          [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some((creator) =>
-            continues(joined(creator), id),
-          ) &&
+          [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some(made) &&
           (entityType === null || entity.type === entityType),
       );
     }
@@ -243,13 +280,13 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     case "SWEPT_FACE": {
       // makeQuery(extrudeId, "SWEPT_FACE", FACE): the side faces an extrude swept, every face it
       // made but its caps (std's drafted extrude drafts these).
-      const id = joined(locatedId("operationId"));
+      const made = madeBy("operationId");
       return all(
         (entity) =>
           entity.type === "FACE" &&
           entity.cap === null &&
           entity.sketch === null &&
-          continues(joined(entity.createdBy), id),
+          made(entity.createdBy),
       );
     }
     case "IMPRINT": {
@@ -313,7 +350,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     case "UNION":
       // std: qUnion "is guaranteed to preserve order"; an entity keeps its first place.
       return unique(
-        (untag(map.getField("subqueries")) as FsArray).flatMap((q) => evaluateQuery(env, q)),
+        (untag(map.getField("subqueries")) as FsArray).flatMap((q, i) => {
+          const found = evaluateQuery(env, q);
+          if (env.pick !== undefined) env.picked?.(`${env.pick}, part ${i + 1}`, found.length > 0);
+          return found;
+        }),
       );
     case "INTERSECTION": {
       const [first, ...rest] = (untag(map.getField("subqueries")) as FsArray).map(
@@ -338,13 +379,13 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       return sub().filter((entity) => geometryType(env.oc, entity) === want);
     }
     case "CAP_ENTITY": {
-      const id = joined(locatedId("featureId"));
+      const made = madeBy("featureId");
       const capType = text(map.getField("capType"));
       const caps = all(
         (entity) =>
           entity.type === "FACE" &&
           entity.cap !== null &&
-          continues(joined(entity.createdBy), id) &&
+          made(entity.createdBy) &&
           (capType === "EITHER" || entity.cap === capType),
       );
       // std: "start/end cap vertex, edge, and face entities", all of them when no type is given.
@@ -360,9 +401,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
             entity.type !== "BODY" &&
             bodies.has(entity.body) &&
             parts.has(entity.shape) &&
-            [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some((creator) =>
-              continues(joined(creator), id),
-            ),
+            [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some(made),
         ),
       );
     }

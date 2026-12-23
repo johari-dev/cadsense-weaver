@@ -212,10 +212,9 @@ const UNITS: Readonly<Record<string, string>> = {
   rad: "radian",
 };
 const UNIT_NAMES = new Set(Object.values(UNITS));
-/** Functions a dialog accepts that FeatureScript has under the same name. */
-const FUNCTIONS = new Set(
-  "sin cos tan asin acos atan atan2 sqrt abs min max floor ceil round".split(" "),
-);
+/** Functions a dialog accepts that FeatureScript has under the same name: of one input, of two. */
+const FUNCTIONS = new Set("sin cos tan asin acos atan sqrt abs floor ceil round".split(" "));
+const PAIR_FUNCTIONS = new Set("atan2 min max".split(" "));
 
 /**
  * An input's expression as Onshape's dialogs take it, in FeatureScript: a unit may follow its number
@@ -232,13 +231,20 @@ function quantity(expression: string): string {
     return unreplayable(`The expression ${literal(expression)}`);
   /** Whether the last token ended a value a unit can follow: a number, `#name` or `(32/2)`. */
   let afterValue = false;
+  /** The open parentheses, each with the commas it may still hold: those of the function before it. */
+  const open: number[] = [];
   const parts = tokens.map(({ groups }, index) => {
     const { number, variable, word, sign } = groups!;
     const follows = afterValue;
     afterValue = number !== undefined || variable !== undefined || sign === ")";
+    if (sign === "(")
+      open.push(PAIR_FUNCTIONS.has(tokens[index - 1]?.groups?.["word"] ?? "") ? 1 : 0);
+    if (sign === ")") open.pop();
+    if (sign === "," && !(open.length && open[open.length - 1]!-- > 0))
+      return unreplayable(`The expression ${literal(expression)}`);
     if (sign) return sign;
-    if (word && FUNCTIONS.has(word) && !follows && tokens[index + 1]?.groups?.["sign"] === "(")
-      return word;
+    const calls = !follows && tokens[index + 1]?.groups?.["sign"] === "(";
+    if (word && calls && (FUNCTIONS.has(word) || PAIR_FUNCTIONS.has(word))) return word;
     if (word) {
       const unit = UNITS[word] ?? (UNIT_NAMES.has(word) ? word : undefined);
       if (!unit) return unreplayable(`${word} in the expression ${literal(expression)}`);

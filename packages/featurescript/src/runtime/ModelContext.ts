@@ -278,9 +278,6 @@ export class ModelContext {
    * The feature an id means inside a pattern instance. Features run there under the instance's id,
    * so they name every other feature under it too; one the pattern doesn't repeat is the original,
    * or its repeat in a pattern around this one.
-   *
-   * Onshape files what an operation makes under the operation's own name too, so a replayed query
-   * may ask for `makeId("Plate") + "opExtrude"`: here that's the operation `Plate`.
    */
   locate(id: readonly string[]): readonly string[] {
     let found = id;
@@ -294,10 +291,13 @@ export class ModelContext {
       );
       found = [...(around?.id ?? []), ...found.slice(instance.length)];
     }
-    const [name, operation] = [found.at(-1), found.slice(0, -1)];
-    return this.exact && name !== undefined && this.operation(operation)?.builtin === name
-      ? operation
-      : found;
+    return found;
+  }
+  /** See `QueryEnv.namedOperation`. Only replayed features' picks come from Onshape. */
+  namedOperation(id: readonly string[]): readonly string[] | null {
+    const operation = id.slice(0, -1);
+    const record = this.exact ? this.operation(operation) : undefined;
+    return record !== undefined && record.builtin === id.at(-1) ? operation : null;
   }
 
   private find(token: number | null, id: FsValue): number | undefined {

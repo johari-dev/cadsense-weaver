@@ -193,6 +193,17 @@ const extrude = (
     picks("booleanScope", ...scope),
   ]);
 
+/** A feature with some of its inputs changed or added. */
+const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
+  ...one,
+  parameters: [
+    ...one.parameters.filter(
+      (old) => !changes.some((change) => change.parameterId === old.parameterId),
+    ),
+    ...changes,
+  ],
+});
+
 // ------------------------------------------------------------------ the part
 
 /** A 60 x 40 plate from (-30, -20) with a 10 mm circle centered on its right edge. */
@@ -1367,15 +1378,6 @@ export const third = function(context is Context, id is Id) { println(getVariabl
   });
 
   it("stops where what Onshape does isn't known, instead of doing something like it", () => {
-    const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
-      ...one,
-      parameters: [
-        ...one.parameters.filter(
-          (old) => !changes.some((change) => change.parameterId === old.parameterId),
-        ),
-        ...changes,
-      ],
-    });
     const arc = (
       id: string,
       x: number,
@@ -1666,7 +1668,13 @@ export const third = function(context is Context, id is Id) { println(getVariabl
   const regionsOf = (featureId: string, filterInnerLoops?: boolean): ParameterJson => ({
     btType: "BTMParameterQueryList-148",
     parameterId: "entities",
-    queries: [{ btType: "BTMIndividualSketchRegionQuery-140", featureId, ...{ filterInnerLoops } }],
+    queries: [
+      {
+        btType: "BTMIndividualSketchRegionQuery-140",
+        featureId,
+        ...(filterInnerLoops === undefined ? {} : { filterInnerLoops }),
+      },
+    ],
   });
   const byId = (parameterId: string, ...deterministicIds: string[]): ParameterJson => ({
     btType: "BTMParameterQueryList-148",
@@ -1702,7 +1710,15 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(result.last.status, why(result)).toBe("OK");
       expect(result.volumes[0]).toBeCloseTo(800 * millimeters, 6);
     }
-    for (const depth of ["sin", "3 sin(30 deg) mm", "print(3) mm", "evLength(3) mm", "1, 5 mm"]) {
+    for (const depth of [
+      "sin",
+      "3 sin(30 deg) mm",
+      "print(3) mm",
+      "evLength(3) mm",
+      "1, 5 mm",
+      "round(7.4 mm, 1 mm)",
+      "max(1, 2, 3) mm",
+    ]) {
       const result = deep(depth);
       expect(result.last.fault, depth).not.toBeNull();
       expect(result.volumes).toHaveLength(0);
@@ -1814,6 +1830,44 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(result.volumes[0]).toBeCloseTo(8000 - 16 * Math.PI, 6);
     }
     expect(why(pocket(top('makeId("Block_2") + "opRevolve"')))).toMatch(/finds nothing/);
+
+    // One that runs under its own name has it twice.
+    const wires = replay([
+      block[0]!,
+      feature("Comp_1", "compositeCurve", [
+        written("edges", 'qCreatedBy(makeId("Block_1"), EntityType.EDGE)'),
+      ]),
+      feature("Delete_1", "deleteBodies", [
+        picks("entities", made("DUMMY", "BODY", "Comp_1/opExtractWires/opExtractWires")),
+      ]),
+    ]);
+    expect(wires.last.status, why(wires)).toBe("OK");
+
+    // A cut's extrude made the rim it starts at. Its boolean made the one where it comes out.
+    const through = (operation: string, radius = 0.5) =>
+      replay([
+        ...block,
+        sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
+        set(
+          extrude("Cut_2", regionsOf("Cut_1"), "15 mm", "REMOVE", [
+            made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+          ]),
+          flag("oppositeDirection", false),
+        ),
+        rounded(
+          "Round_1",
+          `${radius} mm`,
+          `qGeometry(qCreatedBy(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`,
+        ),
+      ]);
+    const faces = (operation: string) => {
+      const result = through(operation);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.faces;
+    };
+    expect(faces("")).toBe(9);
+    expect(faces(' + "boolean"')).toBe(8);
+    expect(faces(' + "opExtrude"')).toBe(8);
   });
 
   it("stops at a pick that finds nothing, instead of building on the others", () => {
@@ -1821,8 +1875,19 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       'qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(0, 0, 1))';
     const gone = 'qCreatedBy(makeId("Gone_1"), EntityType.EDGE)';
     const result = replay([...block, rounded("Round_1", "3 mm", upright, gone)]);
-    expect(result.last.fault?.message).toMatch(/"entities 2" finds nothing/);
+    expect(result.last.fault?.message).toMatch(/"entities 2, CREATED_BY of Gone_1" finds nothing/);
     expect(result.volumes[0]).toBeCloseTo(8000, 6);
+    // Nor may one part of a pick go missing, wherever it is.
+    for (const pick of [`qUnion([${upright}, ${gone}])`, `qSubtraction(${upright}, ${gone})`]) {
+      const part = replay([...block, rounded("Round_1", "3 mm", pick)]);
+      expect(part.last.fault?.message).toMatch(/"entities 1, CREATED_BY of Gone_1" finds nothing/);
+    }
+    const none = `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 1, 1))`;
+    const parallel = replay([
+      ...block,
+      rounded("Round_1", "3 mm", `qUnion([${upright}, ${none}])`),
+    ]);
+    expect(parallel.last.fault?.message).toMatch(/"entities 1, part 2" finds nothing/);
     // So does one in a list input, whose other items found theirs.
     const profiles = (...queries: string[]) =>
       replay([
