@@ -67,6 +67,7 @@ const cadModels = createCadModelStore({
 });
 
 export const prepareCadModel = cadModels.prepare;
+export const warmUpCadViewer = cadModels.warmUp;
 
 /**
  * One of a thread's models, filling its parent, with `children` over it. `revision` comes from

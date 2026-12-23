@@ -257,5 +257,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
     return opened;
   };
 
-  return { prepare, open };
+  /** Creates the viewer before it is needed, because its first picture has to wait for its setup. */
+  const warmUp = async () => void (await getViewer());
+
+  return { warmUp, prepare, open };
 }

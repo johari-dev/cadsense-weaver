@@ -17,11 +17,16 @@ export async function loadCadPanel() {
  */
 export const loadedCadPanel = () => loaded;
 
-/** Loads the panel's code after startup for people who use it, so its first opening is instant too. */
+async function preload() {
+  const [{ warmUpCadViewer }] = await Promise.all([import("./CadModelView"), loadCadPanel()]);
+  await warmUpCadViewer();
+}
+
+/** Readies the panel after startup for people who use it, so its first opening is instant too. */
 export function startCadPanelPreload(): void {
   const threads = Object.values(useRightPanelStore.getState().byThreadKey);
   if (!threads.some(({ surfaces }) => surfaces.some(({ kind }) => kind === "cad"))) return;
   const whenIdle = window.requestIdleCallback ?? window.setTimeout;
-  // If this fails, opening the panel loads it again and reports why.
-  whenIdle(() => void loadCadPanel().catch(() => {}));
+  // If this fails, opening the panel tries again and reports why.
+  whenIdle(() => void preload().catch(() => {}));
 }
