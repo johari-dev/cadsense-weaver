@@ -56,6 +56,8 @@ export const CadDraftVersionSummary = Schema.Struct({
   revision: CadDraft.fields.revision,
   author: CadDraftAuthor,
   savedAt: IsoDateTime,
+  /** A hash of the version's feature list, so equal lists have equal ids without loading them. */
+  contentId: TrimmedNonEmptyString,
 });
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 
