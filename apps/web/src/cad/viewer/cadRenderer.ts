@@ -601,17 +601,22 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     )
       highlighted = writeHighlights(model, explode, highlights);
 
-    const { eye, back } = cameraFrame(camera);
+    const { eye, up, back } = cameraFrame(camera);
     const aspect = width / height;
     const floorRadius = model.geometry.diagonal * (CAD_LOOK.floor?.radius ?? 0);
     const away = Math.hypot(...subtract(eye, shadows.center));
     const far = away + Math.max(shadows.radius, floorRadius * Math.SQRT2) * 1.05;
-    // As far out as the nearest corner of the model's box allows, because depth is most precise there.
+    // As far out as the model and the floor in view allow, because depth is then most precise.
     let nearest = Infinity;
     for (const x of [shadows.min[0], shadows.max[0]])
       for (const y of [shadows.min[1], shadows.max[1]])
         for (const z of [shadows.min[2], shadows.max[2]])
           nearest = Math.min(nearest, dot(subtract(eye, [x, y, z]), back));
+    const aboveFloor = eye[2] - shadows.floor;
+    // The floor comes closest at the bottom of the picture.
+    const drop = back[2] + up[2] * TAN_HALF_FOV;
+    if (floorRadius > 0 && aboveFloor > 0 && drop > 0)
+      nearest = Math.min(nearest, aboveFloor / drop);
     const near = Math.max(nearest * 0.99, camera.distance * 0.005);
     const matrix = viewProjection(camera, aspect, near, far);
 

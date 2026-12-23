@@ -85,7 +85,7 @@ export type CadViewerFailure = CadViewerError["reason"];
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
  * Pick mode is a setting of the viewer. Selection, section, explode and measuring belong to the
- * model on screen and reset when another one is shown.
+ * model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
   /** Fills its parent. Can move between parents. */
@@ -94,9 +94,15 @@ export interface CadViewer {
   load(modelId: string, bytes: ArrayBuffer): Promise<{ readonly gpuBytes: number }>;
   /**
    * Draws a loaded model, from a view that fits it if `camera` is null. Resolves once that frame is
-   * on the canvas, which needs the canvas to have a size. Rejects if a newer call replaces it.
+   * on the canvas, which needs the canvas to have a size. Rejects if a newer call replaces it. The
+   * last picture stays until then.
+   *
+   * "current" is for another version of the model on screen: the camera, any movement of it, the
+   * section and explode carry on. With nothing on screen it is the same as null.
    */
-  show(modelId: string, camera: CadCamera | null): Promise<void>;
+  show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
+  /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
+  camera(): CadCamera | null;
   /**
    * The current view at the canvas's resolution and look, without hover, selection or measurements.
    * Null when `camera` alone would not bring the same picture back: nothing is on the canvas yet, the

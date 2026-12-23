@@ -11,7 +11,7 @@ import type {
 /** Requests the worker answers, by name. */
 export interface CadViewerCalls {
   load: { input: { modelId: string; bytes: ArrayBuffer }; output: { gpuBytes: number } };
-  show: { input: { modelId: string; camera: CadCamera | null }; output: null };
+  show: { input: { modelId: string; camera: CadCamera | "current" | null }; output: null };
   capture: { input: null; output: { image: ImageBitmap; camera: CadCamera } | null };
 }
 export type CadViewerCall = {

@@ -515,6 +515,62 @@ it("shows the front of a long model seen end on", async () => {
   expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
+it("draws the floor all the way to the bottom of the picture in front of a flat model", async () => {
+  // A plate of 13 by 9 cubes, seen from the default view.
+  const plate = Array.from({ length: 117 }, (_, i) => ({
+    id: `cube${i}`,
+    at: [(i % 13) * 0.01, Math.floor(i / 13) * 0.01, 0] as const,
+    color: RED,
+  }));
+  using opened = await openCubes(plate);
+  const { viewer } = opened;
+  await viewer.show("cubes", null);
+  const { width, height } = viewer.canvas;
+  const data = pixels(viewer.canvas, width, height);
+  // The background's channels are 5 or 6.
+  expect(data[((height - 2) * width + width / 2) * 4]).toBeGreaterThan(8);
+});
+
+it("switches to another version of a model without moving the view or going blank", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  await viewer.load("rebuilt", cubes(THREE_CUBES.map((part) => ({ ...part, color: GREEN }))));
+  expect(viewer.camera()).toEqual(FRONT_CAMERA);
+  // Cuts away the first cube, which leaves the one behind it in the middle.
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+
+  const shown = vi.fn<() => void>();
+  const hues = new Set<string | null>();
+  void viewer.show("rebuilt", "current").then(shown);
+  await vi.waitFor(
+    () => {
+      hues.add(hueAt(viewer, 200, 150));
+      expect(shown).toHaveBeenCalled();
+    },
+    { interval: 1 },
+  );
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+  expect(hues).not.toContain(null);
+  // Red would be the first cube, so the section would have been lost.
+  expect(hues).not.toContain("red");
+  expect(viewer.camera()).toEqual(FRONT_CAMERA);
+  viewer.setSection(null);
+  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull());
+});
+
+it("carries a movement on into the other version", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  await viewer.load("rebuilt", cubes(THREE_CUBES));
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  viewer.setView("top");
+  await viewer.show("rebuilt", "current");
+  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
+});
+
 it("says why a call failed instead of leaving it open", async () => {
   using opened = open();
   const { viewer } = opened;
