@@ -176,6 +176,11 @@ const SavedBatch = Schema.Struct({
   /** Every id Onshape gave this batch's features, on any branch. Found in main, they prove a merge. */
   createdFeatureIds: Schema.Array(OnshapeFeatureId),
   /**
+   * The same of earlier batches of a part whose draft holds nothing from main. Found in main, they say
+   * that the part is there, and nothing about this batch.
+   */
+  earlierFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
+  /**
    * Main when a merge was first sent, null before that. While main is still that, no merge landed.
    * Kept when the plan starts over on a newer main, which may already hold the merge.
    */
@@ -567,6 +572,12 @@ const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
   const created = new Set(saved.createdFeatureIds);
   return main.some(({ featureId }) => created.has(featureId));
 };
+
+/** Every id Onshape gave the part's features, in this batch and those before it. */
+const partFeatureIds = ({ earlierFeatureIds = [], createdFeatureIds }: SavedBatch) => [
+  ...earlierFeatureIds,
+  ...createdFeatureIds,
+];
 
 /** The batch was made from a draft of this Part Studio at this microversion. */
 const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
@@ -1548,6 +1559,19 @@ const make = Effect.gen(function* () {
       BatchOnshape.refusedMeansBlocked,
     );
 
+  /** Whether main holds the part, or some of it, from any batch. False when main's Part Studio is gone. */
+  const isPartInMain = (job: Job) => {
+    const made = new Set(partFeatureIds(job.saved));
+    return job.onshape.features(job.mainId).pipe(
+      Effect.map(({ features }) => features.some(({ featureId }) => made.has(featureId))),
+      Effect.catchIf(
+        (error) => BatchOnshape.isRejected(error) && error.status === 404,
+        () => Effect.succeed(false),
+      ),
+      BatchOnshape.refusedMeansBlocked,
+    );
+  };
+
   /**
    * Makes sure that a thread's earlier batch is over, and nothing of it is left in Onshape. Main is
    * asked first about a merge that may have landed. Fails with `landed` if the draft is from before one.
@@ -1594,6 +1618,9 @@ const make = Effect.gen(function* () {
           if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
         }
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
+        const hasEarlier = previous.earlierFeatureIds !== undefined;
+        if (sameSource && hasEarlier && (yield* isPartInMain(jobFor(threadId, ref, previous))))
+          return yield* requestError(landed);
       }
       return yield* mirror.setTarget(input);
     },
@@ -1611,6 +1638,7 @@ const make = Effect.gen(function* () {
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source, accountId, apiVersion } = manifest;
 
+      let earlierFeatureIds: SavedBatch["createdFeatureIds"] = [];
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
@@ -1630,21 +1658,16 @@ const make = Effect.gen(function* () {
         }
         const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
-        // The draft holds nothing from main, so only main can say whether that batch is in it. Its
-        // branches are gone by now, so it cannot land any later.
-        const isUnsure = draft.baseFeatures.length === 0 && mayBeMerged(previous);
-        if (isUnsure && plan.source.elementId === source.elementId) {
+        // The draft holds nothing from main, so only main can say whether the part is in it. The branches
+        // are gone by now, so it cannot land any later.
+        if (draft.baseFeatures.length === 0 && plan.source.elementId === source.elementId) {
+          earlierFeatureIds = partFeatureIds(previous);
+          // For a failed batch of this version, main has just been asked.
+          const isAsked =
+            state._tag === "failed" && sameSource && previous.earlierFeatureIds === undefined;
           const job = jobFor(threadId, ref, previous);
-          if (!hasLanded(state)) {
-            const { batchId } = previous.batch;
-            yield* settleFor(job, { threadId, batchId }).pipe(BatchOnshape.refusedMeansBlocked);
-            if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
-          } else {
-            const main = yield* job.onshape
-              .features(job.mainId)
-              .pipe(BatchOnshape.refusedMeansBlocked);
-            if (holdsCreatedFeature(previous, main.features)) return yield* requestError(landed);
-          }
+          if (earlierFeatureIds.length > 0 && !isAsked && (yield* isPartInMain(job)))
+            return yield* requestError(landed);
         }
       }
 
@@ -1675,6 +1698,7 @@ const make = Effect.gen(function* () {
         creatingBranch: false,
         retiredBranches: [],
         createdFeatureIds: [],
+        ...(earlierFeatureIds.length > 0 && { earlierFeatureIds }),
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);

@@ -5151,7 +5151,6 @@ const applyAgainAfterLanding = Effect.fn(function* (world: World) {
   world.change(addLast(extrude("Newer", "Newer plate", "Origin", "2 mm")));
   const writes = writesOf(world).length;
   assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
-  assert.strictEqual((yield* world.read)?.state._tag, "merged");
   assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
   assert.strictEqual(writesOf(world).length, writes);
@@ -5210,6 +5209,26 @@ firstSend(
     Effect.gen(function* () {
       yield* discardBeforeTheMergeArrives(world, true);
       yield* applyAgainAfterLanding(world);
+    }),
+);
+
+firstSend(
+  "a merge that was undone and restored in Onshape still counts after another Apply",
+  (world) =>
+    Effect.gen(function* () {
+      yield* discardBeforeTheMergeArrives(world, true);
+      const { onshape } = world;
+      const landed = onshape.main().studio.features;
+      onshape.edit(onshape.mainId, "undoes the merge", () => []);
+      world.syncOtherTab();
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.edit(onshape.mainId, "restores the merged version", () => landed);
+      yield* world.discard;
+      yield* world.restart;
+      assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+      assert.strictEqual(yield* reasonOf(world.apply), "already-merged");
+      assert.deepEqual(world.elsewhere.calls, []);
     }),
 );
 
