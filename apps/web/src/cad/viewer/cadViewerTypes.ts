@@ -85,7 +85,7 @@ export type CadViewerFailure = CadViewerError["reason"];
  * model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
-  /** Fills its parent. Can move between parents. */
+  /** Fills its parent, with the look's background before the first picture. Can move between parents. */
   readonly canvas: HTMLCanvasElement;
   /**
    * Uploads a model file without drawing it. Takes ownership of `bytes`. An id names its content, so

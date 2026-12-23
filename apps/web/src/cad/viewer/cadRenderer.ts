@@ -1,6 +1,6 @@
 import type { CadColor } from "@t3tools/contracts";
 
-import { CadViewerError, type CadCamera, type Vec3 } from "./cadViewerTypes";
+import { CadViewerError, isCadViewerError, type CadCamera, type Vec3 } from "./cadViewerTypes";
 import { add, cameraFrame, dot, subtract, TAN_HALF_FOV, viewProjection } from "./cadCamera";
 import {
   entityPoints,
@@ -90,8 +90,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     throw new CadViewerError({ reason: "unsupported" });
   const gl = context;
 
-  // Compiling takes far longer than a frame, so all of it starts now, side by side, and nothing waits
-  // for the result before the first picture needs it.
   const programs = new Map(
     Object.entries(shaders(CAD_LOOK)).map(([name, sources]) => {
       const program = gl.createProgram();
@@ -103,25 +101,19 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         gl.deleteShader(shader);
       }
       gl.linkProgram(program);
-      const locations = new Map<string, WebGLUniformLocation | null>();
-      return [name, { program, locations, checked: false }];
+      return [name, { program, locations: new Map<string, WebGLUniformLocation | null>() }];
     }),
   );
   gl.flush();
-  function use(name: CadProgramName) {
-    const linked = programs.get(name)!;
-    const { program, locations } = linked;
-    if (!linked.checked) {
-      // Asking waits until the program is ready.
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-        const logs = gl.getAttachedShaders(program)?.map((shader) => gl.getShaderInfoLog(shader));
-        throw new CadViewerError({
-          reason: "unsupported",
-          detail: `${name} shader: ${logs?.join("")}`,
-        });
-      }
-      linked.checked = true;
+  // Asking about a program waits for it, so only once all of them are compiling side by side.
+  for (const [name, { program }] of programs)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      const logs = gl.getAttachedShaders(program)?.map((shader) => gl.getShaderInfoLog(shader));
+      const detail = `${name} shader: ${logs?.join("")}`;
+      throw new CadViewerError({ reason: "unsupported", detail });
     }
+  function use(name: CadProgramName) {
+    const { program, locations } = programs.get(name)!;
     gl.useProgram(program);
     return (uniform: string) => {
       let location = locations.get(uniform);
@@ -164,11 +156,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniform1i(at, unit);
   };
 
-  /** What share of their full size the shadow textures get. */
-  let shadowShare = 1;
   let shadowTargets: ReturnType<typeof createShadowTargets> | null = null;
-  function createShadowTargets() {
-    const [size, contactSize] = [SHADOW_SIZE * shadowShare, CONTACT_SIZE * shadowShare];
+  function createShadowTargets(share = 1) {
+    const [size, contactSize] = [SHADOW_SIZE * share, CONTACT_SIZE * share];
     const shadowMap = texture(size, size, gl.DEPTH_COMPONENT16, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     const shadowBuffer = framebuffer(null, shadowMap);
@@ -776,24 +766,28 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   };
 
   // The graphics driver finishes a program only when something is drawn with it, which takes much
-  // longer than a frame. Drawing a sample in every way now keeps that out of the first picture. How
-  // large the pictures are does not matter for it.
-  shadowShare = 1 / 256;
-  const sample = upload(sampleModel());
-  const edge: CadEntity = { kind: "edge", part: 0, index: 0 };
-  draw(
-    sample,
-    {
-      camera: { target: [0, 0, 0], azimuth: 0, elevation: 1, distance: 3 },
-      explode: 0,
-      highlights: { ...NO_HIGHLIGHTS, selected: [edge] },
-    },
-    { width: 1, height: 1, ratio: 1 },
-  );
-  renderer.forget(sample);
+  // longer than a frame. Drawing a sample in every way now keeps that out of the first picture. It
+  // needs textures of the right kinds, not of the right sizes.
+  let sample: CadGpuModel | null = null;
+  try {
+    shadowTargets = createShadowTargets(1 / 256);
+    sample = upload(sampleModel());
+    draw(
+      sample,
+      {
+        camera: { target: [0, 0, 0], azimuth: 0, elevation: 1, distance: 3 },
+        explode: 0,
+        highlights: { ...NO_HIGHLIGHTS, selected: [{ kind: "edge", part: 0, index: 0 }] },
+      },
+      { width: 1, height: 1, ratio: 1 },
+    );
+  } catch (cause) {
+    // Memory can be free again by the time there is a model, and its own calls report it if not.
+    if (!isCadViewerError(cause) || cause.reason !== "out-of-memory") throw cause;
+  }
+  if (sample) renderer.forget(sample);
   renderer.freeTargets();
   renderer.clear();
-  shadowShare = 1;
   return renderer;
 }
 
