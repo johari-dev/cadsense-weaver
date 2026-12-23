@@ -45,6 +45,7 @@ import {
   type RunningApp,
   startThread,
 } from "./app.ts";
+import recordedBracket from "../../../apps/web/src/cad/edit/fixtures/bracket-features.json" with { type: "json" };
 import recordedAgentHole from "./agent-hole.json" with { type: "json" };
 import * as Onshape from "./onshape.ts";
 import * as Report from "./report.ts";
@@ -134,7 +135,7 @@ const button = (name: string | RegExp, inside: Page | Locator = panel()) =>
 const dialog = () => running.page.getByRole("alertdialog");
 const card = (title: string) => panel().getByRole("region", { name: title, exact: true });
 /** The model on screen is live once this gives it an answer for a click. */
-const sees = (text: string) => panel().getByText(text).first().waitFor();
+const sees = (text: string | RegExp) => panel().getByText(text).first().waitFor();
 
 const signIn = async () => {
   onshape.sitDown("ada");
@@ -228,15 +229,13 @@ const pixels = async (
 };
 /** "live" is the viewer's own canvas, "still" the stored picture that the store lays over the panel. */
 const pictures = (page: Page) =>
-  page
-    .locator('section[aria-label^="CAD"] canvas')
-    .evaluateAll((canvases) =>
-      canvases
-        .filter((canvas) => getComputedStyle(canvas).visibility !== "hidden")
-        .map((canvas) =>
-          (canvas as HTMLElement).style.position === "absolute" ? "still" : "live",
-        ),
-    );
+  page.locator('section[aria-label^="CAD"] canvas').evaluateAll((canvases) =>
+    canvases
+      // The small pictures in the row of shapes are no model.
+      .filter((canvas) => canvas.closest('[role="group"]') === null)
+      .filter((canvas) => getComputedStyle(canvas).visibility !== "hidden")
+      .map((canvas) => ((canvas as HTMLElement).style.position === "absolute" ? "still" : "live")),
+  );
 const untilShows = async (page: Page, picture: "live" | "still") => {
   for (const deadline = Date.now() + 6_000; ; await page.waitForTimeout(50)) {
     const shown = (await pictures(page)).join();
@@ -1057,6 +1056,153 @@ const outsideReferences = (sketch: unknown) =>
     parameters.flatMap(({ queries = [] }) => queries.map((query) => ({ entityId, ...query }))),
   );
 const sentReferences = outsideReferences(recordedAgentHole[0]!.feature);
+
+/**
+ * The bracket as an agent would write it for a new part: ids of its own, and picks by what they mean.
+ * Without the last fillet, whose edges only Onshape's compressed text names.
+ */
+const writtenBracket = () => {
+  const features = recordedBracket.filter(({ name }) => name !== "Root fillet");
+  const idOf = (name: string) => `own-${name.toLowerCase().replaceAll(/\W+/g, "-")}`;
+  let text = JSON.stringify(features);
+  for (const { featureId, name } of features) text = text.replaceAll(featureId, idOf(name));
+  const onBoss = `query=qCapEntity(makeId("${idOf("Boss")}"), CapType.END, EntityType.FACE);`;
+  return JSON.stringify(
+    JSON.parse(text, (key, value: unknown) => {
+      if (key === "deterministicIds") return [];
+      return key === "queryString" && String(value).includes("qCompressed") ? onBoss : value;
+    }),
+  );
+};
+const NEW_FEATURES = 13;
+/** Waits until this computer's own shape of the draft is on screen. */
+const seesLocalShape = async (page: Page) => {
+  await panel()
+    .getByRole("button", { name: /^Now, from this computer$/, pressed: true })
+    .waitFor();
+  await panel().getByText("Not checked by Onshape").waitFor();
+  await seesLiveModel(page);
+};
+const sendTo = async (link: string) => {
+  await panel().getByLabel("Onshape Part Studio link").fill(link);
+  await button("Send").click();
+};
+const writesTo = (document: typeof onshape.fake) =>
+  document.calls.filter(({ method }) => method !== "GET").length;
+
+chapter("A part from nothing", async () => {
+  const { first, second } = onshape.empty;
+  const bracketCalls = () => onshape.fake.calls.length + onshape.reads.length;
+  const before = { calls: 0, writes: 0 };
+  await step("It starts without a link", async () => {
+    NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    await openThread("From nothing");
+    await openCadPanel();
+    before.calls = bracketCalls();
+    await button("New part").click();
+    await sees(/Nothing built yet/);
+    await sees("This part is only on this computer.");
+  });
+  await step("The agent builds it, and this computer shows it", async (page) => {
+    await sendMessage("Build written-bracket.json");
+    await button(`${NEW_FEATURES} features`).waitFor();
+    await seesLocalShape(page);
+    await page
+      .getByText(/The whole draft was rebuilt on this computer/)
+      .first()
+      .waitFor();
+    return [check("Asked of Onshape so far", bracketCalls() - before.calls, 0)];
+  });
+  await step("It is all there after a restart", async () => {
+    await running.kill();
+    running = await start();
+    await running.page.getByText("From nothing").first().waitFor({ timeout: STARTUP_MS });
+    await showThread("From nothing");
+    if (!(await panel().isVisible())) await openCadPanel();
+    await button(`${NEW_FEATURES} features`).waitFor();
+    await seesLocalShape(running.page);
+    const signInAgain = running.page.getByRole("button", { name: "Sign in to Onshape" });
+    await button("Send to Onshape").click();
+    // Machines without a keyring keep no sign-in.
+    if (await signInAgain.first().isVisible()) await signIn();
+    await panel().getByLabel("Onshape Part Studio link").waitFor();
+  });
+  await step("A Part Studio with features is refused", async () => {
+    before.writes = writesTo(onshape.fake);
+    await sendTo(Onshape.PART_STUDIO_LINK);
+    await sees(/It already has 14 features\. Nothing was sent/);
+    return [check("Written to it", writesTo(onshape.fake) - before.writes, 0)];
+  });
+  await step("An empty one takes it to a temporary branch", async (page) => {
+    await sendTo(Onshape.EMPTY_LINKS.first);
+    await card("Ready to merge").waitFor({ timeout: 30_000 });
+    await seesLiveModel(page);
+    return [
+      check("In main", namesIn(first.main()), []),
+      check("On the branch", namesIn(first.branches()[0]!).length, NEW_FEATURES),
+    ];
+  });
+  await step("Somebody uses that Part Studio before the merge", async () => {
+    first.edit(first.mainId, "adds a sketch of their own", () => [
+      { ...onshape.fake.main().studio.features[2]!, name: "Theirs" },
+    ]);
+    await button(`Merge ${NEW_FEATURES} changes`).click();
+    await confirm(`Merge ${NEW_FEATURES} changes`);
+    await card("The Part Studio is no longer empty").waitFor();
+    return [
+      check("In main", namesIn(first.main()), ["Theirs"]),
+      check("Merges", first.calls.filter(isMerge).length, 0),
+    ];
+  });
+  await step("Another link takes it elsewhere, and leaves nothing behind", async (page) => {
+    await button("Use another link").click();
+    await confirm("Delete branch");
+    await sendTo(Onshape.EMPTY_LINKS.second);
+    await card("Ready to merge").waitFor({ timeout: 30_000 });
+    await seesLiveModel(page);
+    return [
+      check("Branches in the first place", first.branches().length, 0),
+      check("In its main", namesIn(first.main()), ["Theirs"]),
+    ];
+  });
+  await step("Merged, and it belongs there", async (page) => {
+    await button(`Merge ${NEW_FEATURES} changes`).click();
+    await confirm(`Merge ${NEW_FEATURES} changes`);
+    await card("Merged").waitFor();
+    await until("the temporary branch to go", () => second.branches().length === 0);
+    await panel().and(page.getByLabel("CAD: Second place")).waitFor();
+    await seesLiveModel(page);
+    return [
+      check("In main", namesIn(second.main()).length, NEW_FEATURES),
+      check("In the first place", namesIn(first.main()), ["Theirs"]),
+      check("Written to the bracket", writesTo(onshape.fake) - before.writes, 0),
+    ];
+  });
+  await step("An agent starts one itself when asked", async (page) => {
+    await openThread("The agent starts it");
+    const calls = bracketCalls();
+    await sendMessage("Build written-bracket.json as a new part");
+    await page
+      .getByText(/The whole draft was rebuilt on this computer/)
+      .first()
+      .waitFor();
+    await openCadPanel();
+    await seesLocalShape(page);
+    await button("Send to Onshape").waitFor();
+    return [check("Asked of Onshape", bracketCalls() - calls, 0)];
+  });
+  await step("It never replaces a part", async (page) => {
+    await sendMessage("Build written-bracket.json as a new part");
+    await page
+      .getByText(/This thread already has a part/)
+      .first()
+      .waitFor();
+    await button(`${NEW_FEATURES} features`).waitFor();
+  });
+});
+
 // Last, because it leaves two more features in main than the other chapters expect.
 chapter("An agent's hole", async () => {
   await step("Open the bracket", () => openBracket("An agent's hole"));
