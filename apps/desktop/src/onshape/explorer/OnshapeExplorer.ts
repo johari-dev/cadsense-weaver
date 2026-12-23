@@ -25,6 +25,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { DEFAULT_PAUSE_SECONDS } from "../OnshapeGate.ts";
+import { retryAfterSeconds } from "../onshapeReads.ts";
 import { type Allowance, type ApplyCall, matchOperation } from "./allowedCalls.ts";
 import {
   callPageClient,
@@ -44,14 +46,18 @@ const IDLE_TIME = "2 minutes";
 const LOAD_TIMEOUT = "30 seconds";
 /** Long, because a large Part Studio rebuilds before Onshape answers a write. */
 const CALL_TIMEOUT = "2 minutes";
-/** How long to send nothing after a block or limit that names no time of its own. */
-const DEFAULT_PAUSE_SECONDS = 60;
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export interface OnshapeExplorer {
-  /** Sends one call. `accountId` is the caller's to check. */
-  readonly call: (call: ApplyCall) => Effect.Effect<OnshapeResponse, OnshapeError>;
+  /**
+   * Sends one call. `accountId` is the caller's to check, in `beforeSending`: it runs when the call's
+   * turn has come and the page is ready, and nothing is sent if it fails.
+   */
+  readonly call: (
+    call: ApplyCall,
+    beforeSending?: Effect.Effect<void, OnshapeError>,
+  ) => Effect.Effect<OnshapeResponse, OnshapeError>;
   /** Opens the page for the user to see. It then stays until they close it. */
   readonly show: Effect.Effect<void, OnshapeError>;
 }
@@ -109,13 +115,22 @@ const evaluate = <A>({ contents }: Page, script: string, maybeSent: boolean) =>
     return Effect.sync(stopListening);
   });
 
+/** Only a 429 ends by itself. A 402 means the account is out of calls. */
+const limited = Effect.fnUntraced(function* (status: 402 | 429, retryAfter: string | null = null) {
+  if (status === 402) return yield* new OnshapeBlockedError({ reason: "limited" });
+  const seconds = retryAfterSeconds(retryAfter, yield* Clock.currentTimeMillis);
+  return yield* new OnshapeBlockedError({
+    reason: "limited",
+    // Zero is no wait at all, so it is as good as no time.
+    retryAfterSeconds: seconds || DEFAULT_PAUSE_SECONDS,
+  });
+});
+
 /** What it means that the page, or something it needs to start, was answered with `status`. */
 const pageRefusal = (status: number): Effect.Effect<void, OnshapeError> => {
   if (status === 200) return Effect.void;
   if (status === 401) return Effect.fail(new OnshapeSignedOutError());
-  if (status === 402 || status === 429) {
-    return Effect.fail(new OnshapeBlockedError({ reason: "limited" }));
-  }
+  if (status === 402 || status === 429) return limited(status);
   return status >= 500 || status === 404 || status === 410
     ? unavailable(false, `The page did not load (status ${status}).`)
     : Effect.fail(new OnshapeBlockedError({ reason: "blocked" }));
@@ -128,15 +143,7 @@ const interpret = ({
   text,
 }: Extract<PageAnswer, { kind: "answered" }>): Effect.Effect<OnshapeResponse, OnshapeError> => {
   if (status === 401) return Effect.fail(new OnshapeSignedOutError());
-  if (status === 402 || status === 429) {
-    const seconds = Number.parseInt(headers["retry-after"] ?? "", 10);
-    return Effect.fail(
-      new OnshapeBlockedError({
-        reason: "limited",
-        ...(seconds > 0 ? { retryAfterSeconds: seconds } : {}),
-      }),
-    );
-  }
+  if (status === 402 || status === 429) return limited(status, headers["retry-after"]);
   const body = decodeJson(text);
   // Onshape refuses in JSON. The firewall in front of it answers with a page or this header.
   if (
@@ -348,11 +355,16 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     }
   });
 
-  const sendInPage = Effect.fnUntraced(function* (script: string, allowance: Allowance) {
+  const sendInPage = Effect.fnUntraced(function* (
+    script: string,
+    allowance: Allowance,
+    beforeSending: Effect.Effect<void, OnshapeError>,
+  ) {
     const current = yield* page.pipe(
       Effect.tap(awaitClient),
       Effect.tapErrorTag("OnshapeBlockedError", (error) => startPause(error, "every call")),
     );
+    yield* beforeSending;
     yield* refuseWhileQuitting;
     // Not a child, so a caller that gives up still holds back the next call until this one is over.
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -373,7 +385,10 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     );
   });
 
-  const call = Effect.fn("OnshapeExplorer.call")(function* (request: ApplyCall) {
+  const call = Effect.fn("OnshapeExplorer.call")(function* (
+    request: ApplyCall,
+    beforeSending: Effect.Effect<void, OnshapeError> = Effect.void,
+  ) {
     const matched = matchOperation(request);
     if (matched === null) {
       return yield* unavailable(false, `${request.method} is not allowed on this path.`);
@@ -391,7 +406,7 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     const script = pageScript(callPageClient, pageCall);
     return yield* Effect.gen(function* () {
       yield* refuseWhilePaused(allowance);
-      return yield* Effect.scoped(sendInPage(script, allowance));
+      return yield* Effect.scoped(sendInPage(script, allowance, beforeSending));
     }).pipe(oneAtATime.withPermit);
   });
 

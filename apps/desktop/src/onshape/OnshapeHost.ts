@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -48,6 +49,20 @@ const pieces = function* (bytes: Uint8Array) {
   }
 };
 
+/**
+ * Lets a caller that is cut off go at once, while `work` is cut off in its own time. A write under way
+ * holds its turn until Onshape answers, which must not hold up stopping the server.
+ */
+const inOwnTime = <A, E>(work: Effect.Effect<A, E>) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const working = yield* Effect.forkDetach(work);
+      return yield* restore(Fiber.join(working)).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => working.interruptUnsafe())),
+      );
+    }),
+  );
+
 export interface OnshapeConnection {
   readonly events: Stream.Stream<Uint8Array>;
   readonly handleCommandLine: (line: string) => Effect.Effect<void>;
@@ -85,14 +100,19 @@ const make = Effect.gen(function* () {
   const send = (
     current: OnshapeProfile.SignInSession,
     call: OnshapeCall,
+    confirm: Effect.Effect<void, OnshapeError>,
   ): Effect.Effect<OnshapeAnswer, OnshapeError> => {
     if (call.route === "apply") {
+      const endpoint = endpointOf(call);
+      // While it waited for its turn, the user or another call's answer may have changed what is allowed.
+      const beforeSending = Effect.andThen(confirm, profile.guard(endpoint, Effect.void));
       return profile
         .guard(
-          endpointOf(call),
-          Effect.flatMap(explorerIn(current), (explorer) => explorer.call(call)),
+          endpoint,
+          Effect.flatMap(explorerIn(current), (explorer) => explorer.call(call, beforeSending)),
         )
         .pipe(
+          inOwnTime,
           Effect.map(({ body, ...answer }) => ({
             ...answer,
             bytes:
@@ -135,11 +155,14 @@ const make = Effect.gen(function* () {
       // Checked after taking the session, so this call stays with this sign-in if another follows.
       const current = yield* profile.current;
       const isStillSignedIn = profile.confirmCurrent(signIn);
-      if (!(yield* Effect.catchTags(isStillSignedIn, couldNotAsk))) {
-        return yield* new OnshapeSignedOutError();
-      }
+      const confirm = Effect.gen(function* () {
+        if (!(yield* Effect.catchTags(isStillSignedIn, couldNotAsk))) {
+          return yield* new OnshapeSignedOutError();
+        }
+      });
+      yield* confirm;
       onSend();
-      const { bytes, ...response } = yield* send(current, call).pipe(
+      const { bytes, ...response } = yield* send(current, call, confirm).pipe(
         Effect.catchTags({
           OnshapeSignedOutError: Effect.fnUntraced(function* (error) {
             yield* profile.recheck(signIn);
@@ -156,8 +179,8 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           OnshapeTooLargeError: (error) => {
             if (refused) return Effect.void;
-            // Whatever its answer, the write is done.
-            return call.route === "apply"
+            // Whatever its answer, a write is done.
+            return call.route === "apply" && call.method !== "GET"
               ? unavailable(true, "Onshape's answer to a write is too large.")
               : Effect.fail(error);
           },

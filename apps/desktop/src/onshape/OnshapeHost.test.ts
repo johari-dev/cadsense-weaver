@@ -13,9 +13,9 @@ import { ensureElectronRuntime } from "../../scripts/ensure-electron-runtime.mjs
 import type { Observed } from "./testing/harness.ts";
 
 // Each run is a real Electron with the real modules, a local TLS stand-in for cad.onshape.com, and a
-// server process on the other end of the pipes. They guard against a preview tab reaching the profile,
-// anything but the listed reads leaving the app, answers passing for another user's, and a saved
-// sign-in that is readable, outlives its session, or is lost while offline.
+// server process. They guard against a preview tab reaching the profile, unlisted calls, answers and
+// writes passing for another user's, a write sent twice or wrongly called unsent, and a saved sign-in
+// that is readable, outlives its session, or is lost while offline.
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const folders: Array<string> = [];
@@ -89,6 +89,7 @@ const maybeSent = { error: "OnshapeUnavailableError", maybeSent: true };
 const signedOut = { error: "OnshapeSignedOutError" };
 const ada = { _tag: "signed-in", accountId: "1".repeat(24), name: "ada" };
 const bob = { _tag: "signed-in", accountId: "2".repeat(24), name: "bob" };
+const done = expect.objectContaining({ status: 200 });
 /** After its page was open, the app asks Onshape who is signed in, at a time of its own. */
 const isOtherRequest = ({ url }: { readonly url: string }) => url !== "/api/v17/users/sessioninfo";
 const answeredFor = (by: string) =>
@@ -102,7 +103,7 @@ afterAll(() => {
 const platform = NodeOS.platform();
 
 // The stand-in needs a certificate, and Windows has no openssl to make one.
-describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
+describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   let seen: Pick<
     Observed,
     "signInAndRead" | "refusedCalls" | "evaluate" | "largeBody" | "isolation" | "answers"
@@ -111,7 +112,7 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
     Observed,
     "restart" | "accountChanges" | "offlineStart" | "checks" | "signOut" | "startSignedOut"
   >;
-  let withoutKeyring: Pick<Observed, "noKeyring" | "apply">;
+  let withoutKeyring: Pick<Observed, "noKeyring" | "apply" | "applyTurns">;
   let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
   let switchedAndClosed: Observed["accountSwitch"];
 
@@ -143,7 +144,7 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
         // Last, since it makes the app stop calling.
         "answers",
       ]),
-      bare(["noKeyring", "apply"], ["--keyring=none", "--password-store=basic"]),
+      bare(["noKeyring", "apply", "applyTurns"], ["--keyring=none", "--password-store=basic"]),
       runShared(),
     ]);
     // Signed in as ada from here on, so first back to bob.
@@ -357,6 +358,62 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
       });
       expect(withoutKeyring.apply.writesSentWhileCutOff).toBe(1);
       expect(withoutKeyring.apply.next).toEqual(answeredFor("bob"));
+    });
+
+    it("sends each of two first writes once, through one page", () => {
+      expect(withoutKeyring.applyTurns.together).toEqual({
+        answers: [done, done],
+        landed: ["ada one", "ada two"],
+        pages: 1,
+      });
+    });
+
+    it("does not send a waiting write once the user or Onshape's answer to another call changed", () => {
+      const { switched, stopped } = withoutKeyring.applyTurns;
+      expect(switched).toEqual({
+        running: maybeSent,
+        waiting: signedOut,
+        landed: ["ada running"],
+      });
+      const limited = { error: "OnshapeBlockedError", reason: "limited" };
+      expect(stopped).toEqual({
+        refusal: limited,
+        running: done,
+        waiting: limited,
+        landed: ["ada running"],
+      });
+    });
+
+    it("says whether a write may have landed when the user cannot be confirmed", () => {
+      expect(withoutKeyring.applyTurns.unconfirmed).toEqual({
+        before: notSent,
+        after: maybeSent,
+        landed: ["after"],
+      });
+    });
+
+    it("still discards and reads when one endpoint is limited without a time", () => {
+      expect(withoutKeyring.applyTurns.limited).toEqual({
+        script: { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 },
+        discard: answeredFor("ada"),
+        read: answeredFor("ada"),
+      });
+    });
+
+    it("tells an oversized answer to a write from one to a read", () => {
+      expect(withoutKeyring.applyTurns.tooLarge).toMatchObject({
+        write: { type: "error", error: { _tag: "OnshapeUnavailableError", maybeSent: true } },
+        read: { type: "error", error: { _tag: "OnshapeTooLargeError" } },
+      });
+    });
+
+    it("lets the server stop during a write, drops what waited, and keeps the next in turn", () => {
+      expect(withoutKeyring.applyTurns.serverGone).toEqual({
+        outcome: "stopped",
+        whileRunning: ["ada running"],
+        next: done,
+        landed: ["ada running", "ada next"],
+      });
     });
   });
 

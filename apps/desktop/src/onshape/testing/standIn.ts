@@ -33,7 +33,15 @@ const EXPLORER_SPEC = {
         operationId: "addPartStudioFeature",
         requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } },
       },
+      get: { operationId: "getPartStudioFeatures" },
     },
+    "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
+      post: {
+        operationId: "evalFeatureScript",
+        requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } },
+      },
+    },
+    "/documents/d/{did}/workspaces/{wid}": { delete: { operationId: "deleteWorkspace" } },
   },
 };
 
@@ -86,13 +94,15 @@ export const start = async (options: {
   const sidOf = (request: NodeHttp.IncomingMessage) =>
     /(?:^|; )on=([^.;]+)/.exec(request.headers.cookie ?? "")?.[1];
 
+  const userOf = (request: NodeHttp.IncomingMessage) => sessions[sidOf(request) ?? ""];
+
   const server = NodeHttps.createServer(
     { key: NodeFS.readFileSync(options.key), cert: NodeFS.readFileSync(options.cert) },
     async (request, response) => {
       const host = request.headers.host ?? "";
       const url = request.url ?? "";
       const sid = sidOf(request);
-      const user = sid === undefined ? undefined : sessions[sid];
+      const user = userOf(request);
       seen.push({ method: request.method ?? "", host, url, signedIn: sid !== undefined });
       const page = (body: string) => {
         response.writeHead(200, { "content-type": "text/html" });
@@ -143,6 +153,8 @@ export const start = async (options: {
     seen,
     replies,
     json,
+    /** Who sent this request. */
+    userOf,
     /** The cookies an answer to this request would set, as whoever sent it. */
     cookiesFor: (request: NodeHttp.IncomingMessage) => cookies(sidOf(request) ?? ""),
     listen,

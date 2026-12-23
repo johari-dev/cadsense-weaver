@@ -132,6 +132,8 @@ describe("OnshapeExplorer", () => {
       sent: [],
       pageLoads: 1,
     });
+    // Onshape limits these with a 429 that names no time.
+    const waiting = { ...limited, retryAfterSeconds: 60 };
     expect(seen.challengeReloads).toMatchObject({ outcomes: [blocked, blocked], sent: [] });
     expect(seen.challengeHangs).toEqual(onlyFirst(blocked));
     expect(seen.challengeHangsShown).toEqual({ visible: true });
@@ -141,9 +143,9 @@ describe("OnshapeExplorer", () => {
       pageLoads: 2,
     });
     expect(seen.challengeShown).toEqual({ outcome: blocked, sent: [], visible: true });
-    expect(seen.limitedSpec).toEqual(onlyFirst(limited));
+    expect(seen.limitedSpec).toEqual(onlyFirst(waiting));
     expect(seen.challengedSpec).toEqual(onlyFirst(blocked));
-    expect(seen.limitedScript).toEqual(onlyFirst(limited));
+    expect(seen.limitedScript).toEqual(onlyFirst(waiting));
     expect(seen.challengedScript).toEqual(onlyFirst(blocked));
   });
 
@@ -215,25 +217,25 @@ describe("OnshapeExplorer", () => {
     });
     const waiting = { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 };
     expect(seen.limitedWhileOthersWait).toEqual({
-      outcomes: [{ error: "OnshapeBlockedError", reason: "limited" }, waiting, waiting],
+      outcomes: [waiting, waiting, waiting],
       sent: [ADD],
     });
     expect(seen.limitedWithoutTime).toMatchObject({
-      first: { error: "OnshapeBlockedError", reason: "limited" },
-      second: { error: "OnshapeBlockedError", reason: "limited" },
+      first: waiting,
+      second: waiting,
       sent: [ADD],
     });
   });
 
   it("lets the user add and discard when only an allowance of its own ran out", () => {
-    const limited = { error: "OnshapeBlockedError", reason: "limited" };
+    const limited = { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 };
     const others = [
       ADD,
       `DELETE /api/v17/documents/d/${"d".repeat(24)}/workspaces/${"a".repeat(24)}`,
     ];
     const expected = (call: string) => ({
       first: limited,
-      second: { ...limited, retryAfterSeconds: 60 },
+      second: limited,
       add: read,
       discard: read,
       sent: [call, ...others],

@@ -77,7 +77,7 @@ export const limitBytes = <E>(bytes: Stream.Stream<Uint8Array, E>, limit: number
   });
 
 /** `Retry-After` is a number of seconds or a date. */
-const retryAfterSeconds = (value: string | null, now: number) => {
+export const retryAfterSeconds = (value: string | null, now: number) => {
   const seconds = /^\d+$/.test(value ?? "")
     ? Number(value)
     : (Date.parse(value ?? "") - now) / 1000;

@@ -178,7 +178,7 @@ const play = async () => {
             Stream.decodeText(),
             Stream.splitLines,
             Stream.map((line) => JSON.parse(line)),
-            Stream.filter((event) => event.type !== "session"),
+            Stream.filter((event) => event.type !== "session" && event.type !== "body"),
             Stream.take(calls.length),
             Stream.runCollect,
           );
@@ -1023,6 +1023,132 @@ const play = async () => {
         writesSentWhileCutOff: writes(sent).length,
         next: await write(USERS.bob),
       };
+    },
+
+    applyTurns: async () => {
+      const studio = `/partstudios/d/${DID}/w/${WID}/e/${EID}`;
+      const path = `${studio}/features`;
+      const write = (name: string, more: Call = {}) =>
+        server.call({
+          route: "apply",
+          method: "POST",
+          path,
+          accountId: USERS.ada,
+          body: { name },
+          ...more,
+        });
+      /** Records which writes arrive, and as whom. With `held`, the first one waits for `release`. */
+      const receive = (held = false) => {
+        const landed: Array<string> = [];
+        const { promise, resolve: release } = Promise.withResolvers<void>();
+        site.replies.set(path, async (request, response) => {
+          let body = "";
+          for await (const chunk of request) body += String(chunk);
+          landed.push(`${site.userOf(request)} ${JSON.parse(body).name}`);
+          if (held && landed.length === 1) await promise;
+          site.json(response, 200, {});
+        });
+        return { landed, release };
+      };
+      /** One write is on its way, and another waits behind it. */
+      const inLine = async () => {
+        const { landed, release } = receive(true);
+        const running = write("running").catch(() => "disconnected");
+        await until("the write", () => landed.length === 1);
+        const waiting = write("waiting").catch(() => "disconnected");
+        await sleep(300);
+        return { landed, release, running, waiting };
+      };
+      await run(profile.signOut);
+      await signIn("ada");
+
+      const together = await (async () => {
+        const { landed } = receive();
+        const { outcome, sent } = await requestsDuring(() =>
+          Promise.all([write("one"), write("two")]),
+        );
+        const pages = sent.filter(({ url }) => url === "/glassworks/explorer/").length;
+        return { answers: outcome, landed: landed.sort(), pages };
+      })();
+
+      const switched = await (async () => {
+        const { window } = await openSignIn();
+        const { landed, release, running, waiting } = await inLine();
+        await window.webContents.executeJavaScript(
+          `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => {})`,
+        );
+        release();
+        return { running: await running, waiting: await waiting, landed };
+      })();
+      await signIn("ada");
+
+      const limited = await (async () => {
+        const script = `${studio}/featurescript`;
+        site.replies.set(script, (_request, response) => site.json(response, 429, {}));
+        return {
+          script: await write("script", { path: script }),
+          discard: await write("", {
+            method: "DELETE",
+            path: `/documents/d/${DID}/workspaces/${WID}`,
+            body: undefined,
+          }),
+          read: await read(MICROVERSION),
+        };
+      })();
+
+      const tooLarge = await (async () => {
+        site.replies.set(path, (_request, response) =>
+          site.json(response, 200, { text: "x".repeat(2_000_000) }),
+        );
+        const last = async (call: Call) =>
+          (await sendRaw([{ route: "apply", path, accountId: USERS.ada, ...call }]))[0];
+        return {
+          write: await last({ method: "POST", body: {} }),
+          read: await last({ method: "GET" }),
+        };
+      })();
+
+      const stopped = await (async () => {
+        const { landed, release, running, waiting } = await inLine();
+        site.replies.set(EDGES, (_request, response) => site.json(response, 402, {}));
+        const refusal = await read(EDGES);
+        release();
+        return { refusal, running: await running, waiting: await waiting, landed };
+      })();
+
+      // Opening Onshape lets calls through again, and makes the app confirm the account around each.
+      const opening = await openSignIn();
+      const unconfirmed = await (async () => {
+        const { landed } = receive();
+        site.replies.set(SESSION_INFO, failing);
+        const before = await write("before");
+        site.replies.delete(SESSION_INFO);
+        site.replies.set(path, (_request, response) => {
+          landed.push("after");
+          site.replies.set(SESSION_INFO, failing);
+          site.json(response, 200, {});
+        });
+        const after = await write("after");
+        site.replies.delete(SESSION_INFO);
+        return { before, after, landed };
+      })();
+      opening.window.close();
+      await opening.result;
+
+      const serverGone = await (async () => {
+        const { landed, release } = await inLine();
+        const stopping = server.stop().then(() => "stopped");
+        const outcome = await Promise.race([stopping, sleep(5_000).then(() => "held up")]);
+        if (outcome === "held up") release();
+        await stopping;
+        server = await startServer();
+        const next = write("next");
+        await sleep(500);
+        const whileRunning = [...landed];
+        release();
+        return { outcome, whileRunning, next: await next, landed };
+      })();
+      return { together, switched, limited, tooLarge, stopped, unconfirmed, serverGone };
     },
 
     twoChecks: async () => {
