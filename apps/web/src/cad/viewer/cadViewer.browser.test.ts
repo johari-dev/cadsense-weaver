@@ -501,6 +501,39 @@ it("finds every edge in sight close up on a small part far from the origin", asy
     }
 });
 
+it("lists an edge for both of the parts that share it, close up and far from the origin", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const at = [0.222538, -0.166251, -0.203969] as const;
+  const next = [at[0] + 0.01, at[1], at[2]] as const;
+  const parts = [
+    { id: "a", at, color: RED },
+    { id: "b", at: next, color: GREEN },
+    { id: "low", at: [-0.5, -0.5, -0.5] as const, color: BLUE },
+    { id: "high", at: [0.5, 0.5, 0.5] as const, color: BLUE },
+  ];
+  await viewer.load("touching", cubes(parts));
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  // Both edges at the bottom of the joint that run toward the eye or up, on either cube.
+  const twins = (part: string, side: 0 | 1) =>
+    EDGES.flatMap(([a, b], i) =>
+      [a, b].every((corner) => (corner! & 1) === side) && (a! & b! & 2 || !((a! | b!) & 4))
+        ? [`${part}-edge${i}`]
+        : [],
+    );
+  for (const azimuth of [0.7044, 0.8044, 0.9044, 1.0044]) {
+    const target = [at[0] + 0.005, at[1], at[2]] as const;
+    await viewer.show("touching", { target, azimuth, elevation: -0.6483, distance: 0.05 });
+    const found = (await viewer.pickInside(all)).map(({ id }) => id);
+    expect(found).toEqual(expect.arrayContaining([...twins("a", 1), ...twins("b", 0)]));
+  }
+});
+
 it("copes with a scribble that crosses every row thousands of times", async () => {
   using opened = await openCubes();
   const scribble = Array.from({ length: 3000 }, (_, i) => ({ x: i * 0.132, y: i % 2 ? 299 : 1 }));

@@ -653,7 +653,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       throw new CadViewerError({ reason: "out-of-memory" });
     }
     const bounds = measureModel(model, explode);
-    const { matrix, near, far } = lookAt(model, bounds, camera, width / height);
+    const aspect = width / height;
+    const { eye, near, far } = lookAt(model, bounds, camera, aspect);
+    // Measured from the eye. From an origin far away, rounding would tell apart parts that touch.
+    const atEye = { ...camera, target: subtract(camera.target, eye) };
+    const matrix = viewProjection(atEye, aspect, near, far);
     // What the depth of a point changes by if it moves that share of its way to the eye.
     const nudge = (ROUNDING * 2 * near * far) / (far - near);
     const numbers = texture(wide, tall, gl.RG32UI);
@@ -679,6 +683,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const at = use("numbers");
     gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
     gl.uniform1f(at("explode"), explode);
+    gl.uniform3f(at("eye"), ...eye);
     gl.uniform1f(at("nudge"), 0);
     const drawNumbers = (batches: ReadonlyArray<Batch>, mode: number) => {
       for (const batch of batches) {
