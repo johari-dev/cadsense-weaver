@@ -1,0 +1,586 @@
+import type { CadDraft, CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
+import { msg } from "gt-react";
+import type * as Schema from "effect/Schema";
+
+type Json = Schema.Json;
+type JsonObject = { readonly [key: string]: Json };
+type Features = ReadonlyArray<OnshapeFeature>;
+
+const isObject = (value: Json | undefined): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const objectsIn = (value: Json | undefined): ReadonlyArray<JsonObject> =>
+  Array.isArray(value) ? value.filter(isObject) : [];
+
+export const SIZE_LABELS = {
+  angle: msg("Angle"),
+  boreDepth: msg("Counterbore depth"),
+  boreDiameter: msg("Counterbore diameter"),
+  count: msg("Count"),
+  depth: msg("Depth"),
+  diameter: msg("Diameter"),
+  distance: msg("Distance"),
+  draft: msg("Draft"),
+  length: msg("Length"),
+  offset: msg("Offset"),
+  radius: msg("Radius"),
+  second: msg("Second distance"),
+  secondCount: msg("Second count"),
+  secondDepth: msg("Second depth"),
+  secondDraft: msg("Second draft"),
+  sinkAngle: msg("Countersink angle"),
+  sinkDiameter: msg("Countersink diameter"),
+  tapDepth: msg("Tapped depth"),
+  thickness: msg("Thickness"),
+  value: msg("Value"),
+  width: msg("Width"),
+};
+export type SizeLabel = keyof typeof SIZE_LABELS;
+
+export interface FeatureSize {
+  /** Names the input within its feature: a `parameterId`, or `constraint/parameterId` in a sketch. */
+  readonly key: string;
+  /** Null for an input of a feature type we do not know, which is shown by its `parameterId`. */
+  readonly label: SizeLabel | null;
+  readonly parameterId: string;
+  readonly expression: string;
+}
+
+type Inputs = ReadonlyMap<string, Json | undefined>;
+type SizeRule = readonly [parameterId: string, label: SizeLabel, used?: boolean];
+
+const inputsOf = (feature: OnshapeFeature): Inputs =>
+  new Map(
+    objectsIn(feature.parameters).flatMap((parameter) =>
+      typeof parameter.parameterId === "string" ? [[parameter.parameterId, parameter.value]] : [],
+    ),
+  );
+
+/** Wall thicknesses that extrude, revolve and thicken share. */
+const wallSizes = (inputs: Inputs, used: boolean): ReadonlyArray<SizeRule> => [
+  ["thickness", "thickness", used && inputs.get("midplane") === true],
+  ["thickness1", "thickness", used && inputs.get("midplane") !== true],
+  ["thickness2", "thickness", used && inputs.get("midplane") !== true],
+];
+
+/**
+ * The sizes each feature type uses, by the rules in Onshape's standard library. A saved feature also
+ * holds inputs its other settings switch off, which must not be offered. API-made features leave
+ * inputs out, so a missing one means Onshape's default.
+ */
+const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<SizeRule>>> = {
+  extrude: (inputs) => {
+    const is = (id: string) => inputs.get(id) === true;
+    const second = is("hasSecondDirection") && !is("symmetric");
+    return [
+      ["depth", "depth", (inputs.get("endBound") ?? "BLIND") === "BLIND"],
+      ["offsetDistance", "offset", is("hasOffset")],
+      ["draftAngle", "draft", is("hasDraft")],
+      [
+        "secondDirectionDepth",
+        "secondDepth",
+        second && (inputs.get("secondDirectionBound") ?? "BLIND") === "BLIND",
+      ],
+      ["secondDirectionOffsetDistance", "offset", second && is("hasSecondDirectionOffset")],
+      ["secondDirectionDraftAngle", "secondDraft", second && is("hasSecondDirectionDraft")],
+      [
+        "startOffsetDistance",
+        "offset",
+        is("startOffset") && (inputs.get("startOffsetBound") ?? "BLIND") === "BLIND",
+      ],
+      ...wallSizes(inputs, inputs.get("bodyType") === "THIN"),
+    ];
+  },
+  revolve: (inputs) => {
+    const partial = inputs.get("fullRevolve") === false;
+    return [
+      ["angle", "angle", partial && (inputs.get("endBound") ?? "BLIND") === "BLIND"],
+      [
+        "angleBack",
+        "angle",
+        partial &&
+          inputs.get("hasStartBound") === true &&
+          (inputs.get("startBound") ?? "BLIND") === "BLIND",
+      ],
+      ...wallSizes(inputs, inputs.get("bodyType") === "THIN"),
+    ];
+  },
+  fillet: (inputs) => {
+    const edge = (inputs.get("filletType") ?? "EDGE") === "EDGE";
+    const byRadius = (inputs.get("blendControlType") ?? "RADIUS") === "RADIUS";
+    const circular = (inputs.get("crossSection") ?? "CIRCULAR") === "CIRCULAR";
+    return [
+      ["radius", "radius", edge && byRadius && circular],
+      ["nonCircularRadius", "radius", edge && byRadius && !circular],
+      ["width", "width", edge && !byRadius],
+    ];
+  },
+  chamfer: (inputs) => {
+    const type = inputs.get("chamferType") ?? "EQUAL_OFFSETS";
+    return [
+      ["width", "distance", type !== "TWO_OFFSETS"],
+      ["width1", "distance", type === "TWO_OFFSETS"],
+      ["width2", "second", type === "TWO_OFFSETS"],
+      ["angle", "angle", type === "OFFSET_ANGLE"],
+    ];
+  },
+  hole: (inputs) => {
+    const v2 = inputs.get("isV2") !== false;
+    const v3 = v2 && (inputs.get("holeVersion") ?? "V3") === "V3";
+    const style = inputs.get(v2 ? "styleV2" : "style");
+    const end = inputs.get(v2 ? "endStyleV2" : "endStyle");
+    const blind = end === "BLIND" || end === "BLIND_IN_LAST";
+    const suffix = v3 ? "V3" : "";
+    return [
+      [v3 ? "holeDiameterV3" : v2 ? "holeDiameterV2" : "holeDiameter", "diameter"],
+      [`holeDepth${suffix}`, "depth", blind],
+      [`cBoreDiameter${suffix}`, "boreDiameter", style === "C_BORE"],
+      [`cBoreDepth${suffix}`, "boreDepth", style === "C_BORE"],
+      [`cSinkDiameter${suffix}`, "sinkDiameter", style === "C_SINK"],
+      [`cSinkAngle${suffix}`, "sinkAngle", style === "C_SINK"],
+      [
+        `tappedDepth${suffix}`,
+        "tapDepth",
+        inputs.get("showTappedDepth") === true &&
+          (end !== "THROUGH" || inputs.get("isTappedThrough") === false),
+      ],
+    ];
+  },
+  shell: () => [["thickness", "thickness"]],
+  thicken: (inputs) => wallSizes(inputs, true),
+  rib: () => [["thickness", "thickness"]],
+  linearPattern: (inputs) => [
+    ["distance", "distance"],
+    ["instanceCount", "count"],
+    ["distanceTwo", "second", inputs.get("hasSecondDir") === true],
+    ["instanceCountTwo", "secondCount", inputs.get("hasSecondDir") === true],
+  ],
+  circularPattern: () => [
+    ["angle", "angle"],
+    ["instanceCount", "count"],
+  ],
+  cPlane: (inputs) => [
+    ["offset", "offset", inputs.get("cplaneType") === "OFFSET"],
+    ["angle", "angle", inputs.get("cplaneType") === "LINE_ANGLE"],
+  ],
+  assignVariable: (inputs) =>
+    (inputs.get("mode") ?? "ASSIGNED") === "ASSIGNED"
+      ? [
+          ["lengthValue", "value", inputs.get("variableType") === "LENGTH"],
+          ["angleValue", "value", inputs.get("variableType") === "ANGLE"],
+          ["numberValue", "value", inputs.get("variableType") === "NUMBER"],
+          ["anyValue", "value", inputs.get("variableType") === "ANY"],
+        ]
+      : [],
+};
+
+const DIMENSION_LABELS: Readonly<Record<string, SizeLabel>> = {
+  DIAMETER: "diameter",
+  RADIUS: "radius",
+  LENGTH: "length",
+  ANGLE: "angle",
+};
+
+const isQuantity = (parameter: JsonObject) => parameter.btType === "BTMParameterQuantity-147";
+
+const constraintSizeKey = (constraint: JsonObject, parameter: JsonObject) =>
+  `${String(constraint.entityId)}/${String(parameter.parameterId)}`;
+
+/** `typeKnown` is false when we cannot tell which of the feature's inputs its settings switch off. */
+export const sizesOf = (
+  feature: OnshapeFeature,
+): { readonly sizes: ReadonlyArray<FeatureSize>; readonly typeKnown: boolean } => {
+  const size = (key: string, label: SizeLabel | null, parameter: JsonObject) => {
+    const { parameterId, expression } = parameter;
+    return isQuantity(parameter) &&
+      typeof parameterId === "string" &&
+      typeof expression === "string"
+      ? [{ key, label, parameterId, expression }]
+      : [];
+  };
+
+  // A dimension's other quantities say where its label sits in the drawing.
+  const dimensions = objectsIn(feature.constraints).flatMap((constraint) =>
+    objectsIn(constraint.parameters)
+      .filter(({ parameterId }) => parameterId === "length" || parameterId === "angle")
+      .flatMap((parameter) =>
+        size(
+          constraintSizeKey(constraint, parameter),
+          DIMENSION_LABELS[String(constraint.constraintType)] ?? "distance",
+          parameter,
+        ),
+      ),
+  );
+  if (feature.featureType === "newSketch") return { sizes: dimensions, typeKnown: true };
+
+  const parameters = objectsIn(feature.parameters);
+  const rules = SIZE_RULES[feature.featureType]?.(inputsOf(feature));
+  if (rules === undefined) {
+    return {
+      sizes: parameters.flatMap((parameter) =>
+        size(String(parameter.parameterId), null, parameter),
+      ),
+      typeKnown: false,
+    };
+  }
+  return {
+    sizes: rules.flatMap(([parameterId, label, used = true]) =>
+      used
+        ? parameters
+            .filter((parameter) => parameter.parameterId === parameterId)
+            .flatMap((parameter) => size(parameterId, label, parameter))
+        : [],
+    ),
+    typeKnown: true,
+  };
+};
+
+/** Replaces one size's expression and leaves every other field as Onshape sent it. */
+export const setSize = (
+  feature: OnshapeFeature,
+  key: string,
+  expression: string,
+): OnshapeFeature => {
+  const change = (value: Json | undefined, keyOf: (parameter: JsonObject) => string) =>
+    Array.isArray(value)
+      ? value.map((parameter: Json) =>
+          isObject(parameter) && isQuantity(parameter) && keyOf(parameter) === key
+            ? { ...parameter, expression }
+            : parameter,
+        )
+      : value;
+  const { parameters, constraints } = feature;
+  return {
+    ...feature,
+    ...(parameters === undefined
+      ? {}
+      : { parameters: change(parameters, ({ parameterId }) => String(parameterId))! }),
+    ...(Array.isArray(constraints)
+      ? {
+          constraints: constraints.map((constraint: Json) =>
+            isObject(constraint) && constraint.parameters !== undefined
+              ? {
+                  ...constraint,
+                  parameters: change(constraint.parameters, (parameter) =>
+                    constraintSizeKey(constraint, parameter),
+                  )!,
+                }
+              : constraint,
+          ),
+        }
+      : {}),
+  };
+};
+
+const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
+const BARE_NUMBER = new RegExp(`^${NUMBER}$`, "i");
+const NUMBER_WITH_UNIT = new RegExp(String.raw`^${NUMBER}\s*\*?\s*([a-z]+)$`, "i");
+
+/** How much of `expression` is a leading number, or all of it when it is not a number with a unit. */
+export const numberLength = (expression: string): number =>
+  NUMBER_WITH_UNIT.test(expression)
+    ? (new RegExp(`^${NUMBER}`, "i").exec(expression)?.[0].length ?? expression.length)
+    : expression.length;
+
+/** Known inputs that take a plain number. Every other known size needs a unit. */
+const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "anyValue"]);
+
+/**
+ * What to save for the text typed over `size`. A bare number takes the unit it replaces. Anything
+ * else is kept exactly as typed, because only Onshape evaluates expressions.
+ */
+export const typedExpression = (
+  typed: string,
+  size: FeatureSize,
+): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" } => {
+  const expression = typed.trim();
+  if (expression === "") return { problem: "empty" };
+  if (!BARE_NUMBER.test(expression) || BARE_NUMBER.test(size.expression.trim())) {
+    return { expression };
+  }
+  const unit = NUMBER_WITH_UNIT.exec(size.expression.trim())?.[1];
+  if (unit !== undefined) return { expression: `${expression} ${unit}` };
+  return size.label === null || UNITLESS.has(size.parameterId)
+    ? { expression }
+    : { problem: "needs-unit" };
+};
+
+const variableName = (feature: OnshapeFeature) => {
+  if (feature.featureType !== "assignVariable") return null;
+  const name = inputsOf(feature).get("name");
+  return typeof name === "string" ? name : null;
+};
+
+export interface CadVariable {
+  readonly name: string;
+  readonly expression: string;
+  /** Null for a variable that no feature in this Part Studio defines, which is read-only here. */
+  readonly featureId: OnshapeFeatureId | null;
+  /** Null when the variable is measured or read from a table, so there is nothing to type. */
+  readonly size: FeatureSize | null;
+}
+
+export const variablesOf = (
+  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+): ReadonlyArray<CadVariable> => {
+  const own = draft.workingFeatures.flatMap((feature): CadVariable[] => {
+    const name = variableName(feature);
+    if (name === null) return [];
+    const size = sizesOf(feature).sizes[0] ?? null;
+    return [{ name, expression: size?.expression ?? "", featureId: feature.featureId, size }];
+  });
+  // The tables are as old as the last sync, so they still list variables the draft has deleted.
+  const seen = new Set([
+    ...own.map(({ name }) => name),
+    ...draft.baseFeatures.flatMap((feature) => variableName(feature) ?? []),
+  ]);
+  const others = draft.variableTables
+    .flatMap(({ variables }) => variables)
+    .filter(({ name }) => !seen.has(name))
+    .map(({ name, expression }): CadVariable => ({
+      name,
+      expression,
+      featureId: null,
+      size: null,
+    }));
+  return [...own, ...others];
+};
+
+const usedVariables = (expression: string) =>
+  Array.from(expression.matchAll(/#([\p{L}_][\p{L}\p{N}_]*)/gu), ([, name]) => name!);
+
+/** The first variable in `expression` that nothing above the feature defines. */
+export const unknownVariable = (
+  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  featureId: OnshapeFeatureId,
+  expression: string,
+): string | null => {
+  const above = new Set<string | null>();
+  for (const feature of draft.workingFeatures) {
+    if (feature.featureId === featureId) break;
+    above.add(variableName(feature));
+  }
+  for (const variable of variablesOf(draft)) {
+    if (variable.featureId === null) above.add(variable.name);
+  }
+  return usedVariables(expression).find((name) => !above.has(name)) ?? null;
+};
+
+/** The features that a pattern repeats. */
+export const repeatedFeatureIds = (feature: OnshapeFeature): ReadonlyArray<string> =>
+  objectsIn(feature.parameters)
+    .flatMap(({ featureIds }): ReadonlyArray<Json> => (Array.isArray(featureIds) ? featureIds : []))
+    .filter((id): id is string => typeof id === "string");
+
+/**
+ * Text of a pick Onshape saved in compressed form, which names the features it was made from. The
+ * longer form is `&`, its length in hex, `$`, then zlib data in base64. Null when it cannot be read.
+ */
+const readCompressedPick = async (pick: string): Promise<string | null> => {
+  if (pick.startsWith("%")) return pick;
+  const packed = /^&[0-9a-f]+\$(.+)$/i.exec(pick)?.[1];
+  if (packed === undefined) return null;
+  try {
+    const bytes = Uint8Array.from(atob(packed), (character) => character.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    return await new Response(stream).text();
+  } catch {
+    return null;
+  }
+};
+
+interface FeatureReferences {
+  readonly text: ReadonlyArray<string>;
+  readonly variables: ReadonlySet<string>;
+  /** Some pick could not be read, so it may refer to any earlier feature. */
+  readonly unreadable: boolean;
+}
+
+const referencesOf = async (feature: OnshapeFeature): Promise<FeatureReferences> => {
+  const text: Array<string> = [];
+  const picks: Array<string> = [];
+  const variables = new Set<string>();
+  let unreadable = false;
+  const visit = (value: Json, key: string) => {
+    if (typeof value === "string") {
+      if (key === "expression") for (const name of usedVariables(value)) variables.add(name);
+      else if (key === "queryString" || key === "featureId" || key === "featureIds") {
+        text.push(value);
+        for (const [, pick] of value.matchAll(/qCompressed\(\s*[\d.]+\s*,\s*"([^"]*)"/g)) {
+          picks.push(pick!);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(value)) return value.forEach((item: Json) => visit(item, key));
+    if (!isObject(value)) return;
+    const { deterministicIds, queryString } = value;
+    if (
+      Array.isArray(deterministicIds) &&
+      deterministicIds.length > 0 &&
+      (typeof queryString !== "string" || queryString.trim() === "")
+    ) {
+      unreadable = true;
+    }
+    for (const [name, item] of Object.entries(value)) visit(item, name);
+  };
+  const { featureId: _own, ...inputs } = feature;
+  visit(inputs, "");
+  for (const pick of await Promise.all(picks.map(readCompressedPick))) {
+    if (pick === null) unreadable = true;
+    else text.push(pick);
+  }
+  return { text, variables, unreadable };
+};
+
+/**
+ * Features that would lose something if `featureId` were deleted, directly or through one another, in
+ * build order. `unreadable` lists later features whose picks could not be checked.
+ */
+export const dependentsOf = async (
+  features: Features,
+  featureId: OnshapeFeatureId,
+): Promise<{ readonly dependents: Features; readonly unreadable: Features }> => {
+  const start = features.findIndex((feature) => feature.featureId === featureId);
+  const deleted = features[start];
+  if (deleted === undefined) return { dependents: [], unreadable: [] };
+  const later = features.slice(start + 1);
+  const references = await Promise.all(later.map(referencesOf));
+
+  const lost = [deleted];
+  const dependents = later.filter((feature, index) => {
+    const { text, variables } = references[index]!;
+    const depends = lost.some((source) => {
+      const name = variableName(source);
+      return (
+        text.some((value) => value.includes(source.featureId)) ||
+        (name !== null && variables.has(name))
+      );
+    });
+    if (depends) lost.push(feature);
+    return depends;
+  });
+  const known = new Set(dependents);
+  return {
+    dependents,
+    unreadable: later.filter(
+      (feature, index) => references[index]!.unreadable && !known.has(feature),
+    ),
+  };
+};
+
+/** The operations that turn `from` into `to`. A feature that changed place is deleted and added again. */
+export const draftOperations = (from: Features, to: Features): ReadonlyArray<CadOperation> => {
+  const before = new Map(from.map((feature, index) => [feature.featureId, { feature, index }]));
+  const inPlace = new Set<OnshapeFeatureId>();
+  let last = -1;
+  for (const { featureId } of to) {
+    const index = before.get(featureId)?.index;
+    if (index === undefined || index < last) continue;
+    inPlace.add(featureId);
+    last = index;
+  }
+  return [
+    ...from
+      .filter(({ featureId }) => !inPlace.has(featureId))
+      .toReversed()
+      .map(({ featureId }): CadOperation => ({ _tag: "delete-feature", featureId })),
+    ...to.flatMap((feature, index): CadOperation[] => {
+      if (!inPlace.has(feature.featureId)) {
+        return [{ _tag: "add-feature", feature, afterFeatureId: to[index - 1]?.featureId ?? null }];
+      }
+      return Equal.equals(before.get(feature.featureId)?.feature, feature)
+        ? []
+        : [{ _tag: "update-feature", feature }];
+    }),
+  ];
+};
+
+/** What one saved step did, for naming it. */
+export type DraftStep =
+  | { readonly kind: "none" }
+  | { readonly kind: "several"; readonly count: number }
+  | { readonly kind: "add" | "delete" | "suppress" | "unsuppress" | "edit"; readonly name: string }
+  | { readonly kind: "rename"; readonly from: string; readonly to: string }
+  | { readonly kind: "variable"; readonly name: string; readonly expression: string }
+  | { readonly kind: "size"; readonly name: string; readonly size: FeatureSize };
+
+const editStep = (before: OnshapeFeature, after: OnshapeFeature): DraftStep => {
+  const { name } = after;
+  // Same content in another place in the list.
+  if (Equal.equals(before, after)) return { kind: "edit", name };
+  if (Equal.equals({ ...before, suppressed: after.suppressed }, after)) {
+    return { kind: after.suppressed === true ? "suppress" : "unsuppress", name };
+  }
+  if (Equal.equals({ ...before, name }, after))
+    return { kind: "rename", from: before.name, to: name };
+  const old = new Map(sizesOf(before).sizes.map(({ key, expression }) => [key, expression]));
+  const [size, ...rest] = sizesOf(after).sizes.filter(
+    ({ key, expression }) => old.get(key) !== expression,
+  );
+  if (
+    size === undefined ||
+    rest.length > 0 ||
+    !Equal.equals(setSize(before, size.key, size.expression), after)
+  ) {
+    return { kind: "edit", name };
+  }
+  const variable = variableName(after);
+  return variable === null
+    ? { kind: "size", name, size }
+    : { kind: "variable", name: variable, expression: size.expression };
+};
+
+export const draftStep = (before: Features, after: Features): DraftStep => {
+  const changed = new Map<OnshapeFeatureId, DraftStep>();
+  const old = new Map(before.map((feature) => [feature.featureId, feature]));
+  for (const operation of draftOperations(before, after)) {
+    const featureId =
+      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
+    const previous = old.get(featureId);
+    if (operation._tag === "delete-feature") {
+      changed.set(featureId, { kind: "delete", name: previous!.name });
+    } else {
+      const { feature } = operation;
+      changed.set(
+        featureId,
+        previous === undefined ? { kind: "add", name: feature.name } : editStep(previous, feature),
+      );
+    }
+  }
+  const [step] = changed.values();
+  if (step === undefined) return { kind: "none" };
+  return changed.size === 1 ? step : { kind: "several", count: changed.size };
+};
+
+/** One saved version of the draft, as the server lists it. */
+export interface CadDraftVersion {
+  readonly revision: number;
+  readonly author: "user" | "agent" | "files";
+  readonly savedAt: string;
+  /** Equal for two versions with the same features. */
+  readonly contentId: string;
+}
+
+/**
+ * Where undo and redo lead, worked out from the saved versions alone so that a reload or another
+ * window agrees. A version equal to the one before the current step was an undo, and one equal to
+ * the last undone step was a redo. `history` is newest first.
+ */
+export const undoRedo = (
+  history: ReadonlyArray<CadDraftVersion>,
+): { readonly undo: number | null; readonly redo: number | null } => {
+  const past: Array<CadDraftVersion> = [];
+  const undone: Array<CadDraftVersion> = [];
+  for (const version of history.toReversed()) {
+    const { contentId } = version;
+    if (contentId === past.at(-1)?.contentId) continue;
+    if (contentId === past.at(-2)?.contentId) undone.push(past.pop()!);
+    else if (contentId === undone.at(-1)?.contentId) past.push(undone.pop()!);
+    else {
+      past.push(version);
+      undone.length = 0;
+    }
+  }
+  return { undo: past.at(-2)?.revision ?? null, redo: undone.at(-1)?.revision ?? null };
+};
