@@ -463,9 +463,9 @@ function ReadyToMerge(
         {problems.length === 0 ? (
           <T>Every feature rebuilt on the temporary branch.</T>
         ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
-          <T>Every feature rebuilt, but some have warnings. Look at them before you merge.</T>
+          <T>Some features have warnings. Look at them before you merge.</T>
         ) : (
-          <T>Your changes broke nothing on the temporary branch.</T>
+          <T>Your changes caused no new errors in this Part Studio.</T>
         )}{" "}
         <T>Merging updates your main workspace.</T>
       </p>
@@ -864,9 +864,15 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             {isMixedMerge(batch) ? (
-              <T>Every feature that worked before still rebuilt after the merge.</T>
+              <T>
+                There are no new errors in this Part Studio after the merge. Other tabs were not
+                checked.
+              </T>
             ) : (
-              <T>The changes reached your main workspace, and nothing broke.</T>
+              <T>
+                The changes reached your main workspace and caused no new errors in this Part
+                Studio. Other tabs were not checked.
+              </T>
             )}
           </p>
           <MixedMerge batch={batch} />
