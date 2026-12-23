@@ -6,11 +6,16 @@ import { OnshapeCall } from "./cadOnshape.ts";
 import { CAD_WS_METHODS } from "./cadRpc.ts";
 import { WsRpcGroup } from "./rpc.ts";
 
-// Ways these contracts can fail their callers:
-// - a feature loses or changes a field we do not type on its way to a client and back, so Apply
-//   writes a damaged feature to Onshape
-// - a write is accepted on the read route, before the user clicked Apply
-// - a path reaches another host, or carries its own query past the bridge's allowlist
+// Failures these guard against: a feature loses a field we do not type on its way to a client and
+// back, so Apply writes a damaged feature; the read route accepts a write before the user clicked
+// Apply; a path reaches another host or slips past the bridge's allowlist.
+
+const updateDraft = WsRpcGroup.requests.get(CAD_WS_METHODS.updateDraft);
+if (updateDraft === undefined) throw new Error("cad.updateDraft is not registered");
+const wire = Schema.toCodecJson(updateDraft.payloadSchema);
+const decodeWire = Schema.decodeUnknownSync(wire);
+const encodeWire = Schema.encodeUnknownSync(wire);
+const decodeCall = Schema.decodeUnknownExit(OnshapeCall, { onExcessProperty: "error" });
 
 const feature = {
   btType: "BTMFeature-134",
@@ -35,9 +40,6 @@ const feature = {
 
 describe("CAD contracts", () => {
   it("keeps every field of a feature across the RPC", () => {
-    const updateDraft = WsRpcGroup.requests.get(CAD_WS_METHODS.updateDraft);
-    if (updateDraft === undefined) throw new Error("cad.updateDraft is not registered");
-    const wire = Schema.toCodecJson(updateDraft.payloadSchema);
     const payload = {
       threadId: "thread-1",
       revision: 3,
@@ -47,14 +49,13 @@ describe("CAD contracts", () => {
       ],
     };
 
-    const decoded = Schema.decodeUnknownSync(wire)(payload);
-    expect(Schema.encodeUnknownSync(wire)(decoded)).toEqual(payload);
+    expect(encodeWire(decodeWire(payload))).toEqual(payload);
   });
 
   it("writes only on the apply route", () => {
     const accepts = (call: object) =>
       Exit.isSuccess(
-        Schema.decodeUnknownExit(OnshapeCall, { onExcessProperty: "error" })({
+        decodeCall({
           path: "/partstudios/d/1/w/2/e/3/features",
           ...call,
         }),
@@ -69,7 +70,7 @@ describe("CAD contracts", () => {
 
   it("only accepts paths below the API root", () => {
     const accepts = (path: string) =>
-      Exit.isSuccess(Schema.decodeUnknownExit(OnshapeCall)({ route: "read", method: "GET", path }));
+      Exit.isSuccess(decodeCall({ route: "read", method: "GET", path }));
 
     expect(accepts("/partstudios/d/1/w/2/e/3/features/featureid/F%2F0")).toBe(true);
     for (const path of [

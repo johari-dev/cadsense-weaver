@@ -37,7 +37,7 @@ export const CadPart = Schema.Struct({
   /** Into the header's `meshes`. */
   mesh: NonNegativeInt,
   /** Column-major 4x4. Rotation and translation only, so mirrored parts need a mesh of their own. */
-  transform: Schema.Array(Schema.Finite).check(Schema.isLengthBetween(16, 16)),
+  transform: Schema.Array(Schema.Finite).check(Schema.isMinLength(16), Schema.isMaxLength(16)),
   color: CadColor,
   /** Faces painted differently from the part, by position in `faceIds`. */
   faceColors: Schema.Array(Schema.Struct({ face: NonNegativeInt, color: CadColor })),
@@ -54,12 +54,9 @@ export type CadPart = typeof CadPart.Type;
 const Section = Schema.Struct({ byteOffset: NonNegativeInt, length: NonNegativeInt });
 
 /**
- * The JSON header of a model file. A worker can fetch the file, or be sent its ArrayBuffer as a
- * transferable, and point typed arrays straight at the sections.
- *
- * Layout, little-endian: the ASCII bytes `CADM`, a uint32 header length in bytes, the header as
- * UTF-8 padded with spaces to a multiple of 4, then the sections, each starting on a multiple of 4.
- * Lengths are meters.
+ * File layout, little-endian: ASCII `CADM`, the header's uint32 byte length, this header as UTF-8 JSON
+ * padded with spaces to a multiple of 4, then the sections, each 4-byte aligned. Typed arrays can
+ * view the sections in place, so a worker can take the ArrayBuffer as a transferable. Units: meters.
  */
 export const CadModelHeader = Schema.Struct({
   formatVersion: Schema.Literal(1),
