@@ -71,6 +71,8 @@ export class CadModels extends Context.Service<
       readonly edgesJson: Uint8Array;
       /** By part id, used where the glTF is white, as it is for parts on Onshape's automatic color. */
       readonly partColors: ReadonlyMap<string, CadColor>;
+      /** By part id, whether it is a solid and not a surface. Unknown parts are left out. */
+      readonly solidParts: ReadonlyMap<string, boolean>;
       /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
       readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
     }) => Effect.Effect<CadModelFile | null, CadLocalError>;
@@ -262,6 +264,7 @@ const make = Effect.gen(function* () {
     const output = inFolder("model.cadm");
     const details: ModelDetails = {
       partColors: Object.fromEntries(input.partColors),
+      solidParts: Object.fromEntries(input.solidParts),
       faceFeatureIds: Object.fromEntries(input.faceFeatureIds),
     };
     yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);

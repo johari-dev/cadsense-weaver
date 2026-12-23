@@ -348,7 +348,7 @@ type SaveInput = Parameters<CadModels.CadModels["Service"]["save"]>[0];
 const save = Effect.fn("test.save")(function* (
   name: string,
   { facesGlb, edgesJson }: Pick<SaveInput, "facesGlb" | "edgesJson">,
-  more?: Partial<Pick<SaveInput, "source" | "partColors" | "faceFeatureIds">>,
+  more?: Partial<Pick<SaveInput, "source" | "partColors" | "solidParts" | "faceFeatureIds">>,
 ) {
   const models = yield* CadModels.CadModels;
   const saved = yield* models.save({
@@ -358,6 +358,7 @@ const save = Effect.fn("test.save")(function* (
     edgesJson,
     source: synced,
     partColors: new Map(),
+    solidParts: new Map(),
     faceFeatureIds: new Map(),
     ...more,
   });
@@ -447,6 +448,30 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "says which parts are solids, also where they share a mesh, and nothing if unknown",
+    () =>
+      Effect.gen(function* () {
+        const parts = ["SOLID", "SURFACE", "UNKNOWN"].map((id, at): SyntheticPart => ({
+          ...plate,
+          id,
+          position: [at, 0, 0],
+        }));
+        const model = yield* save("solids", synthetic(parts), {
+          solidParts: new Map([
+            ["SOLID", true],
+            ["SURFACE", false],
+          ]),
+        });
+        const { bytes } = yield* download(model.relativeUrl);
+        expect(drawn(bytes).map(({ part }) => [part.partId, part.mesh, part.isSolid])).toEqual([
+          ["SOLID", 0, true],
+          ["SURFACE", 0, false],
+          ["UNKNOWN", 0, undefined],
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("never borrows a mesh that does not fit", () =>
     Effect.gen(function* () {
       const parts = synthetic([
@@ -506,6 +531,7 @@ it.layer(layerTest)("CadModels", (it) => {
           facesGlb,
           edgesJson,
           partColors: new Map(),
+          solidParts: new Map(),
           faceFeatureIds: new Map(),
         };
         const before = yield* saveRecorded("no parts");

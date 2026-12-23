@@ -143,9 +143,12 @@ const makeOnshape = () => {
       };
     if (path.startsWith("/parts/"))
       return [
-        { partId: "no color", appearance: null },
+        { partId: "no color", appearance: null, bodyType: "solid" },
+        { partId: "surface", appearance: null, bodyType: "sheet" },
+        { partId: "no body type", appearance: null },
         {
           partId: "JHD",
+          bodyType: "solid",
           appearance: { color: { red: 1, green: 2, blue: 3 }, opacity: 255, isGenerated: true },
         },
       ];
@@ -673,6 +676,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             facesGlb: new TextEncoder().encode(`${pin}/gltf FINE`),
             edgesJson: new TextEncoder().encode(`${pin}/tessellatededges FINE`),
             partColors: new Map([["JHD", [1, 2, 3, 255]]]),
+            solidParts: new Map([
+              ["no color", true],
+              ["surface", false],
+              ["JHD", true],
+            ]),
             faceFeatureIds: new Map(),
           },
         ]);
@@ -764,6 +772,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(new TextDecoder().decode(saved?.facesGlb)).toMatch(/gltf MEDIUM$/);
         expect(new TextDecoder().decode(saved?.edgesJson)).toMatch(/edges MEDIUM$/);
         expect(saved?.partColors).toEqual(new Map());
+        expect(saved?.solidParts).toEqual(new Map());
       }),
     );
 

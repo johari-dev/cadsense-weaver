@@ -81,6 +81,10 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       const makers = header.parts.flatMap(({ faceFeatureIds }) => faceFeatureIds);
       assert.isTrue(makers.length > 0 && makers.every((ids) => ids.length > 0));
       assert.isTrue(makers.flat().every((maker) => known.has(maker)));
+      assert.deepEqual(
+        header.parts.map(({ isSolid }) => isSolid),
+        [true],
+      );
 
       const second = yield* build("bracket", bracket.features.slice(0, -1));
       if (second.type !== "built") return assert.fail(second.reason);

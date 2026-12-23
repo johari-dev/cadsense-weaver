@@ -71,8 +71,10 @@ const PartColor = Schema.Struct({
     opacity: Schema.Int,
   }),
 });
+const PartBody = Schema.Struct({ partId: Schema.String, bodyType: Schema.String });
 const decodeParts = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
 const decodePartColor = Schema.decodeUnknownOption(PartColor);
+const decodePartBody = Schema.decodeUnknownOption(PartBody);
 const isColor = Schema.is(CadColor);
 
 /** The script's map of feature id to face ids, in Onshape's encoding of FeatureScript values. */
@@ -221,26 +223,38 @@ export const make = (
       { concurrency: 2 },
     );
 
-  /** Colors are worth having, not worth failing for: a part without one is drawn gray. */
-  const partColors = (microversionId: OnshapeMicroversionId) =>
+  /**
+   * What the parts list adds to the shapes. Worth having, not worth failing for: a part without a color
+   * is drawn gray, and one that is not known to be a solid is cut open without an inside.
+   */
+  const partDetails = (microversionId: OnshapeMicroversionId) =>
     get(`/parts/d/${studio.documentId}/m/${microversionId}/e/${studio.elementId}`).pipe(
       Effect.flatMap(({ body }) => decodeParts(body)),
-      Effect.map(
-        (parts) =>
-          new Map(
-            parts.flatMap((part) => {
-              const decoded = decodePartColor(part);
-              if (Option.isNone(decoded)) return [];
-              const { partId, appearance } = decoded.value;
-              const { red, green, blue } = appearance.color;
-              const rgba = [red, green, blue, appearance.opacity];
-              return isColor(rgba) ? [[partId, rgba] as const] : [];
-            }),
+      Effect.map((parts) => ({
+        partColors: new Map(
+          parts.flatMap((part) => {
+            const decoded = decodePartColor(part);
+            if (Option.isNone(decoded)) return [];
+            const { partId, appearance } = decoded.value;
+            const { red, green, blue } = appearance.color;
+            const rgba = [red, green, blue, appearance.opacity];
+            return isColor(rgba) ? [[partId, rgba] as const] : [];
+          }),
+        ),
+        solidParts: new Map(
+          parts.flatMap((part) =>
+            Option.toArray(decodePartBody(part)).map(
+              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
+            ),
           ),
-      ),
+        ),
+      })),
       Effect.catch((cause) =>
-        Effect.logWarning("Onshape did not give the parts' colors.", { cause }).pipe(
-          Effect.as(new Map<string, CadColor>()),
+        Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
+          Effect.as({
+            partColors: new Map<string, CadColor>(),
+            solidParts: new Map<string, boolean>(),
+          }),
         ),
       ),
     );
@@ -264,7 +278,7 @@ export const make = (
       facesGlb,
       // Only the faces can say that there are no parts. With parts, missing edges are an error.
       edgesJson: edgesJson ?? new Uint8Array(),
-      partColors: yield* partColors(microversionId),
+      ...(yield* partDetails(microversionId)),
     };
   });
 
