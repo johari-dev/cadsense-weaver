@@ -120,7 +120,7 @@ const SavedBatch = Schema.Struct({
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
   creatingBranch: Schema.Boolean,
-  /** Branches replaced because main moved, as they were checked. Kept until the user merges or discards. */
+  /** Branches replaced because main moved, as they were checked, and any made twice, as they were made. */
   retiredBranches: Schema.Array(
     Schema.Struct({ workspaceId: OnshapeWorkspaceId, microversionId: OnshapeMicroversionId }),
   ),
@@ -433,36 +433,65 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Finds the branch an earlier, cut-off attempt may have made, before making one. */
+  /**
+   * Takes over every branch with this attempt's own name. Its creation may have landed without us
+   * hearing of it, or twice, because a browser sends a request again when its connection closes. Later
+   * ones with that name are someone else's, so this is asked only while `creatingBranch` is set.
+   */
+  const adoptBranches = Effect.fn("CadBatches.adoptBranches")(function* (job: Job) {
+    const { batch, retiredBranches } = job.saved;
+    // A discard that was cut off frees a number, so a name can be one of an older branch.
+    const known = new Set(retiredBranches.map(({ workspaceId }) => workspaceId));
+    const all = yield* job.onshape.findBranches(branchName(job.saved));
+    const named = all.filter((one) => !known.has(one.id));
+    const current = named.find((one) => one.id === batch.branchWorkspaceId) ?? named[0];
+    const id = batch.branchWorkspaceId ?? current?.id ?? null;
+    // A new branch has the microversion of the main it was made from. So does its twin, unless someone
+    // has worked on it since.
+    const checkedAgainst =
+      batch.branchWorkspaceId === null ? (current?.microversion ?? null) : batch.checkedAgainst;
+    yield* job.set({
+      ...job.saved,
+      creatingBranch: false,
+      batch: { ...batch, branchWorkspaceId: id, checkedAgainst },
+      retiredBranches: [
+        ...retiredBranches,
+        ...named
+          .filter((one) => one.id !== id)
+          .map((twin) => ({
+            workspaceId: twin.id,
+            microversionId: checkedAgainst ?? twin.microversion,
+          })),
+      ],
+    });
+    return id;
+  });
+
   const ensureBranch = Effect.fn("CadBatches.ensureBranch")(function* (job: Job) {
-    const existing = job.saved.batch.branchWorkspaceId;
-    if (existing !== null) return existing;
-    const name = branchName(job.saved);
-    const cutOff = job.saved.creatingBranch
-      ? yield* job.onshape.findBranch(name).pipe(rejected("create-branch"))
-      : undefined;
+    const adopted = job.saved.creatingBranch
+      ? yield* adoptBranches(job).pipe(rejected("create-branch"))
+      : job.saved.batch.branchWorkspaceId;
+    if (adopted !== null) return adopted;
+
     yield* job.set({ ...job.saved, creatingBranch: true });
     const notCreated = () => job.set({ ...job.saved, creatingBranch: false });
-    const branch =
-      cutOff ??
-      (yield* job.onshape.createBranch(name).pipe(
-        Effect.tapError((error) => (mayHaveLanded(error) ? Effect.void : notCreated())),
-        rejected("create-branch"),
-      ));
+    const branch = yield* job.onshape.createBranch(branchName(job.saved)).pipe(
+      Effect.tapError((error) => (mayHaveLanded(error) ? Effect.void : notCreated())),
+      rejected("create-branch"),
+    );
     if (branch.id === job.mainId) {
       yield* notCreated();
       return yield* stopped("unexpected-result");
     }
     yield* job.set({
       ...job.saved,
-      creatingBranch: false,
       batch: {
         ...job.saved.batch,
         branchWorkspaceId: branch.id,
-        // A new branch answers with the microversion of the main it was made from.
         checkedAgainst: branch.microversion,
       },
     });
+    yield* adoptBranches(job).pipe(rejected("create-branch"));
     return branch.id;
   });
 
@@ -576,7 +605,13 @@ const make = Effect.gen(function* () {
         yield* (
           step._tag === "update"
             ? job.onshape.updateFeature(branchId, toSend(step.to, featureIds))
-            : job.onshape.deleteFeature(branchId, step.featureId)
+            : job.onshape.deleteFeature(branchId, step.featureId).pipe(
+                // Gone already, as when the request was sent twice. The check looks at the branch.
+                Effect.catchIf(
+                  (error) => BatchOnshape.isRejected(error) && error.status === 404,
+                  () => Effect.void,
+                ),
+              )
         ).pipe(sent);
         yield* job.set({ ...job.saved, landedSteps: index + 1 });
       }
@@ -811,12 +846,22 @@ const make = Effect.gen(function* () {
       const job = yield* jobOf(input);
       const { plan, state } = job.saved.batch;
       if (!isMerged(state)) return;
-      yield* mirror.sync({ threadId: input.threadId, discardRevision: plan.draftRevision }).pipe(
-        Effect.catchTags({
-          CadRequestError: (error) =>
-            Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
-        }),
-      );
+      const { threadId } = input;
+      const { microversionId } = state;
+      yield* mirror
+        .sync({
+          threadId,
+          discardRevision: plan.draftRevision,
+          // Only this main was seen to hold the draft. Someone may have restored an older one since.
+          expectedMicroversionId: microversionId,
+        })
+        .pipe(
+          // The draft has newer edits, so it stays. Anything else also keeps the branches.
+          Effect.catchIf(
+            (error) => error._tag === "CadRequestError" && error.reason === "draft-changed",
+            (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
+          ),
+        );
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
       }
@@ -1182,21 +1227,6 @@ const make = Effect.gen(function* () {
     (effect, { threadId }) => actions.withLock(threadId, effect),
   );
 
-  /** A branch whose creation was never answered may exist all the same. */
-  const findUnconfirmedBranch = Effect.fn("CadBatches.findUnconfirmedBranch")(function* (job: Job) {
-    if (!job.saved.creatingBranch) return;
-    const branch = yield* job.onshape.findBranch(branchName(job.saved));
-    yield* job.set({
-      ...job.saved,
-      creatingBranch: false,
-      batch: {
-        ...job.saved.batch,
-        branchWorkspaceId: branch?.id ?? null,
-        checkedAgainst: branch?.microversion ?? null,
-      },
-    });
-  });
-
   const discard = Effect.fn("CadBatches.discard")(
     function* (input: CadDiscardInput) {
       const job = yield* verifiedJobOf(input);
@@ -1214,10 +1244,10 @@ const make = Effect.gen(function* () {
       }
       // Main has the changes, so only the branches are left to remove.
       if (hasLanded(state)) {
-        yield* findUnconfirmedBranch(job).pipe(
-          Effect.andThen(removeBranches(job, { onlyUnchanged: false })),
-          BatchOnshape.refusedMeansBlocked,
-        );
+        yield* Effect.gen(function* () {
+          if (job.saved.creatingBranch) yield* adoptBranches(job);
+          yield* removeBranches(job, { onlyUnchanged: false });
+        }).pipe(BatchOnshape.refusedMeansBlocked);
         return published(job.saved);
       }
       let mayBeInMain = false;
@@ -1234,7 +1264,7 @@ const make = Effect.gen(function* () {
         mayBeInMain = isUnknown && job.saved.mergeSentAt !== null;
       }
       yield* Effect.gen(function* () {
-        yield* findUnconfirmedBranch(job);
+        if (job.saved.creatingBranch) yield* adoptBranches(job);
         yield* removeBranches(job, { onlyUnchanged: false });
         yield* job.setState({ _tag: "discarded", mayBeInMain });
         yield* dropShape(job);

@@ -165,9 +165,10 @@ export const make = (input: {
     /** Onshape allows a user few of these, so a batch reads a list only where nothing else can tell. */
     features: readFeatures,
 
-    findBranch: (name: string) =>
+    /** Every workspace with exactly this name. */
+    findBranches: (name: string) =>
       sendFor(Schema.Array(Workspace), { method: "GET", path: workspaces }).pipe(
-        Effect.map((all) => all.find((one) => one.name === name && one.id !== mainId)),
+        Effect.map((all) => all.filter((one) => one.name === name && one.id !== mainId)),
       ),
 
     createBranch: (name: string) =>
