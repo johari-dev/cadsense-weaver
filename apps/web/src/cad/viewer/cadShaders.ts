@@ -148,7 +148,8 @@ in vec3 facing;
 in vec4 base;
 in float state;
 uniform vec3 eye;
-uniform float faceState;
+/** 1 while drawing cut faces: the inside of a part, moved to the cut that the line of sight came in through. */
+uniform float cutFace;
 out vec4 result;
 void main() {
   cut();
@@ -156,12 +157,8 @@ void main() {
   vec3 at = world, n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
 #ifdef SECTION
-  // Seeing the inside of a closed part means the line of sight came in through the cut, so the
-  // cut face is what belongs here. The renderer gives it its depth afterwards.
   float reach = (plane.w - dot(eye, plane.xyz)) / dot(world - eye, plane.xyz);
-  if (!gl_FrontFacing && reach > 0.0 && reach < 1.0) {
-    // The cut face is not the highlighted face behind it.
-    if (faceState > 0.0) discard;
+  if (cutFace > 0.5 && !gl_FrontFacing && reach > 0.0 && reach < 1.0) {
     at = eye + (world - eye) * reach;
     n = plane.xyz;
     material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
@@ -233,7 +230,7 @@ uniform vec3 color;
 out vec4 result;
 void main() { cut(); result = vec4(color, 1.0); }`,
     ],
-    /** Only the depth of a section's plane, near the model. */
+    /** Only the depth of a section's plane, as far as the model reaches. */
     cut: [
       `${HEAD}
 uniform mat4 viewProjection;

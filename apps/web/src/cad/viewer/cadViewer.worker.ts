@@ -3,6 +3,7 @@ import {
   isCadViewerError,
   type CadCamera,
   type CadPickMode,
+  type CadSection,
 } from "./cadViewerTypes";
 import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
 import {
@@ -54,7 +55,7 @@ interface Shown extends CadScene {
 /** What was asked for. The next frame draws it. */
 let shown: Shown | null = null;
 /** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
-let replaced: { scene: Shown; goal: CadCamera | null } | null = null;
+let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas: { model: CadGpuModel; camera: CadCamera; size: typeof size } | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
@@ -168,7 +169,7 @@ function abandonShow(cause: unknown) {
   goal = replaced?.goal ?? null;
   movedAt = null;
   fitFrom = null;
-  nextView = null;
+  nextView = replaced?.nextView ?? null;
   shown = replaced?.scene ?? null;
   replaced = null;
   hoverPending = true;
@@ -240,6 +241,15 @@ function setMeasured(measuring: boolean, hits: Shown["measured"]) {
   requestFrame();
 }
 
+/**
+ * Surfaces exactly on a section belong to either side by rounding alone, as where two halves meet.
+ * Moving it in by a millionth of the model removes them all, and the cut face takes their place.
+ */
+function inward({ normal, offset }: CadSection, { geometry }: CadGpuModel): CadSection {
+  const reach = geometry.diagonal + Math.hypot(...geometry.center);
+  return { normal, offset: offset - reach * 1e-6 };
+}
+
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -247,7 +257,7 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   const neverDrawn = showing !== null && !showing.drawn;
   if (!neverDrawn) {
     clearHover();
-    replaced = shown && { scene: shown, goal };
+    replaced = shown && { scene: shown, goal, nextView };
   }
   // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
@@ -256,8 +266,8 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   showing = { call, drawn: false, keeps: kept !== null };
   if (!kept || kept !== shown) {
     goal = kept ? (replaced?.goal ?? null) : null;
+    nextView = kept ? (replaced?.nextView ?? null) : null;
     movedAt = null;
-    nextView = null;
     fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
   }
   const before = kept ?? shown;
@@ -424,7 +434,7 @@ function receive(message: CadViewerMessage) {
       };
       return requestFrame();
     case "section":
-      shown = { ...shown, section: message.section };
+      shown = { ...shown, section: message.section && inward(message.section, shown.model) };
       hoverPending = true;
       return requestFrame();
     case "explode":

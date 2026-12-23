@@ -750,6 +750,59 @@ it("covers a cut part with its cut face when other parts touch it", async () => 
   }
 });
 
+it("shows and picks the same part where a section meets two at once", async () => {
+  const cases: ReadonlyArray<{ parts: ReadonlyArray<TestPart>; id: string; hue: string }> = [
+    {
+      // Like a shaft modelled through a hub without a bore. The shaft's cut face ends sooner.
+      parts: [
+        { id: "hub", at: [0, 0, 0], color: RED },
+        { id: "shaft", at: [0, -0.002, 0], color: GREEN },
+      ],
+      id: "shaft",
+      hue: "green",
+    },
+    {
+      // Two halves that meet exactly on the section, which removes the blue one.
+      parts: [
+        { id: "kept", at: [0, 0.005, 0], color: RED },
+        { id: "removed", at: [0, -0.005, 0], color: BLUE },
+      ],
+      id: "kept",
+      hue: "red",
+    },
+  ];
+  for (const { parts, id, hue } of cases)
+    for (const ordered of [parts, parts.toReversed()]) {
+      using opened = await openCubes(ordered);
+      const { viewer, picks } = opened;
+      viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+      await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe(hue));
+      const across = [185, 200, 215];
+      expect(across.map((x) => hueAt(viewer, x, 150))).toEqual([hue, hue, hue]);
+      for (const x of across) {
+        picks.select.mockClear();
+        await click(viewer, x, 150);
+        await vi.waitFor(() => expect(picks.select).toHaveBeenCalled());
+        expect(picks.select.mock.lastCall![0]).toMatchObject({ kind: "part", id });
+      }
+    }
+});
+
+it("does not cover anything when the section is seen from the side it keeps", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  // Removes everything beyond the middle of the first cube, whose front stays as it was.
+  viewer.setSection({ normal: [0, 1, 0], offset: 0 });
+  await vi.waitFor(() => expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green"));
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+  await click(viewer, 210, 145);
+  await vi.waitFor(() =>
+    expect(opened.picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `near-face${FRONT}` }),
+    ),
+  );
+});
+
 it("keeps a painted face's own color under a highlight", async () => {
   using opened = await openCubes([{ ...THREE_CUBES[0]!, paint: [{ face: FRONT!, color: GREEN }] }]);
   const { viewer } = opened;
