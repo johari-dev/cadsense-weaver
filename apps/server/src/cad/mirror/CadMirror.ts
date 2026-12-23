@@ -49,7 +49,13 @@ export class CadMirror extends Context.Service<
   CadMirror,
   {
     readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
-    readonly sync: (input: CadSyncInput) => Effect.Effect<void, CadError>;
+    /**
+     * With `expectedMicroversionId`, fails with `main-keeps-changing` and changes nothing unless main
+     * is still there. For a caller that checked main before giving up the draft.
+     */
+    readonly sync: (
+      input: CadSyncInput & { readonly expectedMicroversionId?: OnshapeMicroversionId },
+    ) => Effect.Effect<void, CadError>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     readonly updateDraft: (
       input: CadUpdateDraftInput,
@@ -72,6 +78,11 @@ const requireRevision = (copy: LocalCopies.OpenCopy, revision: number | undefine
   revision === undefined || revision === copy.revision
     ? Effect.void
     : Effect.fail(refuse("draft-changed"));
+
+const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionId | undefined) =>
+  expected === undefined || expected === main
+    ? Effect.void
+    : Effect.fail(refuse("main-keeps-changing"));
 
 const operationsOf = (copy: LocalCopies.OpenCopy) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
@@ -148,10 +159,13 @@ const make = Effect.gen(function* () {
     /** Null when the thread has no copy, or has one that is damaged and may be replaced. */
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
+    readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
   }) {
     const { threadId, studio, discardRevision } = input;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
     const { microversionId, variableTables } = yield* reads.variables(input.current);
+    // Reading the variables follows main when it changes, so the first check does not cover this.
+    yield* requireMain(microversionId, input.expectedMicroversionId);
     const name = yield* reads.name(microversionId);
     const { features, ...list } = yield* reads.features(microversionId);
 
@@ -237,13 +251,15 @@ const make = Effect.gen(function* () {
     }).pipe((run) => whileSyncing(threadId, run));
   });
 
-  const sync = Effect.fn("CadMirror.sync")(function* ({ threadId, discardRevision }: CadSyncInput) {
+  const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
+    const { threadId, discardRevision, expectedMicroversionId } = input;
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openExisting(threadId));
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId } = opened.manifest;
       const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
+      yield* requireMain(current, expectedMicroversionId);
       if (current !== microversionId)
         return yield* replaceCopy({
           threadId,
@@ -252,6 +268,7 @@ const make = Effect.gen(function* () {
           current,
           opened,
           discardRevision,
+          expectedMicroversionId,
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);

@@ -677,6 +677,68 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }),
     );
 
+    it.effect("replaces a draft only with the main its caller checked", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.update(1, update(renamed(extrude, "Merged")));
+        const before = yield* world.draft;
+        const refresh = (n: number) =>
+          world.mirror.sync({ threadId, discardRevision: 2, expectedMicroversionId: version(n) });
+
+        // Main holds the merged draft at 2. Someone restores the old version before the sync looks.
+        const merged = before.workingFeatures;
+        world.onshape.edit(merged);
+        world.onshape.edit(base);
+        world.onshape.calls.length = 0;
+        expect(yield* Effect.flip(refresh(2))).toEqual(requestError("main-keeps-changing"));
+        expect(world.onshape.calls).toHaveLength(1);
+
+        // Or once while it reads the variables, which it would otherwise follow.
+        world.onshape.edit(merged);
+        let restores = 0;
+        world.onshape.after = (path) => {
+          if (path.endsWith("/variables") && restores++ === 0) world.onshape.edit(base);
+        };
+        expect(yield* Effect.flip(refresh(4))).toEqual(requestError("main-keeps-changing"));
+        expect(yield* world.draft).toEqual(before);
+        expect(world.models.saves).toHaveLength(1);
+
+        world.onshape.after = () => {};
+        world.onshape.edit(merged);
+        const checked = world.onshape.microversion;
+        yield* world.mirror.sync({
+          threadId,
+          discardRevision: 2,
+          expectedMicroversionId: checked,
+        });
+        const after = yield* world.draft;
+        expect(after.baseFeatures).toEqual(merged);
+        expect(after.manifest.source.microversionId).toBe(checked);
+      }),
+    );
+
+    it.effect("changes nothing when main is back at the base instead of where it was checked", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.update(1, update(renamed(extrude, "Mine")));
+        const before = yield* world.draft;
+        const failure = yield* Effect.flip(
+          world.mirror.sync({ threadId, discardRevision: 2, expectedMicroversionId: version(9) }),
+        );
+        expect(failure).toEqual(requestError("main-keeps-changing"));
+        expect(yield* world.draft).toEqual(before);
+        // When the base is what the caller checked, the draft goes back to it.
+        yield* world.mirror.sync({
+          threadId,
+          discardRevision: 2,
+          expectedMicroversionId: version(1),
+        });
+        expect((yield* world.draft).operations).toEqual([]);
+      }),
+    );
+
     it.effect("replaces a draft only at the revision the user agreed to lose", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
