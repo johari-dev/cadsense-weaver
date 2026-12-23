@@ -28,6 +28,8 @@ import {
   type CadOperation,
   type CadReadDraftVersionInput,
   CadRequestError,
+  type CadSetTargetInput,
+  type CadStartPartInput,
   type CadSyncInput,
   type CadUpdateDraftInput,
   OnshapeDocumentId,
@@ -232,6 +234,8 @@ export interface CadWorld {
 
 type OnshapeWork =
   | { readonly method: "import"; readonly input: CadImportInput }
+  | { readonly method: "startPart"; readonly input: CadStartPartInput }
+  | { readonly method: "setTarget"; readonly input: CadSetTargetInput }
   | { readonly method: "sync"; readonly input: CadSyncInput }
   | { readonly method: "apply"; readonly input: CadApplyInput }
   | { readonly method: "merge"; readonly input: CadMergeInput }
@@ -392,6 +396,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
       work({ method: "import", input }, Effect.void),
     ),
+    answerRpc(CAD_WS_METHODS.startPart, (input: CadStartPartInput) =>
+      work({ method: "startPart", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.setTarget, (input: CadSetTargetInput) =>
+      work({ method: "setTarget", input }, Effect.succeed({ revision: input.revision + 1 })),
+    ),
     answerRpc(CAD_WS_METHODS.sync, (input: CadSyncInput) =>
       work({ method: "sync", input }, Effect.void),
     ),
@@ -412,7 +422,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
   ];
   return {
-    /** Everything the panel asked Onshape to do, oldest first. */
+    /** Everything the panel asked for beyond edits to the draft, oldest first. */
     calls,
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),

@@ -9,7 +9,15 @@ import { useState } from "react";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
 
-export type CadAction = "import" | "sync" | "apply" | "merge" | "check" | "discard";
+export type CadAction =
+  | "import"
+  | "start"
+  | "send"
+  | "sync"
+  | "apply"
+  | "merge"
+  | "check"
+  | "discard";
 
 interface ActionState {
   /** One at a time: each may change what the others would do. */
@@ -23,10 +31,9 @@ interface ActionState {
 }
 
 /**
- * The panel's calls to Onshape. Call these from a click and nowhere else. A failure is forgotten once
- * `situation` is no longer what it was at the click, because it no longer says what stands in the way.
- * A failed discard stays while there are branches to delete: the server may settle a lost merge first,
- * which changes the batch's state, and then fail to delete the branch.
+ * Call these from a click and nowhere else. Each answers whether nothing is known to have gone wrong. A
+ * failure is forgotten once `situation` is another than at the click. A failed discard stays while there
+ * are branches: the server may settle a lost merge first, and then fail to delete the branch.
  */
 export function useCadActions(
   { environmentId, threadId }: ScopedThreadRef,
@@ -37,6 +44,8 @@ export function useCadActions(
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
+  const startPart = useAtomCommand(cadEnvironment.startPart, quiet);
+  const setTarget = useAtomCommand(cadEnvironment.setTarget, quiet);
   const sync = useAtomCommand(cadEnvironment.sync, quiet);
   const apply = useAtomCommand(cadEnvironment.apply, quiet);
   const merge = useAtomCommand(cadEnvironment.merge, quiet);
@@ -46,14 +55,13 @@ export function useCadActions(
   const run = async (action: CadAction, call: Promise<AtomCommandResult<unknown, unknown>>) => {
     setState({ pending: action, failed: null });
     const result = await call;
-    setState({
-      pending: null,
-      // A lost connection says nothing about the result. The status streams do, once it is back.
-      failed:
-        result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
-          ? { action, error: squashAtomCommandFailure(result), situation, branches }
-          : null,
-    });
+    // A lost connection says nothing about the result. The status streams do, once it is back.
+    const failed =
+      result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
+        ? { action, error: squashAtomCommandFailure(result), situation, branches }
+        : null;
+    setState({ pending: null, failed });
+    return failed === null;
   };
 
   const { failed } = state;
@@ -69,6 +77,18 @@ export function useCadActions(
     failed: stillApplies ? failed : null,
     importPartStudio: (url: string) =>
       run("import", importPartStudio({ environmentId, input: { threadId, url } })),
+    /** Only for a thread without a part, because it does not ask about losing one. */
+    startPart: () => run("start", startPart({ environmentId, input: { threadId } })),
+    /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. */
+    sendTo: (url: string, revision: number) => {
+      const send = async () => {
+        const linked = await setTarget({ environmentId, input: { threadId, revision, url } });
+        return linked._tag === "Failure"
+          ? linked
+          : apply({ environmentId, input: { threadId, revision: linked.value.revision } });
+      };
+      return run("send", send());
+    },
     /** `discardRevision` is the draft whose changes the user agreed to lose. */
     sync: (discardRevision?: number) =>
       run(
@@ -83,7 +103,7 @@ export function useCadActions(
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null
-        ? Promise.resolve()
+        ? Promise.resolve(false)
         : run("merge", merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>

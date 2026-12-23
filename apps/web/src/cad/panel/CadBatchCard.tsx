@@ -32,10 +32,13 @@ import type { CadActions } from "./useCadActions";
 
 interface BatchCardProps {
   readonly batch: CadBatch;
+  /** Null while it is not known, and when the batch is of another part than the draft. */
   readonly draft: CadDraft | null;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
+  /** Asks where else the part should go. */
+  readonly onAskForLink: () => void;
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
@@ -350,8 +353,11 @@ function AskAgent({ text }: { readonly text: string }) {
 
 function DiscardButton(props: {
   readonly batch: CadBatch;
+  readonly draft: CadDraft | null;
   readonly actions: CadActions;
   readonly label: string;
+  readonly variant?: "default" | "ghost-muted";
+  readonly onDiscarded?: () => void;
 }) {
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
@@ -365,7 +371,7 @@ function DiscardButton(props: {
     <>
       <Button
         size="xs"
-        variant="ghost-muted"
+        variant={props.variant ?? "ghost-muted"}
         disabled={props.actions.pending !== null}
         onClick={() => {
           setAsked(props.batch);
@@ -384,10 +390,17 @@ function DiscardButton(props: {
         }
         description={[
           mayHaveLanded
-            ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
+            ? props.draft === null
+              ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted.`
+              : gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
             : landed
               ? gt`This does not undo the merge. The branch may still have your version of every change, so compare them first if something looks wrong.`
-              : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
+              : props.draft === null
+                ? gt`This does not change your main workspace.`
+                : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
+          ...(props.draft === null && hasBranch && !landed
+            ? [gt`The branch may have the only copy of these changes.`]
+            : []),
           // The server may know that someone edited it. The panel does not, so it always says so.
           ...(hasBranch
             ? [gt`Edits made on the temporary branch in Onshape are deleted with it.`]
@@ -395,7 +408,9 @@ function DiscardButton(props: {
         ].join(" ")}
         confirmLabel={hasBranch && !mayHaveLanded ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
-        onConfirm={() => void props.actions.discard(asked)}
+        onConfirm={async () => {
+          if (await props.actions.discard(asked)) props.onDiscarded?.();
+        }}
       />
     </>
   );
@@ -474,7 +489,7 @@ function ReadyToMerge(
       buttons={
         <>
           <MergeButton {...props} canMerge={finished} />
-          <DiscardButton batch={batch} actions={props.actions} label={gt`Discard`} />
+          <DiscardButton batch={batch} draft={draft} actions={props.actions} label={gt`Discard`} />
         </>
       }
     >
@@ -608,7 +623,14 @@ function AfterMergeButtons(props: BatchCardProps) {
     );
   }
   if (hasBranches(batch)) {
-    return <DiscardButton batch={batch} actions={actions} label={gt`Delete temporary branch`} />;
+    return (
+      <DiscardButton
+        batch={batch}
+        draft={draft}
+        actions={actions}
+        label={gt`Delete temporary branch`}
+      />
+    );
   }
   return (
     <Button size="xs" variant="outline" onClick={onDismiss}>
@@ -662,10 +684,12 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
 }
 
 function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure }) {
-  const { batch, actions, failure } = props;
+  const { batch, draft, actions, failure } = props;
   const gt = useGT();
   const messages = useMessages();
-  const back = <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />;
+  const back = (
+    <DiscardButton batch={batch} draft={draft} actions={actions} label={gt`Back to draft`} />
+  );
   switch (failure._tag) {
     case "rebuild-failed": {
       const names = failure.problems.filter(isNewFailure).map(({ name }) => name);
@@ -703,7 +727,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           batch={batch}
           buttons={
             failure.step === "discard" ? (
-              <DiscardButton batch={batch} actions={actions} label={gt`Try again`} />
+              <DiscardButton batch={batch} draft={draft} actions={actions} label={gt`Try again`} />
             ) : (
               back
             )
@@ -732,7 +756,26 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       );
     case "target-not-empty":
       return (
-        <Card tone="error" batch={batch} buttons={back}>
+        <Card
+          tone="error"
+          batch={batch}
+          buttons={
+            <>
+              {/* Its branch has to go first, so that nothing of the part stays in the old place. */}
+              {draft === null ? null : (
+                <DiscardButton
+                  batch={batch}
+                  draft={draft}
+                  actions={actions}
+                  label={gt`Use another link`}
+                  variant="default"
+                  onDiscarded={props.onAskForLink}
+                />
+              )}
+              {back}
+            </>
+          }
+        >
           <p>
             <T>
               It has features by now, and Weaver only adds a new part to an empty Part Studio. Your
@@ -829,7 +872,12 @@ export function CadBatchCard(props: BatchCardProps) {
               <AskAgent
                 text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(({ name }) => name).join(", ") }}. Help me resolve it.`}
               />
-              <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />
+              <DiscardButton
+                batch={batch}
+                draft={draft}
+                actions={actions}
+                label={gt`Back to draft`}
+              />
             </>
           }
         >
@@ -956,7 +1004,12 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={
             <>
               <CheckMergeButton batch={batch} actions={actions} />
-              <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />
+              <DiscardButton
+                batch={batch}
+                draft={draft}
+                actions={actions}
+                label={gt`Back to draft`}
+              />
             </>
           }
         >
@@ -976,7 +1029,12 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={
             <>
               <ResumeButton {...props} label={gt`Check and continue`} />
-              <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />
+              <DiscardButton
+                batch={batch}
+                draft={draft}
+                actions={actions}
+                label={gt`Back to draft`}
+              />
             </>
           }
         >

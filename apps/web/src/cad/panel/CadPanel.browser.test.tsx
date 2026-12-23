@@ -5,6 +5,7 @@ import {
   type CadBatchState,
   CAD_WS_METHODS,
   CadRequestError,
+  CadTargetNotEmptyError,
   OnshapeBlockedError,
   OnshapeFeatureId,
   OnshapeUnavailableError,
@@ -599,6 +600,162 @@ it("offers neither Sync nor Apply for a part Onshape has never seen", async () =
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
   await expect.element(button(/^Sync/)).not.toBeInTheDocument();
   await expect.element(page.getByRole("region", { name: "CAD", exact: true })).toBeVisible();
+  expect(cad.calls).toEqual([]);
+});
+
+// A new part. Failures these guard against: one can be started before anybody can see it; starting one
+// asks for a sign-in or drops a part unasked; it is sent without the click, somewhere else, or as an
+// older draft than the one on screen; a refusal loses the link or goes unexplained; the old place keeps
+// its branch; an unfinished batch of another part locks this one or passes for its shape.
+
+// The app reads a draft again only for a new revision, so no two scenarios here may share one.
+const newPart = (revision: number, operations = CHANGES) => {
+  const { baseFeatures, ...rest } = draftOf(operations, revision);
+  const workingFeatures = operations.length === 0 ? [] : baseFeatures;
+  return { ...rest, manifest: null, baseFeatures: [], workingFeatures };
+};
+const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
+const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
+
+it("starts a part only where that is offered, signed in or not", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ session: { _tag: "signed-out" } });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Sign in to Onshape")).toBeVisible();
+  await expect.element(button("New part")).not.toBeInTheDocument();
+
+  Object.assign(cadPanelSlots, { canStartPart: true });
+  await act(() => cad.set({ session: signedIn }));
+  await expect.element(button("Open")).toBeVisible();
+  await expect.element(button("New part")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/new-part-start.png" });
+  await act(() => cad.set({ session: { _tag: "signed-out" } }));
+  await expect.element(button("Sign in to Onshape")).toBeVisible();
+  cad.refuse(new CadRequestError({ reason: "storage-failed" }));
+  await button("New part").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/Could not start a new part\. .*could not read or save/);
+  // No revision goes along, so the server refuses if there is a part by now.
+  expect(cad.calls).toEqual([{ method: "startPart", input: { threadId: thread.id } }]);
+
+  await act(() => cad.set({ draft: newPart(11, []) }));
+  usePhase.setState({ phase: "empty" });
+  await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+  await expect.element(page.getByText("This part is only on this computer.")).toBeVisible();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();
+  await page.screenshot({ path: "__screenshots__/cad-panel/new-part-empty.png" });
+});
+
+it("sends a new part to the link the user gives, as it is on screen then", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(13) });
+  await using _app = await openPanel(WIDE);
+  await button("Send to Onshape").click();
+  await expect.element(button("Send")).toBeDisabled();
+  await linkField.fill(LINK);
+  await button("Cancel").click();
+  await button("Send to Onshape").click();
+  await linkField.fill(LINK);
+  expect(cad.calls).toEqual([]);
+
+  cad.refuse(new CadTargetNotEmptyError({ featureCount: 14 }));
+  await button("Send").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/It already has 14 features\. Nothing was sent/);
+  await expect.element(linkField).toHaveValue(LINK);
+  await page.screenshot({ path: "__screenshots__/cad-panel/new-part-not-empty.png" });
+  expect(cad.calls).toEqual([
+    { method: "setTarget", input: { threadId: thread.id, revision: 13, url: LINK } },
+  ]);
+
+  // An agent went on meanwhile. What is on screen at the click is what goes.
+  await act(() => cad.set({ draft: newPart(17) }));
+  cad.refuse(null);
+  await linkField.fill(`${LINK}4`);
+  await linkField.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(linkField).not.toBeInTheDocument();
+  expect(cad.calls.slice(1)).toEqual([
+    { method: "setTarget", input: { threadId: thread.id, revision: 17, url: `${LINK}4` } },
+    { method: "apply", input: { threadId: thread.id, revision: 18 } },
+  ]);
+});
+
+it("offers to sign in when a new part is sent while signed out", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(23), session: { _tag: "signed-out" } });
+  await using _app = await openPanel(WIDE);
+  await button("Send to Onshape").click();
+  const form = page.getByRole("region", { name: "Where should it go in Onshape?" });
+  await expect.element(form.getByRole("button", { name: "Sign in to Onshape" })).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+  await act(() => cad.set({ session: signedIn }));
+  await expect.element(linkField).toBeVisible();
+  expect(cad.calls).toEqual([]);
+});
+
+it("takes a part to another link only after its old branch is gone", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const show = failed({ _tag: "target-not-empty", featureCount: 2 });
+  using cad = installFakeCad({ ...show, draft: { ...draft, baseFeatures: [] } });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("Your part is safe here.", { exact: false })).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/no-longer-empty.png" });
+  await button("Use another link").click({ timeout: 4000 });
+  await cancelWithEnter();
+  await expect.element(linkField).not.toBeInTheDocument();
+  expect(cad.calls).toEqual([]);
+
+  cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
+  await button("Use another link").click();
+  await button("Delete branch").click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/Could not delete/);
+  await expect.element(linkField).not.toBeInTheDocument();
+
+  cad.refuse(null);
+  await button("Use another link").click();
+  await button("Delete branch").click();
+  await expect.element(linkField).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/another-link.png" });
+  await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }) }));
+  await linkField.fill(LINK);
+  await button("Send").click();
+  await expect.element(linkField).not.toBeInTheDocument();
+  expect(cad.calls.map(({ method }) => method)).toEqual([
+    "discard",
+    "discard",
+    "setTarget",
+    "apply",
+  ]);
+});
+
+it("does not take an unfinished batch of another part for this one's", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ ...during({ _tag: "ready-to-merge", problems: [] }) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByRole("img", { name: "Plate from the branch" })).toBeVisible();
+  await act(() => cad.set({ draft: newPart(24) }));
+  await expect.element(page.getByText(/are for another Part Studio/)).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Model to show" })).not.toBeInTheDocument();
+  await expect.element(page.getByText(/your next sync/)).not.toBeInTheDocument();
+  await button("Discard").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toMatchTextContent(/may have the only copy of these changes/);
+  await expect.element(dialog).not.toMatchTextContent(/Your draft keeps/);
+  await cancelWithEnter();
+  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  await act(() => cad.set({ draft }));
+  await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
   expect(cad.calls).toEqual([]);
 });
 

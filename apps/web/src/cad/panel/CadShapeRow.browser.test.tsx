@@ -348,6 +348,22 @@ it("says how far the changes are on their way to the branch", async () => {
   await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
 });
 
+it("has no place for main while Onshape has never seen the part", async () => {
+  const newPart = { ...draftOf(CHANGES, 90), manifest: null, baseFeatures: [] };
+  // The branch is of the part that was open before.
+  await using app = await openPanel({ draft: newPart, batch: ready, ...rebuilt(null, 90) });
+  await expect.element(now).toBeDisabled();
+  await expect.element(main).not.toBeInTheDocument();
+  await expect.element(branch).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: null, ...rebuilt(rebuiltHere(90)) }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toHaveAttribute("tabindex", "0");
+  await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
+  await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-new-part.png" });
+});
+
 it("stays on the shape the user chose until Onshape has a new one", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
   await main.click();

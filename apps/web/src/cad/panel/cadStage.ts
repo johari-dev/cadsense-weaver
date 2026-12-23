@@ -19,6 +19,13 @@ export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   source.elementId === batch.plan.source.elementId &&
   source.microversionId === batch.plan.source.microversionId;
 
+/**
+ * The batch is about this draft's Part Studio, at any version. Importing or starting a part can leave an
+ * unfinished batch of another one behind.
+ */
+export const isBatchOf = (batch: CadBatch, source: CadPartStudioRef | null | undefined) =>
+  source?.elementId === batch.plan.source.elementId;
+
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.manifest !== null && isFromSameBase(batch, draft.manifest.source);
@@ -72,6 +79,7 @@ export function shownBatch(
 
 /** Edits made now would be left out of what Onshape has, and the next sync would drop them. */
 export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
+  if (draft !== null && !isBatchOf(batch, draft.manifest?.source)) return false;
   switch (batch.state._tag) {
     case "draft":
     case "applying":
@@ -100,19 +108,20 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 /**
  * The shapes there are to look at, from main to the temporary branch. This computer's is one of them
  * while the draft has changes. The branch's is, once Onshape has rebuilt every change on it and until
- * main has them.
+ * main has them. Onshape has no shape of a part it has never seen.
  */
 export const shapesOf = (
   copy: LocalCopy,
   batch: CadBatch | null,
   rebuild: CadLocalRebuild | null,
 ): ReadonlyArray<CadModelSource> => {
-  const shapes: CadModelSource[] = [{ _tag: "synced" }];
+  const shapes: CadModelSource[] = copy.onshape === null ? [] : [{ _tag: "synced" }];
   const local = rebuild?.result;
   if (copy.operationCount > 0 && local?.hasModel) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision });
   }
-  if (batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging") {
+  const isBuilt = batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging";
+  if (batch && isBuilt && isBatchOf(batch, copy.onshape?.source)) {
     shapes.push({ _tag: "batch", batchId: batch.batchId });
   }
   return shapes;

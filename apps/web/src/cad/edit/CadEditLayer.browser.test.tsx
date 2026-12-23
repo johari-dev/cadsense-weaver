@@ -606,7 +606,7 @@ it("does not restore a version from before a sync that just arrived", async () =
   await panel.screen.getByRole("button", { name: "Restore" }).click();
   await act(() => panel.server.deliver("history"));
   await expect
-    .element(panel.screen.getByText("That version is from before the last sync."))
+    .element(panel.screen.getByText("That version is no longer in the history."))
     .toBeVisible();
   expect(panel.server.features).toEqual(synced);
 });
