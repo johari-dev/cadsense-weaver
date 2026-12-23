@@ -651,6 +651,17 @@ export const lostPicks = (feature: OnshapeFeature, edit: FeatureEdit | null) => 
     const sent = edit === null ? undefined : valueAt(edit.to, pick.path);
     if (!isJsonObject(sent)) return true;
     const input = inputOf(pick);
+    // Main still finds this very pick, so the excuse belongs to another one.
+    const isAliveInMain =
+      !hasQuery(sent) &&
+      hasIds(sent) &&
+      known.some(
+        (one) =>
+          inputOf(one) === input &&
+          !hasQuery(one.node) &&
+          sameFeatureJson(one.node.deterministicIds, sent.deterministicIds),
+      );
+    if (isAliveInMain) return true;
     const wasLeftAlone =
       hasQuery(sent) ||
       untouched.some((one) => inputOf(one) === input && !isEdited(one.node, sent));

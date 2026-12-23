@@ -718,8 +718,12 @@ const make = Effect.gen(function* () {
     if (lacksIds(now) && !lacksIds(start)) return lost;
     const main = Option.getOrNull(yield* Effect.option(job.onshape.features(job.mainId)));
     if (main === null || main.microversionId !== job.saved.batch.checkedAgainst) return lost;
-    // Main has lost every pick there is, so no list will ever show one, and no edit is to blame.
-    if (lacksIds(main.features) && lacksIds(now)) return lost.filter(({ isNew }) => isNew);
+    if (lacksIds(main.features) && lacksIds(now)) {
+      // Not even the answers show one: main has lost every pick there is, and no edit is to blame.
+      // Otherwise these lists only left the ids out.
+      const isAllLost = lacksIds(Object.values(job.saved.answers ?? {}));
+      return isAllLost ? lost.filter(({ isNew }) => isNew) : lost;
+    }
     return lostIn(job.saved, main.features, now);
   });
 

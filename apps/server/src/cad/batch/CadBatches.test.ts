@@ -1200,6 +1200,62 @@ scenario(
 );
 
 scenario(
+  "R15 an edit loses a pick, and no list has any ids, main's neither",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change(resizeTwo);
+      onshape.removeGeometry("qNthElement");
+      onshape.answerNextListUnread();
+      onshape.answerNextListUnread();
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "picks-unreadable" },
+      });
+    }),
+  [...plate, twoPicks("Two", "Two edges")],
+);
+
+const projecting = (ids: ReadonlyArray<string>) =>
+  feature("Drawn", "newSketch", "On a face", [
+    {
+      parameterId: "projected",
+      queries: ids.map((id) => ({ nodeId: `N${id}`, queryString: "", deterministicIds: [id] })),
+    },
+  ]);
+for (const isUnread of [false, true]) {
+  scenario(
+    `R15 the draft removes a dead pick and loses the live one beside it${isUnread ? ", synced without ids" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.removeGeometry("JGONE", { inMain: true });
+        if (isUnread) world.forgetIds();
+        const live = projecting(["JLIVE"]).parameters;
+        world.change((features) =>
+          features.map((one) =>
+            one.featureId === "Drawn"
+              ? {
+                  ...one,
+                  parameters: isUnread
+                    ? JSON.parse(JSON.stringify(live).replace('"JLIVE"', ""))
+                    : (live ?? []),
+                }
+              : one,
+          ),
+        );
+        onshape.removeGeometry("JLIVE");
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.strictEqual(state._tag, "failed", describeState(state));
+      }),
+    [...plate, projecting(["JLIVE", "JGONE"])],
+  );
+}
+
+scenario(
   "R15 main gained a reference that is dead already, and the draft renames the sketch",
   (world) =>
     Effect.gen(function* () {
