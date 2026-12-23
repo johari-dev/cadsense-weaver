@@ -63,6 +63,7 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
       partColors: new Map(),
       faceFeatureIds: new Map(),
     });
+    if (file === null) return yield* Effect.die("The model has no parts.");
     return {
       parts: copies,
       inputBytes: facesGlb.length + edgesJson.length,

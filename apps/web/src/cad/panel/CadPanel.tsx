@@ -586,7 +586,7 @@ function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadM
       return (
         <p role="status" className={NOTE_CLASS}>
           {props.source._tag === "batch" ? (
-            <T>Weaver could not read the model with your changes. The check still counts.</T>
+            <T>There is no model of your changes to show. The check still counts.</T>
           ) : (
             <T>There is no model to show yet.</T>
           )}

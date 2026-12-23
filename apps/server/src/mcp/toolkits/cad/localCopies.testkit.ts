@@ -73,6 +73,7 @@ export const importParts = Effect.fn("importParts")(function* (
               relativeUrl: "/model",
               byteLength: 1,
             }),
+          dropSynced: () => Effect.void,
           dropBatch: () => Effect.void,
         }),
       ),
