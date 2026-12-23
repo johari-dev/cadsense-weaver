@@ -94,13 +94,18 @@ export const openingSource = (batch: CadBatch | null): CadModelSource =>
     ? { _tag: "batch", batchId: batch.batchId }
     : { _tag: "synced" };
 
-/** Changes whenever `source` has another model than before. */
+/**
+ * Changes whenever `source` has another model than before. All Part Studios of a document share its
+ * microversion, so the synced model also needs its Part Studio's id.
+ */
 export const modelRevision = (
   source: CadModelSource,
   copy: NonNullable<CadLocalCopyStatus["copy"]>,
   batch: CadBatch | null,
 ): string =>
-  source._tag === "batch" ? (batch?.checkedBranch ?? source.batchId) : copy.source.microversionId;
+  source._tag === "batch"
+    ? (batch?.checkedBranch ?? source.batchId)
+    : `${copy.source.elementId}/${copy.source.microversionId}`;
 
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>

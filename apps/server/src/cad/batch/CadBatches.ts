@@ -790,6 +790,9 @@ const make = Effect.gen(function* () {
       const [spent, geometry] = yield* reads
         .geometry(microversionId)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
+      // An earlier branch's shape may still be there if dropping it failed.
+      if (geometry === null)
+        return yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
       // Last, because a refusal can stop every later read. Onshape allows few of these calls, and
       // without an answer the panel says it could not check. The wait takes no time from the shape.
       const holes = addedHoles(batch);

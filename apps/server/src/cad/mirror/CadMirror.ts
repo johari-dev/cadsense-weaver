@@ -194,19 +194,27 @@ const make = Effect.gen(function* () {
     });
     yield* nextDraft(input.opened);
 
-    const geometry = yield* reads.geometry(microversionId);
-    const faceFeatureIds = yield* reads.faceMakers(microversionId, features);
+    // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
+    const geometry = features.length === 0 ? null : yield* reads.geometry(microversionId);
+    const faceFeatureIds =
+      geometry === null
+        ? new Map<string, never>()
+        : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
-      yield* models.save({
-        threadId,
-        source: { _tag: "synced" },
-        microversionId,
-        ...geometry,
-        faceFeatureIds: faceFeatureIds ?? new Map(),
-      });
+      if (geometry === null) {
+        yield* models.dropSynced({ threadId });
+      } else {
+        yield* models.save({
+          threadId,
+          source: { _tag: "synced" },
+          microversionId,
+          ...geometry,
+          faceFeatureIds: faceFeatureIds ?? new Map(),
+        });
+      }
       yield* copies.save(
         threadId,
         latest,
