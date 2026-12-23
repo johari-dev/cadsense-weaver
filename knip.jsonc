@@ -36,6 +36,7 @@
         "src/provider/testFixtures/*.mjs",
         "scripts/record-*.ts",
         "scripts/sqlite-state.ts",
+        "src/cad/models/measure/serveModels.ts",
       ],
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -62,7 +63,11 @@
     },
     "apps/web": {
       // The dev runner starts this directly, and evidence fixtures run under node.
-      "entry": ["scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "entry": [
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        "src/cad/store/measure/{measure,page}.ts",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.

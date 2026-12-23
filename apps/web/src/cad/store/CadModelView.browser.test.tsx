@@ -21,14 +21,6 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { draftOf, installFakeCad, MOVED, SYNCED } from "../../../test/fakeCad";
 import {
-  type Color,
-  createFakeViewer,
-  frame,
-  MODEL_BYTES,
-  modelBytes,
-  seenIn,
-} from "../../../test/fakeCadViewer";
-import {
   answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -38,28 +30,76 @@ import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import { type CadModelSlotProps, cadPanelSlots } from "../panel/slots";
 import { CadModelView } from "./CadModelView";
+import blockUrl from "./fixtures/block.cadm?url";
 
 // Failures these guard against: the panel is told a model is live while another is on screen, so it
 // labels and measures the wrong one; a thread's text appears without its model's picture, or with
 // another thread's.
 
-let viewer: ReturnType<typeof createFakeViewer> | undefined;
-vi.mock(import("../viewer/cadViewer"), () => ({
-  createCadViewer: () => (viewer = createFakeViewer()).viewer,
-}));
-vi.mock(import("./downloadModel"), () => ({
-  // The address ends with the model's id.
-  downloadModel: async (url: string) => modelBytes(new URL(url).pathname.split("/").at(-1)!),
-}));
+type Color = "red" | "green" | "blue";
+const PAINT = { red: [230, 20, 20, 255], green: [20, 200, 20, 255], blue: [20, 40, 230, 255] };
+
+/** A block in one color, as the server would store it. */
+async function modelFile(color: Color) {
+  const file = await (await fetch(blockUrl)).arrayBuffer();
+  const length = new DataView(file).getUint32(4, true);
+  const header = new TextDecoder().decode(file.slice(8, 8 + length));
+  const painted = JSON.stringify({
+    ...JSON.parse(header),
+    parts: JSON.parse(header).parts.map((part: object) => ({ ...part, color: PAINT[color] })),
+  });
+  const json = new TextEncoder().encode(painted.padEnd(Math.ceil(painted.length / 4) * 4));
+  const head = new Uint8Array(8);
+  head.set(new TextEncoder().encode("CADM"));
+  new DataView(head.buffer).setUint32(4, json.length, true);
+  return new Blob([head, json, file.slice(8 + length)]);
+}
+
+/** The color of the block a person sees in the CAD panel now: that of its last visible canvas. */
+function seen(): Color | null {
+  const top = [...document.querySelectorAll<HTMLCanvasElement>(`section[aria-label^="CAD"] canvas`)]
+    .filter((canvas) => getComputedStyle(canvas).visibility !== "hidden")
+    .at(-1);
+  if (!top) return null;
+  const pixel = new OffscreenCanvas(1, 1).getContext("2d")!;
+  pixel.drawImage(top, top.width / 2, top.height / 2, 1, 1, 0, 0, 1, 1);
+  const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
+  const strongest = Math.max(red!, green!, blue!);
+  if (strongest < 60) return null;
+  return strongest === red ? "red" : strongest === green ? "green" : "blue";
+}
+
+/** How many stills the browser has saved. */
+const savedStills = () =>
+  new Promise<number>((resolve, reject) => {
+    const opening = indexedDB.open("cadsense-weaver:cad-stills");
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const database = opening.result;
+      const counting = database.transaction("stills").objectStore("stills").count();
+      counting.addEventListener("success", () => {
+        database.close();
+        resolve(counting.result);
+      });
+    });
+  });
+
+/** The viewer draws in software here, which can take seconds. */
+const SLOW = { timeout: 10_000 };
 
 const socket = installFakeSocket();
 
 async function openApp(names: ReadonlyArray<string>) {
   const threads = names.map((name) => threadWithHistory(name, 1));
   const stack = new AsyncDisposableStack();
-  stack.use(socket);
+  stack.defer(() => socket.drop());
   stack.use(installFakeEnvironment(threads));
   const cad = stack.use(installFakeCad({ draft: draftOf([], 1) }));
+  const files = new Map<Color, { readonly url: string; readonly byteLength: number }>();
+  for (const color of ["red", "green", "blue"] as const) {
+    const blob = await modelFile(color);
+    files.set(color, { url: URL.createObjectURL(blob), byteLength: blob.size });
+  }
   const models = new Map<string, Color>();
   const asked: Array<ThreadId> = [];
   stack.use(
@@ -71,8 +111,8 @@ async function openApp(names: ReadonlyArray<string>) {
         modelId,
         source,
         microversionId: SYNCED,
-        relativeUrl: `/api/assets/test/${modelId}`,
-        byteLength: MODEL_BYTES,
+        relativeUrl: files.get(modelId)!.url,
+        byteLength: files.get(modelId)!.byteLength,
       } satisfies CadModelFile);
     }),
   );
@@ -88,7 +128,6 @@ async function openApp(names: ReadonlyArray<string>) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
   );
   await router.load();
-  const panel = () => document.querySelector(`section[aria-label^="CAD"]`);
   return {
     cad,
     models,
@@ -97,10 +136,6 @@ async function openApp(names: ReadonlyArray<string>) {
       stack.use(await render(<AppRoot router={router} />, { router: false }));
     },
     row: (name: string) => page.getByText(`Thread ${name}`, { exact: true }).first(),
-    seen: () => {
-      const element = panel();
-      return element && seenIn(element);
-    },
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -117,7 +152,7 @@ it("says a model is live only while that model is on screen", async () => {
       <CadModelView {...props}>
         {(phase, live) => {
           const what = `${props.revision === SYNCED ? "old" : "new"} revision: ${phase}`;
-          told.push(phase === "live" ? `${what} ${viewer!.drawn()}` : what);
+          told.push(phase === "live" ? `${what} ${seen()}` : what);
           expect(live !== null).toBe(phase === "live");
           return props.children(phase, live);
         }}
@@ -126,10 +161,10 @@ it("says a model is live only while that model is on screen", async () => {
   });
   app.models.set("cad-live", "red");
   await app.show();
-  await vi.waitFor(() => expect(told.at(-1)).toBe("old revision: live red"));
+  await vi.waitFor(() => expect(told.at(-1)).toBe("old revision: live red"), SLOW);
   app.models.set("cad-live", "green");
   await act(() => app.cad.set({ draft: draftOf([], 2, MOVED) }));
-  await vi.waitFor(() => expect(told.at(-1)).toBe("new revision: live green"));
+  await vi.waitFor(() => expect(told.at(-1)).toBe("new revision: live green"), SLOW);
   expect(new Set(told.filter((line) => line.includes("live")))).toEqual(
     new Set(["old revision: live red", "new revision: live green"]),
   );
@@ -137,23 +172,26 @@ it("says a model is live only while that model is on screen", async () => {
 
 it("shows a thread's text and its model's picture in the same frame", async () => {
   await using app = await openApp(["cad-first", "cad-second"]);
+  const before = await savedStills();
   app.models.set("cad-first", "red").set("cad-second", "blue");
   await app.show();
-  await vi.waitFor(() => expect(app.seen()).toBe("red"));
+  await vi.waitFor(() => expect(seen()).toBe("red"), SLOW);
+  await vi.waitFor(async () => expect(await savedStills()).toBe(before + 1), SLOW);
   await app.row("cad-second").click();
-  await vi.waitFor(() => expect(app.seen()).toBe("blue"));
-  // Long enough for the first thread's still to be there.
+  await vi.waitFor(() => expect(seen()).toBe("blue"), SLOW);
   const asked = app.asked.length;
   await app.row("cad-first").hover();
   await vi.waitFor(() => expect(app.asked.length).toBeGreaterThan(asked));
 
+  // Every frame is looked at, because one frame with the wrong picture is the failure.
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   const frames: Array<string> = [];
   let watching = true;
   const watched = (async () => {
     while (watching) {
       const text = document.body.textContent ?? "";
       const thread = ["cad-first", "cad-second"].find((id) => text.includes(`Answer 0 for ${id}.`));
-      frames.push(`${thread ?? "no text"}, ${app.seen() ?? "no picture"}`);
+      frames.push(`${thread ?? "no text"}, ${seen() ?? "no picture"}`);
       await frame();
     }
   })();
