@@ -52,7 +52,7 @@ export default mergeConfig(
           },
         },
       ],
-      entry: ["src/bin.ts", "src/claude-history-worker.ts"],
+      entry: ["src/bin.ts", "src/claude-history-worker.ts", "src/cad-model-worker.ts"],
       outDir: "dist",
       sourcemap: true,
       // V8 keeps every loaded module's source resident.

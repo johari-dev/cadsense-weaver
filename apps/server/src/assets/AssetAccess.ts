@@ -45,6 +45,7 @@ import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import { cadModelPath } from "../cad/models/modelPath.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -185,6 +186,12 @@ const AssetClaimsSchema = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     index: Schema.Number,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("cad-model"),
+    modelId: Schema.String,
     expiresAt: Schema.Number,
   }),
 ]);
@@ -949,6 +956,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/** Clients cannot ask for one as an `AssetResource`: `cad.readModel` hands it out. */
+export const issueCadModelUrl = Effect.fn("AssetAccess.issueCadModelUrl")(function* (
+  modelId: string,
+) {
+  const expiresAt = (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS;
+  const payload = base64UrlEncode(
+    encodeAssetClaims({ version: 1, kind: "cad-model", modelId, expiresAt }),
+  );
+  const signer = yield* AssetSigner.AssetSigner;
+  return `${ASSET_ROUTE_PREFIX}/${payload}.${yield* signer.sign(payload)}/model.cadm`;
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
@@ -965,6 +984,15 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+
+  if (claims.kind === "cad-model") {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const modelPath = cadModelPath(yield* Path.Path, stateDir, claims.modelId);
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(modelPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    return exists ? ({ kind: "file", path: modelPath } satisfies ResolvedAsset) : null;
+  }
 
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;

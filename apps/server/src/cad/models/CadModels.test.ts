@@ -1,0 +1,609 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  CadBatchId,
+  type CadLocalError,
+  CadModelHeader,
+  type CadModelSource,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpRouter } from "effect/http";
+
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import { layerAssetRoute } from "../../http.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadModels from "./CadModels.ts";
+import recordedEdges from "./fixtures/repeated-part-edges.json" with { type: "json" };
+import {
+  syntheticGlb,
+  type SyntheticPart,
+  syntheticTessellation,
+} from "./syntheticTessellation.ts";
+
+// Failures these guard against: a face, normal, edge, id or color drawn on the wrong part or place;
+// a mirrored or resized part sharing a mesh that does not fit; an unreadable response replacing a
+// good model; a download without a signed URL; cleanup deleting a model that a thread still uses.
+
+const decodeHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
+
+/** Reads a model file the way its format describes, sharing no code with the writer. */
+function open(file: ArrayBuffer) {
+  const text = new TextDecoder();
+  expect(text.decode(file.slice(0, 4))).toBe("CADM");
+  const headerLength = new DataView(file).getUint32(4, true);
+  const start = 8 + headerLength;
+  expect(start % 4).toBe(0);
+  const header = decodeHeader(text.decode(file.slice(8, start)));
+  const { positions, normals, indices, faceEnds, edgePoints, edgeEnds } = header.sections;
+  const at = (section: { readonly byteOffset: number }) => start + section.byteOffset;
+  return {
+    header,
+    positions: new Float32Array(file, at(positions), positions.length),
+    normals: new Int16Array(file, at(normals), normals.length),
+    indices: new Uint32Array(file, at(indices), indices.length),
+    faceEnds: new Uint32Array(file, at(faceEnds), faceEnds.length),
+    edgePoints: new Float32Array(file, at(edgePoints), edgePoints.length),
+    edgeEnds: new Uint32Array(file, at(edgeEnds), edgeEnds.length),
+  };
+}
+
+type Point = readonly [number, number, number];
+
+/** Every part as drawn: world-space corners and normals per face, and points per edge, by id. */
+function drawn(file: ArrayBuffer) {
+  const model = open(file);
+  return model.header.parts.map((part) => {
+    const mesh = model.header.meshes[part.mesh]!;
+    const m = part.transform;
+    const turn = ([x, y, z]: Point): Point => [
+      m[0]! * x + m[4]! * y + m[8]! * z,
+      m[1]! * x + m[5]! * y + m[9]! * z,
+      m[2]! * x + m[6]! * y + m[10]! * z,
+    ];
+    const place = (point: Point): Point => {
+      const [x, y, z] = turn(point);
+      return [x + m[12]!, y + m[13]!, z + m[14]!];
+    };
+    const triple = (from: ArrayLike<number>, index: number): Point => [
+      from[index]!,
+      from[index + 1]!,
+      from[index + 2]!,
+    ];
+    const faces = part.faceIds.map((id, face) => {
+      const from = face === 0 ? 0 : model.faceEnds[mesh.faces.start + face - 1]!;
+      const to = model.faceEnds[mesh.faces.start + face]!;
+      const corners = Array.from(
+        model.indices.subarray(mesh.indices.start + from, mesh.indices.start + to),
+      );
+      return {
+        id,
+        corners: corners.map((vertex) =>
+          place(triple(model.positions, mesh.positions.start + vertex * 3)),
+        ),
+        normals: corners.map((vertex) => {
+          const start = (mesh.positions.start / 3) * 4 + vertex * 4;
+          const [x, y, z] = triple(model.normals, start);
+          return turn([x / 32767, y / 32767, z / 32767]);
+        }),
+      };
+    });
+    const edges = part.edgeIds.map((id, edge) => {
+      const from = edge === 0 ? 0 : model.edgeEnds[mesh.edges.start + edge - 1]!;
+      const to = model.edgeEnds[mesh.edges.start + edge]!;
+      return {
+        id,
+        points: Array.from({ length: to - from }, (_, point) =>
+          place(triple(model.edgePoints, mesh.edgePoints.start + (from + point) * 3)),
+        ),
+      };
+    });
+    return { part, faces, edges };
+  });
+}
+
+interface RawVector {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+interface RawTessellation {
+  readonly faces: {
+    readonly facetPoints: ReadonlyArray<RawVector>;
+    readonly bodies: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly faces: ReadonlyArray<{
+        readonly id: string;
+        readonly facets: ReadonlyArray<{
+          readonly indices: ReadonlyArray<number>;
+          readonly normals: ReadonlyArray<RawVector>;
+        }>;
+      }>;
+    }>;
+  };
+  readonly edges: {
+    readonly bodies: ReadonlyArray<{
+      readonly id: string;
+      readonly edges: ReadonlyArray<{
+        readonly id: string;
+        readonly vertices: ReadonlyArray<RawVector>;
+      }>;
+    }>;
+  };
+}
+
+const vector = ({ x, y, z }: RawVector): Point => [x, y, z];
+const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: Point, b: Point): Point => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const length = (a: Point) => Math.hypot(...a);
+/** Sums over triangles, so they do not depend on how a flat face was split. */
+function measure(corners: ReadonlyArray<Point>) {
+  let area = 0;
+  let turned: Point = [0, 0, 0];
+  for (let at = 0; at < corners.length; at += 3) {
+    const [a, b, c] = [corners[at]!, corners[at + 1]!, corners[at + 2]!];
+    const normal = cross(minus(b, a), minus(c, a));
+    area += length(normal) / 2;
+    turned = [turned[0] + normal[0], turned[1] + normal[1], turned[2] + normal[2]];
+  }
+  return { area, turned };
+}
+/** Farthest any of `points` is from the nearest of `others`. */
+const gap = (points: ReadonlyArray<Point>, others: ReadonlyArray<Point>) =>
+  Math.max(...points.map((a) => Math.min(...others.map((b) => length(minus(a, b))))));
+
+/** Checks the picture against the response it came from, finding every face and edge by its id. */
+function expectSameShape(file: ArrayBuffer, raw: RawTessellation) {
+  const parts = drawn(file);
+  expect(parts.length).toBe(raw.faces.bodies.length);
+  for (const { part, faces, edges } of parts) {
+    const body = raw.faces.bodies.find(({ id }) => id === part.partId)!;
+    expect(part.name).toBe(body.name);
+    expect(faces.map(({ id }) => id).toSorted()).toEqual(body.faces.map(({ id }) => id).toSorted());
+    for (const { id, corners, normals } of faces) {
+      const { facets } = body.faces.find((face) => face.id === id)!;
+      const expected = facets.flatMap((facet) =>
+        facet.indices.map((point) => vector(raw.faces.facetPoints[point]!)),
+      );
+      // Each corner as a point and the tip of its normal, so a normal on the wrong corner shows.
+      const tips = (points: ReadonlyArray<Point>, directions: ReadonlyArray<Point>) =>
+        points.map((point, at) => minus(point, directions[at]!));
+      const rawNormals = facets.flatMap((facet) => facet.normals.map(vector));
+      expect(corners.length).toBe(expected.length);
+      expect(gap(corners, expected)).toBeLessThan(2e-6);
+      expect(gap(expected, corners)).toBeLessThan(2e-6);
+      expect(gap(tips(corners, normals), tips(expected, rawNormals))).toBeLessThan(1e-4);
+      const is = measure(corners);
+      const should = measure(expected);
+      expect(Math.abs(is.area - should.area)).toBeLessThan(1e-7);
+      expect(length(minus(is.turned, should.turned))).toBeLessThan(1e-7);
+    }
+    const rawEdges = raw.edges.bodies.find(({ id }) => id === part.partId)!.edges;
+    expect(edges.map(({ id }) => id).toSorted()).toEqual(rawEdges.map(({ id }) => id).toSorted());
+    for (const { id, points } of edges) {
+      const expected = rawEdges.find((edge) => edge.id === id)!.vertices.map(vector);
+      expect(points.length).toBe(expected.length);
+      expect(
+        Math.max(...points.map((point, at) => length(minus(point, expected[at]!)))),
+      ).toBeLessThan(2e-6);
+    }
+  }
+}
+
+/** The mesh each part is drawn from, by part id. */
+const meshesOf = (file: ArrayBuffer) =>
+  Object.fromEntries(drawn(file).map(({ part }) => [part.partId, part.mesh]));
+
+interface RawGltf {
+  readonly nodes: ReadonlyArray<{
+    readonly name?: string;
+    readonly mesh?: number;
+    readonly children?: ReadonlyArray<number>;
+    readonly extensions: { readonly PTC_onshape_metadata: { readonly id: readonly [string] } };
+  }>;
+  readonly accessors: ReadonlyArray<{ readonly bufferView: number; readonly count: number }>;
+  readonly bufferViews: ReadonlyArray<{ readonly byteOffset: number }>;
+}
+
+/** What the recorded glTF holds. Onshape writes three accessors per mesh: points, normals, indices. */
+function readRecorded(glb: Uint8Array): RawTessellation["faces"] {
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  const jsonLength = view.getUint32(12, true);
+  const gltf = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength))) as RawGltf;
+  const facetPoints: Array<RawVector> = [];
+  const place = (accessor: number) => {
+    const { bufferView, count } = gltf.accessors[accessor]!;
+    return { count, start: 28 + jsonLength + gltf.bufferViews[bufferView]!.byteOffset };
+  };
+  const vectors = (accessor: number) => {
+    const { count, start } = place(accessor);
+    return Array.from({ length: count }, (_, at): RawVector => {
+      const value = (axis: number) => view.getFloat32(start + at * 12 + axis * 4, true);
+      return { x: value(0), y: value(1), z: value(2) };
+    });
+  };
+  const idOf = (node: RawGltf["nodes"][number]) => node.extensions.PTC_onshape_metadata.id[0];
+  const bodies = gltf.nodes
+    .filter(({ children }) => children !== undefined)
+    .map((body) => ({
+      id: idOf(body),
+      name: body.name ?? "",
+      faces: body.children!.map((child) => {
+        const node = gltf.nodes[child]!;
+        const first = facetPoints.length;
+        facetPoints.push(...vectors(node.mesh! * 3));
+        const normals = vectors(node.mesh! * 3 + 1);
+        const { count, start } = place(node.mesh! * 3 + 2);
+        const corners = Array.from({ length: count }, (_, at) =>
+          view.getUint16(start + at * 2, true),
+        );
+        const facets = Array.from({ length: count / 3 }, (_, at) => {
+          const triangle = corners.slice(at * 3, at * 3 + 3);
+          return {
+            indices: triangle.map((corner) => first + corner),
+            normals: triangle.map((corner) => normals[corner]!),
+          };
+        });
+        return { id: idOf(node), facets };
+      }),
+    }));
+  return { facetPoints, bodies };
+}
+
+const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const recordedEdgesJson = bytesOf(recordedEdges);
+const recordedGlb = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFile(`${import.meta.dirname}/fixtures/repeated-part.glb`);
+});
+const synthetic = (parts: ReadonlyArray<SyntheticPart>) => {
+  const raw = syntheticTessellation(parts);
+  return { raw, facesGlb: syntheticGlb(raw.faces), edgesJson: bytesOf(raw.edges) };
+};
+
+const plate: SyntheticPart = {
+  id: "PLATE",
+  size: [0.2, 0.08, 0.006],
+  holes: 3,
+  segments: 24,
+  position: [0, 0, 0],
+};
+
+const thread = (name: string) => ThreadId.make(name);
+const microversionId = OnshapeMicroversionId.make("0123456789abcdef01234567");
+
+const layerTest = CadModels.layer.pipe(
+  Layer.provideMerge(AssetSigner.layer),
+  Layer.provideMerge(WorkspacePreviewRevisions.layer),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(
+    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cad-models-test-" }),
+  ),
+  Layer.provideMerge(NodeHttpPlatform.layer),
+  Layer.provideMerge(NodeCrypto.layer),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+/** Downloads through the app's own asset route. */
+const download = Effect.fn("test.download")(function* (relativeUrl: string, init?: RequestInit) {
+  const context = yield* Effect.context<Layer.Success<typeof layerTest>>();
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(context))) as never,
+    { disableLogger: true },
+  );
+  yield* Effect.addFinalizer(() => Effect.promise(dispose));
+  const response = yield* Effect.promise(() =>
+    (handler as (request: Request) => Promise<Response>)(
+      new Request(`http://localhost${relativeUrl}`, init),
+    ),
+  );
+  return { response, bytes: yield* Effect.promise(() => response.arrayBuffer()) };
+});
+
+const synced: CadModelSource = { _tag: "synced" };
+const batch = (id: string) => ({ _tag: "batch", batchId: CadBatchId.make(id) }) as const;
+
+type SaveInput = Parameters<CadModels.CadModels["Service"]["save"]>[0];
+const save = Effect.fn("test.save")(function* (
+  name: string,
+  { facesGlb, edgesJson }: Pick<SaveInput, "facesGlb" | "edgesJson">,
+  more?: Partial<Pick<SaveInput, "source" | "partColors" | "faceFeatureIds">>,
+) {
+  const models = yield* CadModels.CadModels;
+  return yield* models.save({
+    threadId: thread(name),
+    microversionId,
+    facesGlb,
+    edgesJson,
+    source: synced,
+    partColors: new Map(),
+    faceFeatureIds: new Map(),
+    ...more,
+  });
+});
+const saveRecorded = Effect.fn("test.saveRecorded")(function* (
+  name: string,
+  more?: Parameters<typeof save>[2],
+) {
+  return yield* save(name, { facesGlb: yield* recordedGlb, edgesJson: recordedEdgesJson }, more);
+});
+const read = Effect.fn("test.read")(function* (name: string, source = synced) {
+  const models = yield* CadModels.CadModels;
+  return yield* models.read({ threadId: thread(name), source });
+});
+const reasonOf = <A, R>(effect: Effect.Effect<A, CadLocalError, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => (error._tag === "CadRequestError" ? error.reason : error._tag)),
+  );
+
+it.layer(layerTest)("CadModels", (it) => {
+  it.effect("draws the recorded copies from one mesh, exactly as Onshape described them", () =>
+    Effect.gen(function* () {
+      const saved = yield* saveRecorded("recorded");
+      const model = yield* read("recorded");
+      expect(model).toMatchObject({ modelId: saved.modelId, microversionId, source: synced });
+      const { response, bytes } = yield* download(model.relativeUrl);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/octet-stream");
+      expect(bytes.byteLength).toBe(model.byteLength);
+      expectSameShape(bytes, { faces: readRecorded(yield* recordedGlb), edges: recordedEdges });
+      // JHD is the original, JSD its mirror image, the rest moved and turned copies.
+      const { JHD, JSD, ...copies } = meshesOf(bytes);
+      expect(copies).toEqual({ JND: JHD, JNH: JHD, JQD: JHD, JQH: JHD, JRD: JHD });
+      expect(JSD).not.toBe(JHD);
+      for (const { part } of drawn(bytes)) {
+        expect(part.faceColors.map(({ color }) => color)).toEqual([[229, 25, 25, 255]]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives the same file whatever order Onshape lists the same parts in", () =>
+    Effect.gen(function* () {
+      const parts = ["A", "B", "C"].map((id, at): SyntheticPart => ({
+        ...plate,
+        id,
+        position: [at, 0, 0],
+      }));
+      const first = yield* save("first", synthetic(parts));
+      const again = yield* save("again", synthetic(parts.toReversed()));
+      expect(again.modelId).toBe(first.modelId);
+    }),
+  );
+
+  it.effect("tells paint, chosen colors and Onshape's automatic color apart", () =>
+    Effect.gen(function* () {
+      const [red, green, white] = [
+        [255, 0, 0] as const,
+        [0, 200, 0] as const,
+        [255, 255, 255] as const,
+      ];
+      const parts = [
+        { ...plate, id: "CHOSEN", color: green, holeColor: red },
+        { ...plate, id: "CHOSEN_WITH_WHITE", color: green, holeColor: white },
+        { ...plate, id: "AUTOMATIC", color: null, holeColor: red },
+        { ...plate, id: "UNKNOWN", color: null },
+      ];
+      const model = yield* save("colors", synthetic(parts), {
+        partColors: new Map([
+          ["CHOSEN_WITH_WHITE", [...green, 255] as const],
+          ["AUTOMATIC", [157, 207, 237, 255] as const],
+        ]),
+      });
+      const { bytes } = yield* download(model.relativeUrl);
+      const colors = drawn(bytes).map(({ part }) => [
+        part.partId,
+        part.color.slice(0, 3),
+        part.faceColors.map(({ face, color }) => [part.faceIds[face], color.slice(0, 3)]),
+      ]);
+      expect(colors).toEqual([
+        ["AUTOMATIC", [157, 207, 237], [["AUTOMATICF6", red]]],
+        ["CHOSEN", green, [["CHOSENF6", red]]],
+        ["CHOSEN_WITH_WHITE", green, [["CHOSEN_WITH_WHITEF6", white]]],
+        ["UNKNOWN", [184, 184, 184], []],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never borrows a mesh that does not fit", () =>
+    Effect.gen(function* () {
+      const parts = synthetic([
+        { ...plate, id: "A" },
+        // Far away, where 32-bit numbers are coarse.
+        { ...plate, id: "A_MOVED", position: [3, -2, 1], shuffle: 7 },
+        { ...plate, id: "A_TURNED", position: [-1, 0.5, 0], angle: 0.7, shuffle: 8 },
+        { ...plate, id: "B_MIRRORED", position: [0, 1, 0], mirrored: true },
+        { ...plate, id: "B_TURNED", position: [0, 2, 0], mirrored: true, angle: 2, shuffle: 9 },
+        { ...plate, id: "C_THICKER", size: [0.2, 0.08, 0.00601] },
+        { ...plate, id: "D_FINER", segments: 25 },
+        { ...plate, id: "E_SPLIT", otherDiagonals: true },
+      ]);
+      const model = yield* save("copies", parts);
+      const { bytes } = yield* download(model.relativeUrl);
+      expectSameShape(bytes, parts.raw);
+      expect(drawn(bytes).map(({ part }) => part.mesh)).toEqual([0, 0, 0, 1, 1, 2, 3, 4]);
+      expect(open(bytes).header.meshes.length).toBe(5);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps each copy's own feature ids beside its face ids", () =>
+    Effect.gen(function* () {
+      const faceFeatureIds = new Map(
+        readRecorded(yield* recordedGlb).bodies.flatMap((body) =>
+          body.faces.slice(1).map(({ id }) => [id, [OnshapeFeatureId.make(`made-${id}`)]] as const),
+        ),
+      );
+      const model = yield* saveRecorded("features", { faceFeatureIds });
+      const { bytes } = yield* download(model.relativeUrl);
+      for (const { part } of drawn(bytes)) {
+        expect(part.faceFeatureIds).toEqual(part.faceIds.map((id) => faceFeatureIds.get(id) ?? []));
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a batch's model beside the synced one until that batch is dropped", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("batches");
+      const main = yield* saveRecorded("batches");
+      const changed = synthetic([plate]);
+      const branch = yield* save("batches", changed, { source: batch("one") });
+      expect(branch.modelId).not.toBe(main.modelId);
+      expect((yield* read("batches")).modelId).toBe(main.modelId);
+      expect(yield* read("batches", batch("one"))).toMatchObject({
+        modelId: branch.modelId,
+        source: batch("one"),
+      });
+      expect(yield* reasonOf(read("batches", batch("two")))).toBe("no-model");
+
+      yield* models.dropBatch({ threadId, batchId: CadBatchId.make("two") });
+      expect((yield* read("batches", batch("one"))).modelId).toBe(branch.modelId);
+      yield* models.dropBatch({ threadId, batchId: CadBatchId.make("one") });
+      expect(yield* reasonOf(read("batches", batch("one")))).toBe("no-model");
+      expect((yield* read("batches")).modelId).toBe(main.modelId);
+    }),
+  );
+
+  it.effect("does not bring a batch's model back when the batch is dropped during its build", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const batchId = CadBatchId.make("discarded");
+      const answers = { facesGlb: yield* recordedGlb, edgesJson: recordedEdgesJson };
+      const saving = yield* save("dropped", answers, { source: batch("discarded") }).pipe(
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* models.dropBatch({ threadId: thread("dropped"), batchId });
+      expect(yield* Fiber.join(saving)).toMatchObject({ reason: "no-model" });
+      expect(yield* reasonOf(read("dropped", batch("discarded")))).toBe("no-model");
+      // The same batch may be applied again.
+      yield* saveRecorded("dropped", { source: batch("discarded") });
+      yield* read("dropped", batch("discarded"));
+    }),
+  );
+
+  it.effect("accepts a Part Studio with no parts", () =>
+    Effect.gen(function* () {
+      const model = yield* save("empty", synthetic([]));
+      const { bytes } = yield* download(model.relativeUrl);
+      expect(open(bytes).header.parts).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the old model when a response cannot be read", () =>
+    Effect.gen(function* () {
+      const good = yield* saveRecorded("damaged");
+      const glb = yield* recordedGlb;
+      /** The recorded glTF with one piece of its JSON replaced by another of the same length. */
+      const edited = (from: string, to: string) => {
+        const bytes = Buffer.from(glb);
+        const at = bytes.indexOf(from);
+        expect(at).toBeGreaterThan(0);
+        bytes.write(to.padEnd(from.length), at);
+        return bytes;
+      };
+      for (const [facesGlb, edgesJson] of [
+        [new Uint8Array(), recordedEdgesJson],
+        [bytesOf("<html>".repeat(20)), recordedEdgesJson],
+        [glb.subarray(0, -100), recordedEdgesJson],
+        [edited('"JLC"', "null "), recordedEdgesJson],
+        [edited('"VEC3"', '"VEC2"'), recordedEdgesJson],
+        [edited('"byteLength" : 600', '"byteLength" : 1'), recordedEdgesJson],
+        [edited('"mesh" : 0', '"scale":1'), recordedEdgesJson],
+        [edited('"byteOffset" : 0', '"sparse" : {}'), recordedEdgesJson],
+        [glb, recordedEdgesJson.subarray(0, -100)],
+        [glb, bytesOf({ ...recordedEdges, errorEnum: "REGEN_ERROR" })],
+      ] as const) {
+        const failed = save("damaged", { facesGlb, edgesJson });
+        expect(yield* reasonOf(failed)).toBe("no-model");
+      }
+      expect((yield* read("damaged")).modelId).toBe(good.modelId);
+    }),
+  );
+
+  it.effect("only serves a signed address, and serves the range asked for", () =>
+    Effect.gen(function* () {
+      const model = yield* saveRecorded("ranges");
+      const { bytes } = yield* download(model.relativeUrl);
+      const part = yield* download(model.relativeUrl, { headers: { range: "bytes=100-299" } });
+      expect(part.response.status).toBe(206);
+      expect(new Uint8Array(part.bytes)).toEqual(new Uint8Array(bytes, 100, 200));
+      const forged = model.relativeUrl.replace(/\.[\w-]+\//, ".AAAA/");
+      expect((yield* download(forged)).response.status).toBe(404);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps used files and drops the rest", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const model = (id: string) => synthetic([{ ...plate, id }]);
+      const files = fs
+        .readDirectory(`${stateDir}/cad-models`)
+        .pipe(Effect.map((names) => names.filter((name) => name.endsWith(".cadm"))));
+
+      const shared = yield* save("keeper", model("SHARED"));
+      // The disk stamps files with the real time, so the test clock starts there.
+      const { mtime } = yield* fs.stat(`${stateDir}/cad-models/${shared.modelId}.cadm`);
+      yield* TestClock.setTime(Option.getOrThrow(mtime).getTime());
+      expect((yield* save("other", model("SHARED"))).modelId).toBe(shared.modelId);
+      const replaced = yield* save("replaced", model("OLD"));
+      yield* save("replaced", model("NEW"));
+      const deleted = yield* save("deleted", model("DELETED"));
+      // Every save cleans up. A client may still be downloading what a sync just replaced.
+      expect(yield* files).toContain(`${replaced.modelId}.cadm`);
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json, deleted_at)
+        VALUES ('deleted', 'p', 't', 'x', 'x', 'x', '2026', '2026', '{}', '2026'),
+               ('other', 'p', 't', 'x', 'x', 'x', '2026', '2026', '{}', '2026')
+      `;
+      const abandoned = `${stateDir}/cad-models/build-crashed`;
+      yield* fs.makeDirectory(abandoned);
+      yield* fs.writeFileString(`${abandoned}/model.cadm`, "half a model");
+      const now = yield* Clock.currentTimeMillis;
+      const twoDaysAgo = now / 1000 - 2 * 24 * 60 * 60;
+      const pathOf = ({ modelId }: { readonly modelId: string }) =>
+        `${stateDir}/cad-models/${modelId}.cadm`;
+      for (const file of [abandoned, pathOf(replaced), pathOf(deleted), pathOf(shared)]) {
+        yield* fs.utimes(file, twoDaysAgo, twoDaysAgo);
+      }
+      yield* save("another", model("ANOTHER"));
+      // A deleted thread's model starts its day only now.
+      expect(yield* files).toContain(`${deleted.modelId}.cadm`);
+      yield* fs.utimes(pathOf(deleted), twoDaysAgo, twoDaysAgo);
+      yield* save("another", model("YET_ANOTHER"));
+      expect(yield* fs.exists(abandoned)).toBe(false);
+      const left = yield* files;
+      expect(left).toContain(`${shared.modelId}.cadm`);
+      expect(left).not.toContain(`${replaced.modelId}.cadm`);
+      expect(left).not.toContain(`${deleted.modelId}.cadm`);
+      expect((yield* read("keeper")).modelId).toBe(shared.modelId);
+      expect(yield* reasonOf(read("deleted"))).toBe("no-model");
+    }),
+  );
+});
