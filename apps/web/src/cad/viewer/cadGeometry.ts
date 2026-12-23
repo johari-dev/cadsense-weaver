@@ -196,13 +196,15 @@ export function pickModel(
     if (hit) surface = { part: index, ...hit };
   }
 
-  const answer = (entity: CadEntity, depth: number): CadHit => {
+  const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
     const part = parts[entity.part]!;
-    const point = add(
-      add(ray.origin, ray.direction, depth),
-      geometry.explodeOffsets[entity.part]!,
-      -view.explode,
-    );
+    const point = onEdge
+      ? place(part, onEdge)
+      : add(
+          add(ray.origin, ray.direction, depth),
+          geometry.explodeOffsets[entity.part]!,
+          -view.explode,
+        );
     const id =
       entity.kind === "part"
         ? part.partId
@@ -211,14 +213,15 @@ export function pickModel(
   };
 
   if (view.mode === "geometry") {
-    let best: { part: number; edge: number; depth: number; off: number } | null = null;
+    let best: ({ part: number } & NonNullable<ReturnType<typeof hitEdges>>) | null = null;
     for (const { index, origin, direction } of candidates) {
       // An edge of the surface under the pointer can be a little behind the point under it.
       const limit = surface ? Math.min(far, surface.depth * (1 + 4 * reach)) : far;
       const hit = hitEdges(geometry, parts[index]!.mesh, origin, direction, near, limit, reach);
       if (hit && (!best || hit.off < best.off)) best = { part: index, ...hit };
     }
-    if (best) return answer({ kind: "edge", part: best.part, index: best.edge }, best.depth);
+    if (best)
+      return answer({ kind: "edge", part: best.part, index: best.edge }, best.depth, best.point);
   }
   if (!surface) return null;
   // Meeting the inside of a cut part means the ray came in through its cut face, which has no id.
@@ -351,7 +354,7 @@ function hitMesh(
   return hit;
 }
 
-/** The edge that passes closest to the ray on screen, within `reach` per unit of depth. */
+/** The edge that passes closest to the ray on screen, within `reach` per unit of depth, and where. */
 function hitEdges(
   { header, edgePoints, edgeEnds, edgeBoxes }: CadGeometry,
   meshIndex: number,
@@ -378,7 +381,7 @@ function hitEdges(
     (Math.hypot(...subtract(origin, middle(mesh.bounds))) +
       Math.hypot(...subtract(mesh.bounds.max, mesh.bounds.min)) / 2);
   const point = (at: number): Vec3 => [edgePoints[at]!, edgePoints[at + 1]!, edgePoints[at + 2]!];
-  let best: { edge: number; depth: number; off: number } | null = null;
+  let best: { edge: number; depth: number; off: number; point: Vec3 } | null = null;
   for (let edge = 0; edge < mesh.edges.count; edge++) {
     if (enterBox(boxes, edge * 6, pad, origin, direction, near, far) === null) continue;
     const [start, end] = pointsOf(edge);
@@ -395,7 +398,8 @@ function hitEdges(
       const depth = dot(nearest, direction);
       if (depth < near || depth > far || depth <= 0) continue;
       const off = Math.hypot(...add(nearest, direction, -depth)) / depth;
-      if (off <= reach && (!best || off < best.off)) best = { edge, depth, off };
+      if (off <= reach && (!best || off < best.off))
+        best = { edge, depth, off, point: add(point(at), along, share) };
     }
   }
   return best;

@@ -97,8 +97,7 @@ float shadow(vec3 world) {
   return 1.0 - ${float(look.shadow)} * (1.0 - lit / 16.0);
 }
 
-vec3 lit(vec3 base, vec3 world, vec3 n, vec3 v) {
-  Material m = surface(base);
+vec3 lit(Material m, vec3 world, vec3 n, vec3 v) {
   vec3 sum = m.color * ${color(look.ambient.color)} * ${float(look.ambient.power / Math.PI)};
   ${look.lights
     .map(({ direction, color: hue, power, size }, index) => {
@@ -110,11 +109,15 @@ vec3 lit(vec3 base, vec3 world, vec3 n, vec3 v) {
 }`;
 
 const highlight = ({ hover, selection }: CadLook) => /* glsl */ `
+/** Metal shows what it reflects more than its color, so a tint takes that away too. */
+Material tinted(Material m, vec3 color, float share) {
+  return Material(mix(m.color, color, share), m.metalness * (1.0 - share), m.roughness);
+}
 /** 0 is none, 1 hovered, 2 selected. */
-vec3 highlighted(vec3 base, float state) {
-  if (state > 1.5) return mix(base, ${color(selection.color)}, ${float(selection.mix)});
-  if (state > 0.5) return mix(base, ${color(hover.color)}, ${float(hover.mix)});
-  return base;
+Material highlighted(Material m, float state) {
+  if (state > 1.5) return tinted(m, ${color(selection.color)}, ${float(selection.mix)});
+  if (state > 0.5) return tinted(m, ${color(hover.color)}, ${float(hover.mix)});
+  return m;
 }`;
 
 export const shaders = (look: CadLook) =>
@@ -147,7 +150,7 @@ uniform vec3 eye;
 out vec4 result;
 void main() {
   cut();
-  vec3 color = highlighted(toLinear(base.rgb), state);
+  Material material = highlighted(surface(toLinear(base.rgb)), state);
   vec3 at = world, n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
 #ifdef SECTION
@@ -157,10 +160,10 @@ void main() {
   if (!gl_FrontFacing && reach > 0.0 && reach < 1.0) {
     at = eye + (world - eye) * reach;
     n = plane.xyz;
-    color = mix(color, ${color(look.section.color)}, ${float(look.section.mix)});
+    material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
   }
 #endif
-  result = dithered(lit(color, at, n, v), base.a);
+  result = dithered(lit(material, at, n, v), base.a);
 }`,
     ],
     depth: [

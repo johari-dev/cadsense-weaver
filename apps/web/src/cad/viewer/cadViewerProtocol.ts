@@ -50,6 +50,8 @@ export type CadViewerReply =
   | { type: "failure"; call: number; reason: CadViewerFailure; detail: string }
   /** The picture now on the canvas, whose size is in CSS pixels. */
   | { type: "drawn"; camera: CadCamera; width: number; height: number }
+  /** The canvas shows nothing. */
+  | { type: "blank" }
   | { type: "settled" }
   | { type: "hover"; pick: CadPick | null }
   | { type: "select"; pick: CadPick | null }
