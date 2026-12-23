@@ -146,6 +146,7 @@ describe("CAD contracts", () => {
       ...stopped,
       features: [built("A", "ERROR"), built("B"), built("C", "ERROR"), built("D", "NOT_BUILT")],
       stop: { ...stop, featureId: "C", reason: "failed" },
+      leftOut: [],
     };
     const crashed = { ...stopped, stop: { ...stop, featureId: null, reason: "crashed" } };
     const empty = { ...complete, features: [], hasModel: false };
@@ -159,7 +160,9 @@ describe("CAD contracts", () => {
     // What is built is the start of the list, and ends at the stop.
     const [a, b] = [built("A"), built("B")];
     expect(accepts({ ...stopped, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
-    expect(accepts({ ...crashed, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
+    expect(accepts({ ...crashed, hasModel: false, features: [built("A", "NOT_BUILT"), b] })).toBe(
+      false,
+    );
     expect(accepts({ ...stopped, features: [a, b] })).toBe(false);
     expect(accepts({ ...stopped, features: [a, built("B", "NOT_BUILT"), built("C")] })).toBe(false);
     expect(accepts({ ...stopped, features: [a, built("B", "ERROR")] })).toBe(false);
