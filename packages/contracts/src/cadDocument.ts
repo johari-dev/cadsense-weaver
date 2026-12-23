@@ -2,8 +2,8 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime } from "./baseSchemas.ts";
 
-const onshapeId = <const Brand extends string>(brand: Brand) =>
-  Schema.String.check(Schema.isPattern(/^[0-9a-f]{24}$/)).pipe(Schema.brand(brand));
+const onshapeId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{24}$/)).pipe(Schema.brand<Brand>(brand));
 
 export const OnshapeDocumentId = onshapeId("OnshapeDocumentId");
 export type OnshapeDocumentId = typeof OnshapeDocumentId.Type;

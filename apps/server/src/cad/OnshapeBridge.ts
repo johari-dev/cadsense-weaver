@@ -21,8 +21,10 @@ export class OnshapeBridge extends Context.Service<
   }
 >()("t3/cad/OnshapeBridge") {}
 
+const notConnected = () => Effect.fail(new OnshapeUnavailableError({ maybeSent: false }));
+
 /** Stands in until the desktop app can carry the calls. */
 export const layer = Layer.succeed(OnshapeBridge)({
-  call: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: false })),
+  call: notConnected,
   session: Stream.fail(new CadNotAvailableError()),
 });

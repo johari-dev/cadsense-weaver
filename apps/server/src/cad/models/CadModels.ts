@@ -14,6 +14,6 @@ export class CadModels extends Context.Service<
   { readonly read: (input: CadThreadInput) => Effect.Effect<CadModelFile, CadLocalError> }
 >()("t3/cad/models/CadModels") {}
 
-export const layer = Layer.succeed(CadModels)({
-  read: () => Effect.fail(new CadNotAvailableError()),
-});
+const notAvailable = () => Effect.fail(new CadNotAvailableError());
+
+export const layer = Layer.succeed(CadModels)({ read: notAvailable });
