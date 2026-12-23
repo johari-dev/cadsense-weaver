@@ -120,9 +120,7 @@ const browserTestProject = {
   },
   test: {
     name: "browser",
-    // All pages share one browser. On CI they stop drawing together for up to 2 seconds, mostly while
-    // a CAD test draws, and most waits here allow 1 second. That happens less often with two pages
-    // at a time, after the unit tests.
+    // After the unit tests, and two pages at a time on CI, where three were measured to pause more.
     sequence: { groupOrder: 1 },
     ...(process.env.CI ? { maxWorkers: 2 } : {}),
     include: ["src/**/*.browser.test.{ts,tsx}"],
@@ -153,6 +151,31 @@ const browserTestProject = {
     },
   },
 } satisfies TestProjectInlineConfiguration;
+
+// The pages of a project share one browser. While CAD tests run on CI, every page in it can stop
+// drawing for up to 2 seconds, and most waits in the other tests allow 1 second. So the CAD tests
+// run last, in a browser of their own.
+const CAD_BROWSER_TESTS = "src/cad/**/*.browser.test.{ts,tsx}";
+const browserTestProjects = [
+  {
+    ...browserTestProject,
+    test: { ...browserTestProject.test, exclude: [CAD_BROWSER_TESTS] },
+  },
+  {
+    ...browserTestProject,
+    test: {
+      ...browserTestProject.test,
+      name: "browser-cad",
+      include: [CAD_BROWSER_TESTS],
+      sequence: { groupOrder: 2 },
+      browser: {
+        ...browserTestProject.test.browser,
+        // `--project` also matches this name, so `--project browser` still finds every browser test.
+        instances: [{ browser: "chromium", name: "browser" }],
+      },
+    },
+  },
+] satisfies ReadonlyArray<TestProjectInlineConfiguration>;
 
 function resolveDevProxyTarget(
   backendPort: string | undefined,
@@ -466,7 +489,7 @@ export default defineConfig(({ command, mode }) => {
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
-        ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
+        ...(namesBrowserTest === false ? [] : browserTestProjects.map(defineProject)),
       ],
     },
   };
