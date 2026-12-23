@@ -1,6 +1,8 @@
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   createEnvironmentRpcCommand,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -19,11 +21,15 @@ import { downloadModel } from "./downloadModel";
 /** Room for about four full robots, and hundreds of single parts. */
 const GPU_LIMIT_BYTES = 1024 ** 3;
 
+/** Asking while disconnected fails at once and costs nothing. */
+const RECONNECT_CHECK_MS = 500;
+
 const readModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:cad:read-model",
   tag: CAD_WS_METHODS.readModel,
 });
 const isNotAvailable = Schema.is(CadNotAvailableError);
+const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isRequestError = Schema.is(CadRequestError);
 
 const stills = createCadStills();
@@ -31,18 +37,24 @@ void stills.warmUp();
 
 const cadModels = createCadModelStore({
   createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
-  readModel: async ({ environmentId, threadId }, source) => {
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      readModelCommand,
-      { environmentId, input: { threadId, source } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") return result.value;
-    const error = squashAtomCommandFailure(result);
-    if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model"))
-      return null;
-    throw error;
+  readModel: async ({ environmentId, threadId }, source, signal) => {
+    while (true) {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        readModelCommand,
+        { environmentId, input: { threadId, source } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Success") return result.value;
+      const error = squashAtomCommandFailure(result);
+      if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model")) {
+        return null;
+      }
+      const isDisconnected = isUnavailable(error) || isAtomCommandOutcomeUnknown(result);
+      if (!isDisconnected || !signal || signal.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
+      signal.throwIfAborted();
+    }
   },
   download: async ({ environmentId }, file, signal) => {
     const connection = readPreparedConnection(environmentId);

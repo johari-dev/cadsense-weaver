@@ -28,7 +28,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import { type CadModelSlotProps, cadPanelSlots } from "../panel/slots";
+import { type CadModelPhase, type CadModelSlotProps, cadPanelSlots } from "../panel/slots";
 import { CadModelView } from "./CadModelView";
 import blockUrl from "./fixtures/block.cadm?url";
 
@@ -97,12 +97,14 @@ const savedStills = async () => {
 const SLOW = { timeout: 10_000 };
 
 const socket = installFakeSocket();
+// One world for the whole file: the app keeps its connection and caches between tests.
+const THREADS = ["cad-live", "cad-first", "cad-second", "cad-again"].map((name) =>
+  threadWithHistory(name, 1),
+);
 
-async function openApp(names: ReadonlyArray<string>) {
-  const threads = names.map((name) => threadWithHistory(name, 1));
+async function openApp(first: string) {
   const stack = new AsyncDisposableStack();
-  stack.defer(() => socket.drop());
-  stack.use(installFakeEnvironment(threads));
+  stack.use(installFakeEnvironment(THREADS));
   const cad = stack.use(installFakeCad({ draft: draftOf([], 1) }));
   const files = new Map<Color, { readonly url: string; readonly byteLength: number }>();
   for (const color of ["red", "green", "blue"] as const) {
@@ -130,11 +132,11 @@ async function openApp(names: ReadonlyArray<string>) {
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1500, 700);
-  for (const { id } of threads) {
+  for (const { id } of THREADS) {
     useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, id), "cad");
   }
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first}`] }),
   );
   await router.load();
   return {
@@ -152,24 +154,29 @@ async function openApp(names: ReadonlyArray<string>) {
   };
 }
 
-it("says a model is live only while that model is on screen", async () => {
-  await using app = await openApp(["cad-live"]);
-  const told: Array<string> = [];
+/** Reports every phase the panel is told, in the render that tells it. */
+function listen(onPhase: (props: CadModelSlotProps, phase: CadModelPhase) => void): Disposable {
   const shipped = cadPanelSlots.Model;
-  using _slot = {
-    [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model: shipped }),
-  };
   Object.assign(cadPanelSlots, {
     Model: (props: CadModelSlotProps) => (
       <CadModelView {...props}>
-        {(phase, live) => {
-          const what = `${props.revision === SYNCED ? "old" : "new"} revision: ${phase}`;
-          told.push(phase === "live" ? `${what} ${seen()}` : what);
-          expect(live !== null).toBe(phase === "live");
-          return props.children(phase, live);
+        {(phase, viewer) => {
+          onPhase(props, phase);
+          expect(viewer !== null).toBe(phase === "live");
+          return props.children(phase, viewer);
         }}
       </CadModelView>
     ),
+  });
+  return { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model: shipped }) };
+}
+
+it("says a model is live only while that model is on screen", async () => {
+  await using app = await openApp("cad-live");
+  const told: Array<string> = [];
+  using _slot = listen(({ revision }, phase) => {
+    const what = `${revision === SYNCED ? "old" : "new"} revision: ${phase}`;
+    told.push(phase === "live" ? `${what} ${seen()}` : what);
   });
   app.models.set("cad-live", "red");
   await app.show();
@@ -183,7 +190,7 @@ it("says a model is live only while that model is on screen", async () => {
 });
 
 it("shows a thread's text and its model's picture in the same frame", async () => {
-  await using app = await openApp(["cad-first", "cad-second"]);
+  await using app = await openApp("cad-first");
   const before = await savedStills();
   app.models.set("cad-first", "red").set("cad-second", "blue");
   await app.show();
@@ -211,4 +218,21 @@ it("shows a thread's text and its model's picture in the same frame", async () =
   watching = false;
   await watched;
   expect([...new Set(frames)]).toEqual(["cad-second, blue", "cad-first, red"]);
+});
+
+it("shows the model once the server is back when the panel opened without it", async () => {
+  await using app = await openApp("cad-again");
+  const phases: Array<CadModelPhase> = [];
+  using _slot = listen((_props, phase) => phases.push(phase));
+  app.models.set("cad-again", "green");
+  await app.show();
+  await vi.waitFor(() => expect(phases.at(-1)).toBe("live"), SLOW);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("cad-again"));
+  await act(() => useRightPanelStore.getState().close(ref));
+  phases.length = 0;
+  socket.drop();
+  await act(() => useRightPanelStore.getState().open(ref, "cad"));
+  await vi.waitFor(() => expect(phases.at(-1)).toBe("live"), SLOW);
+  expect(phases).not.toContain("failed");
+  expect(seen()).toBe("green");
 });

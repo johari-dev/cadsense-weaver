@@ -18,10 +18,11 @@ export type CadModelState =
 
 export interface CadModelStoreInput {
   readonly createViewer: () => Promise<CadViewer>;
-  /** Asks the server which model this is now. Null for none. */
+  /** Asks the server which model this is now. Null for none. With a signal, waits for a connection. */
   readonly readModel: (
     thread: ScopedThreadRef,
     source: CadModelSource,
+    signal?: AbortSignal,
   ) => Promise<CadModelFile | null>;
   readonly download: (
     thread: ScopedThreadRef,
@@ -88,8 +89,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
     return created;
   };
 
-  const ask = async (thread: ScopedThreadRef, source: CadModelSource, revision: string) => {
-    const file = await input.readModel(thread, source);
+  const ask = async (
+    thread: ScopedThreadRef,
+    source: CadModelSource,
+    revision: string,
+    signal?: AbortSignal,
+  ) => {
+    const file = await input.readModel(thread, source, signal);
     const version = versionOf(source, revision);
     known.set(stillKey(thread, source), { version, modelId: file?.modelId ?? null });
     return file;
@@ -150,7 +156,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     const start = async (source: CadModelSource, revision: string, signal: AbortSignal) => {
       const key = stillKey(thread, source);
-      const [file, last] = await Promise.all([ask(thread, source, revision), stills.get(key)]);
+      const [file, last] = await Promise.all([
+        ask(thread, source, revision, signal),
+        stills.get(key),
+      ]);
       if (signal.aborted) return;
       if (file === null) {
         hideLive();
