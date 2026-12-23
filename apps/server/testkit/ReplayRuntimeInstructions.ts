@@ -6,16 +6,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
   runtime: { readonly driver: ProviderDriverKind; readonly model: string },
 ): ProviderReplayTranscript {
-  const harness =
-    runtime.driver === "cursor"
-      ? "Cursor"
-      : runtime.driver === "kiro"
-        ? "Kiro"
-        : runtime.driver === "acpRegistry"
-          ? "acpRegistry"
-          : runtime.driver === "fx"
-            ? "fx"
-            : undefined;
+  const harness = runtime.driver === "cursor" ? "Cursor" : undefined;
   if (harness === undefined) return transcript;
   const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
   // The notes name the model, so each prompt expects the ones for its session's current model.
@@ -25,7 +16,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
     return model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
   };
   // Like the adapter: notes go out until a prompt carrying that text succeeds, and a new runtime
-  // or compaction resets that. Not mirrored, as no recording has them: Copilot compaction events,
+  // or compaction resets that. Not mirrored, as no recording has them:
   // child-session compactions, and ACP v2 prompts that settle through an idle `state_update`.
   const deliveredNotes = new Map<unknown, string>();
   // A prompt's success records delivery only if no compaction completed after it was sent.
@@ -50,7 +41,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
         readonly compactionsAtSend: number;
       }
     | undefined;
-  let pendingKiroCompact: { readonly sessionId: unknown } | undefined;
   const cursorSessionKey = "cursor";
   let cursorAgentId: string | undefined;
   let interruptedCursorNotes:
@@ -136,17 +126,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
             deliveredNotes.set(pendingPrompt.sessionId, pendingPrompt.notes);
           }
           pendingPrompt = undefined;
-        }
-        if (
-          frame?.kind === "response" &&
-          frame.method === "_kiro/session/compact" &&
-          pendingKiroCompact
-        ) {
-          // Kiro's adapter accepts only `{ success: true }`.
-          if (isRecord(frame.result) && frame.result.success === true) {
-            markCompacted(pendingKiroCompact.sessionId);
-          }
-          pendingKiroCompact = undefined;
         }
         const update =
           frame?.method === "session/update" && isRecord(frame.params)
@@ -240,7 +219,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
         completedCompactionIds.clear();
         openCompactions.clear();
         pendingPrompt = undefined;
-        pendingKiroCompact = undefined;
         return entry;
       }
       const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
@@ -254,18 +232,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
             : undefined;
       if (typeof selectedModel === "string") {
         sessionModels.set(params?.sessionId, selectedModel);
-        return entry;
-      }
-      if (
-        "method" in frame &&
-        frame.method === "_kiro/session/compact" &&
-        "params" in frame &&
-        typeof frame.params === "object" &&
-        frame.params !== null &&
-        "sessionId" in frame.params
-      ) {
-        // Once it succeeds, Kiro's native compaction makes the next prompt resend them.
-        pendingKiroCompact = { sessionId: frame.params.sessionId };
         return entry;
       }
       if (

@@ -2,7 +2,6 @@ import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
   ModelSelection,
-  NodeId,
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
@@ -116,12 +115,10 @@ export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnIt
 
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */
 export function createSubagentWakeMatcher() {
-  const tasks = new Map<NodeId, RunId>();
   const threads = new Map<ThreadId, RunId>();
   return {
     record(item: OrchestrationV2TurnItem, runId: RunId) {
       if (item.type !== "subagent") return;
-      tasks.set(item.subagentId, runId);
       if (item.childThreadId != null) threads.set(item.childThreadId, runId);
     },
     matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
@@ -133,9 +130,6 @@ export function createSubagentWakeMatcher() {
         return false;
       }
       const { source } = item;
-      if (source.kind === "delegated_task") {
-        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
-      }
       return (
         source.kind === "subagent" &&
         (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId))) === runId

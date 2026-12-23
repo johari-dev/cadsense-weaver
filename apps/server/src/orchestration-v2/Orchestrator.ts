@@ -504,9 +504,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.auto-settle.set":
     case "thread.pin":
     case "thread.unpin":
-    case "thread.pin.reorder":
-    case "thread.active.reorder":
-    case "thread.tag.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -533,7 +530,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.background-work.settle":
     case "thread.interrupt.unresponsive":
     case "thread.stop":
-    case "provider.switch":
       return command.threadId;
     case "secret_request.record":
       return command.threadId;
@@ -2853,18 +2849,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.auto-settle.set"
           | "thread.pin"
           | "thread.unpin"
-          | "thread.pin.reorder"
-          | "thread.tag.set"
           | "thread.tool-overrides.set"
-          | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
           | "thread.workspace.move"
           | "thread.title.regeneration.complete"
           | "thread.runtime-mode.set"
           | "thread.interaction-mode.set"
-          | "thread.model-selection.set"
-          | "provider.switch";
+          | "thread.model-selection.set";
       }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -2934,33 +2926,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.unsnooze" ||
         command.type === "thread.auto-settle.set" ||
         command.type === "thread.pin" ||
-        command.type === "thread.unpin" ||
-        command.type === "thread.pin.reorder" ||
-        command.type === "thread.active.reorder") &&
+        command.type === "thread.unpin") &&
       thread.archivedAt !== null
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} is archived.`,
-      });
-    }
-    // Reject reorder after unpin so a raced request cannot restore a cleared pin.
-    if (command.type === "thread.pin.reorder" && thread.pinnedAt == null) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} is not pinned and cannot be reordered.`,
-      });
-    }
-    if (
-      command.type === "thread.active.reorder" &&
-      (thread.pinnedAt != null || thread.settledOverride === "settled")
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
     }
     if (command.type === "thread.settle") {
@@ -3125,7 +3097,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
-      command.type === "provider.switch" ||
       command.type === "thread.archive" ||
       command.type === "thread.settle" ||
       workspaceSessionsDetach;
@@ -3133,14 +3104,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? yield* projectionStore
           .getThreadProviderContext(
             command.threadId,
-            command.type === "thread.model-selection.set" || command.type === "provider.switch"
+            command.type === "thread.model-selection.set"
               ? command.modelSelection.instanceId
               : undefined,
           )
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
-    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+    if (command.type === "thread.model-selection.set") {
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -3455,35 +3426,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: alreadyUnpinned ? thread.updatedAt : now,
           };
         }
-        case "thread.pin.reorder": {
-          const keyUnchanged = thread.pinOrderKey === command.orderKey;
-          return {
-            ...thread,
-            pinOrderKey: command.orderKey,
-            updatedAt: keyUnchanged ? thread.updatedAt : now,
-          };
-        }
-        case "thread.active.reorder": {
-          return {
-            ...thread,
-            activeOrderKey: command.orderKey,
-            activeOrderAt: now,
-            updatedAt: thread.updatedAt,
-          };
-        }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.tag.set": {
-          const current = thread.tags ?? [];
-          return {
-            ...thread,
-            tags: command.tagged
-              ? current.includes(command.tag)
-                ? current
-                : [...current, command.tag]
-              : current.filter((tag) => tag !== command.tag),
-          };
-        }
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -3576,7 +3520,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.interaction-mode.set":
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
-        case "provider.switch":
           return {
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
@@ -3605,12 +3548,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pinned" as const;
         case "thread.unpin":
           return "thread.unpinned" as const;
-        case "thread.pin.reorder":
-          return "thread.pin-reordered" as const;
-        case "thread.active.reorder":
-          return "thread.active-reordered" as const;
-        case "thread.tag.set":
-          return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
@@ -3627,8 +3564,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return thread.providerInstanceId === command.modelSelection.instanceId
             ? ("thread.model-selection-updated" as const)
             : ("thread.provider-switched" as const);
-        case "provider.switch":
-          return "thread.provider-switched" as const;
       }
     })();
     yield* emit(
@@ -10576,9 +10511,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.auto-settle.set":
       case "thread.pin":
       case "thread.unpin":
-      case "thread.pin.reorder":
-      case "thread.active.reorder":
-      case "thread.tag.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.metadata.update":
@@ -10587,7 +10519,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
-      case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "provider-session.detach":

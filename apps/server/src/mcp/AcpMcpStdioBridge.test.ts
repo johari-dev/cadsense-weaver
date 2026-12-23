@@ -70,7 +70,7 @@ describe("AcpMcpStdioBridge", () => {
     });
     using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 
-    await runAcpMcpCliFastPath("acp-mcp-call", ["task_status", '{"taskId":"task-1"}']);
+    await runAcpMcpCliFastPath("acp-mcp-call", ["t3_thread_read", '{"taskId":"task-1"}']);
 
     expect(output).toHaveBeenCalledExactlyOnceWith(
       `${JSON.stringify({ ...result, content: [explanation, image] })}\n`,
@@ -119,10 +119,10 @@ describe("AcpMcpStdioBridge", () => {
         NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
       );
 
-    await runAcpMcpCliFastPath("acp-mcp-call", ["delegate_task", "-"]);
+    await runAcpMcpCliFastPath("acp-mcp-call", ["t3_thread_search", "-"]);
 
     expect(calls).toEqual([
-      { name: "delegate_task", arguments: { task: 'say "hi"', mode: "async" } },
+      { name: "t3_thread_search", arguments: { task: 'say "hi"', mode: "async" } },
     ]);
   });
 
@@ -489,7 +489,7 @@ describe("AcpMcpStdioBridge", () => {
 
   it.effect("keeps the server's JSON-RPC error on a failed tool call", () =>
     Effect.gen(function* () {
-      const rpcError = { code: -32602, message: "Tool 't3_feedback' not found" };
+      const rpcError = { code: -32602, message: "Tool 't3_thread_list' not found" };
       const error = yield* mcpToolSession({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -504,7 +504,7 @@ describe("AcpMcpStdioBridge", () => {
           return Response.json({ jsonrpc: "2.0", id: message.id, error: rpcError });
         },
       }).pipe(
-        Effect.flatMap((session) => session.call("t3_feedback", {})),
+        Effect.flatMap((session) => session.call("t3_thread_list", {})),
         Effect.scoped,
         Effect.asVoid,
         Effect.flip,

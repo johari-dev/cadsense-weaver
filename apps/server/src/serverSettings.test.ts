@@ -97,7 +97,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         projectId: ProjectId.make("project-first"),
         instanceId: ProviderInstanceId.make("codex"),
         server: "t3-code-direct",
-        tool: "delegate_task",
+        tool: "t3_thread_read",
       } as const;
       const other = { ...approval, projectId: ProjectId.make("project-other") };
       yield* Effect.all(
@@ -109,7 +109,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
       assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
-      const secondTool = { ...approval, tool: "t3_thread_wait" };
+      const secondTool = { ...approval, tool: "t3_thread_search" };
       yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
       yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
       const revoked = yield* decodeServerSettingsJson(
@@ -480,7 +480,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             codex: { binaryPath: "/opt/guard/bin/codex" },
             claudeAgent: { enabled: false },
             cursor: { enabled: false },
-            grok: { enabled: false },
             opencode: { enabled: false },
           },
         }),

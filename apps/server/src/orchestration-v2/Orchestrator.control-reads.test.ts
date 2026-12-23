@@ -82,7 +82,7 @@ const threadEventSequence = (threadId: ThreadId) =>
   Effect.flatMap(EventStore.EventStoreV2, (events) => events.latestSequence({ threadId }));
 
 it.effect.each(
-  (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
+  (["thread.model-selection.set"] as const).flatMap((type) =>
     [
       { active: true, selectionChange: "instance" },
       { active: false, selectionChange: "instance" },
@@ -1437,39 +1437,6 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
         unsettledAt: restoreUnsettledAt === null ? null : now,
       });
     }
-
-    // A drag after the reopen places the thread, so settling drops the superseded reopen time.
-    yield* orchestrator.dispatch({
-      type: "thread.settle",
-      commandId: CommandId.make("settle-before-reopen"),
-      threadId,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.unsettle",
-      commandId: CommandId.make("reopen-before-drag"),
-      threadId,
-      reason: "user",
-      restoreUnsettledAt: DateTime.formatIso(now),
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.active.reorder",
-      commandId: CommandId.make("drag-before-settle"),
-      threadId,
-      orderKey: "a0",
-    });
-    assert.deepInclude(yield* projections.getThreadShell(threadId), {
-      unsettledAt: now,
-      activeOrderKey: "a0",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.settle",
-      commandId: CommandId.make("settle-after-drag"),
-      threadId,
-    });
-    assert.deepInclude(yield* projections.getThreadShell(threadId), {
-      unsettledAt: null,
-      activeOrderKey: null,
-    });
   }).pipe(Effect.provide(layerTest)),
 );
 

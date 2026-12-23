@@ -163,7 +163,7 @@ function createTestRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
-      seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
+      seed(environmentThreadShells.threadShellsAtom, ALL_THREADS),
       seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
       ...ALL_THREADS.map((thread) =>
         seed(

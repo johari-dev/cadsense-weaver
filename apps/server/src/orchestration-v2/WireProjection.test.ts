@@ -381,7 +381,7 @@ describe("orchestration V2 wire projection", () => {
     };
     const projected = projectDomainEventForWire(event);
     expect(projected.payload).toMatchObject({
-      output: { isError: true, threadId: "child-thread", messageId: "message" },
+      output: { isError: true, threadId: "child-thread" },
     });
     expect(JSON.stringify(projected)).not.toContain("PRIVATE_BODY");
     expect(event.payload.output).toBe(output);

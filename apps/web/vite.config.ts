@@ -273,10 +273,7 @@ function dropUnreferencedAssetsPlugin(): Plugin {
       const decoder = new TextDecoder();
       for (const file of files) {
         const content = file.type === "chunk" ? file.code : file.source;
-        if (
-          typeof content !== "string" &&
-          !/\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
-        )
+        if (typeof content !== "string" && !/\.(?:m?js|css|html|json)$/.test(file.fileName))
           continue;
 
         const source = typeof content === "string" ? content : decoder.decode(content);

@@ -318,7 +318,7 @@ describe("model capability profiles", () => {
             label: "Env",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: { connectionProbe: true },
+            capabilities: { sideChats: true },
           },
           auth: {
             policy: "loopback-browser",
@@ -572,7 +572,7 @@ describe("sparse ServerSettings wire encoding", () => {
         label: "Env",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "1.0.0",
-        capabilities: { connectionProbe: true },
+        capabilities: { sideChats: true },
       },
       auth: {
         policy: "loopback-browser",
@@ -607,7 +607,7 @@ describe("sparse ServerSettings wire encoding", () => {
         label: "Env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "1.0.0",
-        capabilities: { connectionProbe: true },
+        capabilities: { sideChats: true },
       },
       auth: {
         policy: "loopback-browser" as const,

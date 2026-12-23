@@ -1,8 +1,4 @@
-import type {
-  DesktopAppBranding,
-  DesktopRuntimeArch,
-  DesktopRuntimeInfo,
-} from "@t3tools/contracts";
+import type { DesktopAppBranding } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -76,7 +72,6 @@ export class DesktopEnvironment extends Context.Service<
     readonly linuxApplicationsDir: string;
     readonly desktopLauncherPath: Option.Option<string>;
     readonly appImagePath: Option.Option<string>;
-    readonly runtimeInfo: DesktopRuntimeInfo;
     readonly resolvePickFolderDefaultPath: (rawOptions: unknown) => Option.Option<string>;
     readonly resolveResourcePathCandidates: (fileName: string) => readonly string[];
   }
@@ -89,36 +84,6 @@ export function resolveDesktopAppBranding(isDevelopment: boolean): DesktopAppBra
   return isDevelopment
     ? { baseName: APP_BASE_NAME, stageLabel: "Dev", displayName: `${APP_BASE_NAME} (Dev)` }
     : { baseName: APP_BASE_NAME, stageLabel: "Latest", displayName: APP_BASE_NAME };
-}
-
-function normalizeDesktopArch(arch: string): DesktopRuntimeArch {
-  if (arch === "arm64") return "arm64";
-  if (arch === "x64") return "x64";
-  return "other";
-}
-
-function resolveDesktopRuntimeInfo(input: {
-  readonly platform: NodeJS.Platform;
-  readonly processArch: string;
-  readonly runningUnderArm64Translation: boolean;
-}): DesktopRuntimeInfo {
-  const appArch = normalizeDesktopArch(input.processArch);
-
-  if (input.platform !== "darwin") {
-    return {
-      hostArch: appArch,
-      appArch,
-      runningUnderArm64Translation: false,
-    };
-  }
-
-  const hostArch = appArch === "arm64" || input.runningUnderArm64Translation ? "arm64" : appArch;
-
-  return {
-    hostArch,
-    appArch,
-    runningUnderArm64Translation: input.runningUnderArm64Translation,
-  };
 }
 
 const make = Effect.fn("desktop.environment.make")(function* (
@@ -212,11 +177,6 @@ const make = Effect.fn("desktop.environment.make")(function* (
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,
-    runtimeInfo: resolveDesktopRuntimeInfo({
-      platform: input.platform,
-      processArch: input.processArch,
-      runningUnderArm64Translation: input.runningUnderArm64Translation,
-    }),
     resolvePickFolderDefaultPath: (rawOptions) => {
       if (typeof rawOptions !== "object" || rawOptions === null) {
         return Option.none();

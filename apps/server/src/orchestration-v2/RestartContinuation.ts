@@ -89,59 +89,55 @@ function restartContinuationBlockReason(
   if (waitingSecret) return "secret-request";
 }
 
-export function restartContinuationBlocked(
-  ...args: Parameters<typeof restartContinuationBlockReason>
-) {
+function restartContinuationBlocked(...args: Parameters<typeof restartContinuationBlockReason>) {
   return restartContinuationBlockReason(...args) !== undefined;
 }
 
 /** A Stop from the user, or from the parent that delegated the task, that a restart cut short. */
-export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRequested")(
-  function* <E>(
-    getThreadRecords: <K extends ProjectionRecordField>(
-      threadId: ThreadId,
-      fields: ReadonlyArray<K>,
-      filter: ProjectionRecordFilter,
-    ) => Effect.Effect<ProjectionRecords<K>, E>,
-    thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
-    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
-  ) {
-    const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
-      turnItemRunIds: [source.id],
+const restartStopRequested = Effect.fn("RestartContinuation.restartStopRequested")(function* <E>(
+  getThreadRecords: <K extends ProjectionRecordField>(
+    threadId: ThreadId,
+    fields: ReadonlyArray<K>,
+    filter: ProjectionRecordFilter,
+  ) => Effect.Effect<ProjectionRecords<K>, E>,
+  thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
+  source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
+) {
+  const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
+    turnItemRunIds: [source.id],
+    turnItemTypes: ["run_interrupt_request"],
+    turnItemStatuses: ["completed"],
+  });
+  if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
+    return true;
+  const { lineage, forkedFrom } = thread;
+  const taskId =
+    source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+  if (
+    lineage.relationshipToParent !== "subagent" ||
+    lineage.parentThreadId === null ||
+    taskId === undefined
+  )
+    return false;
+  const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
+    subagentIds: [taskId],
+  })).subagents.find((candidate) => candidate.id === taskId);
+  // A settled task no longer owns later work in its thread.
+  if (
+    task === undefined ||
+    task.runId === null ||
+    task.result !== null ||
+    !isOrchestrationV2WorkActive(task.status)
+  )
+    return false;
+  return (
+    (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
       turnItemTypes: ["run_interrupt_request"],
       turnItemStatuses: ["completed"],
-    });
-    if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
-      return true;
-    const { lineage, forkedFrom } = thread;
-    const taskId =
-      source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
-    if (
-      lineage.relationshipToParent !== "subagent" ||
-      lineage.parentThreadId === null ||
-      taskId === undefined
-    )
-      return false;
-    const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
-      subagentIds: [taskId],
-    })).subagents.find((candidate) => candidate.id === taskId);
-    // A settled task no longer owns later work in its thread.
-    if (
-      task === undefined ||
-      task.runId === null ||
-      task.result !== null ||
-      !isOrchestrationV2WorkActive(task.status)
-    )
-      return false;
-    return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [task.runId],
-      })).turnItems.length > 0
-    );
-  },
-);
+      turnItemRunIds: [task.runId],
+    })).turnItems.length > 0
+  );
+});
 
 /** App-owned delegations continue in their own threads and report back. */
 function hasOpenAwaitedWork(

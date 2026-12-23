@@ -165,7 +165,7 @@ function buildTreeEntries(
   const directoryPaths = directories.map(treePath);
   // Expanding a folder lists it, and an ignored one such as `node_modules` can hold tens of
   // thousands, so expand all skips ignored folders. They still open by hand.
-  const expandableDirectoryPaths = directories.filter((entry) => !entry.ignored).map(treePath);
+  const expandableDirectoryPaths = directories.map(treePath);
   return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
@@ -446,12 +446,7 @@ export default function FileBrowserPanel({
       if (childrenByParent === null) childrenByParent = onlyChildren(directoryEntries);
       const child = childrenByParent.get(path.replace(/\/$/, ""));
       if (child === undefined) return;
-      // Like expand all, leave an ignored folder such as `node_modules` to open by hand.
-      const opensChild =
-        child?.kind === "directory" &&
-        (!child.ignored ||
-          directoryEntries.some((entry) => entry.ignored && treePath(entry) === path));
-      if (!opensChild || remaining === 0) {
+      if (child?.kind !== "directory" || remaining === 0) {
         openingPathsRef.current.delete(path);
         return;
       }
@@ -497,17 +492,6 @@ export default function FileBrowserPanel({
     loadExpanded();
     return model.subscribe(loadExpanded);
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
-  useEffect(() => {
-    model.setGitStatus(
-      entries
-        .filter((entry) => entry.ignored)
-        .map((entry) => ({
-          path: treePath(entry),
-          status: "ignored",
-        })),
-    );
-  }, [entries, model]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
   useEffect(() => {
     if (!selectedPath) return;

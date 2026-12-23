@@ -68,14 +68,6 @@ describe("provider compatibility", () => {
         `OpenCode ${version}`,
       );
     }
-    assert.isUndefined(
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        ProviderDriverKind.make("pi"),
-        "1.0.0",
-        "0.0.45",
-      ),
-    );
   });
 
   it("compares Cursor build dates without treating semver prereleases as stable", () => {

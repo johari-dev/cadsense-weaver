@@ -37,7 +37,7 @@ export function translatableMessage(...text: MarkedText): {
   return { message: markedTextEnglish(text), i18nMessage: text };
 }
 
-export function errorI18nMessage(error: unknown): MarkedText | undefined {
+function errorI18nMessage(error: unknown): MarkedText | undefined {
   if (typeof error !== "object" || error === null || !("i18nMessage" in error)) return undefined;
   const text = error.i18nMessage;
   return isMarkedText(text) ? text : undefined;

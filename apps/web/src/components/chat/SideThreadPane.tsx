@@ -66,7 +66,7 @@ import {
 } from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function SubagentPaneHeader(props: {
+function SubagentPaneHeader(props: {
   readonly title: string;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;

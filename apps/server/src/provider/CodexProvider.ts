@@ -106,7 +106,7 @@ function routesToNativeOpenai(config: unknown): boolean {
 }
 
 /** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
-export function codexCustomEndpoint(config: unknown): string | undefined {
+function codexCustomEndpoint(config: unknown): string | undefined {
   const baseUrl = codexRouteBaseUrl(config);
   const url = baseUrl ? URL.parse(baseUrl) : null;
   return url && /^https?:$/.test(url.protocol) && !routesToNativeOpenai(config)
@@ -201,7 +201,7 @@ function codexAccountAuthLabel(account: CodexSchema.V2GetAccountResponse["accoun
   return codexPlanLabel(account.planType);
 }
 
-export function codexPlanLabel(planType: string | null | undefined): string | undefined {
+function codexPlanLabel(planType: string | null | undefined): string | undefined {
   switch (planType) {
     case "free":
       return "ChatGPT Free Subscription";

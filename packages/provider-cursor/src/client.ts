@@ -7,7 +7,6 @@ export const cursorClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("cursor"),
   label: "Grok Build",
   modelFamilies: ["Grok "],
-  acpRegistryAgentIds: ["cursor", "grok-build"],
   settingsSchema: CursorSettings,
   environmentFields: [
     {

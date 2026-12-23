@@ -6,7 +6,6 @@ import {
   sideThreadKindOf,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
@@ -49,7 +48,6 @@ import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelSto
 import {
   readThreadShell,
   useDescendantSubagentShells,
-  useHiddenThreadKeys,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -347,8 +345,7 @@ function SubagentRowItem(props: {
       (subagent && subagent.prompt.trim().length > 0 ? promptTitle(subagent.prompt) : null) ??
       gt`Subagent`,
   );
-  const childSelection =
-    subagent?.origin === "app_owned" ? childShell?.modelSelection : subagent?.modelSelection;
+  const childSelection = subagent?.modelSelection;
   const providerInstanceId =
     childSelection?.instanceId ?? subagent?.providerInstanceId ?? childShell?.providerInstanceId;
   const provider =
@@ -723,7 +720,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
-  const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
   const openSurfaces = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
@@ -741,7 +737,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     currentThreadId: threadId,
     projection,
     shells: descendantShells,
-    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     childShellsComplete: familyReadState === "settled",
     resolve: m,
   });

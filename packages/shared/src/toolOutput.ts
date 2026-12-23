@@ -18,15 +18,12 @@ import {
 import { resolveAppMcpToolId } from "./appMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
-const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
 const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
-const MAX_THREADS = 100;
-const MAX_PULL_REQUEST_ITEMS = 100;
 const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
 const MAX_ENVELOPE_NODES = 128;
@@ -50,22 +47,10 @@ interface ResultEnvelope {
 interface CompactToolOutput {
   isError?: true;
   threadId?: string;
-  messageId?: string;
-  taskId?: string;
-  scheduledTaskId?: string;
-  status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
-  threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
-  linkedCount?: number;
-  unlinkedCount?: number;
-  created?: boolean;
-  state?: "open" | "closed" | "merged";
-  guides?: Array<{ outcome: "started" | "running" | "failed" }>;
-  checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
-  homeWidgetId?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -137,21 +122,6 @@ function boundedId(value: unknown): string | undefined {
   return Array.from(value).join("");
 }
 
-// All or nothing: a partial list would make the summary report wrong counts.
-function readEntries<T>(
-  value: unknown,
-  read: (entry: { readonly [key: string]: unknown }) => T | undefined,
-): T[] | undefined {
-  if (!Array.isArray(value) || value.length > MAX_PULL_REQUEST_ITEMS) return undefined;
-  const entries: T[] = [];
-  for (const entry of value) {
-    const compact = Predicate.isObject(entry) ? read(entry) : undefined;
-    if (compact === undefined) return undefined;
-    entries.push(compact);
-  }
-  return entries;
-}
-
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
@@ -167,29 +137,8 @@ export function compactDynamicToolOutput(
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
   if (data !== undefined) {
-    for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
-      const id = boundedId(data[key]);
-      if (id !== undefined) output[key] = id;
-    }
-    if (data.status === "rolled_back") output.status = "rolled_back";
-    for (const key of ["linkedCount", "unlinkedCount"] as const) {
-      const count = data[key];
-      if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
-    }
-    if (typeof data.created === "boolean") output.created = data.created;
-    if (data.state === "open" || data.state === "closed" || data.state === "merged") {
-      output.state = data.state;
-    }
-    const guides = readEntries(data.guides, (entry) =>
-      entry.outcome === "started" || entry.outcome === "running" || entry.outcome === "failed"
-        ? ({ outcome: entry.outcome } as const)
-        : undefined,
-    );
-    if (guides !== undefined) output.guides = guides;
-    const checks = readEntries(data.checks, (entry) =>
-      typeof entry.rerun === "boolean" ? { rerun: entry.rerun } : undefined,
-    );
-    if (checks !== undefined) output.checks = checks;
+    const threadId = boundedId(data.threadId);
+    if (threadId !== undefined) output.threadId = threadId;
     if (
       typeof data.sentMessage === "string" &&
       data.sentMessage.trim() !== "" &&
@@ -197,11 +146,6 @@ export function compactDynamicToolOutput(
     ) {
       output.sentMessage = data.sentMessage;
     }
-    // The wire carries this compact form, which clients compact again.
-    const homeWidgetId = boundedId(
-      Predicate.isObject(data.widget) ? data.widget.id : data.homeWidgetId,
-    );
-    if (homeWidgetId !== undefined) output.homeWidgetId = homeWidgetId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
@@ -218,46 +162,13 @@ export function compactDynamicToolOutput(
         }
       }
     }
-
-    if (Array.isArray(data.threads)) {
-      let complete = data.threads.length <= MAX_THREADS;
-      const threads: NonNullable<CompactToolOutput["threads"]> = [];
-      if (complete) {
-        for (const entry of data.threads) {
-          if (!Predicate.isObject(entry)) {
-            complete = false;
-            break;
-          }
-          const threadId = boundedId(entry.threadId);
-          const rolledBack = entry.status === "rolled_back";
-          if (threadId === undefined && !rolledBack) {
-            complete = false;
-            break;
-          }
-          threads.push({
-            ...(threadId === undefined ? {} : { threadId }),
-            ...(rolledBack ? { status: "rolled_back" as const } : {}),
-          });
-        }
-      }
-      if (complete) output.threads = threads;
-      else {
-        // Partial batches or top-level ids make the summary parser report a false creation count.
-        delete output.threadId;
-        delete output.status;
-      }
-    }
   }
   if (Object.keys(output).length === 0) return undefined;
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
   if (!oversized()) {
     return output;
   }
-  delete output.threads;
   delete output.threadId;
-  delete output.status;
-  delete output.guides;
-  delete output.checks;
   const app = output[MCP_APP_OUTPUT_KEY];
   if (app?.csp !== undefined && oversized()) {
     const { csp: _csp, ...rest } = app;
@@ -302,21 +213,6 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** The thread-owned file `preview_recording_stop` stored for the agent. */
-export function previewRecordingIdFromToolItem(item: {
-  readonly toolName: string | null | undefined;
-  readonly output?: unknown;
-}): string | undefined {
-  if (resolveAppMcpToolId(item.toolName) !== "preview_recording_stop") return undefined;
-  const budget: ResultReadBudget = {
-    remainingBytes: MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
-    exceeded: false,
-  };
-  const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
-}
-
 /**
  * Compact structured result a T3 MCP tool carries on its turn item.
  * Preserves every metadata field clients, summaries, and attachment retention read.
@@ -328,12 +224,6 @@ export function compactAppMcpToolOutput(
   const resolved = resolveAppMcpToolId(toolName);
   if (resolved === null) return undefined;
   const compact = compactDynamicToolOutput(value, resolved);
-  if (resolved === "preview_recording_stop" && !compact?.isError) {
-    const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
-    if (recordingId !== undefined) {
-      return { ...compact, id: recordingId };
-    }
-  }
   return compact === undefined ? undefined : { ...compact };
 }
 
@@ -466,19 +356,4 @@ export function omitToolOutputImageData(value: unknown): unknown {
     return { ...value, content: value.content.map(omit) };
   }
   return omit(value);
-}
-
-/** The widget `t3_widget_set` saved, which clients show as a card the user can place. */
-export function homeWidgetIdFromToolItem(item: {
-  readonly toolName: string | null | undefined;
-  readonly output?: unknown;
-}): string | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveAppMcpToolId(item.toolName) !== HOME_WIDGET_SET_TOOL_NAME
-  ) {
-    return undefined;
-  }
-  const output = compactDynamicToolOutput(item.output);
-  return output?.isError ? undefined : output?.homeWidgetId;
 }

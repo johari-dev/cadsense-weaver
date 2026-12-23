@@ -10,5 +10,3 @@ export * as EnvironmentRegistry from "./registry.ts";
 export { EnvironmentNotRegisteredError } from "./registry.ts";
 export * as EnvironmentSupervisor from "./supervisor.ts";
 export * as Wakeups from "./wakeups.ts";
-
-export { orchestrationProtocolCompatibilityError } from "./compatibility.ts";

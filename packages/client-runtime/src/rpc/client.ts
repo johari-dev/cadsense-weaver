@@ -172,13 +172,6 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
   );
 });
 
-export const getInitialServerConfig = Effect.fn("EnvironmentRpc.getInitialServerConfig")(
-  function* () {
-    const session = yield* currentSession();
-    return yield* session.initialConfig;
-  },
-);
-
 /** Installed by the shared command boundary. A missing boundary denies protected writes. */
 export class RpcPermissionGuard extends Context.Reference<{
   readonly authorize: (

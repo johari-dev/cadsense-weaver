@@ -25,7 +25,6 @@ import {
   type ThreadToolOverrides,
   type UploadChatAttachment,
 } from "@t3tools/contracts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -38,7 +37,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
-  getInitialServerConfig,
   isLostTransportCause,
   request,
   requestInSession,
@@ -339,7 +337,6 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
-export { resendAfterSocketLoss };
 
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
@@ -809,85 +806,34 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
   input: InterruptThreadTurnInput,
 ) {
-  let threadId = input.threadId;
   if (input.subagentId !== undefined) {
     const projection = yield* getProjection(input.threadId, {
       fields: ["subagents"],
       subagentId: input.subagentId,
     });
     const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
-    if (subagent?.origin === "app_owned" && subagent.childThreadId !== null) {
-      // The parent ends the task even when its child lost track of it. Older
-      // servers reject this for app-owned tasks, so the child stop below still runs.
-      if (subagent.runId !== null) {
-        yield* dispatch({
-          type: "subagent.stop",
-          commandId: yield* allocateCommandId({}),
-          threadId: input.threadId,
-          runId: subagent.runId,
-          subagentId: subagent.id,
-        }).pipe(Effect.ignore);
-      }
-      threadId = subagent.childThreadId;
-    } else {
-      if (subagent?.runId == null) return { sequence: 0 };
-      return yield* dispatch({
-        type: "subagent.stop",
-        commandId: yield* allocateCommandId(input),
-        threadId: input.threadId,
-        runId: subagent.runId,
-        subagentId: subagent.id,
-      });
-    }
-  }
-  // A run named by the caller belongs to the parent, not the rerouted child.
-  let runId =
-    threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
-  if (runId === undefined) {
-    const config = yield* getInitialServerConfig();
-    if (config.environment.capabilities.threadStop === true) {
-      // A paginated projection can omit commands still running from earlier turns.
-      return yield* dispatch({
-        type: "thread.stop",
-        commandId: yield* allocateCommandId(input),
-        threadId,
-      });
-    }
-  }
-  if (runId === undefined) {
-    const projection = yield* getProjection(threadId, {
-      fields: ["runs", "providerThreads", "turnItems"],
+    if (subagent?.runId == null) return { sequence: 0 };
+    return yield* dispatch({
+      type: "subagent.stop",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runId: subagent.runId,
+      subagentId: subagent.id,
     });
-    runId = projection.runs.findLast(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "waiting",
-    )?.id;
-    if (runId === undefined) {
-      const latestRun = projection.runs.at(-1);
-      if (
-        derivePendingBackgroundWork({
-          latestRun,
-          providerThreads: projection.providerThreads,
-          turnItems: projection.turnItems,
-          activeProviderThreadId: projection.thread.activeProviderThreadId,
-          runs: projection.runs,
-        }).length > 0
-      ) {
-        runId = latestRun?.id;
-      }
-    }
-    if (runId === undefined) {
-      return { sequence: 0 };
-    }
   }
-  if (runId === undefined) return { sequence: 0 };
+  const runId = input.runId ?? (input.turnId as RunId | undefined);
+  // A paginated projection can omit commands still running from earlier turns.
+  if (runId === undefined) {
+    return yield* dispatch({
+      type: "thread.stop",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+    });
+  }
   return yield* dispatch({
     type: "run.interrupt",
     commandId: yield* allocateCommandId(input),
-    threadId,
+    threadId: input.threadId,
     runId,
     holdQueue: true,
   });

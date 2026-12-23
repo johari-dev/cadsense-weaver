@@ -109,31 +109,31 @@ describe("McpProviderSessions tool results", () => {
         // Identical inputs with differing outputs stay unclaimed on input-only lookup.
         yield* sessions.recordToolResult(
           threadId,
-          "delegate_task",
+          "t3_thread_read",
           { task: "Audit" },
           { taskId: "task-1" },
         );
         yield* sessions.recordToolResult(
           threadId,
-          "delegate_task",
+          "t3_thread_read",
           { task: "Audit" },
           { taskId: "task-2" },
         );
         assert.strictEqual(
-          yield* sessions.takeToolResult(threadId, "delegate_task", { task: "Audit" }),
+          yield* sessions.takeToolResult(threadId, "t3_thread_read", { task: "Audit" }),
           undefined,
         );
         assert.deepEqual(
           yield* sessions.takeToolResult(
             threadId,
-            "delegate_task",
+            "t3_thread_read",
             { task: "Audit" },
             { taskId: "task-2" },
           ),
           { taskId: "task-2" },
         );
         assert.deepEqual(
-          yield* sessions.takeToolResult(threadId, "delegate_task", { task: "Audit" }),
+          yield* sessions.takeToolResult(threadId, "t3_thread_read", { task: "Audit" }),
           { taskId: "task-1" },
         );
       }).pipe(Effect.provide(McpProviderSessions.layer)),
@@ -143,7 +143,7 @@ describe("McpProviderSessions tool results", () => {
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       for (const taskId of ["task-1", "task-2"]) {
-        yield* sessions.recordToolResult(threadId, "delegate_task", { task: "Audit" }, { taskId });
+        yield* sessions.recordToolResult(threadId, "t3_thread_read", { task: "Audit" }, { taskId });
       }
       for (let i = 2; i < 65; i++) {
         yield* sessions.recordToolResult(
@@ -154,7 +154,7 @@ describe("McpProviderSessions tool results", () => {
         );
       }
       assert.strictEqual(
-        yield* sessions.takeToolResult(threadId, "delegate_task", { task: "Audit" }),
+        yield* sessions.takeToolResult(threadId, "t3_thread_read", { task: "Audit" }),
         undefined,
       );
     }).pipe(Effect.provide(McpProviderSessions.layer)),

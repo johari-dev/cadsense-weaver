@@ -40,7 +40,7 @@ export class ProjectEnrichmentService extends Context.Service<
   }
 >()("t3/project/ProjectEnrichmentService") {}
 
-export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
+const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   options: ProjectEnrichmentServiceOptions = {},
 ) {
   const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;

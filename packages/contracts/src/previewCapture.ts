@@ -8,10 +8,9 @@ export class PreviewCaptureFailure extends Schema.TaggedError<PreviewCaptureFail
       "renderer-unavailable",
       "capture-unavailable",
       "capture-timeout",
-      "recording-conflict",
       "capture-failed",
     ]),
-    stage: Schema.Literals(["screenshot", "capture-page", "recording-start"]),
+    stage: Schema.Literals(["screenshot", "capture-page"]),
   },
 ) {
   override get message(): string {
@@ -22,8 +21,6 @@ export class PreviewCaptureFailure extends Schema.TaggedError<PreviewCaptureFail
         return "The preview capture surface is unavailable. Present the target tab and check that the preview host is unlocked, its display is on and its window is restored before retrying.";
       case "capture-timeout":
         return `Preview capture timed out during ${this.stage}. Check the preview host's lock, display and window state before retrying.`;
-      case "recording-conflict":
-        return "A recording capture is already starting, stopping or active. Wait for it to settle, or stop the active recording before retrying.";
       case "capture-failed":
         return `Preview capture failed during ${this.stage}. Check the preview host and target tab before retrying.`;
     }

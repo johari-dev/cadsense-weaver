@@ -60,7 +60,6 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
-      hiddenThreadTagsAtom: () => Atom.make(null),
     }),
   };
 }
@@ -730,7 +729,7 @@ describe("v2 thread shell lists", () => {
       registry.get(atom)[0]?.updatedAt;
     tick(1);
     const sidebar = registry.mount(harness.threads.quietThreadShellsAtom);
-    const picker = quietThreadShellList(harness.threads.visibleThreadShellsAtom);
+    const picker = quietThreadShellList(harness.threads.threadShellsAtom);
     try {
       tick(2);
       expect(updatedAt(harness.threads.quietThreadShellsAtom)).toBe(DateTime.formatIso(at(1)));
@@ -768,10 +767,10 @@ describe("v2 thread shell lists", () => {
       lastVisitedAt: v2Now,
     };
     setThread(idle, 1);
-    const ranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom, {
+    const ranked = quietThreadShellList(harness.threads.threadShellsAtom, {
       followOpens: true,
     });
-    const unranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom);
+    const unranked = quietThreadShellList(harness.threads.threadShellsAtom);
     const dispose = [harness.registry.mount(ranked), harness.registry.mount(unranked)];
     try {
       const unrankedBefore = harness.registry.get(unranked);
@@ -897,7 +896,7 @@ describe("v2 thread shell lists", () => {
     const navListAtom = harness.threads.navigationThreadShellsAtom;
     const liveNavListAtom = harness.threads.liveNavigationThreadShellsAtom;
     const liveAtom = harness.threads.threadShellAtom(ref);
-    const visibleListAtom = harness.threads.visibleThreadShellsAtom;
+    const visibleListAtom = harness.threads.threadShellsAtom;
     const dispose = [
       harness.registry.mount(quietAtom),
       harness.registry.mount(quietListAtom),

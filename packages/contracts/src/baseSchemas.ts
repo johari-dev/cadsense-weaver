@@ -21,7 +21,7 @@ export const TrimmedString = Schema.String.pipe(
   ),
 );
 // `make` and encode see untrimmed values; `isNonEmpty` would accept whitespace that encodes to an invalid empty string.
-export const isNonBlank = Schema.makeFilter((value: string) => value.trim().length > 0, {
+const isNonBlank = Schema.makeFilter((value: string) => value.trim().length > 0, {
   expected: "a non-blank string",
   toJsonSchema: () => [{ minLength: 1 }, true],
   arbitraryConstraint: { minLength: 1 },
@@ -35,7 +35,7 @@ export const NonBlankString = Schema.String.pipe(
 
 // The CLI tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
 // become a token. A trailing backslash-escaped space stays part of the last argument.
-export function trimUnescapedCliArgEdges(launchArgs: string): string {
+function trimUnescapedCliArgEdges(launchArgs: string): string {
   const start = launchArgs.trimStart();
   const trimmed = start.trimEnd();
   return trimmed.length < start.length && trimmed.endsWith("\\")
@@ -56,7 +56,7 @@ export const CliArgsString = Schema.String.pipe(
 
 // Git forbids ASCII space and control characters in ref names but allows Unicode whitespace such
 // as U+00A0 and U+3000, which `String.prototype.trim` would strip from a name's edges.
-export function trimAsciiWhitespace(value: string): string {
+function trimAsciiWhitespace(value: string): string {
   let start = 0;
   let end = value.length;
   while (start < end && isAsciiWhitespace(value.charCodeAt(start))) start++;

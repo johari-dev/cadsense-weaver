@@ -92,7 +92,7 @@ function blobKey(blob: Blob) {
   return key;
 }
 
-export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
+function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
   return (
     <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
       <SourcePreview {...props} />

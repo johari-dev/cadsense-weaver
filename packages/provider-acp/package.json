@@ -19,17 +19,9 @@
       "types": "./src/server/clientPolicy.ts",
       "import": "./src/server/clientPolicy.ts"
     },
-    "./server/clientTerminals": {
-      "types": "./src/server/clientTerminals.ts",
-      "import": "./src/server/clientTerminals.ts"
-    },
     "./server/elicitationForm": {
       "types": "./src/server/elicitationForm.ts",
       "import": "./src/server/elicitationForm.ts"
-    },
-    "./server/mcpOverAcpBridge": {
-      "types": "./src/server/mcpOverAcpBridge.ts",
-      "import": "./src/server/mcpOverAcpBridge.ts"
     },
     "./server/nativeLogging": {
       "types": "./src/server/nativeLogging.ts",
@@ -46,10 +38,6 @@
     "./server/sessionConfig": {
       "types": "./src/server/sessionConfig.ts",
       "import": "./src/server/sessionConfig.ts"
-    },
-    "./server/stderr": {
-      "types": "./src/server/stderr.ts",
-      "import": "./src/server/stderr.ts"
     },
     "./testing": {
       "types": "./src/testing.ts",

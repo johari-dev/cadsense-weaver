@@ -1,21 +1,15 @@
-import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@t3tools/contracts";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient } from "effect/http";
 
 import type { PreparedConnection } from "../connection/model.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
-  RemoteEnvironmentAuthFetchError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
 
@@ -79,24 +73,4 @@ export const executeAuthenticatedEnvironmentHttpRequest = Effect.fn(
           }),
         ),
   );
-});
-
-/** Sends the request with this client's own credentials on the supervised environment. */
-export const executeConnectedEnvironmentHttpRequest = Effect.fn(
-  "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
-)(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
-  input: Omit<
-    Parameters<typeof executeAuthenticatedEnvironmentHttpRequest<Group, A, E, R>>[0],
-    "prepared"
-  >,
-) {
-  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(prepared)) {
-    return yield* new RemoteEnvironmentAuthFetchError({
-      ...translatableMessage(msg("The environment is not connected.")),
-      cause: supervisor.target._tag,
-    });
-  }
-  return yield* executeAuthenticatedEnvironmentHttpRequest({ ...input, prepared: prepared.value });
 });

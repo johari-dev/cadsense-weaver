@@ -16,7 +16,6 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2Run,
-  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
   ProviderDriverKind,
@@ -1741,46 +1740,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         modelSelection: { ...modelSelection, model: "gpt-5.5" },
       });
-      yield* orchestrator.dispatch({
-        type: "thread.active.reorder",
-        commandId: CommandId.make("runtime-layer-lifecycle-active-order"),
-        threadId,
-        orderKey: "a0",
-      });
-      assert.equal((yield* orchestrator.getThreadProjection(threadId)).thread.activeOrderKey, "a0");
-
-      const shellOf = (shell: Pick<OrchestrationV2ShellSnapshot, "threads">) =>
-        shell.threads.find((thread) => thread.id === threadId)!;
-      const untaggedShell = shellOf(yield* orchestrator.getShellSnapshot());
-      assert.deepEqual(untaggedShell.activeOrderAt, yield* DateTime.now);
-      yield* TestClock.adjust("1 minute");
-      for (const [step, tag, tagged, expected] of [
-        ["add", "demo", true, ["demo"]],
-        ["retry", "demo", true, ["demo"]],
-        ["add-other", "private", true, ["demo", "private"]],
-        ["remove", "demo", false, ["private"]],
-        ["remove-last", "private", false, []],
-      ] as const) {
-        yield* orchestrator.dispatch({
-          type: "thread.tag.set",
-          commandId: CommandId.make(`runtime-layer-lifecycle-tag-${step}`),
-          threadId,
-          tag,
-          tagged,
-        });
-        assert.deepEqual(
-          shellOf(yield* orchestrator.getShellSnapshot()).tags ?? [],
-          expected,
-          step,
-        );
-      }
-      const taggedShell = shellOf(yield* orchestrator.getShellSnapshot());
-      // Tags are not activity, so the thread keeps its place in thread lists.
-      assert.equal(
-        DateTime.toEpochMillis(taggedShell.updatedAt),
-        DateTime.toEpochMillis(untaggedShell.updatedAt),
-      );
-
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
         .dispatch({

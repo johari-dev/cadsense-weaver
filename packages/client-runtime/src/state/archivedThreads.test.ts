@@ -30,13 +30,10 @@ it("drops a thread another client unarchived, keeping one with the same id on an
           ],
         }),
       ),
-    hiddenThreadTagsAtom: () => Atom.make(null),
-    hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
     liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => [
       { environmentId, threadId: unarchivedId },
       { environmentId: EnvironmentId.make("env-b"), threadId: archivedId },
     ]),
-    anyEnvironmentHidingAtom: Atom.make(false),
     labelPrefix: "test:archived-thread-snapshots",
   });
   const registry = AtomRegistry.make();

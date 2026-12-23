@@ -37,11 +37,6 @@ export interface ThreadTurnSubagents {
   readonly settledCount: number;
 }
 
-export interface SubagentPillSegment {
-  readonly label: string;
-  readonly accessibilityLabel: string;
-}
-
 function orderKey(subagent: Subagent): number {
   return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
 }
@@ -126,7 +121,6 @@ export function resolveSubagentStopTarget(
   if (!isActiveSubagentStatus(subagent.status)) return null;
   if (subagent.workflow !== undefined) {
     return subagent.status === "running" &&
-      subagent.origin === "provider_native" &&
       subagent.driver === "claudeAgent" &&
       Boolean(subagent.nativeTaskRef?.nativeId)
       ? {
@@ -135,14 +129,7 @@ export function resolveSubagentStopTarget(
         }
       : null;
   }
-  if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
-    return {
-      kind: "subagent" as const,
-      input: { threadId: subagent.threadId, subagentId: subagent.id },
-    };
-  }
   if (
-    subagent.origin === "provider_native" &&
     subagent.driver === "claudeAgent" &&
     subagent.runId !== null &&
     subagent.nativeTaskRef?.strength === "strong" &&
@@ -510,7 +497,6 @@ export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
   readonly childShellsComplete?: boolean | undefined;
   readonly includeEarlier?: boolean | undefined;
@@ -544,8 +530,7 @@ export function deriveThreadSubagentsOverview(input: {
       }
     }
   }
-  const isHidden = (threadId: ThreadId) =>
-    goneChildThreadIds.has(threadId) || input.isThreadHidden?.(threadId) === true;
+  const isHidden = (threadId: ThreadId) => goneChildThreadIds.has(threadId);
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();

@@ -189,15 +189,6 @@ describe("V2 session presentation", () => {
         retryable: false,
       },
     } satisfies OrchestrationV2TurnItem;
-    const threadCreatedItem = {
-      ...base("item-thread-created", 6),
-      type: "thread_created" as const,
-      title: "Follow-up thread",
-      targetThreadId: ThreadId.make("thread-follow-up"),
-      targetRunId: RunId.make("run-follow-up"),
-      targetProviderInstanceId: ProviderInstanceId.make("claude-default"),
-      targetModel: "claude-sonnet-4-6",
-    } satisfies OrchestrationV2TurnItem;
     const workspacePreparationItem = {
       ...base("item-workspace-preparation", 7),
       type: "command_execution" as const,
@@ -213,7 +204,6 @@ describe("V2 session presentation", () => {
       resultItem,
       todoItem,
       errorItem,
-      threadCreatedItem,
       workspacePreparationItem,
     ].map((item, position) => ({
       position,
@@ -235,7 +225,6 @@ describe("V2 session presentation", () => {
       ["event", resultItem.id],
       ["work", todoItem.id],
       ["work", errorItem.id],
-      ["work", threadCreatedItem.id],
     ]);
     const commandEntry = entries[2];
     const userEntry = entries[0];
@@ -261,11 +250,6 @@ describe("V2 session presentation", () => {
       expect(errorEntry.entry.detail).toBe("Invalid reasoning effort.");
       expect(errorEntry.entry.tone).toBe("info");
       expect(errorEntry.entry.toolLifecycleStatus).toBe("failed");
-    }
-    const threadCreatedEntry = entries[6];
-    expect(threadCreatedEntry?.kind).toBe("work");
-    if (threadCreatedEntry?.kind === "work") {
-      expect(threadCreatedEntry.entry.projectedItem?.item.type).toBe("thread_created");
     }
     expect(
       deriveTimelineEntriesFromVisibleTurnItems({
@@ -1341,9 +1325,9 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
     completedAt: now,
     updatedAt: now,
     type: "notification" as const,
-    source: { kind: "delegated_task" as const, taskIds: [NodeId.make("task-1")] },
+    source: { kind: "subagent" as const, childThreadId: ThreadId.make("child-1") },
     outcome: "unknown" as const,
-    summary: "Delegated task finished",
+    summary: "Subagent finished",
   };
   const row = {
     item,
@@ -1359,7 +1343,7 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({
     kind: "work",
-    entry: { label: "Delegated task finished", tone: "info", projectedItem: row },
+    entry: { label: "Subagent finished", tone: "info", projectedItem: row },
   });
   expect(
     deriveTimelineEntriesFromVisibleTurnItems({
@@ -1375,7 +1359,7 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
             creationSource: "server" as const,
             inputIntent: "turn_start" as const,
             attachments: [],
-            text: "Delegated task node:task-1 reached a terminal state. Use task_status with taskId node:task-1 to read the result.",
+            text: "The subagent finished.",
           },
         },
       ],

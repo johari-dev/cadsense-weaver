@@ -1,7 +1,4 @@
-/* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
-@layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
-/* The terminal surface builds its DOM with utility classes from the shared package. */
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {
@@ -1046,10 +1043,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-border: var(--border);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
-  --terminal-background: var(--background);
-  --terminal-foreground: var(--foreground);
-  --terminal-cursor: rgb(38 56 78);
-  --terminal-selection-background: rgb(37 63 99 / 20%);
 
   @variant dark {
     color-scheme: dark;
@@ -1089,8 +1082,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-row-hover: var(--accent);
     --sidebar-row-active: var(--accent);
     --sidebar-row-selected: var(--muted);
-    --terminal-cursor: rgb(180 203 255);
-    --terminal-selection-background: rgb(180 203 255 / 25%);
   }
 }
 
@@ -1150,17 +1141,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     /* On black a gray mix stays as bright as the blue, so dim with transparency instead. */
     --diff-modified-icon: color-mix(in srgb, var(--info-foreground) 65%, transparent);
     --diff-added-icon: var(--success-foreground);
-  }
-}
-
-/* Blue-orange already spends blue on additions. Same specificity as the dark block above and
-   later, so it wins there too. */
-:root[data-diff-color-scheme="blue-orange"] {
-  --diff-modified-icon: var(--muted-foreground);
-  --diff-added-icon: initial;
-
-  @variant dark {
-    --diff-modified-icon: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
   }
 }
 
@@ -1241,10 +1221,6 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --sidebar-border: var(--app-theme-sidebar-border);
   --code-background: var(--app-theme-code-background);
   --code-foreground: var(--app-theme-code-foreground);
-  --terminal-background: var(--app-theme-terminal-background);
-  --terminal-foreground: var(--app-theme-terminal-foreground);
-  --terminal-cursor: var(--app-theme-terminal-cursor);
-  --terminal-selection-background: var(--app-theme-terminal-selection-background);
 }
 
 /* Workspace actions use a small, separate chrome hierarchy. Keeping these
@@ -1509,8 +1485,7 @@ body {
   padding: 0;
 }
 
-[data-preview-url-input],
-[data-script-command-input] {
+[data-preview-url-input] {
   font-variant-ligatures: none;
 }
 
@@ -2205,21 +2180,6 @@ code {
 
 :root[data-html-preview-width="full"] {
   --html-preview-max-width: 100%;
-}
-
-:root[data-diff-color-scheme="blue-orange"] {
-  --diff-addition: light-dark(var(--color-blue-600), var(--color-blue-400));
-  --diff-deletion: light-dark(var(--color-orange-600), var(--color-orange-400));
-  --diff-addition-foreground: var(--diff-addition);
-  --diff-deletion-foreground: var(--diff-deletion);
-  --diffs-addition-color-override: var(--diff-addition);
-  --diffs-deletion-color-override: var(--diff-deletion);
-  --trees-status-added-override: var(--diff-addition);
-  --trees-status-deleted-override: var(--diff-deletion);
-  --trees-status-untracked-override: var(--diff-addition);
-  --trees-git-added-color-override: var(--diff-addition);
-  --trees-git-deleted-color-override: var(--diff-deletion);
-  --trees-git-untracked-color-override: var(--diff-addition);
 }
 
 .diff-render-surface diffs-container {

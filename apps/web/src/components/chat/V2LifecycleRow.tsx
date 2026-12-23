@@ -1,4 +1,4 @@
-import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -60,7 +60,6 @@ import {
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
-  MessageSquareIcon,
 } from "lucide-react";
 
 import { Spinner } from "../ui/spinner";
@@ -79,15 +78,12 @@ import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon"
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
-import { Button, InlineButton } from "../ui/button";
-import { AppIcon } from "../AppIcon";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
   readonly environmentId: EnvironmentId;
-  readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onOpenThread: (
     threadId: ThreadId,
@@ -134,61 +130,6 @@ export function V2LifecycleRow(props: {
         icon={GitForkIcon}
         actionLabel={item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`}
         onAction={() => props.onOpenThread(relatedThreadId)}
-      />
-    );
-  }
-  if (item.type === "thread_created") {
-    if (props.resourceSummary) {
-      return (
-        <div
-          data-v2-item-type={item.type}
-          className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 p-3"
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
-            <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
-          </span>
-          <span
-            className="min-w-0 flex-1 truncate text-sm font-medium"
-            dir={item.title ? textDirection(item.title) : undefined}
-          >
-            {item.title ?? gt`Created thread`}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <WorkLogRow
-        data-v2-item-type={item.type}
-        icon={<AppIcon className="size-4" />}
-        label={
-          item.title ? (
-            <T>
-              Created thread · <Var>{item.title}</Var>
-            </T>
-          ) : (
-            <T>Created thread</T>
-          )
-        }
-        trailing={
-          <InlineButton
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </InlineButton>
-        }
       />
     );
   }
@@ -373,7 +314,6 @@ const NOTIFICATION_OUTCOME_LABEL: Record<OrchestrationV2Notification["outcome"],
 export function SubagentNotificationLink(props: {
   readonly parentRef: ScopedThreadRef;
   readonly childThreadId: ThreadId;
-  readonly taskIds?: ReadonlyArray<NodeId> | undefined;
   readonly outcome: OrchestrationV2Notification["outcome"];
   readonly createdAt: string;
   readonly timestampFormat: TimestampFormat;
@@ -390,11 +330,8 @@ export function SubagentNotificationLink(props: {
   const agent = useAtomValue(
     environmentThreadDetails.threadAtom(props.parentRef),
     (thread) =>
-      thread?.projection.subagents.find((agent) =>
-        props.taskIds === undefined
-          ? agent.childThreadId === props.childThreadId
-          : props.taskIds.includes(agent.id),
-      ) ?? null,
+      thread?.projection.subagents.find((agent) => agent.childThreadId === props.childThreadId) ??
+      null,
   );
   if (agent === null) return props.fallback;
   const resumed =
@@ -698,8 +635,7 @@ function SubagentTimelineTooltip(
   const parent = useThreadShell(props.parentRef)?.source;
   const childRef = props.threadId ? scopeThreadRef(environmentId, props.threadId) : null;
   const child = useThreadShell(childRef)?.source;
-  const modelSelection =
-    props.modelSelection ?? (props.origin === "app_owned" ? child?.modelSelection : undefined);
+  const modelSelection = props.modelSelection;
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,

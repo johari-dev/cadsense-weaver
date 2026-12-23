@@ -46,7 +46,7 @@ export interface ProjectIconDraft {
   readonly emoji: string;
 }
 
-export function initialProjectIconDraft(
+function initialProjectIconDraft(
   current: ProjectIconOverride | null | undefined,
   name: string,
 ): ProjectIconDraft {
@@ -61,7 +61,7 @@ export function initialProjectIconDraft(
 }
 
 /** Null when the monogram letters or the emoji are not valid yet. */
-export function projectIconFromDraft(draft: ProjectIconDraft): ProjectIconOverride | null {
+function projectIconFromDraft(draft: ProjectIconDraft): ProjectIconOverride | null {
   if (draft.mode === "lucide") return { kind: "lucide", name: draft.iconName, color: draft.color };
   if (draft.mode === "emoji") {
     const emoji = firstEmoji(draft.emoji);
@@ -299,7 +299,7 @@ function EmojiPane({
  * draft with its other fields; `preview` shows the result where it will render. `onEnter` runs on
  * Enter in the letters and custom emoji fields, for hosts that are not a form.
  */
-export function ProjectIconPicker({
+function ProjectIconPicker({
   draft,
   savedIcon,
   onDraftChange,

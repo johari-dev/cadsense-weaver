@@ -4,7 +4,6 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactAppMcpToolOutput,
-  homeWidgetIdFromToolItem,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -13,8 +12,8 @@ import {
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
-  it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
-    const metadata = { threadId: "thread-1", messageId: "message-1" };
+  it("extracts the thread ID through the MCP result envelopes used by T3 summaries", () => {
+    const metadata = { threadId: "thread-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
     for (const value of [
       { ...metadata, response: "Private response body" },
@@ -42,22 +41,7 @@ describe("compactDynamicToolOutput", () => {
     expect(compactAppMcpToolOutput("t3-code.send_to_user", output)).toEqual({
       sentMessage: "Draft",
     });
-    expect(
-      compactAppMcpToolOutput("t3-code.preview_recording_stop", {
-        structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" },
-      }),
-    ).toEqual({ id: "thread-rec-1" });
-    expect(
-      compactAppMcpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
-    ).toEqual({ isError: true });
     expect(compactAppMcpToolOutput("other.send_to_user", output)).toBeUndefined();
-  });
-
-  it("keeps a saved widget's id through the server's compaction and the client's", () => {
-    const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
-    const toolName = "mcp__t3-code__t3_widget_set";
-    const wire = compactDynamicToolOutput({ content }, toolName);
-    expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

@@ -82,7 +82,7 @@ export function closeThreadWorkspaceDialog(request: ThreadWorkspaceDialogRequest
   }
 }
 
-export function readCanMoveThreadWorkspace(environmentId: EnvironmentId) {
+function readCanMoveThreadWorkspace(environmentId: EnvironmentId) {
   return appAtomRegistry.get(canMoveThreadWorkspaceAtom(environmentId));
 }
 

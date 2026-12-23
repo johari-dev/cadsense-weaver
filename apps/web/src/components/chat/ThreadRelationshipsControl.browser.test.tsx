@@ -71,8 +71,6 @@ vi.mock(import("../../state/entities"), () => ({
       ? []
       : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
   useProjects: (() => []) as never,
-  useHiddenThreadKeys: (() => new Set()) as never,
-  useAnyEnvironmentHiding: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
@@ -222,7 +220,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
         threadId: projection.thread.id,
         runId: null,
         parentNodeId: NodeId.make("parent"),
-        origin: "app_owned",
+        origin: "provider_native",
         createdBy: "agent",
         driver: "codex",
         providerInstanceId: projection.thread.providerInstanceId,

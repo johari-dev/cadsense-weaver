@@ -21,7 +21,7 @@ const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme"
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
 
 /** Whether an open stash drawer closes on Escape pressed at this target. */
-export function stashDrawerTakesEscape(drawer: Element, target: Element) {
+function stashDrawerTakesEscape(drawer: Element, target: Element) {
   return (
     target === target.ownerDocument.body ||
     !!target.closest('[data-prompt-stash-badge="true"]') ||

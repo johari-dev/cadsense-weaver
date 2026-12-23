@@ -30,8 +30,6 @@ export const ExecutionEnvironmentPlatform = Schema.Struct({
 export type ExecutionEnvironmentPlatform = typeof ExecutionEnvironmentPlatform.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
-  connectionProbe: Schema.optionalKey(Schema.Boolean),
-  attachmentUploads: Schema.optionalKey(Schema.Boolean),
   questionAttachments: Schema.optionalKey(Schema.Boolean),
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
@@ -40,44 +38,20 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   ),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
-  /** Every protocol-2 server sends this; older mobile builds still read it. */
-  inlineMessageContext: Schema.optionalKey(Schema.Boolean),
-  threadSettlement: Schema.optionalKey(Schema.Boolean),
-  threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
-  storageCleanup: Schema.optionalKey(Schema.Boolean),
-  storageCleanupRun: Schema.optionalKey(Schema.Boolean),
-  databaseStorage: Schema.optionalKey(Schema.Boolean),
-  otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
-  agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
   secretSourceCheck: Schema.optionalKey(Schema.Boolean),
-  threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
-  threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
-  projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
-  /** Hide the switch when absent; older servers silently drop per-project provider patches. */
-  projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
-  threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
   hostPressure: Schema.optionalKey(Schema.Boolean),
-  /** Every protocol-2 server sends this; older mobile builds still read it. */
   /** Honors `workspaceSnapshotsOnDemand`; older servers send every snapshot and drop them in the stream. */
   providerWorkspaceSnapshotsOnDemand: Schema.optionalKey(Schema.Boolean),
   /** Honors `modelCatalogOnly`; older servers drop the field and probe every provider. */
   modelCatalogRefresh: Schema.optionalKey(Schema.Boolean),
-  threadPinning: Schema.optionalKey(Schema.Boolean),
-  threadPinReorder: Schema.optionalKey(Schema.Boolean),
-  threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
-  threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
-  threadVisitedTracking: Schema.optionalKey(Schema.Boolean),
-  serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
-  threadStop: Schema.optionalKey(Schema.Boolean),
-  serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMoves: Schema.optionalKey(Schema.Boolean),

@@ -14,7 +14,7 @@ export class EnvironmentAuthPolicy extends Context.Service<
 >()("t3/auth/EnvironmentAuthPolicy") {}
 
 /** The auth policy a server started with `config` runs under. */
-export function resolveServerAuthPolicy(
+function resolveServerAuthPolicy(
   config: Pick<ServerConfig.ServerConfig["Service"], "mode">,
 ): ServerAuthPolicy {
   return config.mode === "desktop" ? "desktop-managed-local" : "loopback-browser";

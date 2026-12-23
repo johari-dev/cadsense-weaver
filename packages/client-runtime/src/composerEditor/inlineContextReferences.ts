@@ -65,7 +65,7 @@ export function inlineContextReferenceReplacement(
   };
 }
 
-export function insertInlineContextReference(
+function insertInlineContextReference(
   prompt: string,
   cursorInput: number,
   reference: ComposerContextReference,
@@ -79,10 +79,7 @@ export function insertInlineContextReference(
   };
 }
 
-export function appendInlineContextReference(
-  prompt: string,
-  reference: ComposerContextReference,
-): string {
+function appendInlineContextReference(prompt: string, reference: ComposerContextReference): string {
   return insertInlineContextReference(prompt, prompt.length, reference).prompt;
 }
 

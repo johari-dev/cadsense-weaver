@@ -69,16 +69,6 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 
-export const ProviderAdapterSessionStatus = Schema.Literals([
-  "starting",
-  "ready",
-  "running",
-  "waiting",
-  "stopped",
-  "error",
-]);
-export type ProviderAdapterSessionStatus = typeof ProviderAdapterSessionStatus.Type;
-
 export const ProviderAdapterEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),

@@ -82,7 +82,7 @@ function isExplicitCommandPath(command: string, platform: NodeJS.Platform): bool
   return command.includes("/") || (platform === "win32" && command.includes("\\"));
 }
 
-export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
   try {
     if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
     await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
@@ -621,7 +621,7 @@ export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath"
   return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
 });
 
-export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
+const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
   function* (
     names: ReadonlyArray<string>,
     options: WindowsEnvironmentProbeOptions = {},
@@ -1263,28 +1263,6 @@ export const resolveCommandPath = Effect.fn("shell.resolveCommandPath", {
   });
 });
 
-// Matches for a bare command in PATH order, up to the first one `until` accepts; not cached.
-export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths", {
-  attributes: routineSpan,
-})(function* (
-  command: string,
-  options: CommandAvailabilityOptions & { readonly until: (match: string) => boolean },
-) {
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const env = options.env ?? (yield* HostProcess.Environment);
-  const windowsPathExtensions = platform === "win32" ? resolveWindowsPathExtensions(env) : [];
-  const pathValue = resolvePathEnvironmentVariable(env);
-  return yield* findOnPath(
-    pathValue,
-    resolveCommandCandidates(command, platform, windowsPathExtensions, path.extname),
-    platform,
-    windowsPathExtensions,
-    options.until,
-    pathSearchCwd(pathValue, platform),
-  );
-});
-
 // Git 2.56 x64 uses ucrt64; ARM64 uses clangarm64; older x64/32-bit builds use mingw64/mingw32.
 const GIT_FOR_WINDOWS_BUILDS = ["ucrt64", "clangarm64", "mingw64", "mingw32"] as const;
 
@@ -1661,54 +1639,4 @@ export function applyShellEnvironment(
     else if (value === null) delete env[key];
     else env[key] = value;
   }
-}
-
-interface PathSetupInput {
-  readonly directory: string;
-  readonly home: string;
-  readonly shell: string | undefined;
-  readonly platform: NodeJS.Platform;
-  /** `XDG_CONFIG_HOME`, where fish reads its startup file when set. */
-  readonly configHome?: string | undefined;
-  /** `ZDOTDIR`, where zsh reads `.zshrc` when set. */
-  readonly zdotdir?: string | undefined;
-}
-
-/**
- * The startup file (`~/...`, or absolute under `configHome`) and line that put `directory` last on
- * PATH for new zsh, bash, or fish terminals, so it never shadows another `t3`. Undefined on Windows (writing PATH there would flatten the registry's
- * `%VAR%` entries), for other shells, macOS bash, or unsafe paths.
- */
-export function pathSetup(
-  input: PathSetupInput,
-): { readonly file: string; readonly line: string } | undefined {
-  // A relative folder on PATH would follow the working directory into any checkout.
-  if (input.platform === "win32" || !input.directory.startsWith("/")) return undefined;
-  const underHome = input.directory.startsWith(`${input.home}/`);
-  const rest = underHome ? input.directory.slice(input.home.length) : input.directory;
-  if (!/^[\w./-]+$/.test(rest)) return undefined;
-  const directory = underHome ? `$HOME${rest}` : rest;
-  const shell = input.shell?.split("/").pop();
-  // A set folder the shell reads from replaces the default; one unsafe to write means no setup,
-  // since the default file would never be read.
-  const readFrom = (value: string | undefined, fallback: string) =>
-    !value ? fallback : value.startsWith("/") && /^[\w./-]+$/.test(value) ? value : undefined;
-  if (shell === "fish") {
-    const configHome = readFrom(input.configHome, "~/.config");
-    if (configHome === undefined) return undefined;
-    // --path changes $PATH itself; fish_user_paths would go ahead of the system folders.
-    return {
-      file: `${configHome}/fish/config.fish`,
-      line: `fish_add_path --append --path ${directory}`,
-    };
-  }
-  // macOS bash reads only the first of .bash_profile, .bash_login, and .profile; no file is safe.
-  const zdotdir = readFrom(input.zdotdir, "~");
-  const file =
-    shell === "zsh"
-      ? zdotdir && `${zdotdir}/.zshrc`
-      : shell === "bash" && input.platform !== "darwin"
-        ? "~/.bashrc"
-        : undefined;
-  return file === undefined ? undefined : { file, line: `export PATH="$PATH:${directory}"` };
 }

@@ -134,11 +134,6 @@ export interface IdAllocatorV2Derive {
   readonly providerSession: (input: {
     readonly providerInstanceId: ProviderInstanceId;
   }) => ProviderSessionId;
-  readonly delegatedTaskNode: (input: { readonly commandId: CommandId }) => NodeId;
-  readonly delegatedTaskThread: (input: { readonly commandId: CommandId }) => ThreadId;
-  readonly delegatedTaskMessage: (input: { readonly commandId: CommandId }) => MessageId;
-  readonly delegatedTaskTurnItem: (input: { readonly commandId: CommandId }) => TurnItemId;
-  readonly createdThreadTurnItem: (input: { readonly commandId: CommandId }) => TurnItemId;
   readonly threadFromProviderThread: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeThreadId: string;
@@ -276,11 +271,6 @@ const randomId =
       ),
     );
 
-const DELEGATED_TASK_THREAD_PREFIX = joinId("thread", "delegated-task", "");
-
-export const isDelegatedTaskThread = (threadId: ThreadId): boolean =>
-  threadId.startsWith(DELEGATED_TASK_THREAD_PREFIX);
-
 const compactDigest = (key: string) =>
   NodeCrypto.createHash("sha256").update(key).digest("base64url").slice(0, 22);
 
@@ -289,15 +279,6 @@ export const derive: IdAllocatorV2Derive = {
     ProviderSessionId.make(
       joinId("provider-session", "provider-instance", input.providerInstanceId, "shared"),
     ),
-  delegatedTaskNode: (input) => NodeId.make(joinId("node", "delegated-task", input.commandId)),
-  delegatedTaskThread: (input) =>
-    ThreadId.make(`${DELEGATED_TASK_THREAD_PREFIX}${encodePart(input.commandId)}`),
-  delegatedTaskMessage: (input) =>
-    MessageId.make(joinId("message", "delegated-task", input.commandId)),
-  delegatedTaskTurnItem: (input) =>
-    TurnItemId.make(joinId("turn-item", "delegated-task", input.commandId)),
-  createdThreadTurnItem: (input) =>
-    TurnItemId.make(joinId("turn-item", "created-thread", input.commandId)),
   threadFromProviderThread: deriveThreadFromProviderThread,
   subagentThread: makeDeriveSubagentThread(new Set()),
   // OpenCode re-derives run IDs on resume. Roots and attempts are allocated only

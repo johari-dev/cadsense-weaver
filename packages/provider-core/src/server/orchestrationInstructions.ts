@@ -81,7 +81,7 @@ export function stripT3PromptInstructions(text: string): string {
   return match[1] ?? match[2] ?? "";
 }
 
-export const appInstructions = (hasBrowserTools: boolean) =>
+const appInstructions = (hasBrowserTools: boolean) =>
   hasBrowserTools ? `${APP_INSTRUCTIONS}\n\n${BROWSER_INSTRUCTIONS}` : APP_INSTRUCTIONS;
 
 /** For providers whose instructions ride on the prompt, so a compacted conversation loses them. */

@@ -108,7 +108,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { homeWidgetIdFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -3349,14 +3348,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${updatedAt},
                 ${payload},
-                ${
-                  event.payload.type === "dynamic_tool" &&
-                  // Code Mode widgets are `execute` items, which only the output names.
-                  (isInlineWorkOutput(payloadJson) ||
-                    homeWidgetIdFromToolItem(event.payload) !== undefined)
-                    ? 1
-                    : 0
-                }
+                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
             `;
               const full = sql`
               ON CONFLICT(turn_item_id)
@@ -7884,8 +7876,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       through: number,
     ) {
       const hasRenderMarker = sql`(item.payload_json LIKE '%htmlRender%'
-        OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
-        OR item.payload_json LIKE '%preview_recording_stop%')`;
+        OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`})`;
       const itemInRuns = runOrdinalBetween("item.run_id", from, through);
       // A window that skips early runs is usually a few runs, so check the run first and
       // skip reading the other runs' large tool outputs. CASE keeps SQLite to that order.

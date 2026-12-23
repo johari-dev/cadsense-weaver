@@ -6,103 +6,25 @@ export interface AppMcpToolPresentation {
 }
 
 export type AppMcpToolSummaryAction =
-  | "capabilities"
-  | "delegate"
-  | "task-status"
-  | "task-cancel"
-  | "schedule-run"
-  | "schedule-create"
-  | "schedule-list"
-  | "schedule-update"
-  | "schedule-delete"
-  | "thread-create"
-  | "thread-list"
-  | "thread-read"
-  | "thread-send"
-  | "thread-wait"
-  | "thread-interrupt"
-  | "workflow-stop"
   | "background-wait"
-  | "thread-configuration"
-  | "thread-configure"
-  | "thread-fork"
-  | "thread-merge"
-  | "thread-search"
-  | "thread-transfers"
-  | "thread-organize"
-  | "thread-update"
-  | "queue-list"
-  | "queue-read"
-  | "queue-edit"
-  | "queue-cancel"
-  | "queue-reorder"
-  | "queue-steer"
-  | "question-list"
-  | "question-read"
-  | "question-respond"
-  | "secret-request"
-  | "worktree-handoff"
-  | "worktree-list"
-  | "worktree-status"
-  | "project-list"
-  | "project-read"
-  | "project-create"
-  | "project-update"
-  | "project-delete"
-  | "project-clone"
-  | "environment-read"
-  | "environment-links"
-  | "environment-link"
-  | "environment-unlink"
-  | "environment-update"
-  | "theme-read"
-  | "theme-set"
-  | "widget-set"
-  | "widget-list"
-  | "widget-delete"
-  | "mcp-server-list"
-  | "mcp-server-update"
-  | "mcp-server-remove"
-  | "attachment-prepare"
-  | "attachment-discard"
-  | "attachment-send"
-  | "link-pr"
-  | "unlink-pr"
-  | "list-prs"
-  | "watch-pr"
-  | "unwatch-pr"
-  | "write-pr-guides"
-  | "read-pr-guide"
-  | "list-issues"
-  | "read-issue"
-  | "create-issue"
-  | "comment-issue"
-  | "set-issue-state"
-  | "link-issue"
-  | "unlink-issue"
-  | "list-thread-issues"
-  | "read-pr"
-  | "list-repo-prs"
-  | "search-repo-prs"
-  | "create-pr"
-  | "update-pr"
-  | "respond-pr"
-  | "merge-pr"
-  | "review-pr"
-  | "ci-logs"
-  | "ci-rerun"
   | "browser"
-  | "device"
   | "html-preview"
   | "html-render"
+  | "mcp-server-list"
+  | "mcp-server-remove"
+  | "mcp-server-update"
+  | "project-list"
+  | "secret-request"
   | "send-to-user"
-  | "feedback"
+  | "thread-list"
+  | "thread-read"
+  | "thread-search"
   | "tool-search";
 
 export interface AppMcpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
+  readonly icon: "t3-code" | "browser";
   readonly summaryAction: AppMcpToolSummaryAction;
 }
 
@@ -130,150 +52,14 @@ const MCP_SERVER_REMOVE = tool(
   "mcp-server-remove",
 );
 
-const PULL_REQUEST_SEARCH = tool(
-  ["Search", "Searching", "Searched", "pull requests"],
-  "search-repo-prs",
-  "pull-request",
-);
-
 const APP_MCP_TOOL_DEFINITIONS = {
-  link_pull_request: tool(
-    ["Link", "Linking", "Linked", "a pull request"],
-    "link-pr",
-    "pull-request",
-  ),
-  link_pull_requests: tool(
-    ["Link", "Linking", "Linked", "pull requests"],
-    "link-pr",
-    "pull-request",
-  ),
-  unlink_pull_request: tool(
-    ["Unlink", "Unlinking", "Unlinked", "a pull request"],
-    "unlink-pr",
-    "pull-request",
-  ),
-  unlink_pull_requests: tool(
-    ["Unlink", "Unlinking", "Unlinked", "pull requests by state"],
-    "unlink-pr",
-    "pull-request",
-  ),
-  list_thread_pull_requests: tool(
-    ["Check", "Checking", "Checked", "linked pull requests"],
-    "list-prs",
-    "pull-request",
-  ),
-  watch_pull_request: tool(
-    ["Watch", "Watching", "Watching", "a pull request"],
-    "watch-pr",
-    "pull-request",
-  ),
-  unwatch_pull_request: tool(
-    ["Stop watching", "Unwatching", "Stopped watching", "a pull request"],
-    "unwatch-pr",
-    "pull-request",
-  ),
-  write_pull_request_guides: tool(
-    ["Write", "Writing", "Started writing", "review guides"],
-    "write-pr-guides",
-    "pull-request",
-  ),
-  read_pull_request_guide: tool(
-    ["Read", "Reading", "Read", "a review guide"],
-    "read-pr-guide",
-    "pull-request",
-  ),
-  list_issues: tool(["List", "Listing", "Listed", "issues"], "list-issues"),
-  read_issue: tool(["Read", "Reading", "Read", "an issue"], "read-issue"),
-  create_issue: tool(["File", "Filing", "Filed", "an issue"], "create-issue"),
-  comment_on_issue: tool(
-    ["Comment on", "Commenting on", "Commented on", "an issue"],
-    "comment-issue",
-  ),
-  set_issue_state: tool(["Change", "Changing", "Changed", "an issue's state"], "set-issue-state"),
-  link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
-  unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),
-  list_thread_issues: tool(["Check", "Checking", "Checked", "linked issues"], "list-thread-issues"),
-  pull_request_read: tool(["Read", "Reading", "Read", "a pull request"], "read-pr", "pull-request"),
-  pull_request_list: tool(
-    ["List", "Listing", "Listed", "pull requests"],
-    "list-repo-prs",
-    "pull-request",
-  ),
-  pull_request_create: tool(
-    ["Open", "Opening", "Opened", "a pull request"],
-    "create-pr",
-    "pull-request",
-  ),
-  pull_request_update: tool(
-    ["Update", "Updating", "Updated", "a pull request"],
-    "update-pr",
-    "pull-request",
-  ),
-  pull_request_respond: tool(
-    ["Respond", "Responding", "Responded", "on a pull request"],
-    "respond-pr",
-    "pull-request",
-  ),
-  pull_request_review: tool(
-    ["Review", "Reviewing", "Reviewed", "a pull request"],
-    "review-pr",
-    "pull-request",
-  ),
-  ci_logs: tool(["Read", "Reading", "Read", "CI logs"], "ci-logs", "pull-request"),
-  ci_rerun: tool(["Re-run", "Re-running", "Re-ran", "CI"], "ci-rerun", "pull-request"),
-  pull_request_merge: tool(
-    ["Merge", "Merging", "Merged", "a pull request"],
-    "merge-pr",
-    "pull-request",
-  ),
-  orchestrator_capabilities: tool(
-    ["Get", "Getting", "Got", "orchestration capabilities"],
-    "capabilities",
-  ),
-  delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
-  task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
-  task_cancel: tool(
-    ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],
-    "task-cancel",
-  ),
-  schedule_task: tool(["Schedule", "Scheduling", "Scheduled", "a task"], "schedule-create"),
-  list_scheduled_tasks: tool(["List", "Listing", "Listed", "scheduled tasks"], "schedule-list"),
-  update_scheduled_task: tool(
-    ["Update", "Updating", "Updated", "a scheduled task"],
-    "schedule-update",
-  ),
-  delete_scheduled_task: tool(
-    ["Delete", "Deleting", "Requested deletion of", "a scheduled task"],
-    "schedule-delete",
-  ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  create_threads: tool(["Create", "Creating", "Created", "threads"], "thread-create"),
-  t3_thread_start: tool(["Start", "Starting", "Started", "a thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "threads"], "thread-list"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a thread"], "thread-read"),
-  t3_thread_send: tool(["Send", "Sending", "Sent", "to a thread"], "thread-send"),
-  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a thread"], "thread-wait"),
-  t3_workflow_stop: tool(
-    ["Stop", "Stopping", "Requested a stop for", "a workflow"],
-    "workflow-stop",
-  ),
   t3_background_wait: tool(
     ["Update", "Updating", "Updated", "background waits"],
     "background-wait",
   ),
-  t3_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a thread"],
-    "thread-interrupt",
-  ),
-  t3_thread_force_stop: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a thread"],
-    "thread-interrupt",
-  ),
-  t3_worktree_handoff: tool(
-    ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
-    "worktree-handoff",
-  ),
-  t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
@@ -333,11 +119,6 @@ const APP_MCP_TOOL_DEFINITIONS = {
     "browser",
     "browser",
   ),
-  preview_resize: tool(
-    ["Resize", "Resizing", "Resized", "the preview browser"],
-    "browser",
-    "browser",
-  ),
   preview_evaluate: tool(
     ["Evaluate", "Evaluating", "Evaluated", "script in the preview browser"],
     "browser",
@@ -348,145 +129,18 @@ const APP_MCP_TOOL_DEFINITIONS = {
     "browser",
     "browser",
   ),
-  preview_set_appearance: tool(
-    ["Set", "Setting", "Set", "preview browser appearance"],
-    "browser",
-    "browser",
-  ),
-  preview_recording_start: tool(
-    ["Start", "Starting", "Started", "recording the preview browser"],
-    "browser",
-    "browser",
-  ),
-  preview_recording_stop: tool(
-    ["Stop", "Stopping", "Stopped", "recording the preview browser"],
-    "browser",
-    "browser",
-  ),
-  device_list: tool(["List", "Listing", "Listed", "simulators and emulators"], "device", "device"),
-  device_open: tool(
-    ["Open", "Opening", "Opened", "a device in the Device panel"],
-    "device",
-    "device",
-  ),
-  device_screenshot: tool(
-    ["Take a screenshot of", "Taking a screenshot of", "Took a screenshot of", "the device"],
-    "device",
-    "device",
-  ),
-  device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
-  run_scheduled_task_now: tool(
-    ["Run", "Running", "Requested a run of", "a scheduled task"],
-    "schedule-run",
-  ),
-  t3_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
-  t3_pending_request: tool(
-    ["Handle", "Handling", "Handled", "pending questions"],
-    "question-respond",
-  ),
-  t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
-  t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
-  t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
-  t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
-  t3_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
-  t3_queue_cancel: tool(
-    ["Cancel", "Canceling", "Requested cancellation of", "a queued run"],
-    "queue-cancel",
-  ),
-  t3_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
-  t3_queue_promote_to_steer: tool(
-    ["Steer with", "Steering with", "Requested steering with", "a queued message"],
-    "queue-steer",
-  ),
-  t3_pending_request_list: tool(
-    ["List", "Listing", "Listed", "pending questions"],
-    "question-list",
-  ),
-  t3_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
-  t3_pending_request_respond: tool(
-    ["Answer", "Answering", "Answered", "pending questions"],
-    "question-respond",
-  ),
-  t3_thread_configuration: tool(
-    ["Read", "Reading", "Read", "thread configuration"],
-    "thread-configuration",
-  ),
-  t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
-  t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
-  t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
-  t3_thread_merge_back: tool(
-    ["Merge", "Merging", "Requested a merge of", "thread context"],
-    "thread-merge",
-  ),
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
-  t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
-  t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_update: tool(["Update", "Updating", "Updated", "thread metadata"], "thread-update"),
-  t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
-  t3_environment_read: tool(
-    ["Read", "Reading", "Read", "environment preferences"],
-    "environment-read",
-  ),
-  t3_thread_handoff: tool(
-    ["Ask", "Asking", "Asked", "to move this thread to another environment"],
-    "thread-update",
-  ),
-  t3_environment_links: tool(
-    ["List", "Listing", "Listed", "linked environments"],
-    "environment-links",
-  ),
-  t3_environment_link: tool(
-    ["Ask to link", "Asking to link", "Asked to link", "an environment"],
-    "environment-link",
-  ),
-  t3_environment_unlink: tool(
-    ["Forget", "Forgetting", "Forgot", "a linked environment"],
-    "environment-unlink",
-  ),
-  t3_environment_preferences_update: tool(
-    ["Update", "Updating", "Updated", "environment preferences"],
-    "environment-update",
-  ),
-  t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
-  t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
-  t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
-  t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
-  t3_widget_delete: tool(
-    ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
-    "widget-delete",
-  ),
   t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   t3_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
-  t3_thread_import: tool(
-    ["Import", "Importing", "Imported", "a thread from another environment"],
-    "thread-create",
-  ),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
-  t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
-  t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
-  t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
-  t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
-  t3_attachment_prepare_upload: tool(
-    ["Prepare", "Preparing", "Prepared", "an attachment upload"],
-    "attachment-prepare",
-  ),
-  t3_attachment_discard: tool(
-    ["Discard", "Discarding", "Discarded", "a pending attachment"],
-    "attachment-discard",
-  ),
-  t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-  t3_feedback: tool(["Write", "Writing", "Wrote", "app feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "app tools"], "tool-search"),
 } satisfies Record<string, AppMcpToolDefinition>;
 
@@ -565,17 +219,6 @@ type SummaryInput = Readonly<Record<string, unknown>>;
 const asSummaryInput = (input: unknown): SummaryInput | undefined =>
   typeof input === "object" && input !== null ? (input as SummaryInput) : undefined;
 
-/** Action tools present each call as the single-purpose tool its action replaced. */
-const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
-  preview_act: (action) => `preview_${action}`,
-  t3_queue: (action) => `t3_queue_${action}`,
-  t3_pending_request: (action) => `t3_pending_request_${action}`,
-  t3_thread_transfer: (action) =>
-    ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
-      action
-    ],
-};
-
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */
 export function resolveAppMcpToolDefinition(
   toolName: string | null | undefined,
@@ -584,37 +227,19 @@ export function resolveAppMcpToolDefinition(
   const name = toolName == null ? null : resolveAppMcpToolName(toolName);
   if (name === null || !Object.hasOwn(APP_MCP_TOOLS, name)) return null;
   const fields = asSummaryInput(input);
-  if (name === "pull_request_list") {
-    const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
-    if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
-  }
   if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   const action = fields?.action;
-  const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
-  return actionTool !== undefined && Object.hasOwn(APP_MCP_TOOLS, actionTool)
+  const actionTool = `preview_${String(action)}`;
+  return name === "preview_act" && Object.hasOwn(APP_MCP_TOOLS, actionTool)
     ? APP_MCP_TOOLS[actionTool]!
     : APP_MCP_TOOLS[name]!;
 }
-
-/** Tools whose summary depends on which fields a call sets. */
-const ACTION_SUMMARIES: Readonly<
-  Record<string, (input: SummaryInput) => AppMcpToolSummaryAction | undefined>
-> = {
-  t3_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
-  schedule_task: ({ scheduledTaskId }) =>
-    scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
-};
 
 export function resolveAppMcpSummaryAction(
   toolName: string | null | undefined,
   input: unknown,
 ): AppMcpToolSummaryAction | null {
-  const definition = resolveAppMcpToolDefinition(toolName, input);
-  if (definition === null) return null;
-  const summarize = ACTION_SUMMARIES[resolveAppMcpToolName(toolName!) ?? ""];
-  const fields = asSummaryInput(input);
-  return (fields && summarize?.(fields)) ?? definition.summaryAction;
+  return resolveAppMcpToolDefinition(toolName, input)?.summaryAction ?? null;
 }
 
 export function resolveAppMcpToolPresentation(

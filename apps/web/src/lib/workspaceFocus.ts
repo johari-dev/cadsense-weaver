@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -156,7 +155,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // A nested timeline stands in only for its own area, never ahead of that input.
     const preferred = Array.from(
       area.querySelectorAll<HTMLElement>(
-        '[data-workspace-focus-default], [data-sidebar-row][aria-current="page"], [data-settings-section][aria-current="page"], .xterm-helper-textarea, [contenteditable="true"]',
+        '[data-workspace-focus-default], [data-sidebar-row][aria-current="page"], [data-settings-section][aria-current="page"], [contenteditable="true"]',
       ),
     ).find((element) =>
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
@@ -224,10 +223,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const area =
       name === "content"
         ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
-          areas.find(
-            (element) =>
-              element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
-          ) ??
+          areas.find((element) => element.matches("main")) ??
           areas.find((element) => element.dataset.workspaceArea === "conversation") ??
           areas.find((element) => element.dataset.workspaceArea === "panel"))
         : areas.find((element) => element.dataset.workspaceArea === name);
@@ -448,7 +444,7 @@ export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
  * Starts workspace focus for the app: F6 area moves, focus requests, focus-loss recovery,
  * focus into a panel the user opens, and focus into the Pull Requests page on entry.
  */
-export function startWorkspaceFocus(router: AnyRouter): () => void {
+export function startWorkspaceFocus(): () => void {
   const stopController = startWorkspaceFocusIn(document);
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
@@ -464,13 +460,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
       }
     }
   });
-  const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    if (toLocation.pathname === "/pull-requests" && fromLocation?.pathname !== "/pull-requests")
-      requestWorkspaceFocus({ area: "pull-requests" });
-  });
   return () => {
     stopPanels();
-    stopRoute();
     stopController();
   };
 }

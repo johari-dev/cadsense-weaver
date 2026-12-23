@@ -89,6 +89,5 @@ export interface ProposedPlan {
 
 export type Project = EnvironmentProject;
 export type Thread = EnvironmentThreadShell;
-export type ThreadShell = EnvironmentThreadShell;
 
 export type SidebarThreadSummary = EnvironmentThreadShell;

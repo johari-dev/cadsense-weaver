@@ -27,7 +27,6 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
-import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import {
@@ -165,7 +164,7 @@ const asksParent = (thread: OrchestrationV2ThreadShell) =>
  * The threads to flag for a subagent's live approval, up its
  * subagent chain and through a side chat to its parent.
  */
-export function pendingSubagentRequestsByThread(
+function pendingSubagentRequestsByThread(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): ReadonlyMap<ThreadId, RolledUpRequest> {
   const requests = new Map<ThreadId, RolledUpRequest>();
@@ -374,7 +373,7 @@ const QUIET_RUNNING_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "latestVisibleMessage",
 ]);
 
-export function sameQuietThread(
+function sameQuietThread(
   before: OrchestrationV2ThreadShell,
   after: OrchestrationV2ThreadShell,
   running: boolean,
@@ -435,10 +434,6 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
-  /** Tags whose threads display lists leave out; null while the filter is off. */
-  readonly hiddenThreadTagsAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<ReadonlyArray<string> | null>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -918,76 +913,19 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.withLabel("environment-thread-shell-list"),
   );
 
-  // Point reads and threadShellsAtom stay complete, so code that asks whether a thread
-  // exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
-  let previousHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
-  const hiddenThreadKeysAtom = Atom.make((get) => {
-    const environments = Array.from(
-      get(input.catalogValueAtom).entries.keys(),
-      (environmentId) => ({
-        environmentId,
-        hiddenTags: get(input.hiddenThreadTagsAtom(environmentId)),
-      }),
-    );
-    // Read shells only while some environment hides tags, so streaming ticks cost nothing otherwise.
-    if (!environments.some((environment) => environment.hiddenTags !== null)) {
-      previousHiddenThreadKeys = NO_HIDDEN_THREADS;
-      return NO_HIDDEN_THREADS;
-    }
-    const next = hiddenThreadKeys(
-      environments.map((environment) => ({
-        ...environment,
-        threads: get(environmentThreadsAtom(environment.environmentId)),
-      })),
-    );
-    if (
-      next.size === previousHiddenThreadKeys.size &&
-      [...next].every((key) => previousHiddenThreadKeys.has(key))
-    ) {
-      return previousHiddenThreadKeys;
-    }
-    previousHiddenThreadKeys = next;
-    return next;
-  }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
-
-  const anyEnvironmentHidingAtom = Atom.make((get) =>
-    Array.from(get(input.catalogValueAtom).entries.keys()).some(
-      (environmentId) => get(input.hiddenThreadTagsAtom(environmentId)) !== null,
-    ),
-  ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
-
-  /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
-  const visibleThreadShellsAtom = Atom.make((get) => {
-    const threads = get(threadShellsAtom);
-    const hidden = get(hiddenThreadKeysAtom);
-    return hidden.size === 0 ? threads : threads.filter((thread) => !hidden.has(shellKey(thread)));
-  }).pipe(
-    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
-    Atom.withLabel("environment-visible-thread-shell-list"),
+  const quietThreadShellsAtom = quietRows(threadShellsAtom, shellKey, sameQuietThreadShell).pipe(
+    Atom.withLabel("environment-quiet-thread-shell-list"),
   );
-
-  const quietThreadShellsAtom = quietRows(
-    visibleThreadShellsAtom,
-    shellKey,
-    sameQuietThreadShell,
-  ).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
   // Lists that arrange threads read navigationThreadShellsAtom; search paths read
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
   const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
-    const hidden = get(hiddenThreadKeysAtom);
     for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       const connectionPhase = get(input.connectionPhaseAtom(environmentId));
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        if (
-          thread.archivedAt !== null ||
-          isShownUnderParent(thread.lineage) ||
-          (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id })))
-        ) {
-          continue;
-        }
+        if (thread.archivedAt !== null || isShownUnderParent(thread.lineage)) continue;
         next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase));
       }
     }
@@ -1064,9 +1002,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,
     threadShellsAtom,
-    visibleThreadShellsAtom,
-    hiddenThreadKeysAtom,
-    anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,

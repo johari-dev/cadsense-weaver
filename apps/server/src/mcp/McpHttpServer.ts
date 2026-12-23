@@ -948,7 +948,7 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
-export const layerHtmlToolkit = Layer.mergeAll(
+const layerHtmlToolkit = Layer.mergeAll(
   servedToolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
@@ -968,17 +968,15 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
-export const layerThreadToolkit = servedToolkitRegistration(
-  ThreadToolkit,
-  ThreadHandlers.layer,
-).pipe(Layer.provide(OrchestratorMcpService.layer));
+const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer).pipe(
+  Layer.provide(OrchestratorMcpService.layer),
+);
 
-export const layerMessageToolkit = servedToolkitRegistration(
-  MessageToolkit,
-  MessageHandlers.layer,
-).pipe(Layer.provide(OrchestratorMcpService.layer));
+const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer).pipe(
+  Layer.provide(OrchestratorMcpService.layer),
+);
 
-export const layerMcpServersToolkit = servedToolkitRegistration(
+const layerMcpServersToolkit = servedToolkitRegistration(
   McpServersToolkit,
   McpServersHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));

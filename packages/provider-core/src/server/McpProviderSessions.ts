@@ -192,7 +192,7 @@ const matchingToolResultIndex = (
   if (matches.length === 0) return -1;
   if (matches.length === 1) return matches[0]!;
   // Identical outputs (e.g. repeated send_to_user calls) are interchangeable; differing outputs
-  // (e.g. parallel identical-input delegate_task calls) stay unclaimed to avoid misattribution.
+  // (e.g. parallel identical-input calls) stay unclaimed to avoid misattribution.
   const firstOutput = kept[matches[0]!]!.outputJson;
   return matches.every((index) => kept[index]!.outputJson === firstOutput) ? matches[0]! : -1;
 };

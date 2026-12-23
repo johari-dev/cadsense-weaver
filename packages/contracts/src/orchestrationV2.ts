@@ -18,7 +18,6 @@ import {
   EventId,
   IsoDateTime,
   MessageId,
-  EnvironmentId,
   NodeId,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
@@ -43,7 +42,7 @@ import {
 } from "./baseSchemas.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredThreadTags } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -91,18 +90,6 @@ const OrchestrationV2CreationFields = {
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
 } as const;
-
-/**
- * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
- * the run lives, which is another environment for a step that runs through a link.
- */
-export const OrchestrationV2WorkflowOrigin = Schema.Struct({
-  environmentId: EnvironmentId,
-  runId: TrimmedNonEmptyString,
-  workflow: TrimmedNonEmptyString,
-  step: TrimmedNonEmptyString,
-});
-export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
 export const OrchestrationV2NativeRefStrength = Schema.Literals(["strong", "weak", "none"]);
 export type OrchestrationV2NativeRefStrength = typeof OrchestrationV2NativeRefStrength.Type;
@@ -3062,30 +3049,11 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
   }),
   Schema.Struct({
-    type: Schema.Literal("thread.tag.set"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    tag: ThreadTag,
-    tagged: Schema.Boolean,
-  }),
-  Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
     type: Schema.Literal("thread.tool-overrides.set"),
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.pin.reorder"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    orderKey: TrimmedNonEmptyString,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.active.reorder"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    orderKey: TrimmedNonEmptyString,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.visit"),
@@ -3273,13 +3241,6 @@ export const OrchestrationV2Command = Schema.Union([
     targetThreadId: ThreadId,
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     createdAt: Schema.optional(Schema.DateTimeUtc),
-  }),
-
-  Schema.Struct({
-    type: Schema.Literal("provider.switch"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    modelSelection: ModelSelection,
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;

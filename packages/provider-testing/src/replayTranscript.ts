@@ -113,7 +113,7 @@ function metadataFromHeader(
   return metadata;
 }
 
-export function decodeProviderReplayNdjson(
+function decodeProviderReplayNdjson(
   input: string,
   fallbackMetadata?: ProviderReplayTranscriptMetadata,
 ): Effect.Effect<ProviderReplayTranscript, ProviderReplayNdjsonParseError> {

@@ -397,12 +397,6 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
-    case "environment":
-      return [
-        `label: ${record.label}`,
-        `environmentId: ${record.environmentId}`,
-        "To move this thread, pass this environmentId to t3_thread_handoff. For other work, link it if needed with t3_environment_link. Pass environmentId, or target.environmentId for delegate_task.",
-      ].join("\n");
   }
 }
 

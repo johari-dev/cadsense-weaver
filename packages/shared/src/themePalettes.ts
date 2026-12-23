@@ -1,6 +1,6 @@
 export type ThemeAppearance = "light" | "dark";
 
-export const THEME_COLOR_ROLES = [
+const THEME_COLOR_ROLES = [
   "canvas",
   "chrome",
   "toolbar",
@@ -56,12 +56,6 @@ export const THEME_COLOR_ROLES = [
   "sidebarRowActive",
   "sidebarRowSelected",
   "sidebarBorder",
-  "terminalBackground",
-  "terminalForeground",
-  "terminalCursor",
-  "terminalSelection",
-  "terminalScrollbar",
-  "terminalScrollbarHover",
 ] as const;
 
 export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number];
@@ -123,12 +117,6 @@ export const LIGHT_THEME_COLORS: ThemeColors = {
   sidebarRowActive: "#ffffff",
   sidebarRowSelected: "#ffffff",
   sidebarBorder: "#e4e4e7",
-  terminalBackground: "#fcfcfc",
-  terminalForeground: "#27272a",
-  terminalCursor: "#26384e",
-  terminalSelection: "#d0d6dd",
-  terminalScrollbar: "#d6d6d6",
-  terminalScrollbarHover: "#bdbdbd",
 };
 
 /** Graphite. */
@@ -188,12 +176,6 @@ export const DARK_THEME_COLORS: ThemeColors = {
   sidebarRowActive: "#28282b",
   sidebarRowSelected: "#28282b",
   sidebarBorder: "#1c1c1d",
-  terminalBackground: "#141415",
-  terminalForeground: "#f5f5f5",
-  terminalCursor: "#f5f5f5",
-  terminalSelection: "#2f2f2f",
-  terminalScrollbar: "#2a2a2a",
-  terminalScrollbarHover: "#393939",
 };
 
 export const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
@@ -252,10 +234,4 @@ export const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
   sidebarRowActive: "--app-theme-sidebar-row-active",
   sidebarRowSelected: "--app-theme-sidebar-row-selected",
   sidebarBorder: "--app-theme-sidebar-border",
-  terminalBackground: "--app-theme-terminal-background",
-  terminalForeground: "--app-theme-terminal-foreground",
-  terminalCursor: "--app-theme-terminal-cursor",
-  terminalSelection: "--app-theme-terminal-selection-background",
-  terminalScrollbar: "--app-theme-terminal-scrollbar",
-  terminalScrollbarHover: "--app-theme-terminal-scrollbar-hover",
 };

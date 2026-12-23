@@ -255,30 +255,6 @@ export function upsertProviderWorkspaceSnapshot(
 }
 
 const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
-  if (provider.driver === ProviderDriverKind.make("pi")) {
-    // Pi auth becomes known only after inventory discovery: empty means unauthenticated; failed/interactive discovery preserves unknown auth and cached models.
-    return !(
-      provider.installed &&
-      (provider.status === "ready" || provider.status === "warning") &&
-      provider.auth.status !== "unknown"
-    );
-  }
-
-  if (provider.driver === ProviderDriverKind.make("acpRegistry")) {
-    // Only completed ACP discovery provides nativeSessions and inventory; placeholder probes cannot establish auth for agents without sign-in.
-    return !(
-      provider.installed &&
-      provider.status === "ready" &&
-      provider.nativeSessions !== undefined
-    );
-  }
-
-  if (provider.driver === ProviderDriverKind.make("kiro")) {
-    // Kiro is ready once `whoami` confirms the account, even when `--list-models` failed and
-    // the snapshot fell back to the built-in list.
-    return true;
-  }
-
   if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
     // Claude Code keeps one gateway model cache per Claude home, for one base URL at a time, so a
     // ready probe can omit this instance's gateway models after another instance or a terminal
@@ -325,16 +301,8 @@ const mergeProviderModels = (
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const shouldRetainMissingModels = shouldRetainMissingProviderModels(provider);
   const updateRequiredSlugs = new Set(provider.updateRequiredModels?.map((model) => model.slug));
-  const unavailableSubProviders = new Set(
-    provider.subProviders?.flatMap((subProvider) =>
-      subProvider.unavailableReason === undefined ? [] : [subProvider.name],
-    ),
-  );
   const retainablePreviousModels = previousModels.filter(
-    (model) =>
-      !model.isCustom &&
-      !updateRequiredSlugs.has(model.slug) &&
-      !unavailableSubProviders.has(model.subProvider ?? ""),
+    (model) => !model.isCustom && !updateRequiredSlugs.has(model.slug),
   );
 
   if (shouldRetainMissingModels && nextModels.length === 0 && retainablePreviousModels.length > 0) {
@@ -1000,13 +968,7 @@ export const layer = Layer.effect(
       yield* refresh().pipe(Effect.catchCause(recoverRefreshFailure));
       const missing = yield* Effect.filter(instances, (instance) =>
         Effect.gen(function* () {
-          // ACP also reports installed:false for setup states unrelated to executable discovery.
-          if (
-            !instance.enabled ||
-            instance.driverKind === "acpRegistry" ||
-            !(yield* isCurrentInstance(instance))
-          )
-            return false;
+          if (!instance.enabled || !(yield* isCurrentInstance(instance))) return false;
           const snapshot = yield* instance.snapshot.getSnapshot;
           return !snapshot.installed;
         }),

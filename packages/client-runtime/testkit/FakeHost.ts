@@ -512,7 +512,6 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     orchestrationProtocolVersion:
       options.orchestrationProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
     capabilities: {
-      connectionProbe: true,
       ...options.capabilities,
     },
   };

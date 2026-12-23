@@ -14731,14 +14731,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runAnchor,
           nodeAnchor,
           ord++,
-          "mcp__t3-code__watch_pull_request",
+          "mcp__t3-code__t3_background_wait",
         );
         const thinSignoff = yield* addAssistant(
           anchorThread,
           runAnchor,
           nodeAnchor,
           ord++,
-          "Watching PR now.",
+          "Waiting on the build now.",
         );
         const anchoredSnap = yield* store.getThreadSnapshotWindow(anchorThread, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,

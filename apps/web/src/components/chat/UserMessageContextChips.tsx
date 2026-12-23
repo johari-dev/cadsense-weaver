@@ -168,18 +168,6 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         ),
     },
     {
-      kind: "environment",
-      canRender: (record) => record.kind === "environment",
-      render: (record, context) =>
-        record.kind === "environment" ? (
-          <ContextChip kind="environment" data-markdown-copy={context.copyMarkdown}>
-            <ContextChipLabel>{record.label}</ContextChipLabel>
-          </ContextChip>
-        ) : (
-          <UnavailableUserMessageContextChip {...context} />
-        ),
-    },
-    {
       kind: "image",
       canRender: (record, context) =>
         record.kind === "image" &&

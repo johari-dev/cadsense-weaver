@@ -177,23 +177,6 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
   });
 });
 
-export const measureHttpPost = Effect.fn("TransferBudget.measureHttpPost")(function* (input: {
-  readonly url: string;
-  readonly body: string | Uint8Array;
-  readonly contentType?: string;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly acceptEncoding?: string;
-}) {
-  return yield* measureHttpRequest({
-    method: "POST",
-    url: input.url,
-    body: input.body,
-    ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
-    ...(input.headers !== undefined ? { headers: input.headers } : {}),
-    ...(input.acceptEncoding !== undefined ? { acceptEncoding: input.acceptEncoding } : {}),
-  });
-});
-
 export interface WebSocketTransferTotals {
   readonly wireBytes: number;
   readonly decodedBytes: number;
@@ -210,48 +193,6 @@ export interface BidirectionalWebSocketTransferTotals extends WebSocketTransferT
   readonly txMessages: number;
   readonly upgradeRxBytes: number;
   readonly upgradeTxBytes: number;
-}
-
-function assertNonNegativeDelta(label: string, after: number, before: number): number {
-  const delta = after - before;
-  if (delta < 0) {
-    throw new Error(`WebSocket transfer counter ${label} moved backwards (${before} -> ${after})`);
-  }
-  return delta;
-}
-
-export function diffWebSocketTransferTotals(
-  after: BidirectionalWebSocketTransferTotals,
-  before: BidirectionalWebSocketTransferTotals,
-): BidirectionalWebSocketTransferTotals {
-  const rxWireBytes = assertNonNegativeDelta("rxWireBytes", after.rxWireBytes, before.rxWireBytes);
-  const txWireBytes = assertNonNegativeDelta("txWireBytes", after.txWireBytes, before.txWireBytes);
-  const rxDecodedBytes = assertNonNegativeDelta(
-    "rxDecodedBytes",
-    after.rxDecodedBytes,
-    before.rxDecodedBytes,
-  );
-  const txDecodedBytes = assertNonNegativeDelta(
-    "txDecodedBytes",
-    after.txDecodedBytes,
-    before.txDecodedBytes,
-  );
-  const rxMessages = assertNonNegativeDelta("rxMessages", after.rxMessages, before.rxMessages);
-  const txMessages = assertNonNegativeDelta("txMessages", after.txMessages, before.txMessages);
-  return {
-    wireBytes: rxWireBytes,
-    decodedBytes: rxDecodedBytes,
-    messages: rxMessages,
-    rxWireBytes,
-    txWireBytes,
-    totalWireBytes: rxWireBytes + txWireBytes,
-    rxDecodedBytes,
-    txDecodedBytes,
-    rxMessages,
-    txMessages,
-    upgradeRxBytes: 0,
-    upgradeTxBytes: 0,
-  };
 }
 
 export interface WebSocketTransferRecorder {

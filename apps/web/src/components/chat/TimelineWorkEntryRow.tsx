@@ -328,7 +328,6 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     <SubagentNotificationLink
       parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
       childThreadId={childThreadId}
-      taskIds={item.source.kind === "delegated_task" ? item.source.taskIds : undefined}
       outcome={item.outcome}
       createdAt={props.workEntry.createdAt}
       timestampFormat={ctx.timestampFormat}
@@ -382,10 +381,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const createdThread =
-    workEntry.projectedItem?.item.type === "thread_created"
-      ? workEntry.projectedItem.item
-      : undefined;
   const notifiedSubagentThreadId =
     workEntry.projectedItem?.item.type === "notification"
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
@@ -764,24 +759,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               timestampFormat={timestampFormat}
               className="leading-6"
             />
-          ) : null}
-          {createdThread ? (
-            <button
-              type="button"
-              className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              aria-label={
-                createdThread.title != null
-                  ? gt`Open ${{ title: createdThread.title }}`
-                  : gt`Open created thread`
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                ctx.onOpenThread(createdThread.targetThreadId);
-              }}
-              onKeyDown={stopRowToggle}
-            >
-              <T>Open chat</T>
-            </button>
           ) : null}
           {notifiedSubagentThreadId ? (
             <NotifiedSubagentOpenButton

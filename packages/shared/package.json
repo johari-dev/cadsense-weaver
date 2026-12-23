@@ -304,14 +304,6 @@
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
     },
-    "./testing/gitRepositoryEnv": {
-      "types": "./src/testing/gitRepositoryEnv.ts",
-      "import": "./src/testing/gitRepositoryEnv.ts"
-    },
-    "./testing/longTempDir": {
-      "types": "./src/testing/longTempDir.ts",
-      "import": "./src/testing/longTempDir.ts"
-    },
     "./testing/symlinks": {
       "types": "./src/testing/symlinks.ts",
       "import": "./src/testing/symlinks.ts"
@@ -420,10 +412,6 @@
       "types": "./src/codexFileCitations.ts",
       "import": "./src/codexFileCitations.ts"
     },
-    "./codexMarkdownDirectives": {
-      "types": "./src/codexMarkdownDirectives.ts",
-      "import": "./src/codexMarkdownDirectives.ts"
-    },
     "./markdownGithubAlerts": {
       "types": "./src/markdownGithubAlerts.ts",
       "import": "./src/markdownGithubAlerts.ts"
@@ -447,10 +435,6 @@
     "./proposedPlanText": {
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"
-    },
-    "./markdownWindowsPaths": {
-      "types": "./src/markdownWindowsPaths.ts",
-      "import": "./src/markdownWindowsPaths.ts"
     },
     "./generatedImageMarkdown": {
       "types": "./src/generatedImageMarkdown.ts",
@@ -476,10 +460,6 @@
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
     },
-    "./markdownScriptPunctuationAutolinks": {
-      "types": "./src/markdownScriptPunctuationAutolinks.ts",
-      "import": "./src/markdownScriptPunctuationAutolinks.ts"
-    },
     "./fileLinks": {
       "types": "./src/fileLinks.ts",
       "import": "./src/fileLinks.ts"
@@ -499,10 +479,6 @@
     "./mcpResponsePayloads": {
       "types": "./src/mcpResponsePayloads.ts",
       "import": "./src/mcpResponsePayloads.ts"
-    },
-    "./markdownMath": {
-      "types": "./src/markdownMath.ts",
-      "import": "./src/markdownMath.ts"
     },
     "./url": {
       "types": "./src/url.ts",
@@ -557,15 +533,12 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",
     "get-east-asian-width": "^1.6.0",
     "gt-i18n": "12.0.0-samsara.21",
     "hast-util-sanitize": "^5.0.2",
-    "jsonc-parser": "catalog:",
-    "jszip": "catalog:",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
     "micromark-extension-directive": "catalog:",

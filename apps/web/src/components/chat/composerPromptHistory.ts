@@ -93,7 +93,7 @@ export function recallableComposerPrompt(
  * A sent message's text as the composer can hold it, with the mention records its chips need.
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
  */
-export function recallComposerMessage(
+function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {

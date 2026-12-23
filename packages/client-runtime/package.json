@@ -160,10 +160,6 @@
       "types": "./src/providerUpdateRequiredModels.ts",
       "default": "./src/providerUpdateRequiredModels.ts"
     },
-    "./providerSubProviders": {
-      "types": "./src/providerSubProviders.ts",
-      "default": "./src/providerSubProviders.ts"
-    },
     "./appToolSummary": {
       "types": "./src/appToolSummary.ts",
       "default": "./src/appToolSummary.ts"
@@ -228,21 +224,9 @@
       "types": "./src/state/orchestration.ts",
       "default": "./src/state/orchestration.ts"
     },
-    "./state/thread-history-merge": {
-      "types": "./src/state/threadHistoryMerge.ts",
-      "default": "./src/state/threadHistoryMerge.ts"
-    },
-    "./state/orchestration-v2-projection": {
-      "types": "./src/state/orchestrationV2Projection.ts",
-      "default": "./src/state/orchestrationV2Projection.ts"
-    },
     "./state/presentation": {
       "types": "./src/state/presentation.ts",
       "default": "./src/state/presentation.ts"
-    },
-    "./state/environmentHttpAuth": {
-      "types": "./src/state/environmentHttpAuth.ts",
-      "default": "./src/state/environmentHttpAuth.ts"
     },
     "./state/preview": {
       "types": "./src/state/preview.ts",
@@ -395,10 +379,6 @@
     "./work-log/embedded-scripts": {
       "types": "./src/work-log/embeddedScripts.ts",
       "default": "./src/work-log/embeddedScripts.ts"
-    },
-    "./work-log/syntax-tokens": {
-      "types": "./src/work-log/syntaxTokens.ts",
-      "default": "./src/work-log/syntaxTokens.ts"
     },
     "./work-log/scroll-anchor": {
       "types": "./src/work-log/scrollAnchor.ts",

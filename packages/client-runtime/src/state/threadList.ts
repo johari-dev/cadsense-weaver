@@ -231,7 +231,6 @@ export function deriveThreadListShelves<
 
 export interface ThreadListSearchOptions<T> {
   readonly projectTitleOf?: (thread: T) => string | null | undefined;
-  readonly environmentLabelOf?: (thread: T) => string | null | undefined;
   readonly titleLimit?: number;
 }
 
@@ -257,11 +256,7 @@ export function searchThreadList<
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
     scoreThreadSearch(
       normalizedQuery,
-      threadSearchSubject(
-        thread,
-        searchOptions?.projectTitleOf?.(thread) ?? null,
-        searchOptions?.environmentLabelOf?.(thread),
-      ),
+      threadSearchSubject(thread, searchOptions?.projectTitleOf?.(thread) ?? null),
       now,
       {
         ...options,

@@ -221,7 +221,6 @@ export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 export const ProjectEntry = Schema.Struct({
   path: Schema.NonEmptyString,
   kind: ProjectEntryKind,
-  ignored: Schema.optional(Schema.Boolean),
 });
 export type ProjectEntry = typeof ProjectEntry.Type;
 
@@ -277,15 +276,6 @@ export const ProjectListEntriesResult = Schema.Struct({
   truncated: Schema.Boolean,
 });
 export type ProjectListEntriesResult = typeof ProjectListEntriesResult.Type;
-
-// Untracked files git ignores. Wholly ignored folders such as `node_modules`
-// are left out, so the list stays small enough to pick from.
-
-export const ProjectIgnoredFile = Schema.Struct({
-  path: Schema.NonEmptyString,
-  byteLength: NonNegativeInt,
-});
-export type ProjectIgnoredFile = typeof ProjectIgnoredFile.Type;
 
 export const ProjectEntriesFailure = Schema.Literals([
   "workspace_root_not_found",

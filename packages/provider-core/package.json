@@ -175,10 +175,6 @@
       "types": "./src/server/textGenerationOperations.ts",
       "import": "./src/server/textGenerationOperations.ts"
     },
-    "./server/textGenerationPrompts": {
-      "types": "./src/server/textGenerationPrompts.ts",
-      "import": "./src/server/textGenerationPrompts.ts"
-    },
     "./server/textGenerationUtils": {
       "types": "./src/server/textGenerationUtils.ts",
       "import": "./src/server/textGenerationUtils.ts"

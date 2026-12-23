@@ -19,10 +19,6 @@
       "types": "./src/compat.ts",
       "import": "./src/compat.ts"
     },
-    "./rpc": {
-      "types": "./src/rpc.ts",
-      "import": "./src/rpc.ts"
-    },
     "./protocol": {
       "types": "./src/protocol.ts",
       "import": "./src/protocol.ts"

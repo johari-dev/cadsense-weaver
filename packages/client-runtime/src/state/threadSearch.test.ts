@@ -148,21 +148,6 @@ describe("searchThreadList", () => {
     });
   });
 
-  it("matches project titles and environment labels when provided", () => {
-    const multiEnvThreads = [
-      searchThread("thread-local", "Fix auth", "2026-10-20T00:00:00.000Z"),
-      {
-        ...searchThread("thread-remote", "Fix auth", "2026-10-20T00:00:00.000Z"),
-        environmentId: envB,
-      },
-    ];
-    const result = searchThreadList(multiEnvThreads, "beebox auth", new Set(), now, {
-      projectTitleOf: () => "t3code",
-      environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
-    });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-remote"]);
-  });
-
   it("keeps message matches visible when titleLimit trims overflow title matches", () => {
     const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
       titleLimit: 1,

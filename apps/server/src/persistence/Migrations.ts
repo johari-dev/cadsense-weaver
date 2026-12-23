@@ -559,7 +559,7 @@ type MigrationRow = { readonly id: number; readonly name: string };
 
 // A track switch is safe only when this build knows the recorded V2 history. Older
 // databases can have site-local migrations before V2, so those remain warnings.
-export function checkMigrationHistory(
+function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {

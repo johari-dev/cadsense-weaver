@@ -38,7 +38,7 @@ import {
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
-const GENERIC_ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
+const GENERIC_ACP_DRIVER = ProviderDriverKind.make("genericAcp");
 
 AdapterContract.suite(
   "Generic ACP adapter",

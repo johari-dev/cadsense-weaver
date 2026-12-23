@@ -18,7 +18,6 @@ export const COMPOSER_CONTEXT_KINDS = [
   "mention",
   "skill",
   "thread",
-  "environment",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -105,18 +104,6 @@ export const ThreadContextRecord = Schema.Struct({
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
 /**
- * One of the user's machines (a Cadsense Weaver environment), mentioned so the agent
- * links it or works there. Only identity travels: the agent links it by id,
- * and the user's client supplies its addresses.
- */
-export const EnvironmentContextRecord = Schema.Struct({
-  ...recordBase,
-  kind: Schema.Literal("environment"),
-  environmentId: EnvironmentId,
-});
-export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
-
-/**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
@@ -166,7 +153,6 @@ export const KnownComposerContextRecord = Schema.Union([
   MentionContextRecord,
   SkillContextRecord,
   ThreadContextRecord,
-  EnvironmentContextRecord,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;

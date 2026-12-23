@@ -25,9 +25,6 @@ export class ProviderAdapterRegistryLookupError extends Schema.TaggedError<Provi
   },
 ) {
   override get message(): string {
-    if (this.instanceId === "grok") {
-      return "The legacy Grok Build ACP integration was retired. Choose another provider to continue.";
-    }
     return `The agent "${this.instanceId}" is not available in this app. Choose another one to continue.`;
   }
 }

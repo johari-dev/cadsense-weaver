@@ -22,7 +22,6 @@ const PROVIDER_GROUPS = [
   [/claude/, "claude"],
   [/cursor/, "cursor"],
   [/opencode/, "opencode"],
-  [/grok/, "grok"],
   [/antigravity|gemini/, "antigravity"],
 ] as const;
 

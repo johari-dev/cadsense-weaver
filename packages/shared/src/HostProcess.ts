@@ -1,7 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 
 export const Platform = Context.Reference<NodeJS.Platform>("@t3tools/shared/HostProcess/Platform", {
@@ -12,13 +11,6 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   "@t3tools/shared/HostProcess/Architecture",
   {
     defaultValue: () => process.arch,
-  },
-);
-
-export const KernelRelease = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/KernelRelease",
-  {
-    defaultValue: () => NodeOS.release(),
   },
 );
 
@@ -51,26 +43,8 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   },
 );
 
-/** The running glibc, such as `2.39`; undefined off glibc. */
-export const GlibcVersion = Context.Reference<string | undefined>(
-  "@t3tools/shared/HostProcess/GlibcVersion",
-  {
-    defaultValue: readGlibcVersionRuntime,
-  },
-);
-
 export const Hostname = Context.Reference<string>("@t3tools/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
-});
-
-export const Username = Context.Reference<string | null>("@t3tools/shared/HostProcess/Username", {
-  defaultValue: () => {
-    try {
-      return NodeOS.userInfo().username.trim() || null;
-    } catch {
-      return null;
-    }
-  },
 });
 
 export const HomeDirectory = Context.Reference<string>(
@@ -116,28 +90,6 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
     return `Could not resolve ${this.hostname}.`;
   }
 }
-
-/** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
-export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
-  "@t3tools/shared/HostProcess/Addresses",
-  {
-    // The enclosing operation owns the span for this inline handler.
-    defaultValue: Effect.fnUntraced(function* () {
-      const interfaces = Object.values(NodeOS.networkInterfaces())
-        .flat()
-        .flatMap((entry) => (entry ? [entry.address] : []));
-      const hostname = NodeOS.hostname();
-      const resolved = yield* Effect.tryPromise({
-        try: () => NodeDns.promises.lookup(hostname, { all: true }),
-        catch: (cause) => new HostnameLookupError({ hostname, cause }),
-      }).pipe(
-        Effect.map((entries) => entries.map((entry) => entry.address)),
-        Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-      );
-      return new Set([...interfaces, ...resolved]);
-    }),
-  },
-);
 
 export const NetworkInterfaces = Context.Reference<
   () => ReturnType<typeof NodeOS.networkInterfaces>

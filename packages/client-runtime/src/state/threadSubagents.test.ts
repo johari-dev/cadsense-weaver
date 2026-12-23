@@ -27,7 +27,7 @@ function subagent(
     threadId: ThreadId.make("thread-1"),
     runId: RunId.make("run-1"),
     parentNodeId: NodeId.make("node-1"),
-    origin: "app_owned",
+    origin: "provider_native",
     createdBy: "agent",
     driver: ProviderDriverKind.make("codex"),
     providerInstanceId: ProviderInstanceId.make("codex"),
@@ -206,24 +206,13 @@ const stopAgent = {
   threadId: ThreadId.make("parent"),
   childThreadId: ThreadId.make("child"),
   status: "running" as const,
-  origin: "app_owned" as const,
+  origin: "provider_native" as const,
   driver: ProviderDriverKind.make("codex"),
   runId: RunId.make("run"),
   nativeTaskRef: null,
 };
 
 describe("resolveSubagentStopTarget", () => {
-  it.each(["pending", "running", "waiting"] as const)(
-    "stops the parent task and child of an app-owned %s agent",
-    (status) => {
-      expect(resolveSubagentStopTarget({ ...stopAgent, status })).toEqual({
-        kind: "subagent",
-        input: { threadId: stopAgent.threadId, subagentId: stopAgent.id },
-      });
-      expect(resolveSubagentStopTarget({ ...stopAgent, status, childThreadId: null })).toBeNull();
-    },
-  );
-
   it.each(["idle", "completed", "failed", "cancelled", "interrupted"] as const)(
     "offers no Stop for a %s agent",
     (status) => {
@@ -233,7 +222,6 @@ describe("resolveSubagentStopTarget", () => {
 
   const native = {
     ...stopAgent,
-    origin: "provider_native" as const,
     driver: ProviderDriverKind.make("claudeAgent"),
     childThreadId: null,
     nativeTaskRef: {

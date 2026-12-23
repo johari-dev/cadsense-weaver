@@ -1276,12 +1276,12 @@ describe("v2 run and attempt history", () => {
         },
       },
       {
-        id: "thread-created-entry",
+        id: "fork-entry",
         kind: "event" as const,
         createdAt: "2026-01-01T00:00:10Z",
         projectedItem: {
           item: {
-            type: "thread_created",
+            type: "fork",
           },
         } as never,
       },
@@ -1316,7 +1316,7 @@ describe("v2 run and attempt history", () => {
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "turn-fold:turn-1",
-      "thread-created-entry",
+      "fork-entry",
       "assistant-final-entry",
     ]);
 
@@ -1331,7 +1331,7 @@ describe("v2 run and attempt history", () => {
       "turn-fold:turn-1",
       "assistant-thought-entry",
       "work-toggle:work-entry-1",
-      "thread-created-entry",
+      "fork-entry",
       "assistant-final-entry",
     ]);
     expect(
@@ -1406,7 +1406,7 @@ describe("v2 run and attempt history", () => {
         message("user-1", "user", "Ship the PR", 0),
         tool("work-edit", 2),
         message("assistant-summary", "assistant", summary, 5),
-        tool("work-watch", 6, "mcp__t3-code__watch_pull_request"),
+        tool("work-watch", 6, "mcp__t3-code__t3_background_wait"),
         message("assistant-final", "assistant", "Watching #25632.", 8),
       ];
       expect(rowIds(entries)).toEqual([
@@ -1622,13 +1622,13 @@ describe("v2 run and attempt history", () => {
         },
       },
       {
-        id: "superseded-thread-created-entry",
+        id: "superseded-fork-entry",
         kind: "event" as const,
         createdAt: "2026-01-01T00:00:04.500Z",
         attempt: supersededAttempt,
         projectedItem: {
           item: {
-            type: "thread_created",
+            type: "fork",
           },
         } as never,
       },
@@ -1680,7 +1680,7 @@ describe("v2 run and attempt history", () => {
       "context-handoff-entry",
       "initial-user-entry",
       `attempt-fold:${supersededAttemptId}`,
-      "superseded-thread-created-entry",
+      "superseded-fork-entry",
       "steer-user-entry",
       "active-assistant-entry",
     ]);
@@ -1702,7 +1702,7 @@ describe("v2 run and attempt history", () => {
       `attempt-fold:${supersededAttemptId}`,
       "superseded-assistant-entry",
       "superseded-work-entry",
-      "superseded-thread-created-entry",
+      "superseded-fork-entry",
       "steer-user-entry",
       "active-assistant-entry",
     ]);
@@ -2528,237 +2528,6 @@ describe("streaming v2 row projection", () => {
   });
 });
 
-describe("linked timeline resources", () => {
-  const runId = RunId.make("resource-run");
-  const event = (id: string, type: "subagent" | "thread_created", eventRunId = runId) => ({
-    id,
-    kind: "event" as const,
-    createdAt: "2026-09-08T10:00:02Z",
-    projectedItem: { item: { id, type, runId: eventRunId } } as OrchestrationV2ProjectedTurnItem,
-  });
-  const common = { isWorking: false };
-
-  it.each([
-    { status: "completed", envelope: "direct", role: "general" },
-    { status: "completed", envelope: "structured", role: "general" },
-    { status: "completed", envelope: "text", role: "general" },
-    { status: "completed", envelope: "structured", role: "research" },
-    { status: "running", envelope: "direct", role: "general" },
-    { status: "running", envelope: "direct", role: "research" },
-  ] as const)(
-    "matches $status $role delegation calls by child identity with $envelope output",
-    ({ status, envelope, role }) => {
-      const child = (id: string) => {
-        const entry = event(id, "subagent");
-        return {
-          ...entry,
-          projectedItem: {
-            item: {
-              ...entry.projectedItem.item,
-              origin: "app_owned",
-              subagentId: id,
-              prompt:
-                role === "general" ? id : `Act as the ${role} sub-agent for this task.\n\n${id}`,
-              childThreadId: null,
-            },
-          } as OrchestrationV2ProjectedTurnItem,
-        };
-      };
-      const delegation = (id: string, taskId: string, failed = false): TimelineEntry => ({
-        id,
-        kind: "work",
-        createdAt: "2026-09-08T10:00:02Z",
-        entry: {
-          id,
-          runId,
-          createdAt: "2026-09-08T10:00:02Z",
-          label: "Delegated a child task",
-          tone: failed ? "error" : "tool",
-          itemType: "dynamic_tool",
-          toolLifecycleStatus: failed
-            ? "failed"
-            : status === "running"
-              ? "inProgress"
-              : "completed",
-          projectedItem: {
-            item: {
-              id,
-              runId,
-              type: "dynamic_tool",
-              status: failed ? "failed" : status,
-              toolName: "t3-code.delegate_task",
-              input: { task: taskId === "b" ? "a" : taskId, role },
-              ...(status === "completed"
-                ? {
-                    output:
-                      envelope === "structured"
-                        ? { content: JSON.stringify({ taskId }), structuredContent: { taskId } }
-                        : envelope === "text"
-                          ? { content: [{ type: "text", text: JSON.stringify({ taskId }) }] }
-                          : { taskId },
-                  }
-                : {}),
-            },
-          } as OrchestrationV2ProjectedTurnItem,
-        },
-      });
-      const rows = deriveMessagesTimelineRows({
-        ...common,
-        isWorking: status === "running",
-        runningRunId: status === "running" ? runId : null,
-        timelineEntries: [
-          child("a"),
-          delegation("delegate-a", "a"),
-          ...(status === "completed" ? [child("b")] : []),
-          delegation("delegate-b", "b"),
-          delegation("unmatched", "other-child"),
-          child("c"),
-          delegation("failed", "c", true),
-          child("d"),
-        ],
-        expandedRunIds: new Set([runId]),
-        expandedWorkGroupIds: new Set([`agents:${runId}`]),
-      });
-      if (status === "completed") {
-        expect(rows.find((row) => row.id === "a")).toMatchObject({
-          subagents: [{ item: { id: "a" } }, { item: { id: "b" } }],
-        });
-        expect(rows.some((row) => row.id === "b")).toBe(false);
-      } else {
-        expect(rows.find((row) => row.id === "a")).toBeDefined();
-        expect(rows.find((row) => row.id === "b")).toBeUndefined();
-      }
-      expect(rows.find((row) => row.id === "c")).toBeDefined();
-      expect(rows.find((row) => row.id === "d")).toBeDefined();
-      const visibleTools = rows.flatMap((row) =>
-        row.kind === "work" || row.kind === "work-live"
-          ? row.groupedEntries.map((entry) => entry.id)
-          : [],
-      );
-      expect(visibleTools).toContain("unmatched");
-      expect(visibleTools).toContain("failed");
-      expect(visibleTools.includes("delegate-a")).toBe(status === "running");
-      expect(visibleTools.includes("delegate-b")).toBe(status === "running");
-    },
-  );
-
-  it("counts delegate_task children while their delegation rows trail the run", () => {
-    const child = (id: string): TimelineEntry => ({
-      id,
-      kind: "event",
-      createdAt: "2026-09-08T10:00:02Z",
-      projectedItem: {
-        item: {
-          id,
-          type: "subagent",
-          runId,
-          status: "running",
-          origin: "app_owned",
-          subagentId: id,
-          prompt: id,
-          childThreadId: null,
-        },
-      } as OrchestrationV2ProjectedTurnItem,
-    });
-    const delegation = (id: string, taskId: string): TimelineEntry => ({
-      id,
-      kind: "work",
-      createdAt: "2026-09-08T10:00:03Z",
-      entry: {
-        id,
-        runId,
-        createdAt: "2026-09-08T10:00:03Z",
-        label: "Delegated a child task",
-        tone: "tool",
-        itemType: "dynamic_tool",
-        toolLifecycleStatus: "completed",
-        projectedItem: {
-          item: {
-            id,
-            runId,
-            type: "dynamic_tool",
-            status: "completed",
-            toolName: "t3-code.delegate_task",
-            input: { task: taskId },
-            output: { taskId },
-          },
-        } as OrchestrationV2ProjectedTurnItem,
-      },
-    });
-    const rows = deriveMessagesTimelineRows({
-      ...common,
-      isWorking: true,
-      runningRunId: runId,
-      timelineEntries: [
-        child("a"),
-        child("b"),
-        delegation("delegate-a", "a"),
-        delegation("delegate-b", "b"),
-      ],
-    });
-    expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
-      label: "Waiting on 2 subagents",
-    });
-  });
-
-  it("keeps created-chat summaries after the final answer and folds only their timeline rows", () => {
-    const timelineEntries = [
-      {
-        kind: "message" as const,
-        id: "intro",
-        createdAt: "2026-09-08T10:00:00Z",
-        message: {
-          id: MessageId.make("intro"),
-          role: "assistant" as const,
-          text: "Creating the chat",
-          runId,
-          streaming: false,
-          createdAt: "2026-09-08T10:00:00Z",
-          updatedAt: "2026-09-08T10:00:00Z",
-        },
-      },
-      event("created", "thread_created"),
-      {
-        kind: "message" as const,
-        id: "final",
-        createdAt: "2026-09-08T10:00:04Z",
-        message: {
-          id: MessageId.make("final"),
-          role: "assistant" as const,
-          text: "Chat is ready",
-          runId,
-          streaming: false,
-          createdAt: "2026-09-08T10:00:04Z",
-          updatedAt: "2026-09-08T10:00:04Z",
-        },
-      },
-    ];
-    const collapsed = deriveMessagesTimelineRows({ ...common, timelineEntries });
-    expect(collapsed.map((row) => row.id)).toEqual([
-      "turn-fold:resource-run",
-      "final",
-      "summary:created",
-      "assistant-meta:final",
-    ]);
-    expect(collapsed.find((row) => row.id === "summary:created")).toMatchObject({
-      resourceSummary: true,
-    });
-    const expanded = deriveMessagesTimelineRows({
-      ...common,
-      timelineEntries,
-      expandedRunIds: new Set([runId]),
-    });
-    expect(expanded.map((row) => row.id)).toEqual([
-      "turn-fold:resource-run",
-      "intro",
-      "created",
-      "final",
-      "summary:created",
-      "assistant-meta:final",
-    ]);
-  });
-});
-
 it.each([true])(
   "keeps completed responses folded across notification wakes, working=%s",
   (isWorking) => {
@@ -2827,12 +2596,7 @@ it.each([false, true])(
   "folds settled subagent wakes into the response that launched them, working=%s",
   (isWorking) => {
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-    const work = (
-      id: string,
-      run: string,
-      second: number,
-      notice?: "delegated_task" | "monitor",
-    ) => ({
+    const work = (id: string, run: string, second: number, notice?: "subagent" | "monitor") => ({
       kind: "work" as const,
       id,
       createdAt: time(second),
@@ -2848,7 +2612,8 @@ it.each([false, true])(
               projectedItem: {
                 item: {
                   type: "notification",
-                  source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
+                  source:
+                    notice === "monitor" ? { kind: notice } : { kind: notice, childThreadId: id },
                   outcome: "completed",
                 },
               } as never,
@@ -2879,16 +2644,22 @@ it.each([false, true])(
             id: `child-${subagentId}`,
             createdAt: time(2),
             projectedItem: {
-              item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
+              item: {
+                type: "subagent",
+                runId: "initial",
+                subagentId,
+                childThreadId: subagentId,
+                status: "completed",
+              },
             } as never,
           })),
           answer("launched", "initial", 5),
-          work("wake-a", "wake-a", 20, "delegated_task"),
+          work("wake-a", "wake-a", 20, "subagent"),
           work("monitor-notice", "wake-a", 21, "monitor"),
           work("read-a", "wake-a", 22),
           answer("ack-a", "wake-a", 25),
           ...intervening,
-          work("wake-b", "wake-b", 40, "delegated_task"),
+          work("wake-b", "wake-b", 40, "subagent"),
           work("read-b", "wake-b", 41),
           ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
         ],
@@ -2930,7 +2701,7 @@ it.each([false, true])(
   },
 );
 
-it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {
+it("leaves the idle gap before a subagent wakes the thread out of the worked time", () => {
   const at = (hour: number, second: number) =>
     new Date(Date.UTC(2026, 0, 1, hour, 0, second)).toISOString();
   const entry = (id: string, run: string, createdAt: string, wake = false): TimelineEntry => ({
@@ -2949,7 +2720,7 @@ it("leaves the idle gap before a delegated task wakes the thread out of the work
             projectedItem: {
               item: {
                 type: "notification",
-                source: { kind: "delegated_task", taskIds: ["task"] },
+                source: { kind: "subagent", childThreadId: "task" },
                 outcome: "completed",
               },
             } as never,
@@ -2979,7 +2750,13 @@ it("leaves the idle gap before a delegated task wakes the thread out of the work
         id: "child-task",
         createdAt: at(0, 2),
         projectedItem: {
-          item: { type: "subagent", runId: "launch", subagentId: "task", status: "completed" },
+          item: {
+            type: "subagent",
+            runId: "launch",
+            subagentId: "task",
+            childThreadId: "task",
+            status: "completed",
+          },
         } as never,
       },
       answer("launched", "launch", at(0, 5)),
@@ -3442,17 +3219,16 @@ describe("live subagents after their parent turn settles", () => {
     id: string,
     second: number,
     status: OrchestrationV2TurnItem["status"],
-    origin: "app_owned" | "provider_native" = "app_owned",
   ): OrchestrationV2TurnItem => ({
     ...base(id, second),
     status,
     completedAt: status === "running" ? null : at(second),
     type: "subagent",
     subagentId: NodeId.make(id),
-    origin,
+    origin: "provider_native",
     driver: ProviderDriverKind.make("codex"),
     providerInstanceId: ProviderInstanceId.make("codex"),
-    childThreadId: origin === "app_owned" ? ThreadId.make(`${id}-thread`) : null,
+    childThreadId: ThreadId.make(`${id}-thread`),
     prompt: `Inspect ${id}`,
     result: null,
   });
@@ -3509,18 +3285,10 @@ describe("live subagents after their parent turn settles", () => {
       isWorking: false,
     });
 
-  it.each(["app_owned"] as const)(
-    "keeps a running %s child visible while the rest of the settled turn folds",
-    (origin) => {
-      const rows = rowsFor([child("child", 3, "running", origin)]);
-      expect(rows.map((row) => row.id)).toEqual([
-        "user",
-        `turn-fold:${runId}`,
-        "child",
-        "assistant",
-      ]);
-    },
-  );
+  it("keeps a running child visible while the rest of the settled turn folds", () => {
+    const rows = rowsFor([child("child", 3, "running")]);
+    expect(rows.map((row) => row.id)).toEqual(["user", `turn-fold:${runId}`, "child", "assistant"]);
+  });
 
   it("keeps a launch batch visible while any member is still running", () => {
     const rows = rowsFor([child("done", 3, "completed"), child("live", 4, "running")]);

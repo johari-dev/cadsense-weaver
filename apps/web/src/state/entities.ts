@@ -95,29 +95,18 @@ export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
 }
 
-/** Whether any connected environment is hiding tagged threads right now. */
-export function useAnyEnvironmentHiding(): boolean {
-  return useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
-}
-
-/** Keys of threads the tag filter hides from display, by `threadKey`. */
-export function useHiddenThreadKeys(): ReadonlySet<string> {
-  return useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-}
-
-/** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
+/** Every thread shell, for lists that show threads to the user. */
 export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
+    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
   );
 }
 
 // Only the command palette reads this, and it mounts only while open, so it reseeds from live
 // rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
-const paletteThreadShellsAtom = quietThreadShellList(
-  environmentThreadShells.visibleThreadShellsAtom,
-  { followOpens: true },
-);
+const paletteThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom, {
+  followOpens: true,
+});
 
 /** Visible thread shells held through streaming ticks while mounted. */
 export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
@@ -170,9 +159,7 @@ export function useThreadWorkspace(ref: ScopedThreadRef | null) {
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
 export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    live
-      ? environmentThreadShells.visibleThreadShellsAtom
-      : environmentThreadShells.quietThreadShellsAtom,
+    live ? environmentThreadShells.threadShellsAtom : environmentThreadShells.quietThreadShellsAtom,
   );
 }
 
@@ -396,7 +383,7 @@ export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 }
 
 export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+  return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
 }
 
 function shellParentThreadId(
@@ -551,9 +538,6 @@ export function readResponseSubagents(
       if ("childThreadId" in item.source && item.source.childThreadId !== undefined) {
         const threadId = item.source.childThreadId;
         add(byThread.get(threadId) ?? { threadId, title: null });
-      }
-      for (const taskId of "taskIds" in item.source ? item.source.taskIds : []) {
-        add(byTask.get(taskId));
       }
     } else if (item.type === "user_message") {
       // A sender counts only as this thread's subagent: a child's first message comes from its parent.

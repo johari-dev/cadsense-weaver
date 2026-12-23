@@ -183,10 +183,6 @@ function pendingTaskFromTurnItem(
 }
 
 function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
-  // A delegated task is addressed by its task id, the one task_status and task_cancel take.
-  if (item.type === "subagent" && item.origin === "app_owned" && item.subagentId) {
-    return item.subagentId;
-  }
   const nativeId = item.nativeItemRef?.nativeId;
   if (typeof nativeId === "string" && nativeId.length > 0) {
     return nativeId;

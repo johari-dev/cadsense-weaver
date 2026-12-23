@@ -31,7 +31,6 @@ import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
   summarizeT3ToolCalls,
-  appToolOutcomeLabel,
   appToolResultIndicatesFailure,
   type AppToolSummaryCall,
 } from "@t3tools/client-runtime/appToolSummary";
@@ -103,17 +102,10 @@ export interface WorkLogPresentationEntry {
 }
 
 export type ToolGroupAction =
-  | "link-pr"
-  | "unlink-pr"
-  | "list-prs"
-  | "watch-pr"
-  | "unwatch-pr"
   | "read"
   | "edit"
   | "command"
-  | "thread-create"
   | "browser"
-  | "device"
   | "file-search"
   | "code-search"
   | "search"
@@ -121,7 +113,6 @@ export type ToolGroupAction =
   | "update";
 
 export type ToolGroupSummaryKind =
-  | "pull-request"
   | ToolGroupAction
   | "dynamic-tool"
   | "reasoning"
@@ -185,14 +176,6 @@ function resolveAppMcpToolPresentation(
   if (!definition) return null;
   const detail = definition.labels[3];
 
-  const actionKind =
-    definition.summaryAction === "link-pr" ||
-    definition.summaryAction === "unlink-pr" ||
-    definition.summaryAction === "list-prs" ||
-    definition.summaryAction === "watch-pr" ||
-    definition.summaryAction === "unwatch-pr"
-      ? definition.summaryAction
-      : undefined;
   const sentence = appToolSentence(definition.labels);
   const statusKey = appToolStatusKey(status);
   // A tool added to the shared table after `appToolSentences.ts` was generated.
@@ -216,7 +199,6 @@ function resolveAppMcpToolPresentation(
   return {
     displayName,
     icon: definition.icon,
-    ...(actionKind === undefined ? {} : { action: actionKind }),
   };
 }
 
@@ -293,21 +275,12 @@ export function resolveWorkEntryToolPresentation(
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && appToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-  const presentation = resolveAppMcpToolPresentation(
+  return resolveAppMcpToolPresentation(
     definition,
     failed ? "failed" : status,
     entry.toolData,
     resolve,
   );
-  if (definition === null || presentation === null || failed || status !== "completed") {
-    return presentation;
-  }
-  const outcomeLabel = appToolOutcomeLabel(
-    definition.summaryAction,
-    { input: workEntryToolInput(entry), output, outcome: "completed" },
-    resolve,
-  );
-  return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -458,11 +431,8 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 }
 
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
-  if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
-  if (presentation?.action !== undefined) return presentation.action;
   if (presentation?.icon === "browser") return "browser";
-  if (presentation?.icon === "device") return "device";
   if (entry.requestKind === "file-read" || entry.viewedImagePath !== undefined) return "read";
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
@@ -566,7 +536,7 @@ export interface ViewedImageAsset {
  * A tool reports the literal path it read, not a markdown destination. Escape what markdown
  * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
  */
-export function viewedImageMarkdownSource(path: string): string {
+function viewedImageMarkdownSource(path: string): string {
   return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
@@ -625,56 +595,6 @@ function toolGroupActionCount(
 
 function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M): string {
   switch (action) {
-    case "link-pr":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Linked ${{ count }} pull request`,
-            other: part`Linked ${{ count }} pull requests`,
-          },
-        )}`,
-      );
-    case "unlink-pr":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Unlinked ${{ count }} pull request`,
-            other: part`Unlinked ${{ count }} pull requests`,
-          },
-        )}`,
-      );
-    case "watch-pr":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Watching ${{ count }} pull request`,
-            other: part`Watching ${{ count }} pull requests`,
-          },
-        )}`,
-      );
-    case "unwatch-pr":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Stopped watching ${{ count }} pull request`,
-            other: part`Stopped watching ${{ count }} pull requests`,
-          },
-        )}`,
-      );
-    case "list-prs":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            "=1": "Checked linked pull requests",
-            other: part`Checked linked pull requests ${{ count }} times`,
-          },
-        )}`,
-      );
     case "read":
       return resolve(
         msg`${plural(
@@ -702,26 +622,6 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
           {
             one: part`Ran ${{ count }} command`,
             other: part`Ran ${{ count }} commands`,
-          },
-        )}`,
-      );
-    case "thread-create":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Created ${{ count }} thread`,
-            other: part`Created ${{ count }} threads`,
-          },
-        )}`,
-      );
-    case "device":
-      return resolve(
-        msg`${plural(
-          { count },
-          {
-            one: part`Used device controls ${{ count }} time`,
-            other: part`Used device controls ${{ count }} times`,
           },
         )}`,
       );
@@ -806,41 +706,9 @@ function summaryActionPriority(action: ToolGroupAction | AppMcpToolSummaryAction
   switch (action) {
     case "command":
     case "edit":
-    case "delegate":
-    case "task-cancel":
-    case "thread-create":
-    case "thread-send":
-    case "thread-interrupt":
-    case "workflow-stop":
     case "background-wait":
-    case "schedule-create":
-    case "schedule-update":
-    case "schedule-delete":
-    case "schedule-run":
-    case "thread-configure":
-    case "thread-fork":
-    case "thread-merge":
-    case "thread-organize":
-    case "thread-update":
-    case "queue-edit":
-    case "queue-cancel":
-    case "queue-reorder":
-    case "queue-steer":
-    case "question-respond":
-    case "worktree-handoff":
-    case "project-create":
-    case "project-update":
-    case "project-delete":
-    case "project-clone":
-    case "environment-update":
-    case "theme-set":
-    case "widget-set":
-    case "widget-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
-    case "attachment-prepare":
-    case "attachment-discard":
-    case "attachment-send":
       return 0;
     case "other":
     case "update":
@@ -983,11 +851,6 @@ export function toolGroupSummaryKind(
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = summarizedSteps(toolEntries);
-  if (
-    entries.length > 0 &&
-    entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
-  )
-    return "pull-request";
   const actions = new Set(entries.map(toolGroupAction));
   if (actions.size !== 1) return "mixed";
   const action = actions.values().next().value!;

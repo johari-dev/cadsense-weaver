@@ -500,12 +500,6 @@ export const awaitAtom = <A>(
     );
   });
 
-export const awaitAtomSettled = <A, E>(
-  registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
-): Effect.Effect<AsyncResult.AsyncResult<A, E>> =>
-  awaitAtom(registry, atom, (result) => !AsyncResult.isInitial(result) && !result.waiting);
-
 export const awaitAtomSuccess = <A, E>(
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,

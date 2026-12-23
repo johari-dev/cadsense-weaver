@@ -80,10 +80,7 @@ export const OPENCODE2_STEER_PROMPT =
 export const OPENCODE2_STEER_TEXT = "Also mention the word STEERED in your final reply.";
 export const OPENCODE2_QUEUED_PROMPT = "Reply exactly QUEUED_B.";
 export const OPENCODE2_CANCELLED_PROMPT = "Reply exactly QUEUED_C.";
-export const OPENCODE2_REVERT_FIRST_PROMPT =
-  "Create a file named reverted.txt containing the word ALPHA using the write tool, then reply DONE.";
-export const OPENCODE2_REVERT_SECOND_PROMPT =
-  "Overwrite reverted.txt so it contains the word BETA using the write tool, then reply DONE.";
+
 export const OPENCODE2_QUESTION_PROMPT =
   "Before doing anything, use the question tool to ask me which color I prefer, offering the options red and blue. After I answer, reply with only the chosen color.";
 export const OPENCODE2_SUBAGENT_PROMPT =
@@ -102,8 +99,7 @@ export const OPENCODE2_COMMAND_PROMPT = "/hello WORLD";
 export const OPENCODE2_SKILL_PROMPT = "Use $greet to say hi in three words.";
 export const TURN_INTERRUPT_PROMPT =
   "Do not answer immediately. First run the local shell command `sleep 30`, then respond with exactly: interrupt fixture should not finish naturally.";
-export const FX_SUBAGENT_STOP_PROMPT =
-  "Use exactly one subagent to create a file named stopped.txt containing STOP. Do not create the file yourself. Wait for the subagent, then reply DONE.";
+
 export const TURN_INTERRUPT_MID_TOOL_PROMPT =
   "Run this exact local command: `node -e \"console.log('interrupt fixture tool started'); setTimeout(() => {}, 30000)\"`. Do not answer until it completes, then respond exactly: interrupt fixture should not finish naturally.";
 const COMMAND_OUTPUT_STREAMING_COMMAND =
@@ -1301,16 +1297,6 @@ export function assertTurnItemTypeSequence(
   );
 }
 
-export function assertVisibleTurnItemTypeSequence(
-  projection: OrchestrationV2ThreadProjection,
-  expectedTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>,
-) {
-  assert.deepEqual(
-    projection.visibleTurnItems.map((row) => row.item.type),
-    expectedTypes,
-  );
-}
-
 export function assertAssistantTextIncludes(
   projection: OrchestrationV2ThreadProjection,
   expectedText: string,
@@ -1377,28 +1363,6 @@ export function assertConversationMessageRoles(
   );
 }
 
-export function assertNoAcpClientFileOrTerminalRequests(transcript: ProviderReplayTranscript) {
-  const frames = transcript.entries.flatMap((entry) =>
-    entry.type === "runtime_exit"
-      ? []
-      : [entry.frame as { method?: unknown; params?: { clientCapabilities?: unknown } }],
-  );
-  assert.deepInclude(
-    frames.find((frame) => frame.method === "initialize")?.params?.clientCapabilities ?? {},
-    { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    "T3 must not advertise client fs or terminals",
-  );
-  assert.deepEqual(
-    frames.flatMap((frame) =>
-      typeof frame.method === "string" && /^(fs|terminal)\//u.test(frame.method)
-        ? [frame.method]
-        : [],
-    ),
-    [],
-    "the agent must not route file or terminal work through T3",
-  );
-}
-
 export function assertUserMessagesInclude(
   projection: OrchestrationV2ThreadProjection,
   expectedTexts: ReadonlyArray<string>,
@@ -1409,34 +1373,6 @@ export function assertUserMessagesInclude(
         (item) => item.type === "user_message" && item.text.includes(expectedText),
       ),
       `expected user input to include ${JSON.stringify(expectedText)}`,
-    );
-  }
-}
-
-export function assertVisibleUserMessagesInclude(
-  projection: OrchestrationV2ThreadProjection,
-  expectedTexts: ReadonlyArray<string>,
-) {
-  for (const expectedText of expectedTexts) {
-    assert.isTrue(
-      projection.visibleTurnItems.some(
-        (row) => row.item.type === "user_message" && row.item.text.includes(expectedText),
-      ),
-      `expected visible user input to include ${JSON.stringify(expectedText)}`,
-    );
-  }
-}
-
-export function assertVisibleUserMessagesExclude(
-  projection: OrchestrationV2ThreadProjection,
-  rejectedTexts: ReadonlyArray<string>,
-) {
-  for (const rejectedText of rejectedTexts) {
-    assert.isFalse(
-      projection.visibleTurnItems.some(
-        (row) => row.item.type === "user_message" && row.item.text.includes(rejectedText),
-      ),
-      `expected visible user input to exclude ${JSON.stringify(rejectedText)}`,
     );
   }
 }

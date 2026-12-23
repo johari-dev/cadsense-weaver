@@ -341,26 +341,6 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
-  const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
-      // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
-      const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-      return tags.length > 0 ? tags : null;
-    }).pipe(
-      // Trimming makes a new array on every settings push; keep equal lists stable.
-      Atom.withEquality(
-        (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
-          a === b ||
-          (a !== null &&
-            b !== null &&
-            a.length === b.length &&
-            a.every((tag, index) => tag === b[index])),
-      ),
-      Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
-    ),
-  );
   const providersValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(configValueAtom(environmentId))?.providers ?? null).pipe(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
@@ -550,7 +530,6 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
     }),
     settingsValueAtom,
-    hiddenThreadTagsAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {

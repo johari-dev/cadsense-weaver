@@ -87,9 +87,7 @@ const makeWireHost = () =>
   Story.Host.define(ENV_ID, {
     label: "Wire efficiency environment",
     httpBaseUrl: "https://environment.example.test",
-    capabilities: {
-      connectionProbe: true,
-    },
+    capabilities: {},
     serverConfig: {
       cwd: "/workspace/wire-efficiency",
       keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",

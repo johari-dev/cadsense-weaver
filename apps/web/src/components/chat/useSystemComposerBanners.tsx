@@ -9,7 +9,7 @@ import { type EnvironmentId } from "@t3tools/contracts";
 import { WifiOffIcon } from "lucide-react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { useEnvironmentStateHeldFor } from "../../hooks/useEnvironmentDisconnectDelay";
+import { useEnvironmentStateHeldFor } from "../../hooks/useEnvironmentStateHeldFor";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentPresentation } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";

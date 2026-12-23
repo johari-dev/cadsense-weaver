@@ -67,7 +67,7 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
 }
 
 /** Builds an image from alt that is already Markdown source, such as a link's label. */
-export function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
+function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
   // A title needs a destination before it, and an empty one is only written as `<>`.
   const destination = src === "" && titleSuffix ? "<>" : markdownDestination(src);
   return `![${altSource}](${destination}${titleSuffix})`;

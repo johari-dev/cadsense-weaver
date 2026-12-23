@@ -295,7 +295,6 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
 
 const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "fork",
-  "thread_created",
   // Still answerable after a steer supersedes the attempt that asked.
   "secret_request",
   "feedback_request",
@@ -343,7 +342,6 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
     case "web_search":
     case "dynamic_tool":
     case "subagent":
-    case "thread_created":
     case "user_input_request":
     case "approval_request":
       return "tool";
@@ -439,11 +437,6 @@ function projectedWorkEntry(
   } as const;
 
   switch (item.type) {
-    case "thread_created":
-      return {
-        ...common,
-        label: resolve(msg("Created thread")),
-      };
     case "compaction":
       return {
         ...common,

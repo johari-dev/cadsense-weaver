@@ -90,10 +90,10 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   let stop: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
-  // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view).
+  // Persisted, non-archived threads (includes subagents opened in main view).
   const openableThreadKeys = () => {
     const active = registry
-      .get(environmentThreadShells.visibleThreadShellsAtom)
+      .get(environmentThreadShells.threadShellsAtom)
       .filter((t) => t.archivedAt === null);
     return new Set(active.map(threadKeyOf));
   };

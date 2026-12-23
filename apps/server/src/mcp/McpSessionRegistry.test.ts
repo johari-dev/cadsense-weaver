@@ -212,7 +212,7 @@ it.effect("only a trusted touch restores an expired token with its original scop
   }),
 );
 
-it.effect.each(["provider-session", "thread", "all"] as const)(
+it.effect.each(["provider-session", "thread"] as const)(
   "never restores an expired token after %s revocation",
   (revocation) =>
     Effect.gen(function* () {
@@ -230,7 +230,6 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       yield* {
         "provider-session": registry.revokeProviderSession(issued.config.providerSessionId),
         thread: registry.revokeThread(threadId),
-        all: registry.revokeAll,
       }[revocation];
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();

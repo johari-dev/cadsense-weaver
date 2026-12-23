@@ -151,20 +151,18 @@ describe("resolveWorkEntryToolPresentation", () => {
       id: "clone",
       createdAt: "2026-09-19T00:00:00.000Z",
       tone: "tool",
-      label: "T3-code.t3_project_clone",
+      label: "T3-code.t3_thread_read",
       toolLifecycleStatus: "inProgress",
       itemType: "dynamic_tool",
       toolData: { output: { isError: true } },
     };
-    expect(resolveWorkEntryToolPresentation(entry)?.displayName).toBe(
-      "Failed to clone a repository",
-    );
+    expect(resolveWorkEntryToolPresentation(entry)?.displayName).toBe("Failed to read a thread");
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
     const childFailure = {
       ...entry,
-      label: "T3-code.task_status",
+      label: "T3-code.t3_thread_list",
       toolLifecycleStatus: "completed" as const,
-      toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
+      toolData: { output: { threadId: "child", status: "failed", summary: "command not found" } },
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });

@@ -170,7 +170,7 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
 }
 
-export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
+function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
@@ -531,7 +531,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockFilledIcon,
 } as const;
 
-export function TopStatusIcon(props: {
+function TopStatusIcon(props: {
   icon: keyof typeof TOP_STATUS_ICONS;
   className?: string | undefined;
 }) {
@@ -543,7 +543,7 @@ export function TopStatusIcon(props: {
 }
 
 /** A thread's status as rows show it: label, icon and color. Null when there is nothing to show. */
-export function resolveThreadStatusPresentation(
+function resolveThreadStatusPresentation(
   gt: ReturnType<typeof useGT>,
   input: {
     readonly status: ThreadListStatus;

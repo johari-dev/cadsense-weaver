@@ -9396,9 +9396,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       runtimePolicy: threadInput.runtimePolicy,
                       reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                     }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
+                    threadSource: "user",
                   })
                   .pipe(
                     Effect.tap((response) =>

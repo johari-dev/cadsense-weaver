@@ -515,11 +515,11 @@ export const Thread = {
 
   switchProvider: (threadId: ThreadId, modelSelection: ModelSelection): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `provider.switch (${modelSelection.instanceId}/${modelSelection.model})`,
+    label: `thread.model-selection.set (${modelSelection.instanceId}/${modelSelection.model})`,
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
-        type: "provider.switch",
+        type: "thread.model-selection.set",
         commandId: ctx.nextCommandId("switch-provider"),
         threadId: tid,
         modelSelection,

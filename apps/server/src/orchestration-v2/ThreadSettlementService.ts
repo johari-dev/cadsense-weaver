@@ -47,7 +47,7 @@ function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidat
 }
 
 /** Absolute age bounds clock skew in both directions and expires stale pre-adoption data. */
-export function threadHasQueuedTurnStart(
+function threadHasQueuedTurnStart(
   thread: Pick<
     OrchestrationV2ThreadShell,
     | "latestUserMessageAt"

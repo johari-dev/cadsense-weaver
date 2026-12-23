@@ -538,87 +538,60 @@ describe("MessagesTimeline work rows", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  it.each(["delegated", "legacy", "missing"] as const)(
-    "uses the reported task for %s completion notifications",
-    async (source) => {
-      setup();
-      const now = DateTime.makeUnsafe(CREATED_AT);
-      const childThreadId = ThreadId.make("shared-child");
-      const task = (
-        id: string,
-        status: OrchestrationV2Subagent["status"],
-        result: string,
-      ): OrchestrationV2Subagent => ({
-        id: NodeId.make(id),
-        threadId: ThreadId.make("thread-1"),
-        runId: null,
-        parentNodeId: NodeId.make("parent-root"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("claudeAgent"),
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        providerThreadId: null,
-        childThreadId,
-        nativeTaskRef: null,
-        prompt: "Simplify delivery",
-        title: "Simplify delivery",
-        model: null,
-        status,
-        result,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
+  it("shows a finished subagent's result, or the notice when its agent is not loaded", async () => {
+    setup();
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const childThreadId = ThreadId.make("child");
+    const agent: OrchestrationV2Subagent = {
+      id: NodeId.make("follow-up"),
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      providerThreadId: null,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Simplify delivery",
+      title: "Simplify delivery",
+      model: null,
+      status: "completed",
+      result: "## Follow-up\n**Result:** `#` starts a comment in <Config>",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      Atom.make({
+        projection: { subagents: [agent], turnItems: [], visibleTurnItems: [] },
+      }) as never,
+    );
+    const onOpenThread = vi.fn();
+    const notice = (id: string, child: ThreadId) =>
+      work(`notification-${id}`, {
+        label: "Notification fallback",
+        tone: "info",
+        itemType: "notification",
+        projectedItem: v2Item("notification", {
+          id: `notification-${id}`,
+          source: { kind: "subagent", childThreadId: child },
+          outcome: "completed",
+          summary: "Notification fallback",
+        }),
       });
-      const tasks = [
-        task("original", "interrupted", "Old interrupted progress"),
-        task("continued", "completed", "Final implementation report"),
-        task(
-          "follow-up",
-          "completed",
-          "## Follow-up\n**Result:** `#` starts a comment in <Config>",
-        ),
-      ];
-      using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
-        Atom.make({
-          projection: { subagents: tasks, turnItems: [], visibleTurnItems: [] },
-        }) as never,
-      );
-      const onOpenThread = vi.fn();
-      await using screen = await renderTimeline(
-        (source === "delegated" ? ["continued", "follow-up"] : [source]).map((id) =>
-          work(`notification-${id}`, {
-            label: "Notification fallback",
-            tone: "info",
-            itemType: "notification",
-            projectedItem: v2Item("notification", {
-              id: `notification-${id}`,
-              source:
-                source === "legacy"
-                  ? { kind: "subagent", childThreadId }
-                  : { kind: "delegated_task", childThreadId, taskIds: [NodeId.make(id)] },
-              outcome: "completed",
-              summary: "Notification fallback",
-            }),
-          }),
-        ),
-        { onOpenThread },
-      );
-      if (source === "delegated") {
-        expect(screen.text()).toContain("Final implementation report");
-        // A result is Markdown: the row shows its text, and text that is not syntax stays.
-        expect(screen.text()).toContain("Follow-up Result: # starts a comment in <Config>");
-        expect(screen.text()).not.toContain("Old interrupted progress");
-        await click(screen.buttons("Open Simplify delivery")[0]!);
-        // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
-        expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
-      } else if (source === "legacy") {
-        expect(screen.text()).toContain("Old interrupted progress");
-      } else {
-        expect(screen.text()).toContain("Notification fallback");
-        expect(screen.text()).not.toContain("Old interrupted progress");
-      }
-    },
-  );
+    await using screen = await renderTimeline(
+      [notice("known", childThreadId), notice("missing", ThreadId.make("unloaded"))],
+      { onOpenThread },
+    );
+    // A result is Markdown: the row shows its text, and text that is not syntax stays.
+    expect(screen.text()).toContain("Follow-up Result: # starts a comment in <Config>");
+    expect(screen.text()).toContain("Notification fallback");
+    await click(screen.buttons("Open Simplify delivery")[0]!);
+    // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
+    expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
+  });
 
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
@@ -634,7 +607,7 @@ describe("MessagesTimeline work rows", () => {
           id,
           status: "running",
           subagentId: id,
-          origin: "app_owned",
+          origin: "provider_native",
           driver: "codex",
           providerInstanceId: "codex",
           childThreadId: `${id}-thread`,

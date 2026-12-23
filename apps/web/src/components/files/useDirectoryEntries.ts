@@ -90,11 +90,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             listed?.length === children.length &&
             children.every((entry, index) => {
               const known = listed[index]!;
-              return (
-                entry.path === known.path &&
-                entry.kind === known.kind &&
-                entry.ignored === known.ignored
-              );
+              return entry.path === known.path && entry.kind === known.kind;
             });
           if (!unchanged) {
             listings.current = next;

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
-export const PREVIEW_URL_MAX_LENGTH = 2_048;
+const PREVIEW_URL_MAX_LENGTH = 2_048;
 
 const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH));
 export const PREVIEW_TITLE_MAX_LENGTH = 512;

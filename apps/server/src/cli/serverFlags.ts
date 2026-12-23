@@ -20,13 +20,13 @@ const portFlag = Flag.Int("port").pipe(
   Flag.withDescription("Port for the HTTP/WebSocket server."),
   Flag.optional,
 );
-export const baseDirFlag = Flag.String("base-dir").pipe(
+const baseDirFlag = Flag.String("base-dir").pipe(
   Flag.withDescription(
     "Explicit Cadsense Weaver data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME).",
   ),
   Flag.optional,
 );
-export const devUrlFlag = Flag.String("dev-url").pipe(
+const devUrlFlag = Flag.String("dev-url").pipe(
   Flag.withSchema(Schema.URLFromString),
   Flag.withDescription("Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL)."),
   Flag.optional,

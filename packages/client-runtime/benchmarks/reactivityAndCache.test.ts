@@ -299,13 +299,11 @@ const measureShellReactivityAndCacheWrites = Effect.fn("reactivityBenchmark.shel
           const snapshotAtom = Atom.family((envId: EnvironmentId) =>
             Atom.make((get) => Option.getOrNull(get(shellAtoms.stateValueAtom(envId)).snapshot)),
           );
-          const hiddenTagsAtom = Atom.family(() => Atom.make<ReadonlyArray<string> | null>(null));
 
           const threadShells = createEnvironmentThreadShellAtoms({
             catalogValueAtom: catalogAtoms.catalogValueAtom,
             connectionPhaseAtom: phaseAtom,
             snapshotAtom,
-            hiddenThreadTagsAtom: hiddenTagsAtom,
           });
 
           const ref = { environmentId: host.environmentId, threadId: v2ThreadId };

@@ -58,7 +58,7 @@ const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
 
 export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
-export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
+const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
 
 export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at"]);
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
@@ -167,17 +167,6 @@ export const CodeFontSize = Schema.Int.check(
 );
 export type CodeFontSize = typeof CodeFontSize.Type;
 export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 13;
-
-// "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
-// modes let any channel opt into a specific channel's art.
-export const EnvironmentIdentificationMode = Schema.Literals([
-  "artwork",
-  "nightly-artwork",
-  "dev-artwork",
-  "pill",
-  "none",
-]);
-export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
 
 export const NotificationMode = Schema.Literals([
   "off",
@@ -959,7 +948,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
 >(["defaultModelSelection", "sidebarAutoSettleAfterDays"]);
 
 /** Reclaimable bytes from which the offline `t3 doctor` repair is worth suggesting. */
-export const DATABASE_COMPACTION_RECOMMENDED_BYTES = 1024 ** 3;
+const DATABASE_COMPACTION_RECOMMENDED_BYTES = 1024 ** 3;
 
 export const DatabaseStorageStatus = Schema.Struct({
   databaseBytes: Schema.Number,
@@ -1093,17 +1082,6 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
   /** Clients hide threads with these tags while `hideTaggedThreads` is on. Bad entries drop alone, so a hand edit cannot reset settings. */
-  hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
-    Schema.decodeTo(
-      Schema.Array(Schema.String),
-      SchemaTransformation.transform<ReadonlyArray<string>, ReadonlyArray<unknown>>({
-        decode: (values) => values.filter((value) => typeof value === "string"),
-        encode: (values) => values,
-      }),
-    ),
-    Schema.withDecodingDefault(Effect.succeed([])),
-  ),
-  hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
@@ -1411,9 +1389,7 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
 
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
-    ProviderDriverKind.make(driver),
-  ),
+  ["cursor", "opencode", "antigravity"].map((driver) => ProviderDriverKind.make(driver)),
 );
 
 const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set(
@@ -1429,7 +1405,6 @@ const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
 export const resolveProviderInstanceEnabled = (
   instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
 ): boolean => {
-  if (instance.driver === "grok") return false;
   const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
   if (instance.enabled === false || configEnabled === false) {
     return false;
@@ -1445,7 +1420,6 @@ export const resolveProjectProviderInstanceEnabled = (
   const instanceConfig = Object.hasOwn(settings.providerInstances, instanceId)
     ? settings.providerInstances[instanceId]
     : undefined;
-  if (instanceConfig?.driver === "grok") return false;
   const override =
     projectId === null
       ? undefined
@@ -1454,54 +1428,6 @@ export const resolveProjectProviderInstanceEnabled = (
   return instanceConfig !== undefined
     ? resolveProviderInstanceEnabled(instanceConfig)
     : isUnconfiguredDefaultInstanceEnabled(instanceId);
-};
-
-/**
- * A provider snapshot the connected server is actually running.
- * `availability` is absent on snapshots from before that field existed.
- */
-export interface ReportedProvider {
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: string;
-  readonly enabled: boolean;
-  readonly installed: boolean;
-  readonly availability?: "available" | "unavailable" | undefined;
-  readonly auth: { readonly status: string };
-}
-
-/**
- * This client retires the legacy Grok driver. An older server can still have it
- * signed in and ready. That snapshot outranks the retirement.
- */
-const reportedLegacyGrokStillRuns = (provider: ReportedProvider): boolean =>
-  provider.driver === "grok" &&
-  provider.enabled &&
-  provider.installed &&
-  provider.availability !== "unavailable" &&
-  // Older Grok drivers report "unknown" when the CLI authenticates through its own config.
-  provider.auth.status !== "unauthenticated";
-
-/** Settings enablement, except a live legacy Grok snapshot stays selectable. */
-export const resolveReportedProviderEnabled = (
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
-  projectId: ProjectId | null,
-  provider: ReportedProvider,
-): boolean => {
-  if (!reportedLegacyGrokStillRuns(provider)) {
-    return resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
-  }
-  const override =
-    projectId === null
-      ? undefined
-      : settings.projectSettingsOverrides[projectId]?.providerInstances?.[provider.instanceId]
-          ?.enabled;
-  if (override !== undefined) return override;
-  const instance = Object.hasOwn(settings.providerInstances, provider.instanceId)
-    ? settings.providerInstances[provider.instanceId]
-    : undefined;
-  return (
-    instance?.enabled !== false && providerInstanceConfigEnabledFlag(instance?.config) !== false
-  );
 };
 
 /** The text generator a selection names, if any; it takes precedence over a provider instance. */
@@ -1594,7 +1520,7 @@ export const ServerSettingsOperation = Schema.Literals([
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
 /** Why a provider the administrator's policy leaves out cannot be used. */
-export const disallowedProviderMessage = (organization: string | undefined, label: string) =>
+const disallowedProviderMessage = (organization: string | undefined, label: string) =>
   `${organization === undefined ? "Your organization" : `${organization}'s`} policy does not allow the ${label} provider.`;
 
 export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>()(
@@ -1701,8 +1627,6 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
-  hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
-  hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),

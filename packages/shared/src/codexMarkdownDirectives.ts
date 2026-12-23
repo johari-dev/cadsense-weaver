@@ -51,14 +51,6 @@ interface MarkdownFile {
   readonly value: unknown;
 }
 
-export type CodexArtifactTemplateMarkdownSegment =
-  | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
-  | {
-      readonly kind: "artifact-template";
-      readonly sourceOffset: number;
-      readonly template: CodexArtifactTemplate;
-    };
-
 function asConstruct(value: Construct | Construct[] | undefined, label: string): Construct {
   const construct = Array.isArray(value) ? value[0] : value;
   if (!construct) throw new Error(`Missing ${label} directive construct`);

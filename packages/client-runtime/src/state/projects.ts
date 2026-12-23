@@ -9,7 +9,7 @@ import {
 
 export { normalizeProjectPathForComparison };
 
-export const isWindowsPlatform = (platform: string): boolean => {
+const isWindowsPlatform = (platform: string): boolean => {
   return /^win(dows)?/i.test(platform);
 };
 
@@ -26,7 +26,7 @@ function getAbsolutePathKind(value: string): "unix" | "windows" | null {
   return null;
 }
 
-export function preferredPathSeparator(value: string): "/" | "\\" {
+function preferredPathSeparator(value: string): "/" | "\\" {
   const absolutePathKind = getAbsolutePathKind(value);
   if (absolutePathKind === "windows") return "\\";
   if (absolutePathKind === "unix") return "/";

@@ -64,7 +64,7 @@ export const decodeJsonReply = <S extends Schema.Top>(
   );
 };
 
-export const generatedThreadTitle = (raw: string) => {
+const generatedThreadTitle = (raw: string) => {
   const title = sanitizeThreadTitle(raw);
   // Some models echo the output schema's key instead of a title.
   return title.toLowerCase() === "title"

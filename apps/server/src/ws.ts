@@ -966,7 +966,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
 ] as const;
-export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
+const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
 const SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS = [
   WS_METHODS.serverProbe,
@@ -976,12 +976,12 @@ const SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS = [
   WS_METHODS.serverRetryResourceTelemetry,
   WS_METHODS.subscribeResourceTelemetry,
 ] as const;
-export const ServerLifecycleAndTelemetryWsRpcGroup = pickServerWsRpcGroup(
+const ServerLifecycleAndTelemetryWsRpcGroup = pickServerWsRpcGroup(
   SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
 );
 
 const AUTH_ACCESS_WS_RPC_TAGS = [WS_METHODS.subscribeAuthAccess] as const;
-export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS);
+const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS);
 
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
@@ -993,12 +993,10 @@ const ORCHESTRATION_READ_WS_RPC_TAGS = [
 export const OrchestrationReadWsRpcGroup = pickServerWsRpcGroup(ORCHESTRATION_READ_WS_RPC_TAGS);
 
 const ORCHESTRATION_DISPATCH_WS_RPC_TAGS = [ORCHESTRATION_V2_WS_METHODS.dispatchCommand] as const;
-export const OrchestrationDispatchWsRpcGroup = pickServerWsRpcGroup(
-  ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
-);
+const OrchestrationDispatchWsRpcGroup = pickServerWsRpcGroup(ORCHESTRATION_DISPATCH_WS_RPC_TAGS);
 
 const WORKSPACE_WS_RPC_TAGS = [WS_METHODS.projectsListEntries] as const;
-export const WorkspaceWsRpcGroup = pickServerWsRpcGroup(WORKSPACE_WS_RPC_TAGS);
+const WorkspaceWsRpcGroup = pickServerWsRpcGroup(WORKSPACE_WS_RPC_TAGS);
 
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
@@ -2112,7 +2110,7 @@ export const layerServerConfigWsRpc = (options: {
     }),
   );
 
-export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
+const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
@@ -2181,7 +2179,7 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
     }),
   );
 
-export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
+const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
   AuthAccessWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -2406,7 +2404,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
-export const layerOrchestrationDispatchWsRpc = (options: {
+const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
 }) =>
   OrchestrationDispatchWsRpcGroup.toLayer(
@@ -2474,7 +2472,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
     }),
   );
 
-export const layerWorkspaceWsRpc = WorkspaceWsRpcGroup.toLayer(
+const layerWorkspaceWsRpc = WorkspaceWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     return WorkspaceWsRpcGroup.of({

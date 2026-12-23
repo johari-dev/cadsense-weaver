@@ -5,7 +5,7 @@
  */
 const PIN_ORDER_DIGITS = "abcdefghijklmnopqrstuvwxyz";
 /** Prefix of a tier that sorts before every plain key (see `activeThreadSortKey`). */
-export const LEADING_ORDER_TIER = "0";
+const LEADING_ORDER_TIER = "0";
 
 function isValidPinOrderKey(key: string): boolean {
   if (key.startsWith(LEADING_ORDER_TIER)) key = key.slice(LEADING_ORDER_TIER.length);
@@ -51,18 +51,4 @@ export function pinOrderKeyBetween(before: string | null, after: string | null):
     return tier + pinOrderMidpoint(a.slice(tier.length), b.slice(tier.length));
   if (a.startsWith(tier)) return tier + pinOrderMidpoint(a.slice(tier.length), "");
   return pinOrderMidpoint(a, b);
-}
-
-/** Key for a newly pinned thread at the top of the pinned run: before the
-    smallest existing key, or a fresh key when there is none. Null when the
-    smallest key is corrupt; callers then send no key. */
-export function topOfPinnedRunOrderKey(
-  existingKeys: Iterable<string | null | undefined>,
-): string | null {
-  let firstKey: string | null = null;
-  for (const key of existingKeys) {
-    if (key == null) continue;
-    if (firstKey === null || key < firstKey) firstKey = key;
-  }
-  return pinOrderKeyBetween(null, firstKey);
 }

@@ -387,7 +387,7 @@ export function makeTraceDiagnosticsAggregator(
 }
 
 /** Succeeds with false if the file is absent. */
-export function streamTraceFileLines(
+function streamTraceFileLines(
   fileSystem: FileSystem.FileSystem,
   path: string,
   onLine: (line: string) => void,

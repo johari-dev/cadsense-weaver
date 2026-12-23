@@ -15,7 +15,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -1115,10 +1114,6 @@ function AgentMcpServerRows({
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const perServerUpdates = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
-  );
   const isOff = (name: string) =>
     isAgentMcpServerOff(
       {
@@ -1137,20 +1132,10 @@ function AgentMcpServerRows({
         aria-label={gt`Turn ${{ server: name }} back on for agents in Cadsense Weaver`}
         disabled={!canSwitch}
         onClick={() => {
-          if (perServerUpdates) {
-            void updateSettings({
-              environmentId,
-              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
-            });
-            return;
-          }
-          void writeAgentMcpServerOff(
+          void updateSettings({
             environmentId,
-            serversOff,
-            { server: name, off: false },
-            (disabledAgentMcpServers) =>
-              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
-          );
+            input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+          });
         }}
       >
         <T context="lets agents load an MCP server again">Turn on</T>

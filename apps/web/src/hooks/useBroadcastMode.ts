@@ -193,7 +193,7 @@ export function maskBroadcastText(doc: Document) {
   };
 }
 
-export function useBroadcastModeEnabled() {
+function useBroadcastModeEnabled() {
   const hydrated = useClientSettingsHydrated();
   const enabled = useClientSettings((settings) => settings.broadcastMode);
   return !hydrated || enabled;

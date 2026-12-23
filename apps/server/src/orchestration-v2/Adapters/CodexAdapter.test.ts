@@ -961,15 +961,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         { action: "accept", content: {} },
       ]);
 
-      toolName = "t3_thread_wait";
-      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
+      toolName = "t3_thread_list";
+      const otherTool = yield* second.thread.startTurn("List the threads.");
       const waitRequest = yield* otherTool.awaitRequest();
       yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
       yield* otherTool.awaitTerminal();
 
       yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
-      toolName = "delegate_task";
-      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
+      toolName = "t3_thread_read";
+      const afterRevoke = yield* second.thread.startTurn("Read the thread again.");
       const afterRevokeRequest = yield* afterRevoke.awaitRequest();
       yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
       yield* afterRevoke.awaitTerminal();
@@ -982,7 +982,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
         }),
       );
-      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
+      const unsaved = yield* readOnly.thread.startTurn("Read with read-only settings.");
       const unsavedRequest = yield* unsaved.awaitRequest();
       yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
       yield* unsaved.awaitTerminal();
@@ -991,7 +991,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         readOnly.harness
           .turnItems()
           .some(
-            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
+            (entry) => entry.type === "system_notice" && entry.message.includes("t3_thread_read"),
           ),
       );
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);

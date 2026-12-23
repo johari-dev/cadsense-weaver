@@ -144,15 +144,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       expect(first.environmentId).toBe(second.environmentId);
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
-      expect(second.capabilities.connectionProbe).toBe(true);
-      expect(second.capabilities.attachmentUploads).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({
         maxUploadBytes: 2 * 1024 * 1024 * 1024,
       });
-      expect(second.capabilities.threadActiveReorder).toBe(true);
-      expect(second.capabilities.threadTitleRegeneration).toBe(true);
-      expect(second.capabilities.serverResolvedCommandContext).toBe(true);
-      expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
     }),
   );
 });

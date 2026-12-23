@@ -9,8 +9,6 @@ import { readEnvironmentScope } from "~/state/session";
 import { isPreviewAvailableFor } from "./previewRuntime";
 import { isWebUrl } from "./webUrl";
 
-export { isWebUrl };
-
 export interface ResolveLinkTargetInput {
   readonly url: string;
   readonly event: {

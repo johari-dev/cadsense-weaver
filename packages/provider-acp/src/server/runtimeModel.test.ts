@@ -1338,15 +1338,15 @@ describe("extractMcpToolCallIdentity", () => {
       sessionUpdate: "tool_call",
       toolCallId: "exec-f4591587-0754-4bb4-990b-f2767894ba93",
       kind: "execute",
-      title: "mcp.t3-code.orchestrator_capabilities",
+      title: "mcp.t3-code.t3_thread_list",
       status: "in_progress",
-      rawInput: { server: "t3-code", tool: "orchestrator_capabilities", arguments: {} },
+      rawInput: { server: "t3-code", tool: "t3_thread_list", arguments: {} },
       _meta: { is_mcp_tool_call: true },
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
-      tool: "orchestrator_capabilities",
+      tool: "t3_thread_list",
     });
   });
 
@@ -1432,8 +1432,8 @@ describe("extractMcpToolCallIdentity", () => {
     const render = { server: "t3-code", tool: "html_render" };
     const rows: ReadonlyArray<readonly [string, unknown]> = [
       [
-        '/usr/bin/node /srv/t3/bin.ts acp-mcp-call delegate_task {"task":"x"}',
-        { server: "t3-code", tool: "delegate_task", input: { task: "x" } },
+        '/usr/bin/node /srv/t3/bin.ts acp-mcp-call t3_thread_read {"task":"x"}',
+        { server: "t3-code", tool: "t3_thread_read", input: { task: "x" } },
       ],
       [`${call} html_render - <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`, { ...render, input: page }],
       [
@@ -1446,12 +1446,12 @@ describe("extractMcpToolCallIdentity", () => {
         { ...render, input: page },
       ],
       [
-        `${call} html_render '{\n"path":"/tmp/p.html","title":"acp-mcp-call orchestrator_capabilities"}'`,
-        { ...render, input: { ...page, title: "acp-mcp-call orchestrator_capabilities" } },
+        `${call} html_render '{\n"path":"/tmp/p.html","title":"acp-mcp-call t3_thread_list"}'`,
+        { ...render, input: { ...page, title: "acp-mcp-call t3_thread_list" } },
       ],
       [
-        `${call} orchestrator_capabilities '{}'\n${call} html_render '{}'`,
-        { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
+        `${call} t3_thread_list '{}'\n${call} html_render '{}'`,
+        { server: "t3-code", tool: "t3_thread_list", input: {} },
       ],
       [
         `cat > p.html <<'END-HTML'\n<p>hi</p>\nEND-HTML\n${call} html_render '{"path":"p.html"}'`,
@@ -1484,8 +1484,7 @@ describe("extractMcpToolCallIdentity", () => {
       sessionUpdate: "tool_call",
       toolCallId: "call_JdxnvzjHHrbvyASTLVekLYWV|fc_08f5a805a7159aa6016a7ec4afad548191",
       kind: "execute",
-      title:
-        '"$T3_ACP_MCP_NODE" "$T3_ACP_MCP_ENTRYPOINT" acp-mcp-call orchestrator_capabilities \'{}\'',
+      title: '"$T3_ACP_MCP_NODE" "$T3_ACP_MCP_ENTRYPOINT" acp-mcp-call t3_thread_list \'{}\'',
       status: "in_progress",
       rawInput: null,
       content: [
@@ -1499,28 +1498,28 @@ describe("extractMcpToolCallIdentity", () => {
     expect(toolCall.title).toBe("Ran command");
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
-      tool: "orchestrator_capabilities",
+      tool: "t3_thread_list",
       input: {},
     });
   });
 
   it("recovers T3 identity across the registry agents' naming conventions", () => {
     for (const title of [
-      "t3-code___delegate_task",
-      "t3-code-delegate_task",
-      'mcp__t3_code__delegate_task: {"mode":"async"}',
-      't3-code__delegate_task: {"mode":"async"}',
-      "delegate_task_t3-code",
-      "t3-code/delegate_task",
-      "delegate_task",
-      'delegate_task: {"mode":"async"}',
+      "t3-code___t3_thread_read",
+      "t3-code-t3_thread_read",
+      'mcp__t3_code__t3_thread_read: {"mode":"async"}',
+      't3-code__t3_thread_read: {"mode":"async"}',
+      "t3_thread_read_t3-code",
+      "t3-code/t3_thread_read",
+      "t3_thread_read",
+      't3_thread_read: {"mode":"async"}',
       // Kimi retitles with partial JSON and middle-truncates args over 50 characters.
-      'delegate_task: {"mode":"async","task":"Ru',
-      'delegate_task: {"mode":"async","task":"Ru...cho child-result-42\'"}',
+      't3_thread_read: {"mode":"async","task":"Ru',
+      't3_thread_read: {"mode":"async","task":"Ru...cho child-result-42\'"}',
       // Antigravity: "Running <tool>" before agy 1.5.8, "Run mcp_<server>_<tool>" since, "?" on prompts.
-      "Running delegate_task",
-      "Run mcp_t3-code_delegate_task",
-      "Run mcp_t3-code_delegate_task?",
+      "Running t3_thread_read",
+      "Run mcp_t3-code_t3_thread_read",
+      "Run mcp_t3-code_t3_thread_read?",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1531,7 +1530,7 @@ describe("extractMcpToolCallIdentity", () => {
       });
       expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
         server: "t3-code",
-        tool: "delegate_task",
+        tool: "t3_thread_read",
       });
     }
   });
@@ -1614,7 +1613,7 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   it("recovers T3 identity from Kiro's @-scoped titles", () => {
-    for (const tool of ["html_render", "t3_thread_read", "delegate_task"]) {
+    for (const tool of ["html_render", "t3_thread_read"]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
         toolCallId: "kiro-1",

@@ -17,7 +17,6 @@ export type WorkEntryIconName =
   | "circle-alert"
   | "computer"
   | "code"
-  | "device"
   | "eye"
   | "globe"
   | "hammer"
@@ -25,7 +24,6 @@ export type WorkEntryIconName =
   | "search"
   | "square-pen"
   | "terminal"
-  | "pull-request"
   | "t3-code"
   | "wrench"
   | "x"
@@ -34,25 +32,14 @@ export type WorkEntryIconName =
 /** A tool group's glyph from what its entries have in common. */
 export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryIconName {
   switch (kind) {
-    case "pull-request":
-    case "link-pr":
-    case "unlink-pr":
-    case "list-prs":
-    case "watch-pr":
-    case "unwatch-pr":
-      return "pull-request";
     case "read":
       return "eye";
     case "edit":
       return "square-pen";
     case "command":
       return "terminal";
-    case "thread-create":
-      return "t3-code";
     case "browser":
       return "browser";
-    case "device":
-      return "device";
     case "search":
       return "globe";
     case "file-search":

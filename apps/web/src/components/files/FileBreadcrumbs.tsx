@@ -167,14 +167,7 @@ function BreadcrumbMenuContent(props: {
                 <>
                   <PierreEntryIcon pathValue={entry.path} kind={entry.kind} theme={resolvedTheme} />
                   <SharedTooltipTrigger
-                    render={
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate",
-                          entry.ignored && "text-muted-foreground",
-                        )}
-                      />
-                    }
+                    render={<span className="min-w-0 flex-1 truncate" />}
                     label={<TooltipPath>{entry.path}</TooltipPath>}
                     side="right"
                   >

@@ -320,7 +320,7 @@ function matchShortcutCommand(
   return null;
 }
 
-export function formatShortcutKeyLabel(key: string): string {
+function formatShortcutKeyLabel(key: string): string {
   if (key === " ") return "Space";
   if (key.length === 1) return key.toUpperCase();
   if (key === "escape") return "Esc";

@@ -1,7 +1,5 @@
 import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
-import { useAtomValue } from "@effect/atom-react";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
@@ -20,7 +18,7 @@ import {
 } from "../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
+import { useEnvironmentThread } from "../state/threads";
 import {
   isThreadRoutePathname,
   isThreadRouteSnapshotAuthoritative,
@@ -124,12 +122,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     shell === null ? threadRef.environmentId : null,
     shell === null ? threadRef.threadId : null,
   );
-  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
-    threadKey(threadRef),
-  );
   // The thread route leaves a thread for the same reasons.
   const gone =
-    hidden ||
     resolveThreadRouteRenderState({
       bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
       serverThreadExists: shell !== null,
