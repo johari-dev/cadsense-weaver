@@ -94,6 +94,11 @@ const done = expect.objectContaining({ status: 200 });
 const isOtherRequest = ({ url }: { readonly url: string }) => url !== "/api/v17/users/sessioninfo";
 const answeredFor = (by: string) =>
   expect.objectContaining({ status: 200, body: expect.objectContaining({ by }) });
+/**
+ * The same inside `toMatchObject`, which needs no matchers. With one that matched, Vitest prints only
+ * "Maximum call stack size exceeded" for whatever else differs.
+ */
+const answerFor = (by: string) => ({ status: 200, body: { by } });
 
 afterAll(() => {
   for (const folder of folders) NodeFS.rmSync(folder, { recursive: true, force: true });
@@ -340,7 +345,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   describe("applying changes", () => {
     it("sends a write as the signed-in user, and nothing that is not on the list", () => {
       expect(withoutKeyring.apply.first).toMatchObject({
-        answer: answeredFor("ada"),
+        answer: answerFor("ada"),
         writes: [{ method: "POST", signedIn: true }],
       });
       expect(withoutKeyring.apply.refused).toEqual({
@@ -476,17 +481,19 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         backend: "basic_text",
         signedIn: true,
         saved: false,
-        read: answeredFor("ada"),
+        read: answerFor("ada"),
       });
     });
 
     it("stays signed in after the app restarts, and after its server does", () => {
       expect(later.restart).toMatchObject({
-        first: { outcome: answeredFor("ada") },
+        first: { outcome: answerFor("ada") },
         sessions: [ada],
-        newServer: { abandoned: "disconnected", sessions: [ada], read: answeredFor("ada") },
+        newServer: { sessions: [ada], read: answerFor("ada") },
         saved: true,
       });
+      // A server that is being stopped may still notice that the desktop app is gone and say so.
+      expect(["disconnected", maybeSent]).toContainEqual(later.restart.newServer.abandoned);
     });
 
     it("ends when Onshape rejects it, and keeps old answers away from the next user", () => {
@@ -500,7 +507,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         },
         signedIn: true,
         late: { refusal: signedOut, answer: maybeSent },
-        bob: answeredFor("bob"),
+        bob: answerFor("bob"),
         ada: { error: "OnshapeWrongAccountError" },
         sessions: [ada, { _tag: "signed-out", ended: true }, bob],
         saved: true,
@@ -512,7 +519,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         sessionsWhileOffline: [{ _tag: "signed-out" }],
         offline: notSent,
         signedIn: true,
-        online: answeredFor("bob"),
+        online: answerFor("bob"),
         sessions: [{ _tag: "signed-out" }, bob],
         savedUnchanged: true,
       });
@@ -531,7 +538,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     });
 
     it("saves a new user's sign-in over one that could not be confirmed", () => {
-      expect(shared.otherUser).toMatchObject({ signedIn: true, read: answeredFor("bob") });
+      expect(shared.otherUser).toMatchObject({ signedIn: true, read: answerFor("bob") });
       // The next start.
       expect(shared.accountSwitch.before).toEqual(answeredFor("bob"));
     });
@@ -545,7 +552,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     it("keeps the sign-in when Onshape's answer about it makes no sense", () => {
       expect(later.checks.confused).toMatchObject({
         read: maybeSent,
-        next: answeredFor("bob"),
+        next: answerFor("bob"),
         saved: true,
         sessions: [{ _tag: "signed-out" }, bob],
       });
