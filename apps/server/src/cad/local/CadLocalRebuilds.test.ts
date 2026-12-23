@@ -74,9 +74,9 @@ const addLast = (feature: OnshapeFeature, after: OnshapeFeatureId): CadOperation
 });
 
 /**
- * Builds all it is given, and hangs at the feature "Someone's feature". Finds that Onshape's shape
- * differs. But first it crashes once for each word in Onshape's file: after everything was built for
- * "drawn", before that for any other.
+ * Builds all it is given, and hangs at "Someone's feature" unless a size is 21 mm. Finds that Onshape's
+ * shape differs. But first it crashes once for each word in Onshape's file: before anything was built
+ * for "loading", after everything was for "drawn", in the last feature for any other.
  */
 const PUPPET = `
 import * as fs from "node:fs";
@@ -86,13 +86,15 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape } = JSON.parse(line);
   const onshapePath = onshape && onshape.path;
   if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
+  const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
+  if (crash !== undefined) fs.writeFileSync(onshapePath, later.join(" "));
+  if (crash === "loading") process.exit(3);
+  const isCured = JSON.stringify(features).includes('"21 mm"');
   for (const { featureId, name } of features) {
     send({ type: "feature", id, featureId });
-    if (name === "Someone's feature") while (true);
+    if (name === "Someone's feature" && !isCured) while (true);
   }
-  const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
   if (crash !== undefined) {
-    fs.writeFileSync(onshapePath, later.join(" "));
     if (crash === "drawn") send({ type: "drawing", id, isComplete: true });
     process.exit(3);
   }
@@ -554,7 +556,7 @@ it.live("W3 a crash during the comparison does not let a wrong shape through", (
   ),
 );
 
-it.live.each(["drawn early", "early drawn", "early early"])(
+it.live.each(["drawn early", "early drawn", "early early", "loading loading", "loading early"])(
   "W3 a worker that crashes twice (%s) shows nothing, and it is tried again",
   (crashes) =>
     run(
@@ -569,6 +571,38 @@ it.live.each(["drawn early", "early drawn", "early early"])(
         assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
       }),
     ),
+);
+
+it.live.each(["early early", "loading loading"])(
+  "W3 after a crash by chance (%s), a draft that stops later shows nothing unchecked either",
+  (crashes) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld([[mine, plate]], { puppet: true });
+        yield* world.onshapeHasText(crashes);
+        yield* world.edit(mine, [addLast(custom("stuck"), plate.at(-1)!.featureId)]);
+        const failed = yield* world.rebuild();
+        assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
+        assert.isFalse(failed.hasModel);
+
+        yield* world.edit(mine, [thickness("20 mm")]);
+        assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+      }),
+    ),
+);
+
+it.live("P1 an edit that cures an unedited feature that never ends brings the shape", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, [...plate, custom("stuck")]]], { puppet: true });
+      const file = yield* world.onshapeHasText("");
+      yield* world.edit(mine, [thickness("20 mm")]);
+      assert.deepInclude((yield* world.rebuild()).stop, { reason: "out-of-time" });
+      yield* world.edit(mine, [thickness("21 mm")]);
+      assert.deepInclude(yield* world.rebuild(), { stop: null, hasModel: true });
+      assert.strictEqual(yield* world.timesCompared(file), 1);
+    }),
+  ),
 );
 
 it.live(

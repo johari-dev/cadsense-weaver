@@ -54,10 +54,8 @@ const SETTLE_TIME = "400 millis";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
-/** Or the worker ended before all of the unedited part was built, at this feature if it was one. */
-type Verdict =
-  | Comparison
-  | { readonly result: "ended"; readonly featureId: OnshapeFeatureId | null };
+/** Or the unedited part cannot be built to its end, because the worker ends at this feature. */
+type Verdict = Comparison | { readonly result: "ended"; readonly featureId: OnshapeFeatureId };
 
 interface Rebuilding {
   /** Its own, because another thread may be building before this one's is stored. */
@@ -114,6 +112,19 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   "out-of-time": "This took too long to build on this computer, so it was stopped.",
   "out-of-memory": "This needs more memory than a rebuild on this computer may use.",
   crashed: "The rebuild on this computer stopped working here.",
+};
+
+/** Whether the draft got past this feature of the base, built from the same features before it. */
+const isBuiltAsInBase = (
+  { baseFeatures, workingFeatures }: CadDraft,
+  states: ReadonlyArray<CadLocalFeature>,
+  featureId: OnshapeFeatureId,
+) => {
+  const end = baseFeatures.findIndex((feature) => feature.featureId === featureId) + 1;
+  return (
+    states[end - 1]?.status !== "NOT_BUILT" &&
+    sameFeatureJson(baseFeatures.slice(0, end), workingFeatures.slice(0, end))
+  );
 };
 
 /** Why no shape of a thread's part can be shown, whatever its edits, or null. */
@@ -185,9 +196,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const last =
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
     if (last.type === "built") return last.comparison;
-    if (last.isBuilt || (first.type === "ended" && first.isBuilt)) return { result: "failed" };
-    const isSameEnd = first.type === "ended" && first.featureId === last.featureId;
-    return { result: "ended", featureId: isSameEnd ? last.featureId : null };
+    const { featureId } = last;
+    const isSameEnd = first.type === "ended" && first.featureId === featureId && !first.isBuilt;
+    // Without a feature that ends it, the part might be built the next time, and be wrong.
+    return featureId !== null && isSameEnd ? { result: "ended", featureId } : { result: "failed" };
   });
 
   /** Builds `features`, and once more without the feature that ended the worker, if one did. */
@@ -273,11 +285,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     });
 
     let comparison = entry.base?.verdict?.comparison;
-    // The draft built what ended the unedited part, so that was chance, and it can be compared.
+    // Then what ended the unedited part was chance, and it can be compared the next time.
     if (
       comparison?.result === "ended" &&
-      built.stop === null &&
-      (comparison.featureId === null || !changed.has(comparison.featureId))
+      isBuiltAsInBase(draft, built.features, comparison.featureId)
     ) {
       comparison = { result: "failed" };
       entry.base = { features: baseFeatures, verdict: { comparison, madeWith } };
