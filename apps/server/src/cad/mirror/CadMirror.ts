@@ -387,10 +387,11 @@ const make = Effect.gen(function* () {
     author,
   ) {
     yield* Effect.gen(function* () {
-      const copy = yield* openToReplace(threadId, discardRevision);
+      const agrees = author === "user" ? discardRevision : undefined;
+      const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
-        yield* requireRevision(copy, discardRevision);
-        if (author !== "user" || (discardRevision === undefined && hasEdits(copy)))
+        yield* requireRevision(copy, agrees);
+        if (author !== "user" || (agrees === undefined && hasEdits(copy)))
           return yield* refuse("draft-has-edits");
       }
       yield* models.dropSynced({ threadId });

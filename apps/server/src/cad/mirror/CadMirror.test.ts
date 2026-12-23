@@ -501,6 +501,28 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect("is started by an agent only where there is none, damaged ones included", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const draft = yield* world.draft;
+        const start = (discardRevision?: number) =>
+          world.mirror.startPart(
+            { threadId, ...(discardRevision !== undefined && { discardRevision }) },
+            "agent",
+          );
+        expect(yield* Effect.flip(start())).toEqual(requestError("draft-has-edits"));
+        expect(yield* Effect.flip(start(draft.revision))).toEqual(requestError("draft-has-edits"));
+        expect(yield* world.draft).toEqual(draft);
+        const file = world.path.join(world.directory, "..", "local-copy.json");
+        yield* world.fs.writeFileString(file, "{");
+        const restarted = yield* world.restart;
+        const again = restarted.startPart({ threadId, discardRevision: draft.revision }, "agent");
+        expect(yield* Effect.flip(again)).toEqual(requestError("storage-failed"));
+        expect(yield* world.fs.readFileString(file)).toBe("{");
+      }),
+    );
+
     // Ways setting its place can go wrong: features or history are lost, whether it is refused or not;
     // it goes to a Part Studio that is not empty, or was not when it was read; an older view can still
     // send it to the old place; the wrong account is saved with it.

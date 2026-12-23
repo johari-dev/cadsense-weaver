@@ -28,7 +28,9 @@ const Problems = Schema.Array(
     fix: Schema.String,
   }),
 );
-const Revision = NonNegativeInt.annotate({ description: "From your last cad_read or cad_edit." });
+const Revision = NonNegativeInt.annotate({
+  description: "From your last cad_start, cad_read or cad_edit.",
+});
 
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
@@ -100,7 +102,7 @@ export type CadEdit = typeof CadEdit.Type;
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can apply it. Use cad_check to rebuild it on this computer.',
+    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can apply it, or send a new part. Use cad_check to rebuild it on this computer.',
   parameters: Schema.Struct({
     revision: Revision,
     edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
@@ -121,7 +123,7 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, and `rebuilt`: how a rebuild on this computer went, and where it stopped. Run it after each step of your work and fix what it finds. This computer cannot build everything Onshape can, and only Onshape decides, after the user applies. When you are done, summarize the changes, say what was not rebuilt here, and say the user can click Apply. Only the user can apply, so never say a change is applied, or that Onshape rebuilt it.",
+    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, and `rebuilt`: how a rebuild on this computer went, and where it stopped. Run it after each step of your work and fix what it finds. This computer cannot build everything Onshape can, and only Onshape decides, after the user applies or sends it. When you are done, summarize the changes, say what was not rebuilt here, and say the user can click Apply, or Send to Onshape for a new part. Only the user can apply, so never say a change is applied, or that Onshape rebuilt it.",
   success: Schema.Struct({
     revision: NonNegativeInt,
     changes: Lines,

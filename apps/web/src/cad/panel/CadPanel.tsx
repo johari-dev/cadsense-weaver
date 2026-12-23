@@ -851,7 +851,7 @@ function ModelNote(props: {
           ) : props.isUnbuilt ? (
             <T>
               Nothing built yet. Tell the agent what to make. The model appears here once there is
-              something to see.
+              something to see. To open a Part Studio instead, start a new thread.
             </T>
           ) : (
             <T>There is no model to show yet.</T>

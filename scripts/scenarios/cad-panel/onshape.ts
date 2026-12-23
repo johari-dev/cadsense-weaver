@@ -56,6 +56,11 @@ const recordedIds = (features: Features) => {
   return Object.values(FEATURES).every((id) => known.has(OnshapeFeatureId.make(id))) ? ids : null;
 };
 
+const asRecorded = (part: Features) => {
+  const ids = recordedIds(part);
+  return part.map((one) => ({ ...one, featureId: ids?.get(one.featureId) ?? one.featureId }));
+};
+
 /** Which input holds each size. */
 const PARAMETERS = {
   width: "lengthValue",
@@ -88,11 +93,7 @@ const newHoles = (features: Features) =>
 
 /** The recorded bracket is 80 mm wide and 12 mm thick, with an 8 mm bore. This moves its points to match. */
 const shapeOf = (part: Features, sealsHoles: boolean) => {
-  const ids = recordedIds(part);
-  const features = part.map((one) => ({
-    ...one,
-    featureId: ids?.get(one.featureId) ?? one.featureId,
-  }));
+  const features = asRecorded(part);
   const wider = (sizeOf(features, "width") - 80) / 2000;
   const thicker = (sizeOf(features, "thickness") - 12) / 1000;
   const bore = sizeOf(features, "bore") / 8;
@@ -183,7 +184,8 @@ const faceMakers = (features: Features) => {
       facesOf.set(maker, [...(facesOf.get(maker) ?? []), id]);
     }
   }
-  for (const { featureId } of newHoles(features)) facesOf.set(featureId, [`NEW${featureId}`]);
+  for (const { featureId } of newHoles(asRecorded(features)))
+    facesOf.set(featureId, [`NEW${featureId}`]);
   return {
     result: {
       value: [...facesOf].map(([featureId, ids]) => ({
@@ -233,6 +235,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
   let sealsHoles = false;
   let refusesScripts = false;
   let cutNextWrite: (() => void) | undefined;
+  let asked = 0;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
 
@@ -245,6 +248,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
     signInAs: () => person,
     api: async (path, request, response) => {
       const headers = { "set-cookie": site.cookiesFor(request) };
+      asked += 1;
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
       const { name, fake } = documents[documentId]!;
@@ -336,6 +340,10 @@ export const start = async (options: { readonly folder: string; readonly port: n
     /** The two documents that start with an empty Part Studio. */
     empty: { first: documents[EMPTY.first]!.fake, second: documents[EMPTY.second]!.fake },
     reads,
+    /** How many calls the app has made, to any document. */
+    asked: () => asked,
+    /** What was asked of each document and what others did in it, oldest first. */
+    logs: Object.values(documents).map(({ name, fake }) => ({ name, events: fake.events })),
     /** Who signs in on Onshape's page from now on. Nobody does until this is set. */
     sitDown: (user: Site.User | undefined) => void (person = user),
     /**

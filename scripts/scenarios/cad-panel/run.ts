@@ -86,7 +86,7 @@ let projectId: ProjectId;
 
 /** One thing the user does and what they then see. A failed step ends its chapter, not the run. */
 const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<string> | void>) => {
-  const from = onshape.fake.events.length;
+  const from = onshape.logs.map(({ events }) => events.length);
   const began = Date.now();
   let notes: ReadonlyArray<string> = [];
   let error: unknown;
@@ -104,7 +104,9 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
     title,
     image: hasImage ? image : null,
     notes,
-    onshape: onshape.fake.events.slice(from),
+    onshape: onshape.logs.flatMap(({ name, events }, at) =>
+      events.slice(from[at]).map((event) => (at === 0 ? event : `${name}: ${event}`)),
+    ),
     seconds: (Date.now() - began) / 1000,
     error: error === undefined ? null : String(error),
   });
@@ -373,8 +375,8 @@ chapter("The ordinary way", async () => {
     ];
   });
   await step("The synced shape is one click away, and narrower", async (page) => {
-    await button("Synced").click();
-    await sees("As last synced");
+    await button("Main, from Onshape").click();
+    await sees("Without your changes");
     const synced = await widthOnScreen(page);
     // Seen at an angle, 80 mm instead of 100 takes about 14% off the whole bracket's width.
     const share = synced / rebuilt;
@@ -384,7 +386,7 @@ chapter("The ordinary way", async () => {
     ];
   });
   await step("Merge asks first", async () => {
-    await button("With changes").click();
+    await button("Branch, from Onshape").click();
     await button("Merge 2 changes").click();
     await dialog().waitFor();
   });
@@ -536,7 +538,7 @@ chapter("A feature that does not rebuild", async () => {
     await draftSize("width", "999 mm");
     const before = onshape.mainSize("width");
     await apply();
-    await card("#width did not rebuild").waitFor();
+    await card("#width does not work in Onshape").waitFor();
     return [check("Main's width", onshape.mainSize("width"), before)];
   });
   await step("Ask agent writes it into the chat", async (page) => {
@@ -620,6 +622,8 @@ const currentBatch = async (page: Page) => {
   return Option.getOrThrow(latest);
 };
 /** Nobody knows what landed on the branch that was cut off, so it is left alone until the end. */
+/** Weaver first waits half a minute for a request that may still be on its way. */
+const LATE = { timeout: 45_000 };
 const goesOnOnANewBranch = async (page: Page, width: number) => {
   const { branchWorkspaceId, replacedBranchIds } = await currentBatch(page);
   const [old, next, ...others] = onshape.fake.branches();
@@ -651,7 +655,7 @@ chapter("A dropped connection", async () => {
   });
   await step("Going on starts over on a new branch with the change in it", async (page) => {
     await button("Check and continue").click();
-    await card("Ready to merge").waitFor();
+    await card("Ready to merge").waitFor(LATE);
     return goesOnOnANewBranch(page, 95);
   });
   await step("The answer to the merge is lost", async () => {
@@ -903,7 +907,7 @@ chapter("A restart during Apply", async () => {
       await signInAgain.first().waitFor({ state: "detached" });
     }
     await button("Check and continue").click();
-    await card("Ready to merge").waitFor();
+    await card("Ready to merge").waitFor(LATE);
     return goesOnOnANewBranch(page, 85);
   });
   await step("Discard", async () => {
@@ -1092,7 +1096,6 @@ const writesTo = (document: typeof onshape.fake) =>
 
 chapter("A part from nothing", async () => {
   const { first, second } = onshape.empty;
-  const bracketCalls = () => onshape.fake.calls.length + onshape.reads.length;
   const before = { calls: 0, writes: 0 };
   await step("It starts without a link", async () => {
     NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
@@ -1100,7 +1103,7 @@ chapter("A part from nothing", async () => {
     onshape.sitDown("ada");
     await openThread("From nothing");
     await openCadPanel();
-    before.calls = bracketCalls();
+    before.calls = onshape.asked();
     await button("New part").click();
     await sees(/Nothing built yet/);
     await sees("This part is only on this computer.");
@@ -1113,7 +1116,7 @@ chapter("A part from nothing", async () => {
       .getByText(/The whole draft was rebuilt on this computer/)
       .first()
       .waitFor();
-    return [check("Asked of Onshape so far", bracketCalls() - before.calls, 0)];
+    return [check("Asked of Onshape so far", onshape.asked() - before.calls, 0)];
   });
   await step("It is all there after a restart", async () => {
     await running.kill();
@@ -1182,7 +1185,7 @@ chapter("A part from nothing", async () => {
   });
   await step("An agent starts one itself when asked", async (page) => {
     await openThread("The agent starts it");
-    const calls = bracketCalls();
+    const calls = onshape.asked();
     await sendMessage("Build written-bracket.json as a new part");
     await page
       .getByText(/The whole draft was rebuilt on this computer/)
@@ -1191,7 +1194,7 @@ chapter("A part from nothing", async () => {
     await openCadPanel();
     await seesLocalShape(page);
     await button("Send to Onshape").waitFor();
-    return [check("Asked of Onshape", bracketCalls() - calls, 0)];
+    return [check("Asked of Onshape", onshape.asked() - calls, 0)];
   });
   await step("It never replaces a part", async (page) => {
     await sendMessage("Build written-bracket.json as a new part");
