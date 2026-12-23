@@ -355,11 +355,11 @@ function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
   return grouped(env.oc, faces, "EDGE").some((group) => {
     const edges = loopEdges(env, group);
     if (grouped(env.oc, edges, "VERTEX").length > 1) return true;
-    // Loops that touch at a corner hang together too.
+    // Loops that touch at a corner hang together too. A closed edge has both its ends at one.
     const ends = new ShapeSet<number>(env.oc);
     for (const edge of edges)
       for (const vertex of subShapes(env.oc, edge.shape, "VERTEX"))
-        ends.set(vertex, (ends.get(vertex) ?? 0) + 1);
+        ends.set(vertex, (ends.get(vertex) ?? 0) + (env.oc.BRep_Tool.IsClosed(edge.shape) ? 2 : 1));
     return edges.some((edge) =>
       subShapes(env.oc, edge.shape, "VERTEX").some((vertex) => ends.get(vertex)! > 2),
     );

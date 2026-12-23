@@ -2490,6 +2490,20 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...pierced, outline]))).toMatch(/a face's holes/);
     expect(why(replay([...stairs, outline]))).not.toMatch(/a face's holes/);
 
+    // Nor by a round hole in a round face that touch where both circles start.
+    const disc = (x: number) => [
+      sketch("Disc_1", TOP, [circle("disc", [0, 0], 10)]),
+      extrude("Disc_2", regionsOf("Disc_1"), "10 mm", "NEW"),
+      sketch("Peg_1", TOP, [circle("peg", [x, 0], 5)]),
+      extrude("Peg_2", regionsOf("Peg_1"), "15 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Disc_2/opExtrude", from(curve("Disc_1", "disc"))),
+      ]),
+    ];
+    const discTop = 'qCapEntity(makeId("Disc_2"), CapType.END, EntityType.FACE)';
+    const walls = `qGeometry(qAdjacent(qLoopEdges(${discTop}), AdjacencyType.EDGE, EntityType.FACE), GeometryType.CYLINDER)`;
+    for (const x of [5, 4, -5]) expect(grown(disc(x), walls), `${x}`).toMatch(/a face's holes/);
+    expect(grown(disc(5).slice(0, 2), walls)).toBeCloseTo(Math.PI * 121 * 10, 6);
+
     // Copies joined into one: a face that runs on from the first cube to the second is both's.
     const cubes = [
       rectangle("Cube_1", TOP, [0, 0], [10, 10]),
