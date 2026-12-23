@@ -46,7 +46,12 @@ export const CadLocalResult = Schema.Struct({
   features: Schema.Array(CadLocalFeature),
   /** Null when all of them are in the shape. */
   stop: Schema.NullOr(CadLocalStop),
-  /** The draft's changes that the shape does not show, because they come at or after the stop. */
+  /**
+   * The draft's changes that the shape does not show. An added or edited feature is one of them when
+   * it is not in the shape. A deleted one has no place in the draft, so its place before the edits
+   * counts: it is one of them when a feature that stood before it is still in the draft and not in
+   * the shape. With `differs-from-onshape`, it is every change.
+   */
   leftOut: Schema.Array(
     Schema.Struct({
       featureId: OnshapeFeatureId,
@@ -59,7 +64,20 @@ export const CadLocalResult = Schema.Struct({
    * to the stop. False when nothing solid came out, or when the shape could not be trusted.
    */
   hasModel: Schema.Boolean,
-});
+}).check(
+  Schema.makeFilter(({ features, stop, leftOut, hasModel }) => {
+    if (stop === null) {
+      return (
+        (leftOut.length === 0 && features.every(({ status }) => status !== "NOT_BUILT")) ||
+        "Something is missing from the shape, so there must be a stop."
+      );
+    }
+    if (stop.featureId !== null && !features.some((one) => one.featureId === stop.featureId)) {
+      return "The stop names a feature the draft does not have.";
+    }
+    return stop.reason !== "differs-from-onshape" || !hasModel || "This shape cannot be trusted.";
+  }),
+);
 export type CadLocalResult = typeof CadLocalResult.Type;
 
 export const CadLocalRebuild = Schema.Struct({

@@ -93,25 +93,36 @@ export const CadModelHeader = Schema.Struct({
 });
 export type CadModelHeader = typeof CadModelHeader.Type;
 
+const SyncedSource = Schema.TaggedStruct("synced", {});
+const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
+const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt });
+
 /**
  * Which of a thread's models: the local copy as last synced, what a batch rebuilt on its branch, or
  * the draft as rebuilt on this computer, which Onshape has not seen (see `CadLocalRebuild`).
  */
-export const CadModelSource = Schema.Union([
-  Schema.TaggedStruct("synced", {}),
-  Schema.TaggedStruct("batch", { batchId: CadBatchId }),
-  Schema.TaggedStruct("local", { draftRevision: NonNegativeInt }),
-]);
+export const CadModelSource = Schema.Union([SyncedSource, BatchSource, LocalSource]);
 export type CadModelSource = typeof CadModelSource.Type;
 
-/** Where to download a model file. The bytes never pass through the RPC socket. */
-export const CadModelFile = Schema.Struct({
+const fileFields = {
   /** Names the content: the same id always means the same bytes. */
   modelId: TrimmedNonEmptyString,
-  source: CadModelSource,
-  /** Of the main workspace or the batch's branch, as `source` says. Absent for `local`. */
-  microversionId: Schema.optionalKey(OnshapeMicroversionId),
   relativeUrl: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,
+};
+
+/** Where to download a shape Onshape built. */
+export const CadOnshapeModelFile = Schema.Struct({
+  ...fileFields,
+  source: Schema.Union([SyncedSource, BatchSource]),
+  /** Of the main workspace or the batch's branch, as `source` says. */
+  microversionId: OnshapeMicroversionId,
 });
+export type CadOnshapeModelFile = typeof CadOnshapeModelFile.Type;
+
+/** Where to download a model file. The bytes never pass through the RPC socket. */
+export const CadModelFile = Schema.Union([
+  CadOnshapeModelFile,
+  Schema.Struct({ ...fileFields, source: LocalSource }),
+]);
 export type CadModelFile = typeof CadModelFile.Type;

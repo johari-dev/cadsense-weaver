@@ -2,13 +2,17 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CadLocalResult } from "./cadLocalRebuild.ts";
+import { CadModelFile } from "./cadModel.ts";
 import { OnshapeCall } from "./cadOnshape.ts";
 import { CAD_WS_METHODS } from "./cadRpc.ts";
 import { WsRpcGroup } from "./rpc.ts";
 
 // Failures these guard against: a feature loses a field we do not type on its way to a client and
 // back, so Apply writes a damaged feature; the read route accepts a write before the user clicked
-// Apply, or the apply route takes a write for no particular account; a path reaches another host or slips past the bridge's allowlist.
+// Apply, or the apply route takes a write for no particular account; a path reaches another host or slips past the bridge's allowlist;
+// a locally rebuilt shape carries a version of Onshape's, or Onshape's shape comes without one; a
+// local rebuild says it is complete with features missing, or offers a shape that cannot be trusted.
 
 const updateDraft = WsRpcGroup.requests.get(CAD_WS_METHODS.updateDraft);
 if (updateDraft === undefined) throw new Error("cad.updateDraft is not registered");
@@ -92,6 +96,57 @@ describe("CAD contracts", () => {
       expect(accepts(path), path).toBe(false);
     }
     expect(accepts(`${studio}/featurescript`, "DELETE")).toBe(false);
+  });
+
+  it("gives a version of Onshape's to its own shapes and to no local one", () => {
+    const decode = Schema.decodeUnknownExit(CadModelFile);
+    const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
+    const synced = { ...file, source: { _tag: "synced" } };
+    const batch = { ...file, source: { _tag: "batch", batchId: "b" } };
+    const local = { ...file, source: { _tag: "local", draftRevision: 3 } };
+
+    expect(Exit.isSuccess(decode({ ...synced, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decode({ ...batch, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decode(synced))).toBe(false);
+    expect(Exit.isSuccess(decode(batch))).toBe(false);
+    expect(decode({ ...local, microversionId: accountId })).toEqual(Exit.succeed(local));
+  });
+
+  it("refuses a local rebuild that contradicts itself", () => {
+    const built = (featureId: string, status = "OK") => ({
+      featureId,
+      status,
+      message: null,
+      parameterId: null,
+    });
+    const complete = {
+      draftRevision: 3,
+      features: [built("A"), built("B")],
+      stop: null,
+      leftOut: [],
+      hasModel: true,
+    };
+    const stop = { featureId: "B", reason: "not-supported", message: "Not yet." };
+    const added = { featureId: "B", name: "B", change: "added" };
+    const stopped = {
+      ...complete,
+      features: [built("A"), built("B", "NOT_BUILT")],
+      stop,
+      leftOut: [added],
+    };
+    const distrusted = {
+      ...stopped,
+      stop: { ...stop, featureId: null, reason: "differs-from-onshape" },
+      hasModel: false,
+    };
+    const accepts = (result: object) =>
+      Exit.isSuccess(Schema.decodeUnknownExit(CadLocalResult)(result));
+
+    for (const result of [complete, stopped, distrusted]) expect(accepts(result)).toBe(true);
+    expect(accepts({ ...stopped, stop: null, leftOut: [] })).toBe(false);
+    expect(accepts({ ...complete, leftOut: [added] })).toBe(false);
+    expect(accepts({ ...stopped, stop: { ...stop, featureId: "C" } })).toBe(false);
+    expect(accepts({ ...distrusted, hasModel: true })).toBe(false);
   });
 
   it("only accepts paths below the API root", () => {
