@@ -5,7 +5,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { CadPictureRequest } from "@t3tools/contracts";
+import { type CadPictureRequest, OnshapeFeatureId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
@@ -17,10 +17,14 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import { TestClock } from "effect/testing";
 
+import { chromium } from "playwright-core";
+
 import * as ServerConfig from "../../config.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { robotBodies } from "../models/measure/syntheticRobot.ts";
+import { readEdges, readFaces } from "../models/readTessellation.ts";
+import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import * as CadPictures from "./CadPictures.ts";
 
@@ -34,6 +38,7 @@ const KEEP_IN = process.env.T3CODE_TEST_PICTURES;
 
 const MODEL = "a".repeat(64);
 const DAMAGED = "b".repeat(64);
+const PLATES = "d".repeat(64);
 const REQUEST: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs"> = {
   views: ["isometric", { azimuth: 135, elevation: -35 }, "top", "front"],
   fit: [],
@@ -48,6 +53,28 @@ const REQUEST: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs"> = {
   ],
 };
 
+/** Two plates side by side, a red one and a green one whose faces were made by "F1". */
+function platesFile(folder: string) {
+  const plate = { size: [0.08, 0.06, 0.03], holes: 0, segments: 8 } as const;
+  const raw = syntheticTessellation([
+    { ...plate, id: "R", name: "Red plate", position: [0, 0, 0], color: [230, 20, 20] },
+    { ...plate, id: "G", name: "Green plate", position: [0.1, 0, 0], color: [20, 200, 20] },
+  ]);
+  const [faces, edges] = ["faces.glb", "edges.json"].map((name) => NodePath.join(folder, name)) as [
+    string,
+    string,
+  ];
+  NodeFS.writeFileSync(faces, syntheticGlb(raw.faces));
+  NodeFS.writeFileSync(edges, JSON.stringify(raw.edges));
+  const green = raw.faces.bodies.find(({ id }) => id === "G")!;
+  return writeModelFile(readFaces(faces), readEdges(edges), {
+    partColors: {},
+    faceFeatureIds: Object.fromEntries(
+      green.faces.map(({ id }) => [id, [OnshapeFeatureId.make("F1")]]),
+    ),
+  });
+}
+
 const world = Effect.fn("world")(function* ({
   platform,
   loseModel = false,
@@ -60,6 +87,7 @@ const world = Effect.fn("world")(function* ({
   const file = writeModelFile(bodies, edges, { partColors: {}, faceFeatureIds: {} });
   NodeFS.writeFileSync(modelFile(MODEL), file);
   NodeFS.writeFileSync(modelFile(DAMAGED), file.subarray(0, 5_000));
+  NodeFS.writeFileSync(modelFile(PLATES), platesFile(config.stateDir));
   const fs = yield* FileSystem.FileSystem;
   const layerFileSystem = Layer.succeed(FileSystem.FileSystem)({
     ...fs,
@@ -147,6 +175,120 @@ drawing("finishes a picture whose model file is cleaned up meanwhile", () =>
     const picture = yield* pictures.draw(MODEL, REQUEST);
     expect(NodeFS.existsSync(modelFile(MODEL))).toBe(false);
     expect(picture.parts).toHaveLength(3);
+  }),
+);
+
+/** How much of a picture is each color, in thousandths, below its caption and beside the axes. */
+const COUNT_COLORS = `async (jpeg) => {
+  const image = new Image();
+  image.src = "data:image/jpeg;base64," + jpeg;
+  await image.decode();
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(110, 90, image.width - 110, image.height - 90);
+  const count = { red: 0, green: 0, blue: 0 };
+  for (let at = 0; at < data.length; at += 4) {
+    const [r, g, b] = data.subarray(at, at + 3);
+    if (r > 90 && r > 2 * g && r > 2 * b) count.red += 1;
+    if (g > 90 && g > 2 * r && g > 2 * b) count.green += 1;
+    if (b > 90 && b > 1.6 * r && b > 1.3 * g) count.blue += 1;
+  }
+  const share = (pixels) => Math.round((pixels * 4000) / data.length);
+  return { red: share(count.red), green: share(count.green), blue: share(count.blue) };
+}`;
+const mark = (id: string) => ({ id, name: `"${id}"` });
+
+/** Draws the two plates, and looks at the picture. */
+const plates = Effect.fn("plates")(function* () {
+  const { pictures } = yield* world();
+  const browser = yield* Effect.acquireRelease(
+    Effect.promise(() => chromium.launch({ executablePath: BROWSER!, args: ["--no-sandbox"] })),
+    (launched) => Effect.promise(() => launched.close()),
+  );
+  const page = yield* Effect.promise(() => browser.newPage());
+  const colorsOf = (jpeg: string) =>
+    Effect.promise(() =>
+      page.evaluate<{ red: number; green: number; blue: number }>(
+        `(${COUNT_COLORS})(${JSON.stringify(jpeg)})`,
+      ),
+    );
+  const plain = {
+    ...REQUEST,
+    views: ["isometric"],
+    highlight: [],
+    names: false,
+    caption: [{ text: "As synced", warning: false }],
+  } satisfies typeof REQUEST;
+  return Effect.fn("plates.draw")(function* (change: Partial<typeof REQUEST> = {}) {
+    const picture = yield* pictures.draw(PLATES, { ...plain, ...change });
+    return { ...picture, colors: yield* colorsOf(picture.jpeg) };
+  });
+});
+
+drawing("draws every part, or only the ones asked for", () =>
+  Effect.gen(function* () {
+    const draw = yield* plates();
+    const both = yield* draw();
+    expect(both.colors.red).toBeGreaterThan(10);
+    expect(both.colors.green).toBeGreaterThan(10);
+
+    const hidden = yield* draw({ hide: ["green PLATE"] });
+    expect(hidden.colors.green).toBe(0);
+    // It fills the picture now that the other is gone.
+    expect(hidden.colors.red).toBeGreaterThan(both.colors.red * 1.5);
+    expect(hidden.size[0]).toBeLessThan(both.size[0]);
+
+    const only = yield* draw({ only: ["G"] });
+    expect(only.colors.red).toBe(0);
+    expect(only.parts.map(({ partId }) => partId)).toEqual(["G"]);
+  }),
+);
+
+drawing("marks and zooms in on what a feature made", () =>
+  Effect.gen(function* () {
+    const draw = yield* plates();
+    const marked = yield* draw({ highlight: [mark("F1")] });
+    expect(marked.colors.blue).toBeGreaterThan(10);
+    expect(marked.colors.green).toBe(0);
+    expect(marked.colors.red).toBeGreaterThan(10);
+
+    const whole = yield* draw({ views: ["front"] });
+    const zoomed = yield* draw({ views: ["front"], fit: ["F1"] });
+    expect(zoomed.colors.green).toBeGreaterThan(whole.colors.green * 1.5);
+
+    // A camera it gave back leads to the same picture, as far as its rounded numbers go.
+    const again = yield* draw({ views: zoomed.cameras });
+    expect(again.cameras).toEqual(zoomed.cameras);
+    expect(Math.abs(again.colors.green - zoomed.colors.green)).toBeLessThanOrEqual(5);
+  }),
+);
+
+drawing("says what it does not know, leaves out or cannot mark", () =>
+  Effect.gen(function* () {
+    const draw = yield* plates();
+    const { unknown, unknownParts, colors } = yield* draw({
+      fit: ["F9"],
+      // A feature's faces cannot be left out, so its id is no part here.
+      hide: ["Lid", "F1"],
+      highlight: [mark("R"), mark("F8")],
+    });
+    expect({ unknown, unknownParts }).toEqual({
+      unknown: ["F9", "F8"],
+      unknownParts: ["Lid", "F1"],
+    });
+    expect(colors.green).toBeGreaterThan(10);
+
+    // Hidden is not the same as unknown.
+    const hidden = yield* draw({ hide: ["G"], fit: ["F1"], highlight: [mark("G")] });
+    expect(hidden).toMatchObject({ unknown: [], leftOut: ["F1", "G"], partsInShape: 2 });
+
+    // One more line on the picture for the hidden part, and one for F8.
+    const all = yield* draw({ highlight: [mark("F1")] });
+    const some = yield* draw({ hide: ["R"], highlight: [mark("F1"), mark("F8")] });
+    expect(some.height).toBe(all.height + 48);
+
+    const none = yield* draw({ hide: ["R", "G"] }).pipe(Effect.flip);
+    expect(none).toMatchObject({ reason: "nothing-left" });
   }),
 );
 
