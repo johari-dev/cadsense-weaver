@@ -147,18 +147,17 @@ function useMeasuredValues(measurement: CadMeasurement | null, unit: keyof typeo
   const format = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: digits });
   if (measurement === null) return [];
   const least = 10 ** -digits;
-  // A gap too small to show is not zero, which would mean the two touch.
-  const length = (value: number) =>
-    value > 0 && value / meters < least / 2
-      ? `< ${format.format(least)} ${unit}`
-      : `${format.format(value / meters)} ${unit}`;
+  // A value too small to show is not zero, which would mean that two faces touch.
+  const amount = (value: number) =>
+    value > 0 && value < least / 2 ? `< ${format.format(least)}` : format.format(value);
+  const length = (value: number) => `${amount(value / meters)} ${unit}`;
   const { distance, centerDistance, radius, area } = measurement;
   const values: ReadonlyArray<readonly [label: string, value: string | null]> = [
     [gt`Distance`, distance && length(distance.value)],
     [gt`Between centers`, centerDistance === null ? null : length(centerDistance)],
     [gt`Radius`, radius === null ? null : length(radius)],
     [gt`Length`, measurement.length === null ? null : length(measurement.length)],
-    [gt`Area`, area === null ? null : `${format.format(area / meters ** 2)} ${unit}²`],
+    [gt`Area`, area === null ? null : `${amount(area / meters ** 2)} ${unit}²`],
   ];
   return values.flatMap(([label, value]) => (value === null ? [] : [[label, value] as const]));
 }

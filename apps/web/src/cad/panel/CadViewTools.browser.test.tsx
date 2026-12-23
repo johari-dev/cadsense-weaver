@@ -263,10 +263,21 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
   await expect.element(button("Merge 3 changes")).toBeVisible();
   await expect.element(warning, SLOW).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-misplaced-hole-wide.png" });
+  // It must still be there when the user merges after comparing.
+  await button("Synced").click();
+  await expect.element(button("Synced")).toHaveAttribute("aria-pressed", "true");
+  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
+  await expect.element(warning).toBeVisible();
+  await act(() => button("With changes").click());
+  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
 
   clicked(0);
+  const measured = vi.spyOn(app.shown.viewer!, "boundsOf");
   await act(() => app.cad.set(ready("well-placed")));
-  await expect.element(warning, SLOW).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(measured).toHaveBeenCalled(), SLOW);
+  await act(() => Promise.all(measured.mock.results.map(({ value }) => value)));
+  measured.mockRestore();
+  await expect.element(warning).not.toBeInTheDocument();
   await expect.element(button("Merge 3 changes")).toBeVisible();
 });
 

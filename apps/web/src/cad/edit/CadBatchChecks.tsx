@@ -8,11 +8,12 @@ import type { CadEditViewer } from "./cadEditing";
 
 /**
  * Warns before a merge about new holes that are not where the user clicked, which Onshape can report
- * as fine. Mount it only while `viewer` shows the model this batch rebuilt.
+ * as fine. Keep it mounted until the merge, so the warning stays while the user compares models.
  */
 export function CadBatchChecks(props: {
   readonly batch: CadBatch;
-  readonly viewer: Pick<CadEditViewer, "boundsOf">;
+  /** Null while it does not show the model this batch rebuilt. What was found before then stays. */
+  readonly viewer: Pick<CadEditViewer, "boundsOf"> | null;
 }) {
   const { batch, viewer } = props;
   const gt = useGT();
@@ -23,6 +24,7 @@ export function CadBatchChecks(props: {
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rebuilt model, which only the viewer has
   useEffect(() => {
+    if (viewer === null) return;
     let current = true;
     void misplacedHoles(batch, viewer)
       .catch(() => null)

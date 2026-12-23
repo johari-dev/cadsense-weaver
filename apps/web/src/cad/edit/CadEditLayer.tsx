@@ -270,15 +270,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       build,
     );
+  // A toast, because the field is gone and maybe this whole layer with it.
+  const reportLost = (problem: string) =>
+    void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
+  /** Above the toolbar. Without one, the panel has something else in that place. */
+  const notify = (problem: string) => (props.toolbar ? setNotice(problem) : reportLost(problem));
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
     const problem = await edit(...input);
     // An earlier edit can finish after a later one was refused.
-    if (problem !== null) setNotice(problem);
+    if (problem !== null) notify(problem);
   };
-  // A toast, because the field is gone and maybe this whole layer with it.
-  const reportLost = (problem: string) =>
-    void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
 
   const gone = () => ({
     problem: gt`This feature is no longer in the draft.`,
@@ -362,7 +364,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const isOpen = latestOpen.current?.id === adding.id;
     if (problem !== null) {
       // The user has moved on, so the message goes where it stays visible.
-      return isOpen ? changeTool({ problem, saving: false }) : setNotice(problem);
+      return isOpen ? changeTool({ problem, saving: false }) : notify(problem);
     }
     if (!isOpen) return;
     // The model cannot show it yet, so the list does.
@@ -604,7 +606,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
         {props.notes}
-        {notice === null ? null : (
+        {notice === null || !props.toolbar ? null : (
           <div
             className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
             role="alert"

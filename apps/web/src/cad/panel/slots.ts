@@ -71,10 +71,10 @@ export interface CadPanelSlots {
   readonly Model: ComponentType<CadModelSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */
   readonly EditLayer: ComponentType<CadEditSlotProps>;
-  /** Extra checks of the rebuilt model, shown above Merge while that model is on screen. */
+  /** Extra checks of the rebuilt model, shown above Merge. Null while that model is not on screen. */
   readonly BatchChecks: ComponentType<{
     readonly batch: CadBatch;
-    readonly viewer: CadViewer;
+    readonly viewer: Pick<CadViewer, "boundsOf"> | null;
   }>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
   readonly signIn: (() => void) | null;

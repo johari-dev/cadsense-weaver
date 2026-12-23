@@ -375,6 +375,8 @@ function OpenedPartStudio(props: {
       ) : null}
     </>
   );
+  const isUnreadable = phase === "empty" || phase === "failed";
+  const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
   const hasNotices =
     signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
 
@@ -428,8 +430,8 @@ function OpenedPartStudio(props: {
           <div
             className={cn(
               CAD_SURFACE_CLASS,
-              // When narrow, clear of the feature list's own buttons at the left.
-              "@max-xl:mt-10 @max-xl:first:mt-20",
+              // When narrow, clear of the button that opens the feature list. The open list covers this.
+              "@max-2xl:first:mt-10",
               "flex min-h-0 w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
             )}
           >
@@ -445,7 +447,7 @@ function OpenedPartStudio(props: {
           )}
         </div>
         {batch === null ? null : (
-          <div className="pointer-events-auto flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
             <CadBatchCard
               key={batch.batchId}
               batch={batch}
@@ -454,11 +456,7 @@ function OpenedPartStudio(props: {
               actions={actions}
               unreadableEdits={unreadableEdits}
               notices={notices}
-              checks={
-                viewer !== null && source._tag === "batch" ? (
-                  <BatchChecks batch={batch} viewer={viewer} />
-                ) : null
-              }
+              checks={<BatchChecks batch={batch} viewer={rebuiltModel} />}
               onDismiss={() => setDismissed(dismissalOf(batch))}
             />
           </div>
@@ -531,7 +529,7 @@ function DraftControls(props: {
       {open ? (
         <div
           id={listId}
-          className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col gap-1 py-1.5")}
+          className={cn(CAD_SURFACE_CLASS, "z-20 flex w-75 max-w-full flex-col gap-1 py-1.5")}
         >
           <CadChangeList operations={draft.operations} baseFeatures={draft.baseFeatures} />
           <div className="flex justify-end border-t border-border/60 px-1.5 pt-1.5">{sync}</div>
@@ -552,6 +550,9 @@ function isLoading(phase: CadModelPhase): boolean {
       return false;
   }
 }
+
+/** A rebuilt model that cannot be shown knows nothing about any feature. */
+const NO_MODEL = { boundsOf: () => Promise.resolve(null) };
 
 const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");
 
