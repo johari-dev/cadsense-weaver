@@ -1,0 +1,27 @@
+import { useRightPanelStore } from "../../rightPanelStore";
+
+type CadPanel = typeof import("../panel/CadPanel").default;
+
+let loaded: CadPanel | null = null;
+
+/** Also reads the newest stills into memory. */
+export async function loadCadPanel() {
+  const module = await import("../panel/CadPanel");
+  loaded = module.default;
+  return module;
+}
+
+/**
+ * The panel, once its code is here. `React.lazy` would show its fallback even then, and React keeps a
+ * fallback for 300 ms, in which the thread would have its text and no model.
+ */
+export const loadedCadPanel = () => loaded;
+
+/** Loads the panel's code after startup for people who use it, so its first opening is instant too. */
+export function startCadPanelPreload(): void {
+  const threads = Object.values(useRightPanelStore.getState().byThreadKey);
+  if (!threads.some(({ surfaces }) => surfaces.some(({ kind }) => kind === "cad"))) return;
+  const whenIdle = window.requestIdleCallback ?? window.setTimeout;
+  // If this fails, opening the panel loads it again and reports why.
+  whenIdle(() => void loadCadPanel().catch(() => {}));
+}

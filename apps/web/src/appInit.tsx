@@ -19,6 +19,7 @@ import {
   retainThreadOverlaysForThread,
 } from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
+import { startCadPanelPreload } from "./cad/store/cadPanelModule";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
@@ -293,6 +294,7 @@ export function startAppServices(): AppRouter {
   });
   startMainAppLocationTracking(router);
   startWorkspaceFocus();
+  startCadPanelPreload();
   startThreadVisitedMigration(appAtomRegistry);
 
   return router;

@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 
+import { loadCadPanel } from "~/cad/store/cadPanelModule";
 import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
@@ -35,9 +36,13 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     };
     release.current = releaseAll;
     if (selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) === "cad") {
-      void import("~/cad/store/prefetchCadPanel").then(({ prefetchCadPanel }) => {
-        if (release.current === releaseAll) releases.push(prefetchCadPanel(threadRef));
-      });
+      // If this fails, opening the panel loads it again and reports why.
+      Promise.all([import("~/cad/store/prefetchCadPanel"), loadCadPanel()]).then(
+        ([{ prefetchCadPanel }]) => {
+          if (release.current === releaseAll) releases.push(prefetchCadPanel(threadRef));
+        },
+        () => {},
+      );
     }
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases a held thread subscription when the row unmounts
