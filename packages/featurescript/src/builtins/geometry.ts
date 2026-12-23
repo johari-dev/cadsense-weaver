@@ -28,7 +28,8 @@ import { map } from "./args.ts";
 import { properties } from "./edges.ts";
 import { distance, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { piecesOf, tidied } from "./faceEdit.ts";
+import { cutEach, type CutParts } from "./cuts.ts";
+import { tidied } from "./faceEdit.ts";
 import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
 import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
@@ -436,7 +437,26 @@ export const GEOMETRY_BUILTINS = {
     if ([...tools, ...targets].some((body) => body.bodyType !== "SOLID"))
       return call.unsupported("Booleans on surface bodies are not supported locally yet.");
 
-    let algorithm: InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
+    type Algorithm = InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
+    /** What came out, and what became of what went in. */
+    interface Built {
+      readonly results: readonly { readonly shape: Shape; readonly from?: string }[];
+      readonly history: History;
+      readonly parts?: CutParts;
+    }
+    /** Whether a build gave nothing because its faces couldn't be merged. */
+    const failed = { untidy: false };
+    const built = (algorithm: Algorithm, inputs: readonly Shape[]) => {
+      algorithm.SetNonDestructive(true);
+      algorithm.Build(new oc.Message_ProgressRange());
+      if (algorithm.HasErrors()) return null;
+      // Parasolid merges the faces a boolean leaves split on one surface (a union's coplanar sides),
+      // but not splits the inputs already had.
+      const tidy = tidied(oc, algorithm, inputs);
+      failed.untidy = !tidy;
+      return tidy;
+    };
+    let build: () => Built | null;
     let consumed: Entity[];
     let keepIds: string[];
     let keepIdBy: "most" | "earliest" = "most";
@@ -446,22 +466,21 @@ export const GEOMETRY_BUILTINS = {
     let shared: { shape: Shape; history: History } | null = null;
     if (operation === "SUBTRACTION" || operation === "SUBTRACT_COMPLEMENT") {
       if (targets.length === 0) return regenError(call, "BOOLEAN_NEED_ONE_SOLID");
+      if (targets.some((target) => tools.includes(target)))
+        return call.unsupported("Cutting a part with itself is not supported locally yet.");
       // SUBTRACT_COMPLEMENT removes what's outside the tools' union: each target keeps only its
       // common part with them, and its id.
-      algorithm =
-        operation === "SUBTRACTION" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
-      algorithm.SetArguments(
-        toList(
+      const by = tools.map((body) => body.shape);
+      build = () => {
+        const parts = cutEach(
           oc,
-          targets.map((body) => body.shape),
-        ),
-      );
-      algorithm.SetTools(
-        toList(
-          oc,
-          tools.map((body) => body.shape),
-        ),
-      );
+          operation === "SUBTRACTION" ? "Cut" : "Common",
+          targets,
+          by,
+          built,
+        );
+        return parts && { ...parts, parts };
+      };
       consumed = keepTools ? targets : [...targets, ...tools];
       keepIds = targets.map((body) => body.id);
     } else if (operation === "UNION" || operation === "INTERSECTION") {
@@ -481,7 +500,8 @@ export const GEOMETRY_BUILTINS = {
             history: shared ? chainHistory(shared.history, history) : history,
           };
         }
-      algorithm = operation === "UNION" ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common();
+      const algorithm: Algorithm =
+        operation === "UNION" ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common();
       algorithm.SetArguments(toList(oc, [shared?.shape ?? all[0]!.shape]));
       algorithm.SetTools(
         toList(
@@ -489,38 +509,38 @@ export const GEOMETRY_BUILTINS = {
           (shared ? all.slice(-1) : all.slice(1)).map((body) => body.shape),
         ),
       );
+      const inputs = [...targets, ...tools].map((body) => body.shape);
+      build = () => {
+        const made = built(algorithm, shared ? [...inputs, shared.shape] : inputs);
+        return (
+          made && {
+            results: subShapes(oc, made.shape, "SOLID").map((shape) => ({ shape })),
+            history: shared ? chainHistory(shared.history, made.history) : made.history,
+          }
+        );
+      };
       // With keepTools the tools stay as they are and the result is a new body.
       consumed = keepTools ? [] : all;
       keepIds = keepTools ? [] : all.map((body) => body.id);
       keepIdBy = "earliest";
     } else return call.unsupported(`Boolean ${operation} is not supported locally yet.`);
 
-    algorithm.SetNonDestructive(true);
-    algorithm.Build(new oc.Message_ProgressRange());
-    if (algorithm.HasErrors()) return regenError(call, "BOOLEAN_INVALID");
-    // Parasolid merges the faces a boolean leaves split on one surface (a union's coplanar sides),
-    // but not splits the inputs already had.
-    const tidy = tidied(oc, algorithm, [
-      ...[...targets, ...tools].map((body) => body.shape),
-      ...(shared ? [shared.shape] : []),
-    ]);
-    if (!tidy)
-      return model.exact
+    const done = build();
+    if (!done)
+      return model.exact && failed.untidy
         ? call.unsupported("The faces this boolean leaves can't be merged locally; Onshape may.")
         : regenError(call, "BOOLEAN_INVALID");
-    const result = shared
-      ? { shape: tidy.shape, history: chainHistory(shared.history, tidy.history) }
-      : tidy;
+    const { parts } = done;
+    const untouched = new Set(
+      parts ? targets.map(({ id }) => id).filter((id) => !parts.cut.includes(id)) : [],
+    );
     model.geometry = replaceBodies(oc, model.geometry, {
-      consumed: consumed.map((body) => body.id),
-      keepIds,
+      consumed: consumed.map((body) => body.id).filter((id) => !untouched.has(id)),
+      keepIds: keepIds.filter((id) => !untouched.has(id)),
       keepIdBy,
-      ...(operation.startsWith("SUBTRACT") ? { pieceOf: piecesOf(oc, targets) } : {}),
-      results: subShapes(oc, result.shape, "SOLID").map((shape) => ({
-        shape,
-        bodyType: "SOLID" as const,
-      })),
-      history: result.history,
+      results: done.results.map((result) => ({ ...result, bodyType: "SOLID" as const })),
+      history: done.history,
+      ...(parts ? { historyFor: parts.historyFor } : {}),
       createdBy: idOf(id),
     }).state;
     return undefined;

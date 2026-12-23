@@ -15,7 +15,6 @@ import {
   ShapeSet,
   subShapes,
   surfaceKind,
-  toList,
   xyz,
   type Oc,
   type Shape,
@@ -23,7 +22,7 @@ import {
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
-import { piecesOf } from "./faceEdit.ts";
+import { cutEach } from "./cuts.ts";
 import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
 import { regenError, stdType } from "./std.ts";
 import { requireValid } from "./validity.ts";
@@ -646,44 +645,44 @@ export const HOLE_BUILTINS = {
     const cutTargets = subtract ? targets.filter((target) => !excluded.has(target.id)) : [];
     if (cutTargets.length === 0) return results;
 
-    const cut = new oc.BRepAlgoAPI_Cut();
-    cut.SetArguments(
-      toList(
-        oc,
-        cutTargets.map((target) => target.shape),
-      ),
+    const cut = cutEach(
+      oc,
+      "Cut",
+      cutTargets,
+      tools.map(({ tool }) => tool.solid),
+      (algorithm) => {
+        runOn(oc, algorithm);
+        return algorithm.HasErrors()
+          ? null
+          : { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
+      },
     );
-    cut.SetTools(
-      toList(
-        oc,
-        tools.map(({ tool }) => tool.solid),
-      ),
-    );
-    runOn(oc, cut);
-    if (cut.HasErrors()) return regenError(call, "HOLE_CUT_FAIL");
-    const history = historyOf(oc, cut);
-    const solids = subShapes(oc, cut.Shape(), "SOLID").map((solid) =>
-      requireValid(call, oc, solid, "HOLE_CUT_FAIL"),
-    );
+    if (!cut) return regenError(call, "HOLE_CUT_FAIL");
+    const { history, historyFor } = cut;
+    const pieces = cut.results.map(({ shape, from }) => ({
+      shape: requireValid(call, oc, shape, "HOLE_CUT_FAIL"),
+      from,
+    }));
     model.geometry = replaceBodies(oc, model.geometry, {
-      consumed: cutTargets.map((target) => target.id),
-      keepIds: cutTargets.map((target) => target.id),
-      pieceOf: piecesOf(oc, cutTargets),
-      results: solids.map((shape) => ({ shape, bodyType: "SOLID" as const })),
+      consumed: cut.cut,
+      keepIds: cut.cut,
+      results: pieces.map((piece) => ({ ...piece, bodyType: "SOLID" as const })),
       history,
+      historyFor,
       createdBy: idOf(id),
     }).state;
     // Hole faces and profiles carry their names into the targets, except where they merged into a
     // target's own face (a cap lying on the part's top face is still the part's top face).
     const inResult = new ShapeSet<true>(oc);
-    for (const solid of solids)
+    for (const { shape: solid } of pieces)
       for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
         for (const shape of subShapes(oc, solid, kind)) inResult.set(shape, true);
     const fromTargets = new ShapeSet<true>(oc);
     for (const target of cutTargets)
       for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
         for (const shape of subShapes(oc, target.shape, kind))
-          for (const result of [shape, ...history.modified(shape)]) fromTargets.set(result, true);
+          for (const result of [shape, ...(historyFor(target.id)?.modified(shape) ?? [])])
+            fromTargets.set(result, true);
     for (const { shape, name } of named) {
       const continued = new ShapeSet<true>(oc);
       for (const result of [shape, ...history.modified(shape)])
