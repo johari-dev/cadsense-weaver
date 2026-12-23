@@ -4123,6 +4123,7 @@
   "848ee5fe869a3015": "Alle Features wurden neu aufgebaut, aber einige haben Warnungen. Sieh sie dir vor dem Zusammenführen an.",
   "cd6272a0bfd4b1bf": "Deine Änderungen haben auf dem temporären Branch nichts beschädigt.",
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
+  "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
   "c231b53364c78852": "Alle Features, die vorher funktionierten, ließen sich nach dem Zusammenführen weiterhin neu aufbauen.",

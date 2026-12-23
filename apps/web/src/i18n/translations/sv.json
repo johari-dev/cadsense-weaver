@@ -4084,6 +4084,7 @@
   "848ee5fe869a3015": "Alla funktioner byggdes om, men vissa har varningar. Granska dem innan du slår samman.",
   "cd6272a0bfd4b1bf": "Dina ändringar förstörde inget på den tillfälliga grenen.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
+  "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "c231b53364c78852": "Alla funktioner som fungerade tidigare gick att bygga om även efter sammanslagningen.",

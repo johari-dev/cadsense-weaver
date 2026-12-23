@@ -44,6 +44,8 @@ const thread = threadWithHistory("thread-tools", 1);
 const button = (name: string | RegExp) => page.getByRole("button", { name });
 /** The server has no rebuilt model for this batch. */
 const NO_MODEL = "batch-without-model";
+/** Its rebuilt model does not arrive. */
+const SLOW_MODEL = "batch-with-slow-model";
 /** Whether a click on it would reach it. */
 const isOnTop = (locator: Locator) => {
   const { x, y, width, height } = locator.element().getBoundingClientRect();
@@ -76,15 +78,17 @@ async function openBlock(width: number, revision = 1) {
   stack.defer(() => URL.revokeObjectURL(relativeUrl));
   stack.use(
     answerRpc(CAD_WS_METHODS.readModel, ({ source }: CadReadModelInput) =>
-      source._tag === "batch" && source.batchId === NO_MODEL
-        ? Effect.fail(new CadRequestError({ reason: "no-model" }))
-        : Effect.succeed({
-            modelId: source._tag,
-            source,
-            microversionId: SYNCED,
-            relativeUrl,
-            byteLength: block.size,
-          } satisfies CadModelFile),
+      source._tag === "batch" && source.batchId === SLOW_MODEL
+        ? Effect.never
+        : source._tag === "batch" && source.batchId === NO_MODEL
+          ? Effect.fail(new CadRequestError({ reason: "no-model" }))
+          : Effect.succeed({
+              modelId: source._tag,
+              source,
+              microversionId: SYNCED,
+              relativeUrl,
+              byteLength: block.size,
+            } satisfies CadModelFile),
     ),
   );
   const shown: { viewer: CadViewer | null } = { viewer: null };
@@ -335,6 +339,19 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
       SLOW,
     )
     .toBeVisible();
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+
+  const held = page.getByText("You can merge once the rebuilt model has loaded and been checked.");
+  await act(() => app.cad.set(ready(SLOW_MODEL)));
+  await expect.element(held).toBeVisible();
+  await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await expect.element(button("Discard")).toBeEnabled();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-waiting-wide.png" });
+  clicked(0.03);
+  await act(() => app.cad.set(ready("misplaced-again")));
+  await expect.element(warning, SLOW).toBeVisible();
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await expect.element(held).not.toBeInTheDocument();
 });
 
 it("stops measuring while the toolbar is away", async () => {

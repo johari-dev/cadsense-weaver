@@ -21,6 +21,7 @@ import {
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { NO_MODEL } from "../edit/useBatchChecks";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
@@ -322,7 +323,7 @@ function OpenedPartStudio(props: {
   const unreadableEdits = props.workingFilesProblem !== null;
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
   const toolbar = batch === null && !isLoading(phase);
-  const { signIn, EditLayer, BatchChecks } = cadPanelSlots;
+  const { signIn, EditLayer } = cadPanelSlots;
   const notices = (
     <>
       {signedOut ? (
@@ -462,7 +463,7 @@ function OpenedPartStudio(props: {
               actions={actions}
               unreadableEdits={unreadableEdits}
               notices={notices}
-              checks={<BatchChecks batch={batch} viewer={rebuiltModel} />}
+              rebuiltModel={rebuiltModel}
               onDismiss={() => setDismissed(dismissalOf(batch))}
             />
           </div>
@@ -556,9 +557,6 @@ function isLoading(phase: CadModelPhase): boolean {
       return false;
   }
 }
-
-/** Stands in for a rebuilt model that is not there to measure. It knows nothing about any feature. */
-const NO_MODEL = { boundsOf: () => Promise.resolve(null) };
 
 const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");
 

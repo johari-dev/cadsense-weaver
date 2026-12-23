@@ -13,6 +13,7 @@ import { Button } from "../../components/ui/button";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
 import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
@@ -39,8 +40,7 @@ interface BatchCardProps {
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
-  /** What was found on the rebuilt model, before it is merged. */
-  readonly checks: ReactNode;
+  readonly rebuiltModel: RebuiltModel;
 }
 
 type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
@@ -441,7 +441,56 @@ const NewerLeftOut = () => (
   </T>
 );
 
-function MergeButton({ batch, draft, actions }: BatchCardProps) {
+/** Merging is held back until the user could have seen the model and what is wrong with it. */
+function ReadyToMerge(
+  props: BatchCardProps & { readonly problems: ReadonlyArray<CadFeatureProblem> },
+) {
+  const { batch, draft, problems } = props;
+  const gt = useGT();
+  const { finished, warning } = useBatchChecks(batch, props.rebuiltModel);
+  return (
+    <Card
+      tone="success"
+      title={useBatchTitle()(batch)}
+      buttons={
+        <>
+          <MergeButton {...props} canMerge={finished} />
+          <DiscardButton batch={batch} actions={props.actions} label={gt`Discard`} />
+        </>
+      }
+    >
+      <p>
+        {problems.length === 0 ? (
+          <T>Every feature rebuilt on the temporary branch.</T>
+        ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
+          <T>Every feature rebuilt, but some have warnings. Look at them before you merge.</T>
+        ) : (
+          <T>Your changes broke nothing on the temporary branch.</T>
+        )}{" "}
+        <T>Merging updates your main workspace.</T>
+      </p>
+      <BuiltOnNewerMain batch={batch} />
+      {finished ? null : (
+        <p role="status">
+          <T>You can merge once the rebuilt model has loaded and been checked.</T>
+        </p>
+      )}
+      {warning}
+      <ProblemList problems={problems} />
+      {hasNewerChanges(batch, draft) ? (
+        <p className="text-warning-foreground">
+          <NewerLeftOut />
+        </p>
+      ) : (
+        <LaterEdits batch={batch} draft={draft} />
+      )}
+      {props.notices}
+    </Card>
+  );
+}
+
+function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
+  const { batch, draft, actions } = props;
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
@@ -458,7 +507,7 @@ function MergeButton({ batch, draft, actions }: BatchCardProps) {
     <>
       <Button
         size="xs"
-        disabled={actions.pending !== null}
+        disabled={!props.canMerge || actions.pending !== null}
         onClick={() => {
           setAsked(batch);
           setOpen(true);
@@ -772,40 +821,7 @@ export function CadBatchCard(props: BatchCardProps) {
         </Card>
       );
     case "ready-to-merge":
-      return (
-        <Card
-          tone="success"
-          title={title}
-          buttons={
-            <>
-              <MergeButton {...props} />
-              <DiscardButton batch={batch} actions={actions} label={gt`Discard`} />
-            </>
-          }
-        >
-          <p>
-            {state.problems.length === 0 ? (
-              <T>Every feature rebuilt on the temporary branch.</T>
-            ) : state.problems.some(({ brokenBefore }) => !brokenBefore) ? (
-              <T>Every feature rebuilt, but some have warnings. Look at them before you merge.</T>
-            ) : (
-              <T>Your changes broke nothing on the temporary branch.</T>
-            )}{" "}
-            <T>Merging updates your main workspace.</T>
-          </p>
-          <BuiltOnNewerMain batch={batch} />
-          {props.checks}
-          <ProblemList problems={state.problems} />
-          {hasNewerChanges(batch, draft) ? (
-            <p className="text-warning-foreground">
-              <NewerLeftOut />
-            </p>
-          ) : (
-            <LaterEdits batch={batch} draft={draft} />
-          )}
-          {notices}
-        </Card>
-      );
+      return <ReadyToMerge {...props} problems={state.problems} />;
     case "merging":
       return (
         <Card title={title}>

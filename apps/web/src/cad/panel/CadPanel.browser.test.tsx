@@ -44,6 +44,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
+import type { CadViewer } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,
@@ -60,6 +61,9 @@ import {
 const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
 
 const renders: Array<string> = [];
+
+/** All that the panel itself asks of a live viewer. */
+const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> as CadViewer;
 
 /** Stands where the viewer will be: a plate that says which version it shows. */
 function StandInModel({ source, children }: CadModelSlotProps) {
@@ -89,7 +93,7 @@ function StandInModel({ source, children }: CadModelSlotProps) {
           />
         </svg>
       ) : null}
-      {children(phase, null)}
+      {children(phase, phase === "live" ? viewer : null)}
     </>
   );
 }

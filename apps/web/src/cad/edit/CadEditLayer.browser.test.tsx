@@ -22,10 +22,10 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { toastManager } from "~/components/ui/toast";
 
 import type { CadBounds, CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
-import { CadBatchChecks } from "./CadBatchChecks";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
+import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
 
 const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recordedBracket);
 const BORE = "FXEi5JvwYdi27Gf_1";
@@ -965,6 +965,16 @@ const batchOf = (server: StandInServer, state: unknown, featureIds: Record<strin
     createdAt: savedAt,
   });
 
+function Checks(props: { batch: CadBatch; model: RebuiltModel; longestWaitMs?: number }) {
+  const { finished, warning } = useBatchChecks(props.batch, props.model, props.longestWaitMs);
+  return (
+    <>
+      <output>{finished ? "Can merge" : "Waiting"}</output>
+      {warning}
+    </>
+  );
+}
+
 it("warns about a hole that Onshape reports as fine but built somewhere else", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
@@ -985,23 +995,45 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   const measured = vi.spyOn(viewer, "boundsOf");
   // Where a hole from the front belongs, then the sealed pocket Onshape once made and called fine.
   viewer.boxes = { FBuiltHole: { min: [0.0086, -0.025, 0.0045], max: [0.0114, -0.019, 0.0075] } };
-  await screen.rerender(<CadBatchChecks batch={ready} viewer={viewer} />);
+  await screen.rerender(<Checks batch={ready} model={viewer} />);
   await expect.poll(() => measured.mock.settledResults.length).toBe(1);
   await act(() => {});
   expect(screen.container.querySelector("[role=alert]")).toBeNull();
   viewer.boxes = { FBuiltHole: { min: [0.0086, 0, 0.0045], max: [0.0114, 0.0069, 0.0075] } };
-  await screen.rerender(<CadBatchChecks batch={{ ...ready }} viewer={viewer} />);
+  await screen.rerender(<Checks batch={{ ...ready }} model={viewer} />);
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
   // Onshape would not say what the hole made, which does not mean that it is misplaced.
   viewer.boxes = {};
   await screen.rerender(
-    <CadBatchChecks batch={{ ...ready, batchId: CadBatchId.make("batch-2") }} viewer={viewer} />,
+    <Checks batch={{ ...ready, batchId: CadBatchId.make("batch-2") }} model={viewer} />,
   );
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Weaver could not check where the new holes landed. Look before merging.");
+
+  // A model that never loads, and one that never answers, hold the merge back only for so long.
+  const waiting = screen.getByText("Waiting", { exact: true });
+  const canMerge = screen.getByText("Can merge", { exact: true });
+  const silent = { boundsOf: () => new Promise<null>(() => {}) };
+  for (const [batchId, model] of [
+    ["batch-3", null],
+    ["batch-4", silent],
+  ] as const) {
+    const batch = { ...ready, batchId: CadBatchId.make(batchId) };
+    await screen.rerender(<Checks batch={batch} model={model} longestWaitMs={2_000} />);
+    await expect.element(waiting).toBeVisible();
+    await expect.element(canMerge).toBeVisible();
+    await expect.element(screen.getByRole("alert")).toMatchTextContent(/could not check/);
+  }
+  // Without a new hole there is nothing that could not be checked.
+  const plan = { ...ready.plan, operations: [] };
+  const plain = { ...ready, batchId: CadBatchId.make("batch-5"), plan };
+  await screen.rerender(<Checks batch={plain} model={null} longestWaitMs={2_000} />);
+  await expect.element(waiting).toBeVisible();
+  await expect.element(canMerge).toBeVisible();
+  expect(screen.container.querySelector("[role=alert]")).toBeNull();
 });
 
 it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {
