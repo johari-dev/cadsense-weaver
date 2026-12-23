@@ -60,8 +60,8 @@ export const CadDraftVersionSummary = Schema.Struct({
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 
 /**
- * The draft as one edit left it. Import and sync start the history over: a version from an older base
- * would undo what others changed in Onshape since.
+ * The draft as one edit left it. A successful import or sync starts the history over, because a
+ * version from an older base would undo what others changed in Onshape since. A failed one keeps it.
  */
 export const CadDraftVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
