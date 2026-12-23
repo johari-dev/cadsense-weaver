@@ -1,0 +1,190 @@
+[
+  {
+    "_tag": "add-feature",
+    "feature": {
+      "featureId": "FSideHolePoint_1",
+      "featureType": "newSketch",
+      "name": "Side hole point",
+      "suppressed": false,
+      "btType": "BTMSketch-151",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"Fu0xCdVJqnUeu0z_0\") + \"opExtrude\", CapType.END, EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchPoint-158",
+          "isConstruction": true,
+          "isUserPoint": true,
+          "entityId": "p",
+          "parameters": [],
+          "x": 0.025,
+          "y": 0
+        }
+      ],
+      "constraints": [
+        {
+          "btType": "BTMSketchConstraint-2",
+          "constraintType": "HORIZONTAL",
+          "entityId": "alignBore",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "value": "p",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterQueryList-148",
+              "queries": [
+                {
+                  "btType": "BTMIndividualQuery-138",
+                  "queryString": "query=qBodyType(qCreatedBy(makeId(\"FO5J1NMFuyJMHAK_1\"), EntityType.VERTEX), BodyType.POINT);"
+                }
+              ],
+              "parameterId": "externalSecond"
+            }
+          ]
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "constraintType": "DISTANCE",
+          "entityId": "boreOffset",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "value": "p",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterQueryList-148",
+              "queries": [
+                {
+                  "btType": "BTMIndividualQuery-138",
+                  "queryString": "query=qBodyType(qCreatedBy(makeId(\"FO5J1NMFuyJMHAK_1\"), EntityType.VERTEX), BodyType.POINT);"
+                }
+              ],
+              "parameterId": "externalSecond"
+            },
+            {
+              "btType": "BTMParameterEnum-145",
+              "enumName": "DimensionDirection",
+              "value": "HORIZONTAL",
+              "parameterId": "direction"
+            },
+            {
+              "btType": "BTMParameterQuantity-147",
+              "isInteger": false,
+              "value": 0,
+              "expression": "25 mm",
+              "parameterId": "length"
+            }
+          ]
+        }
+      ]
+    },
+    "afterFeatureId": "FEvBCnzgXP9N4WH_1"
+  },
+  {
+    "_tag": "add-feature",
+    "feature": {
+      "featureId": "FSideHole_1",
+      "featureType": "hole",
+      "name": "Side hole",
+      "suppressed": false,
+      "btType": "BTMFeature-134",
+      "parameters": [
+        {
+          "btType": "BTMParameterBoolean-144",
+          "value": true,
+          "parameterId": "isV2"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "enumName": "HoleVersion",
+          "value": "V3",
+          "parameterId": "holeVersion"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "enumName": "UnitsSystem",
+          "value": "METRIC",
+          "parameterId": "unitsSystem"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "enumName": "HoleStyle",
+          "value": "SIMPLE",
+          "parameterId": "styleV2"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "enumName": "HoleEndStyleV2",
+          "value": "THROUGH",
+          "parameterId": "endStyleV2"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "enumName": "HoleStartStyle",
+          "value": "SKETCH",
+          "parameterId": "startStyle"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "value": false,
+          "parameterId": "oppositeDirection"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "value": 0,
+          "expression": "5 mm",
+          "parameterId": "holeDiameterV3"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qBodyType(qCreatedBy(makeId(\"FSideHolePoint_1\"), EntityType.VERTEX), BodyType.POINT);"
+            }
+          ],
+          "parameterId": "locations"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qBodyType(qCreatedBy(makeId(\"Fu0xCdVJqnUeu0z_0\"), EntityType.BODY), BodyType.SOLID);"
+            }
+          ],
+          "parameterId": "scope"
+        },
+        {
+          "btType": "BTMParameterLookupTablePath-1419",
+          "value": {
+            "size": "5",
+            "holeType": "Drilled"
+          },
+          "parameterId": "isoHoleTableEx"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "value": 0,
+          "expression": "10 mm",
+          "parameterId": "tappedDepthV3"
+        }
+      ]
+    },
+    "afterFeatureId": "FSideHolePoint_1"
+  }
+]
