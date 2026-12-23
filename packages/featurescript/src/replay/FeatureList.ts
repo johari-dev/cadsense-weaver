@@ -285,6 +285,9 @@ const query = (json: QueryJson): string => {
 const picked = (input: string, text: string, index: number) =>
   `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}}) as Query)`;
 
+/** A query as a feature's input holds it, for resolving one before it's in a feature. */
+export const pickText = (query: string) => picked("picked", safeQuery(query), 0);
+
 /** `owner` says whose input it is: a feature's id, then a constraint or list item in it, by `/`. */
 function parameterValue(
   parameter: ParameterJson,

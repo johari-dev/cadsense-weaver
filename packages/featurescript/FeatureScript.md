@@ -54,6 +54,16 @@ the wrong one. Resolved so far: default and construction planes, sketch regions,
 sides, caps, edges and corners, boolean copies, merges, split pieces and new edges, the faces and
 edges fillets and chamfers leave, and pattern copies.
 
+The other way round, a rebuild's `pick(entityId)` gives the query for a face or edge someone picked
+on the local shape (`WritePick.ts`), or says why there's none. It's resolved as a feature's input
+would be and must find that entity alone. It never goes by position. By default it only uses forms
+Onshape is known to take from a new feature: planes, sketch curves, points and a sketch's only
+region, and the end faces of an extrude that adds material and only ever made one. If a later size
+cuts such a face in two, or a sketch in more regions, the query means the pieces that are left. If
+the extrude gets another end of its own, it means that one too, as std describes `qCapEntity`.
+`pick(id, { saved: true })` writes Onshape's own saved text, which also covers sides and edges.
+Whether Onshape takes that from a new feature isn't recorded yet, so don't send it there.
+
 A list that's edited over and over goes through one studio, `runtime.partStudio()`: its `rebuild`
 keeps every feature before the first changed one from the last time (`replay/PartStudio.ts`). That
 only works because no operation changes a shape it was given, so run booleans through `runOn`,
