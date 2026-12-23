@@ -32,7 +32,7 @@ import { PROPERTY_ACCURACY } from "./edges.ts";
  */
 
 /** Volume of a solid (or compound of solids), in cubic meters. */
-function volumeOf(oc: Oc, shape: Shape): number {
+export function volumeOf(oc: Oc, shape: Shape): number {
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
   return props.Mass();

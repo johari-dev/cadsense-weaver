@@ -9,7 +9,8 @@ import { partStudio, solidVolumes, type Step } from "./partStudio.ts";
  * other too; parts that only touch are joined, or share a face afterwards; a part the tool doesn't
  * reach changes; a part comes out as another one, or with its attributes; a part the tool takes away
  * whole stays; the faces the tool left are found in only one of the parts, where they were trimmed or where they're
- * the tool's own as they were; a part cuts itself; what the targets' order
+ * the tool's own as they were; a part that a tool only touches gets new edges, made by the cut, or
+ * counts as cut; a pick doesn't stop where the cut runs on from what was there; a part cuts itself; what the targets' order
  * is changes the result; two parts that both hold the whole tool come out as one; a face two parts
  * share is lost, or counts as made by the cut, where only one of them changed or both did.
  */
@@ -180,6 +181,81 @@ describe("cutting several parts at once", () => {
     expect(parts["second"]).toEqual([1, 2336, 12, 1]);
     const inside = result.features.at(-1)!.console.find((text) => text.startsWith("inside"));
     expect(inside?.trim()).toBe("inside 12 24 0 0");
+  });
+
+  it("leaves a part it takes nothing from as it was, and says where it lies against it", () => {
+    /** Faces, edges and vertices the cut may have made too, by the attribute of their body. */
+    const doubtful = (result: ReturnType<typeof run>["run"], id: string) => {
+      const all = [...result.geometry!.entities.values()];
+      const own = all.find(
+        ({ type, attributes }) => type === "BODY" && attributes.some(({ name }) => name === id),
+      )!;
+      return all.filter(
+        ({ body, maybeCreatedBy = [] }) =>
+          body === own.id && maybeCreatedBy.some((maker) => maker.at(-1) === "cut"),
+      ).length;
+    };
+    const holed = (id: string, x: number) => `${block(id, [x, 0, 0], [x + 20, 20, 10])}
+      ${block(`${id}Room`, [x + 5, 5, 4], [x + 15, 15, 20])}
+      opBoolean(context, id + "${id}Hollow", { "tools" : qCreatedBy(id + "${id}Room", EntityType.BODY), "targets" : qCreatedBy(id + "${id}", EntityType.BODY), "operationType" : BooleanOperationType.SUBTRACTION });
+      const ${id}Before = evaluateQuery(context, qOwnedByBody(qCreatedBy(id + "${id}", EntityType.BODY)));`;
+    const still = (id: string) =>
+      `println("${id}Still " ~ size(${id}Before) ~ " " ~ size(evaluateQuery(context, qUnion(${id}Before))) ~ " " ~ size(evaluateQuery(context, qOwnedByBody(qCreatedBy(id + "${id}", EntityType.BODY)))) ~ " 0");`;
+    const against = (tool: string) => {
+      const { run: result, parts } = run(
+        ["first", "other"],
+        holed("first", 0),
+        block("other", [0, 20, 0], [20, 40, 10]),
+        tool,
+        cut(["first", "other"]),
+        still("first"),
+      );
+      const says = result.features.at(-1)!.console.find((text) => text.startsWith("firstStill"));
+      const [, before, found, after] = says!.trim().split(" ").map(Number);
+      expect([found, after]).toEqual([before, before]);
+      expect(parts["first"]![1]).toBeCloseTo(4000 - 600, 6);
+      return { result, other: parts["other"]![1] };
+    };
+    // Flush with the side they share, cutting the other one: it only stands against the first.
+    const beside = against(block("tool", [5, 20, 4], [15, 30, 20]));
+    expect(beside.other).toBeCloseTo(4000 - 600, 6);
+    expect(doubtful(beside.result, "first")).toBe(0);
+    // One end of the tool fills the space the first already has, and the other cuts.
+    const inside = against(`${block("toolA", [5, 5, 4], [15, 15, 20])}
+      ${block("toolB", [5, 25, 4], [15, 35, 20])}
+      ${block("bridge", [5, 5, 15], [15, 35, 20])}
+      opBoolean(context, id + "tool", { "tools" : qUnion([qCreatedBy(id + "toolA", EntityType.BODY), qCreatedBy(id + "toolB", EntityType.BODY), qCreatedBy(id + "bridge", EntityType.BODY)]), "operationType" : BooleanOperationType.UNION });`);
+    expect(inside.other).toBeCloseTo(4000 - 600, 6);
+    expect(doubtful(inside.result, "first")).toBeGreaterThan(0);
+  });
+
+  it("marks what a hole runs on from, where an older one was", () => {
+    const hole = (id: string, depth: number) => `opHole(context, id + "${id}", {
+        "holeDefinition" : holeDefinition([
+          holeProfile(HolePositionReference.AXIS_POINT, 0 * millimeter, 0 * millimeter),
+          holeProfile(HolePositionReference.AXIS_POINT, 0 * millimeter, 2 * millimeter),
+          holeProfile(HolePositionReference.AXIS_POINT, ${depth} * millimeter, 2 * millimeter),
+          holeProfile(HolePositionReference.AXIS_POINT, ${depth} * millimeter, 0 * millimeter)
+        ]),
+        "axes" : [line(vector(10, 10, 10) * millimeter, vector(0, 0, -1))],
+        "targets" : ${targets(["block"])}
+      });`;
+    const { volumes, run: result } = run(
+      ["block"],
+      block("block", [0, 0, 0], [20, 20, 10]),
+      hole("old", 4),
+      hole("deeper", 7),
+    );
+    expect(volumes).toEqual([expect.closeTo(4000 - Math.PI * 4 * 7, 2)]);
+    const walls = [...result.geometry!.entities.values()].filter(
+      ({ type, createdBy }) => type === "FACE" && createdBy.at(-1) === "old",
+    );
+    expect(walls.length).toBeGreaterThan(0);
+    expect(
+      walls.every(({ maybeCreatedBy = [] }) =>
+        maybeCreatedBy.some((maker) => maker.at(-1) === "deeper"),
+      ),
+    ).toBe(true);
   });
 
   it("stops where a part would cut itself", () => {

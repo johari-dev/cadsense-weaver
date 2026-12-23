@@ -1,5 +1,6 @@
-import { chainHistory, copyOf, imagesOf, type History } from "../geometry/Model.ts";
-import { ShapeSet, subShapes, toList, type Oc, type Shape } from "../geometry/occt.ts";
+import { chainHistory, copyOf, flatNormal, imagesOf, type History } from "../geometry/Model.ts";
+import { commonOf, ShapeSet, subShapes, toList, type Oc, type Shape } from "../geometry/occt.ts";
+import { volumeOf } from "./faceEdit.ts";
 
 type Cut = InstanceType<Oc["BRepAlgoAPI_Cut"]> | InstanceType<Oc["BRepAlgoAPI_Common"]>;
 interface Result {
@@ -15,10 +16,43 @@ function boxOf(oc: Oc, shape: Shape) {
   return box;
 }
 
+/** Whether tools that cut `target` into `result` took nothing: they lie against it at most. */
+function tookNothing(oc: Oc, target: Shape, result: Shape, tools: readonly Shape[]): boolean {
+  // Only to spare most cuts the exact answer below.
+  const [before, after] = [volumeOf(oc, target), volumeOf(oc, result)];
+  if (Math.abs(before - after) > before * 1e-4) return false;
+  return tools.every((tool) => {
+    const shared = commonOf(oc, target, tool);
+    return !shared.HasErrors() && subShapes(oc, shared.Shape(), "SOLID").length === 0;
+  });
+}
+/** Whether flat faces all lie in one plane, facing the same way. True when there are none. */
+function inOnePlane(oc: Oc, faces: readonly Shape[]): boolean {
+  const planes = faces.map((face) => {
+    const normal = flatNormal(oc, face);
+    if (!normal) return null;
+    const at = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false).Plane().Location();
+    return [...normal, normal[0] * at.X() + normal[1] * at.Y() + normal[2] * at.Z()];
+  });
+  const [first] = planes;
+  return planes.every(
+    (plane) => plane && first && plane.every((value, i) => Math.abs(value - first[i]!) < 1e-9),
+  );
+}
+const PARTS = ["FACE", "EDGE", "VERTEX"] as const;
+
 /** What cutting several parts came to, as `replaceBodies` takes it. */
 export interface CutParts {
-  /** The targets a tool could reach. The others stay as they are. */
+  /** The targets the tools took something from. The others stay as they are. */
   readonly cut: readonly string[];
+  /**
+   * Targets nothing was taken from, though the tools fit into a space they have, like a pocket cut
+   * twice. Whether Onshape counts what a tool lies against as the cut's isn't known. One that a tool
+   * only stands against, along a single plane, isn't here: the cut has nothing to do with it.
+   */
+  readonly against: readonly string[];
+  /** The faces, edges and vertices one of a tool's ended up on or against, in every target. */
+  readonly onto: (shape: Shape) => readonly Shape[];
   readonly results: readonly { readonly shape: Shape; readonly from: string }[];
   /** What became of a target's own shapes, by its id: only its own cut counts. */
   readonly historyFor: (body: string) => History | undefined;
@@ -46,6 +80,8 @@ export function cutEach(
   /** The cuts made, each with the tools that went into it. */
   const cuts: { readonly history: History; readonly by: readonly Shape[] }[] = [];
   const solids = new ShapeSet<true>(oc);
+  const against: string[] = [];
+  const beside = new ShapeSet<Shape[]>(oc);
   for (const { id, shape: target } of targets) {
     const box = boxes && boxOf(oc, target);
     const by = boxes ? tools.filter((_, i) => !box!.IsOut(boxes[i]!)) : tools;
@@ -60,6 +96,26 @@ export function cutEach(
     algorithm.SetTools(toList(oc, by));
     let result = finish(algorithm, [target, ...by]);
     if (!result) return null;
+    if (kind === "Cut" && tookNothing(oc, target, result.shape, by)) {
+      const { history } = result;
+      const touching = new ShapeSet<Shape[]>(oc);
+      for (const type of PARTS)
+        for (const part of by.flatMap((tool) => subShapes(oc, tool, type)))
+          for (const image of imagesOf(history, part))
+            touching.set(image, [...(touching.get(image) ?? []), part]);
+      const touched = PARTS.flatMap((type) =>
+        subShapes(oc, target, type).flatMap((part) =>
+          imagesOf(history, part).flatMap((image) =>
+            (touching.get(image) ?? []).map((tool) => ({ type, part, tool })),
+          ),
+        ),
+      );
+      const faces = touched.filter(({ type }) => type === "FACE").map(({ part }) => part);
+      if (inOnePlane(oc, faces)) continue;
+      against.push(id);
+      for (const { part, tool } of touched) beside.set(tool, [...(beside.get(tool) ?? []), part]);
+      continue;
+    }
     // Two parts around one tool both keep the tool itself. Each is a part of its own.
     if (subShapes(oc, result.shape, "SOLID").some((solid) => solids.has(solid))) {
       const copy = copyOf(oc, result.shape);
@@ -94,6 +150,8 @@ export function cutEach(
   };
   return {
     cut: [...histories.keys()],
+    against,
+    onto: (shape) => [...images(shape), ...(beside.get(shape) ?? [])],
     results,
     historyFor: (body) => histories.get(body),
     history: {

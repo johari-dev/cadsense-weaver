@@ -4,6 +4,8 @@ import {
   historyOf,
   ordered,
   removeBodies,
+  imagesOf,
+  mayHaveMade,
   replaceBodies,
   sameAttributeType,
   updateEntities,
@@ -534,16 +536,36 @@ export const GEOMETRY_BUILTINS = {
     const untouched = new Set(
       parts ? targets.map(({ id }) => id).filter((id) => !parts.cut.includes(id)) : [],
     );
-    model.geometry = replaceBodies(oc, model.geometry, {
+    const before = model.geometry;
+    const kind = operation === "UNION" ? "join" : operation === "SUBTRACTION" ? "cut" : "common";
+    const replaced = replaceBodies(oc, before, {
       consumed: consumed.map((body) => body.id).filter((id) => !untouched.has(id)),
       keepIds: keepIds.filter((id) => !untouched.has(id)),
       keepIdBy,
       results: done.results.map((result) => ({ ...result, bodyType: "SOLID" as const })),
       history: done.history,
       ...(parts ? { historyFor: parts.historyFor } : {}),
-      boolean: operation === "UNION" ? "join" : operation === "SUBTRACTION" ? "cut" : "common",
+      boolean: kind,
       createdBy: idOf(id),
-    }).state;
+    });
+    // Bodies that stay as they were, though what they're made of is in the result too.
+    const stay = new Set(keepTools ? (parts ? tools : [...tools, ...targets]) : []);
+    const into = new Set([...(stay.size ? replaced.ids : []), ...(parts?.against ?? [])]);
+    const from = new Set((into.size ? (stay.size ? [...stay] : tools) : []).map((body) => body.id));
+    model.geometry = into.size
+      ? mayHaveMade(
+          oc,
+          replaced.state,
+          into,
+          [...before.entities.values()]
+            .filter((entity) => from.has(entity.body) && entity.type !== "BODY")
+            .map(({ shape, createdBy, alsoCreatedBy = [], maybeCreatedBy = [] }) => ({
+              shape,
+              makers: [idOf(id), createdBy, ...alsoCreatedBy, ...maybeCreatedBy],
+            })),
+          { kind, onto: parts?.onto ?? ((shape) => imagesOf(done.history, shape)) },
+        )
+      : replaced.state;
     return undefined;
   },
 

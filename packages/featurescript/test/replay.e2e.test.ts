@@ -2393,6 +2393,70 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(facesOf(replay(apart), "Wide_1_2")).toBe(5);
     expect(why(replay([...apart, plane("Wide_1_2")]))).not.toMatch(/isn't known/);
 
+    // So it is when a Boolean feature cuts with a part that stays.
+    const bars = (id: string, [x1, x2]: readonly [number, number]) => [
+      ...pocket("Old_1", [5, 15]),
+      feature("Up_2", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "6 mm"),
+      ]),
+      rectangle(`${id}_1`, made("DUMMY", "FACE", "Up_2/planeOp"), [x1, 5], [x2, 15]),
+      extrude(`${id}_2`, regionsOf(`${id}_1`), "20 mm", "NEW"),
+      feature("Cut_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", `qCreatedBy(makeId("${id}_2"), EntityType.BODY)`),
+        written("targets", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        flag("keepTools", true),
+      ]),
+    ];
+    const kept = replay([...block, ...bars("Bar_1", [15, 25])]);
+    expect(kept.last.status, why(kept)).toBe("OK");
+    expect(kept.volumes.toSorted((a, b) => a - b)).toEqual([
+      expect.closeTo(2000, 6),
+      expect.closeTo(8000 - 800, 6),
+    ]);
+    for (const id of ["Cut_1", "Bar_1_2"])
+      expect(why(replay([...block, ...bars("Bar_1", [15, 25]), plane(id)]))).toMatch(
+        new RegExp(`what ${id} split, ran on from`),
+      );
+
+    // A pocket up to the end of a block, where another block stands: only the first one is cut.
+    const beside = replay([
+      ...block,
+      rectangle("Next_1", TOP, [40, 0], [60, 20]),
+      extrude("Next_2", regionsOf("Next_1"), "10 mm", "NEW"),
+      rectangle("Slot_1", cap("Block_2", "Block_1"), [30, 5], [40, 15]),
+      feature("Slot_2", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "REMOVE"),
+        regionsOf("Slot_1"),
+        choice("endBound", "BoundingType", "BLIND"),
+        flag("oppositeDirection", true),
+        amount("depth", "4 mm"),
+        flag("defaultScope", true),
+      ]),
+    ]);
+    expect(facesOf(beside, "Slot_2")).toBe(4);
+    const solids = [...beside.run.geometry!.entities.values()].filter(
+      ({ bodyType }) => bodyType === "SOLID",
+    );
+    for (const [type, count] of [
+      ["FACE", 6],
+      ["EDGE", 12],
+      ["VERTEX", 8],
+    ] as const)
+      expect(
+        solids.filter((entity) => entity.type === type && entity.createdBy[0] === "Next_2"),
+      ).toHaveLength(count);
+    // The face it runs up to isn't the slot's, and neither is it a doubtful one.
+    expect(
+      solids.some(
+        ({ createdBy, maybeCreatedBy }) =>
+          createdBy[0] === "Next_2" && maybeCreatedBy !== undefined,
+      ),
+    ).toBe(false);
+
     // A bar right through a block splits its own sides and edges, which are its own either way.
     const barred = replay([
       ...block,
