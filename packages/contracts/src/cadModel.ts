@@ -45,6 +45,8 @@ export const CadPart = Schema.Struct({
   /**
    * Onshape's ids in the mesh's face and edge order. They differ between parts that share a mesh.
    * A feature can name ids that are in no part, because a later feature consumed them.
+   * In a `local` model they are this computer's own and change with every rebuild. Onshape does not
+   * know them, so never save one in a feature.
    */
   faceIds: Schema.Array(Schema.String),
   edgeIds: Schema.Array(Schema.String),
@@ -91,10 +93,14 @@ export const CadModelHeader = Schema.Struct({
 });
 export type CadModelHeader = typeof CadModelHeader.Type;
 
-/** Which of a thread's models: the local copy as last synced, or what a batch rebuilt on its branch. */
+/**
+ * Which of a thread's models: the local copy as last synced, what a batch rebuilt on its branch, or
+ * the draft as rebuilt on this computer, which Onshape has not seen (see `CadLocalRebuild`).
+ */
 export const CadModelSource = Schema.Union([
   Schema.TaggedStruct("synced", {}),
   Schema.TaggedStruct("batch", { batchId: CadBatchId }),
+  Schema.TaggedStruct("local", { draftRevision: NonNegativeInt }),
 ]);
 export type CadModelSource = typeof CadModelSource.Type;
 
@@ -103,8 +109,8 @@ export const CadModelFile = Schema.Struct({
   /** Names the content: the same id always means the same bytes. */
   modelId: TrimmedNonEmptyString,
   source: CadModelSource,
-  /** Of the main workspace or the batch's branch, as `source` says. */
-  microversionId: OnshapeMicroversionId,
+  /** Of the main workspace or the batch's branch, as `source` says. Absent for `local`. */
+  microversionId: Schema.optionalKey(OnshapeMicroversionId),
   relativeUrl: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,
 });

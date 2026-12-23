@@ -14,6 +14,7 @@ import {
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
+import { CadLocalRebuild } from "./cadLocalRebuild.ts";
 import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
@@ -26,6 +27,7 @@ export const CAD_WS_METHODS = {
   readHistory: "cad.readHistory",
   readDraftVersion: "cad.readDraftVersion",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
+  subscribeLocalRebuild: "cad.subscribeLocalRebuild",
   apply: "cad.apply",
   merge: "cad.merge",
   checkMerge: "cad.checkMerge",
@@ -324,7 +326,7 @@ export const CadBatchRpcGroup = RpcGroup.make(
 );
 
 /**
- * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
+ * Fails with `no-model` when that source has none, as when a `local` one was replaced by a newer one. A batch's model is saved before the batch leaves
  * `checking`, if it could be read at all. It is dropped once the batch is merged or discarded, and
  * before the batch rebuilds on a new branch, so an earlier rebuild's shape is never shown.
  */
@@ -336,3 +338,17 @@ const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
 
 /** Ready-to-draw models. Served by `apps/server/src/cad/models`. */
 export const CadModelRpcGroup = RpcGroup.make(CadReadModelRpc);
+
+/**
+ * Sends the current state first, then every change. While someone is subscribed, each edit to the
+ * draft is rebuilt on this computer. Never contacts Onshape.
+ */
+const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuild, {
+  payload: CadThreadInput,
+  success: CadLocalRebuild,
+  error: localError,
+  stream: true,
+});
+
+/** The draft rebuilt on this computer. Served by `apps/server/src/cad/local`. */
+export const CadLocalRpcGroup = RpcGroup.make(CadSubscribeLocalRebuildRpc);

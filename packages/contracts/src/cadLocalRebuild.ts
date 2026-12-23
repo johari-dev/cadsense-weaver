@@ -1,0 +1,71 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt } from "./baseSchemas.ts";
+import { OnshapeFeatureId } from "./cadDocument.ts";
+
+/** How one feature of the draft came out on this computer. Onshape has not seen it. */
+export const CadLocalFeature = Schema.Struct({
+  featureId: OnshapeFeatureId,
+  /** `NOT_BUILT` from the feature where the rebuild stopped, unless that one ran and failed. A suppressed feature is `OK`. */
+  status: Schema.Literals(["OK", "INFO", "WARNING", "ERROR", "NOT_BUILT"]),
+  /** Readable, null when there is nothing to say. */
+  message: Schema.NullOr(Schema.String),
+  /** The parameter at fault, when it is known. */
+  parameterId: Schema.NullOr(Schema.String),
+});
+export type CadLocalFeature = typeof CadLocalFeature.Type;
+
+/** Why a rebuild on this computer ended before the last feature. */
+export const CadLocalStop = Schema.Struct({
+  /** The first feature that is not in the shape. Null when the reason is not about one feature. */
+  featureId: Schema.NullOr(OnshapeFeatureId),
+  reason: Schema.Literals([
+    /** This computer cannot build the feature the way Onshape would. Says nothing about whether Onshape can. */
+    "not-supported",
+    /** The feature ran and failed. It may well fail in Onshape too, but only Onshape can tell. */
+    "failed",
+    /** Without the draft's edits, the part does not come out as Onshape has it. So there is no shape. */
+    "differs-from-onshape",
+    "out-of-time",
+    "out-of-memory",
+    "crashed",
+  ]),
+  /** Readable, for the user and for agents. */
+  message: Schema.String,
+});
+export type CadLocalStop = typeof CadLocalStop.Type;
+
+/**
+ * One version of the draft, rebuilt on this computer. Never show it as Onshape's: only the check on a
+ * temporary branch says what Onshape makes of the draft.
+ */
+export const CadLocalResult = Schema.Struct({
+  /** The draft it was built from. Any other revision has edits that are not in here. */
+  draftRevision: NonNegativeInt,
+  /** Every feature of that draft, in build order. */
+  features: Schema.Array(CadLocalFeature),
+  /** Null when all of them are in the shape. */
+  stop: Schema.NullOr(CadLocalStop),
+  /** The draft's changes that the shape does not show, because they come at or after the stop. */
+  leftOut: Schema.Array(
+    Schema.Struct({
+      featureId: OnshapeFeatureId,
+      name: Schema.String,
+      change: Schema.Literals(["added", "edited", "deleted"]),
+    }),
+  ),
+  /**
+   * Whether `readModel` has the shape, as `{ _tag: "local", draftRevision }`. It holds everything up
+   * to the stop. False when nothing solid came out, or when the shape could not be trusted.
+   */
+  hasModel: Schema.Boolean,
+});
+export type CadLocalResult = typeof CadLocalResult.Type;
+
+export const CadLocalRebuild = Schema.Struct({
+  /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
+  rebuilding: Schema.NullOr(NonNegativeInt),
+  /** The last one that finished, which can be of an older draft. Null before the first. */
+  result: Schema.NullOr(CadLocalResult),
+});
+export type CadLocalRebuild = typeof CadLocalRebuild.Type;

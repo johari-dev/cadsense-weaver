@@ -41,6 +41,7 @@ export * from "./mcpApps.ts";
 export * from "./browserProfile.ts";
 export * from "./cadBatch.ts";
 export * from "./cadDocument.ts";
+export * from "./cadLocalRebuild.ts";
 export * from "./cadModel.ts";
 export * from "./cadOnshape.ts";
 export * from "./cadRpc.ts";

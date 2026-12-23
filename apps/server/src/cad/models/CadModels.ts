@@ -45,6 +45,9 @@ const BUILD_PREFIX = "build-";
 /** Far longer than any recorded part needs, so one stuck build cannot hold up the next forever. */
 const BUILD_TIMEOUT = "5 minutes";
 
+/** The models built from Onshape's answers. */
+type SavedSource = Exclude<CadModelSource, { readonly _tag: "local" }>;
+
 /** Ready-to-draw model files, one per distinct model, shared by the threads that show it. */
 export class CadModels extends Context.Service<
   CadModels,
@@ -57,7 +60,7 @@ export class CadModels extends Context.Service<
      */
     readonly save: (input: {
       readonly threadId: ThreadId;
-      readonly source: CadModelSource;
+      readonly source: SavedSource;
       readonly microversionId: OnshapeMicroversionId;
       /** Binary glTF with a node per face and face appearances. */
       readonly facesGlb: Uint8Array;
@@ -105,7 +108,7 @@ const make = Effect.gen(function* () {
 
   /** How often each batch's model was dropped, so a build that began before the last drop is not kept. */
   const drops = new Map<CadBatchId, number>();
-  const dropsOf = (source: CadModelSource) =>
+  const dropsOf = (source: SavedSource) =>
     source._tag === "batch" ? (drops.get(source.batchId) ?? 0) : 0;
 
   const modelPath = (modelId: string) => cadModelPath(path, stateDir, modelId);
@@ -322,7 +325,11 @@ const make = Effect.gen(function* () {
         return yield* new CadRequestError({ reason: "no-model" });
       const { synced, batch } = yield* readThreadModels(recordPath);
       const model =
-        source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;
+        source._tag === "synced"
+          ? synced
+          : source._tag === "batch" && batch?.batchId === source.batchId
+            ? batch
+            : null;
       if (model === null) return yield* new CadRequestError({ reason: "no-model" });
       const { modelId, microversionId } = model;
       return yield* describe({ modelId, microversionId, source });

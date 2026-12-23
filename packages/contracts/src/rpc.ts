@@ -50,6 +50,7 @@ import {
 import { ClientActivityReportInput } from "./background.ts";
 import {
   CadBatchRpcGroup,
+  CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
   CadSessionRpcGroup,
@@ -1111,5 +1112,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 )
-  .merge(CadSessionRpcGroup, CadMirrorRpcGroup, CadBatchRpcGroup, CadModelRpcGroup)
+  .merge(
+    CadSessionRpcGroup,
+    CadMirrorRpcGroup,
+    CadBatchRpcGroup,
+    CadLocalRpcGroup,
+    CadModelRpcGroup,
+  )
   .middleware(RpcScopeAuthorization);

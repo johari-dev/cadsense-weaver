@@ -1,12 +1,15 @@
 import {
   CAD_WS_METHODS,
   CadBatchRpcGroup,
+  CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
+  CadNotAvailableError,
   CadSessionRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as CadBatches from "./batch/CadBatches.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
@@ -43,6 +46,11 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.subscribeBatch]: (input) => batches.latest(input),
       }),
     ),
+  ),
+  CadLocalRpcGroup.toLayer(
+    CadLocalRpcGroup.of({
+      [CAD_WS_METHODS.subscribeLocalRebuild]: () => Stream.fail(new CadNotAvailableError()),
+    }),
   ),
   CadModelRpcGroup.toLayer(
     Effect.map(CadModels.CadModels, (models) =>
