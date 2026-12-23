@@ -96,7 +96,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const isCured = JSON.stringify(features).includes('"21 mm"');
   for (const { featureId, name } of features) {
     send({ type: "feature", id, featureId });
-    if (name === "Someone's feature" && !isCured) while (true);
+    if (name === "Someone's feature" && !isCured) {
+      fs.writeFileSync(process.argv[1] + ".stuck", "");
+      while (true);
+    }
   }
   if (crash !== undefined) {
     if (crash === "drawn") send({ type: "drawing", id });
@@ -130,6 +133,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     { readonly milestoneId: CadMilestoneId; readonly bytes: string }
   >();
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let afterSave: Effect.Effect<void> = Effect.void;
   let featureStatuses: CadManifest["featureStatuses"] = {};
   const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
@@ -173,6 +177,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.map((onshapePath) => ({
                 onshapePath,
                 localRevision: saved.get(threadId)?.revision ?? null,
+                milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
             ),
           dropLocal: (threadId, kind) =>
@@ -192,6 +197,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                   });
                 return true;
               }),
+              Effect.tap(() => afterSave),
             ),
         }),
       ),
@@ -234,6 +240,19 @@ const startWorld = Effect.fn("startWorld")(function* (
       yield* fs.writeFileString(file, text);
       return file;
     }),
+    /** Starts to watch, and gives the wait for the puppet to be inside a feature that never ends. */
+    watchForStuck: Effect.gen(function* () {
+      const watching = yield* Deferred.make<void>();
+      const stuck = yield* fs
+        .watch(folder, { onReady: () => Deferred.doneUnsafe(watching, Effect.void) })
+        .pipe(
+          Stream.filter((event) => event.path.endsWith(".stuck")),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(watching);
+      return Fiber.join(stuck);
+    }),
     /** How often the puppet was asked to compare with this file. */
     timesCompared: (file: string) =>
       fs.readFileString(`${file}.asked`).pipe(Effect.map((asked) => asked.length)),
@@ -244,6 +263,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
       onshape = null;
+    },
+    /** Runs after each model is stored. */
+    afterSave: (effect: Effect.Effect<void>) => {
+      afterSave = effect;
     },
     /** Runs before each model is stored. */
     beforeSave: (effect: Effect.Effect<void>) => {
@@ -926,6 +949,27 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
   ),
 );
 
+it.live(
+  "S4 a milestone whose shape a sync dropped is built again before it is said to be there",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        const milestone = yield* world.keep("Start");
+        // The same model stored again takes this one along, and nothing else tells of it.
+        let drops = 0;
+        world.afterSave(
+          Effect.sync(() => {
+            if (++drops === 1) world.savedMilestones.delete(mine);
+          }),
+        );
+        assert.isTrue((yield* world.rebuildMilestone(milestone)).hasModel);
+        assert.isTrue(world.savedMilestones.has(mine));
+        assert.strictEqual(drops, 2);
+      }),
+    ),
+);
+
 it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =>
   run(
     Effect.gen(function* () {
@@ -934,10 +978,13 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       yield* world.edit(mine, [addLast(stuck, plate.at(-1)!.featureId)]);
       const milestone = yield* world.keep("Stuck");
       yield* world.edit(mine, [{ _tag: "delete-feature", featureId: stuck.featureId }]);
+      const isStuck = yield* world.watchForStuck;
       const looking = yield* Effect.forkScoped(world.rebuildMilestone(milestone));
-      yield* Effect.yieldNow;
+      yield* isStuck;
+      const draft = yield* Effect.forkScoped(world.rebuild());
       yield* Fiber.interrupt(looking);
-      assert.isTrue((yield* world.rebuild()).hasModel);
+      assert.isFalse(world.savedMilestones.has(mine));
+      assert.isTrue((yield* Fiber.join(draft)).hasModel);
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });

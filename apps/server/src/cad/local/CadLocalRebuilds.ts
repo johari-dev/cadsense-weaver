@@ -451,25 +451,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     },
   );
 
-  const milestoneNow = Effect.fn("CadLocalRebuilds.milestoneNow")(function* (
-    input: CadReadMilestoneInput,
-  ) {
-    const { draft, canRestore } = yield* mirror.milestoneDraft(input);
-    const entry = yield* entryOf(input.threadId);
-    const { onshapePath } = yield* models.shapesOf(input.threadId);
-    return {
-      entry,
-      draft,
-      canRestore,
-      base: yield* baseOf(input.threadId, entry, draft, onshapePath),
-    };
-  });
-
   const buildMilestone = Effect.fn("CadLocalRebuilds.buildMilestone")(function* (
     input: CadReadMilestoneInput,
   ): Effect.fn.Return<CadLocalResult, CadLocalError | PlatformError.PlatformError> {
     const { threadId, milestoneId } = input;
-    const { entry, draft, canRestore, base } = yield* milestoneNow(input);
+    const { draft, canRestore } = yield* mirror.milestoneDraft(input);
     if (!canRestore) {
       yield* models.dropLocal(threadId, "milestone");
       return {
@@ -480,16 +466,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         hasModel: false,
       };
     }
+    const entry = yield* entryOf(threadId);
+    const { onshapePath } = yield* models.shapesOf(threadId);
+    const base = yield* baseOf(threadId, entry, draft, onshapePath);
     const source = { _tag: "milestone", milestoneId } as const;
     const modelPath = `${entry.modelPath}.milestone`;
     const result = yield* rebuildAs(threadId, source, modelPath, base, draft);
-    // A sync or an import meanwhile puts it on another base, or on none.
-    const now = yield* milestoneNow(input);
-    const isSame =
+
+    // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
+    const now = yield* mirror.milestoneDraft(input);
+    const shapes = yield* models.shapesOf(threadId);
+    const isStill =
       now.canRestore &&
-      sameJson(now.base.request, base.request) &&
+      (!result.hasModel || shapes.milestoneId === milestoneId) &&
+      sameJson(yield* baseRequest(threadId, now.draft, shapes.onshapePath), base.request) &&
       sameJson(now.draft.workingFeatures, draft.workingFeatures);
-    return isSame ? result : yield* buildMilestone(input);
+    return isStill ? result : yield* buildMilestone(input);
   });
 
   const rebuildMilestone: CadLocalRebuilds["Service"]["rebuildMilestone"] = (input) =>

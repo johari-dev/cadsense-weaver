@@ -98,12 +98,14 @@ export class CadModels extends Context.Service<
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * The file of Onshape's own shape as last synced, null when Onshape has nothing to draw, and the
-     * draft that the local model is of, null when there is none.
+     * draft and the milestone that this computer's models are of, null when there is none.
      */
-    readonly shapesOf: (
-      threadId: ThreadId,
-    ) => Effect.Effect<
-      { readonly onshapePath: string | null; readonly localRevision: number | null },
+    readonly shapesOf: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly onshapePath: string | null;
+        readonly localRevision: number | null;
+        readonly milestoneId: CadMilestoneId | null;
+      },
       CadLocalError
     >;
     /** Call when a batch is merged or discarded, and before it rebuilds on a new branch. Does nothing without a model. */
@@ -390,11 +392,13 @@ const make = Effect.gen(function* () {
 
   const readShapes = Effect.fnUntraced(function* (threadId: ThreadId) {
     const recordPath = yield* threadPath(threadId);
-    if (!(yield* fs.exists(recordPath))) return { onshapePath: null, localRevision: null };
-    const { synced, local } = yield* readThreadModels(recordPath);
+    if (!(yield* fs.exists(recordPath)))
+      return { onshapePath: null, localRevision: null, milestoneId: null };
+    const { synced, local, milestone } = yield* readThreadModels(recordPath);
     return {
       onshapePath: synced && modelPath(synced.modelId),
       localRevision: local?.draftRevision ?? null,
+      milestoneId: milestone?.milestoneId ?? null,
     };
   });
   const shapesOf = Effect.fn("CadModels.shapesOf")(readShapes, Effect.catch(localFailed));

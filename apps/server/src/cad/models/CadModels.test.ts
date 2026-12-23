@@ -638,7 +638,11 @@ it.layer(layerTest)("CadModels", (it) => {
       expect((yield* models.shapesOf(threadId)).localRevision).toBe(3);
       yield* models.dropSynced({ threadId });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
-      expect(yield* models.shapesOf(threadId)).toEqual({ onshapePath: null, localRevision: null });
+      expect(yield* models.shapesOf(threadId)).toEqual({
+        onshapePath: null,
+        localRevision: null,
+        milestoneId: null,
+      });
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

@@ -218,7 +218,7 @@ const makeModels = () => {
         ),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
+      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
       dropBatch: () => Effect.void,
     }),
   };
@@ -2266,7 +2266,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* fs.writeFileString(path.join(folder, second!), '{"formatVersion":1,"mile');
       yield* fs.writeFileString(path.join(directory, "..", "local-copy.json"), "{");
       const restarted = yield* world.restart;
-      expect((yield* milestonesIn(restarted)).map(({ name }) => name)).toEqual(["One", "Three"]);
+      const readable = yield* milestonesIn(restarted);
+      expect(readable.map(({ name }) => name)).toEqual(["One", "Three"]);
+      // Still to be read, but whether it is of this part is not known, and is not claimed either.
+      const one = { threadId, milestoneId: readable[0]!.milestoneId };
+      expect((yield* restarted.readMilestone(one)).workingFeatures).toEqual(start.workingFeatures);
+      expect(yield* Effect.flip(restarted.milestoneDraft(one))).toEqual(
+        requestError("storage-failed"),
+      );
       yield* restarted.importPartStudio({ threadId, url: URL, discardRevision: 0 });
       const { revision } = yield* restarted.readDraft({ threadId });
       yield* restarted.saveMilestone({ threadId, revision, name: "Four" }, "user");

@@ -54,11 +54,11 @@ export const cadEnvironment = {
     label: "environment-data:cad:milestones",
     tag: CAD_WS_METHODS.subscribeMilestones,
   }),
-  /** A milestone's features, which never change. */
+  /** As going back to it now would give it. That depends on the base, so a sync can change it. */
   milestone: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:milestone",
     tag: CAD_WS_METHODS.readMilestone,
-    staleTimeMs: Number.POSITIVE_INFINITY,
+    ...rereadOnNewRevision,
   }),
   saveMilestone: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:save-milestone",
