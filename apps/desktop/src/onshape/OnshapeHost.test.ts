@@ -119,7 +119,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   >;
   let keeper: Pick<
     Observed,
-    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut"
+    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut" | "asksOnce"
   > & {
     readonly afterQuit: Observed["stillSignedIn"];
     readonly afterQuitDuringSave: Observed["stillSignedIn"];
@@ -164,7 +164,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         crash: crashed.crash,
         afterCrash: lost.stillSignedIn,
         savesThatLose: lost.savesThatLose,
-        ...(await kept(["startSignedOut"])),
+        ...(await kept(["startSignedOut", "asksOnce"])),
       };
     };
     [seen, withoutKeyring, shared, keeper] = await Promise.all([
@@ -524,6 +524,11 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       });
       // A server that is being stopped may still notice that the desktop app is gone and say so.
       expect(["disconnected", maybeSent]).toContainEqual(later.restart.newServer.abandoned);
+    });
+
+    it("asks only once who signed in, so that nothing replaces the value it saved", () => {
+      const once = { questions: 1, newest: true };
+      expect(keeper.asksOnce).toEqual({ appCloses: once, userCloses: once });
     });
 
     it("saves the newest value when it quits, so that the user stays signed in", () => {

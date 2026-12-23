@@ -509,7 +509,10 @@ const make = Effect.gen(function* () {
         yield* check;
         const after = signedInAs(yield* SubscriptionRef.get(state));
         // Left open when it was opened while signed in: the user wants to see Onshape.
-        if (before === undefined && after !== undefined) signInWindow?.window.close();
+        if (before !== undefined || after === undefined) return;
+        signInWindow?.window.destroy();
+        // The page also moved on after signing in. With the answer known, that is no reason to ask again.
+        yield* Queue.clear(signInActivity);
       }),
     ),
     Effect.catch((error) =>
