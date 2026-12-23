@@ -21,12 +21,14 @@ export function CadFirstSend(props: {
   readonly threadRef: ScopedThreadRef;
   readonly copy: NonNullable<CadLocalCopyStatus["copy"]>;
   readonly syncing: boolean;
+  /** This sends the draft, and must not seem to send the milestone on screen. */
+  readonly showsMilestone: boolean;
   /** Whether the user asked to send, and so is asked for the link. */
   readonly isAsking: boolean;
   readonly onAsk: () => void;
   readonly onClose: () => void;
 }) {
-  const { threadRef, copy, syncing, isAsking, onAsk, onClose } = props;
+  const { threadRef, copy, syncing, showsMilestone, isAsking, onAsk, onClose } = props;
   const { environmentId, threadId } = threadRef;
   const session = useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} })).data;
   const draft = useEnvironmentQuery(
@@ -49,7 +51,12 @@ export function CadFirstSend(props: {
   // Someone else's edit is known before the panel shows it, and nothing goes that the user cannot see.
   const isShown = draft !== null && draft.revision === copy.draftRevision;
   const canSend =
-    isShown && !isBusy && !syncing && copy.workingFilesProblem === null && url.trim() !== "";
+    isShown &&
+    !showsMilestone &&
+    !isBusy &&
+    !syncing &&
+    copy.workingFilesProblem === null &&
+    url.trim() !== "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening and closing the form removes the button that had the focus, which must go on from there, unless the user is elsewhere by now
   useEffect(() => {
@@ -67,7 +74,7 @@ export function CadFirstSend(props: {
         <p className="min-w-0 flex-1 text-muted-foreground">
           <T>This part is only on this computer.</T>
         </p>
-        {copy.operationCount === 0 ? null : (
+        {copy.operationCount === 0 || showsMilestone ? null : (
           <Button size="xs" onClick={onAsk}>
             <T>Send to Onshape</T>
           </Button>
@@ -128,6 +135,11 @@ export function CadFirstSend(props: {
           </Button>
         </form>
       )}
+      {showsMilestone ? (
+        <p role="status" className="text-muted-foreground">
+          <T>The model shows a milestone. Choose Now to send your draft.</T>
+        </p>
+      ) : null}
       {failed === null ? null : (
         <p id={errorId} role="alert" className="text-destructive-foreground">
           {cadFailureText(failed.error, messages)}

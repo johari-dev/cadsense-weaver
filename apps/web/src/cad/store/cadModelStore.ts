@@ -48,9 +48,12 @@ const RESIZE_SETTLE_MS = 300;
 
 const isServerLost = Schema.is(CadServerLostError);
 
-/** A batch replaces the one before it, so a thread needs room for one still of each kind. */
+/**
+ * A batch replaces the one before it, so a thread needs room for one still of each kind, and for one
+ * of each milestone.
+ */
 const stillKey = (thread: ScopedThreadRef, source: CadModelSource) =>
-  `${scopedThreadKey(thread)}:${source._tag}`;
+  `${scopedThreadKey(thread)}:${source._tag}${source._tag === "milestone" ? `:${source.milestoneId}` : ""}`;
 
 /** The server's answer about one model holds until the panel hears of another revision or batch. */
 const versionOf = (source: CadModelSource, revision: string) =>
@@ -161,8 +164,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
   /**
    * Reports the small picture of a model now and after each capture, until the returned function is
-   * called. Null unless the server has said that the picture is of this very model. Never asks the
-   * viewer for anything. The receiver closes the picture.
+   * called. Null unless the server has said that the picture is of this very model. A milestone never
+   * changes, and the server keeps the shape of one at most, so its picture needs no such answer.
+   * Never asks the viewer for anything. The receiver closes the picture.
    */
   const watchTile = (
     thread: ScopedThreadRef,
@@ -175,12 +179,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let latest: symbol | null = null;
     const report = async () => {
       const turn = (latest = Symbol());
-      if (!isAnswered() && (await stills.getTile(key)) !== null) {
+      const isFixed = source._tag === "milestone";
+      if (!isFixed && !isAnswered() && (await stills.getTile(key)) !== null) {
         // Without an answer there is no picture, and the next capture brings one.
         await ask(thread, source, revision).catch(() => {});
       }
       const last = await stills.getTile(key);
-      const isCurrent = isAnswered() && last !== null && last.modelId === known.get(key)?.modelId;
+      const isCurrent =
+        last !== null && (isFixed || (isAnswered() && last.modelId === known.get(key)?.modelId));
       const tile = isCurrent ? await createImageBitmap(last.tile).catch(() => null) : null;
       if (turn === latest) onTile(tile);
       else tile?.close();

@@ -212,12 +212,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     setTyping((count) => count + 1);
     return () => setTyping((count) => count - 1);
   };
-  // The fields in the feature list outlive a change of the model.
+  // Another draft's shape keeps this layer, but a milestone's takes it away with all that is open.
   const isHeld =
     open !== null ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
-    (typing > 0 && selection?.from === "model");
+    typing > 0 ||
+    deleting !== null;
+  /** Main and the branch are of one version, and a new check gives the branch another shape. */
+  const onScreen = shows === "batch" ? `branch ${props.batch?.checkedBranch}` : "";
   const holdModel = useEffectEvent(props.onHoldModel);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel, which chooses the model, must know while it has to stay, also when this layer goes away or the user chose another model
   useEffect(() => {
@@ -225,7 +228,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     holdModel(true);
     return () => holdModel(false);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- what is held is the model on screen
-  }, [isHeld, modelVersion]);
+  }, [isHeld, modelVersion, onScreen]);
   const tool = open?.tool ?? null;
   const hint = useSizeHint({
     // Without the toolbar the panel has something else where the hint is explained.
@@ -410,9 +413,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   useEffect(() => {
     hasToolbar.current = props.toolbar;
   }, [props.toolbar]);
-  /** Above the toolbar. Without one, the panel has something else in that place. */
+  /** Above the toolbar. Without one, the panel has something else in that place, or is gone itself. */
   const notify = (problem: string) =>
-    hasToolbar.current ? setNotice(problem) : reportLost(problem);
+    hasToolbar.current && root.current !== null ? setNotice(problem) : reportLost(problem);
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
     const problem = await edit(...input);

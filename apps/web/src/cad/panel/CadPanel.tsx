@@ -5,13 +5,15 @@ import {
   type CadBatchId,
   type CadLocalCopyStatus,
   type CadLocalResult,
+  type CadMilestone,
+  type CadMilestoneId,
   type CadModelSource,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
@@ -24,11 +26,13 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { NO_MODEL } from "../edit/useBatchChecks";
+import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { CadBatchCard, MayBeInMain, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
+import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
   type CadShape,
   dismissalOf,
@@ -104,6 +108,23 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     setAsking((now) =>
       now?.threadKey === threadKey && (after === undefined || now.after === after) ? null : now,
     );
+  /** The milestone the user looks at, and whether they want its shape and not another one's. */
+  const [lookingAt, setLookingAt] = useState<{
+    readonly threadKey: string;
+    readonly choice: MilestoneChoice;
+    readonly branch: string | null;
+    readonly isWanted: boolean;
+  } | null>(null);
+  // One that has left the list has nobody to be built for.
+  const isListed = milestonesQuery.data?.some(
+    (one) => one.milestoneId === lookingAt?.choice.milestoneId,
+  );
+  const choice = isListed && lookingAt?.threadKey === threadKey ? lookingAt.choice : null;
+  const milestoneShape = useMilestoneShape(
+    threadRef,
+    choice,
+    localCopy.data?.copy?.onshape?.source.microversionId ?? null,
+  );
 
   const content = () => {
     if (localCopy.data === null) {
@@ -143,17 +164,48 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       synced: true,
       local: hasChanges && rebuild !== null && rebuild.result !== null,
       batch: hasBranch,
-      // The row does not offer one yet.
+      // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,
     };
+    const isInUse = held?.threadKey === threadKey;
     const isHeld =
-      held?.threadKey === threadKey &&
-      (branch === null || held.branch === branch) &&
-      canStay[held.source._tag];
-    const source = isHeld ? held.source : wanted;
-    const result = isHeld ? held.result : (rebuild?.result ?? null);
+      isInUse && (branch === null || held.branch === branch) && canStay[held.source._tag];
+    const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
+    const milestone = milestones.find((one) => one.milestoneId === choice?.milestoneId) ?? null;
+    // It gives way for good, or it would be back on screen once the branch is gone.
+    if (choice !== null && lookingAt?.isWanted && branch !== null && lookingAt.branch !== branch) {
+      setLookingAt({ ...lookingAt, isWanted: false });
+    }
+    // Not only while the held shape can stay: any other shape of the draft keeps what is in use.
+    const isMilestoneShown =
+      !isInUse &&
+      milestone !== null &&
+      milestoneShape.result?.hasModel === true &&
+      lookingAt?.isWanted === true &&
+      (branch === null || lookingAt.branch === branch);
+    const source: CadModelSource = isHeld
+      ? held.source
+      : isMilestoneShown
+        ? { _tag: "milestone", milestoneId: milestone.milestoneId }
+        : wanted;
+    const result = isHeld
+      ? held.result
+      : isMilestoneShown
+        ? milestoneShape.result
+        : (rebuild?.result ?? null);
+    const lookAt = (next: CadMilestoneId | null) => {
+      if (next === null) return setLookingAt(null);
+      const isSame = choice?.milestoneId === next;
+      // The same id keeps the answer. If the shape is gone by now, it may be built again once more.
+      const id = isSame ? choice.id : Symbol();
+      const wantedChoice = { id, milestoneId: next, isRepeat: false };
+      setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
+      // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
+      if (isSame && milestoneShape.result?.hasModel) setHeld(null);
+    };
     const show = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
+      setLookingAt((now) => now && { ...now, isWanted: false });
       const next = find(shape);
       const isOnScreen =
         next?._tag === source._tag &&
@@ -175,7 +227,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           latest.state._tag === "discarded" &&
           !hasBranches(latest)));
     // A server that cannot rebuild a draft itself has nothing to put in the row.
-    const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const row =
       rebuild !== null &&
       (hasChanges || hasBranch || milestones.length > 0 || milestonesQuery.error !== null) ? (
@@ -186,6 +237,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           batch={batch}
           rebuild={rebuild}
           milestones={milestones}
+          lookingAt={
+            milestone === null
+              ? null
+              : {
+                  milestone,
+                  ...milestoneShape,
+                  isShown: isMilestoneShown,
+                  isWanted: lookingAt?.isWanted === true,
+                }
+          }
+          onLookAt={lookAt}
           isMerging={isMerging}
           milestonesProblem={
             milestonesQuery.error === null ? null : (
@@ -224,11 +286,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             source={source}
             hasRow={row !== null}
             localResult={result}
+            milestone={isMilestoneShown ? milestone : null}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
             isAskingForLink={isAsking}
             onAskForLink={(after) => setAsking({ threadKey, after: after ?? null })}
             onStopAsking={stopAsking}
+            onMilestoneGone={() => {
+              if (choice === null || choice.isRepeat) return;
+              const again = { ...choice, id: Symbol(), isRepeat: true };
+              setLookingAt((now) => now && { ...now, choice: again });
+            }}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
@@ -244,6 +312,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
+            showsMilestone={isMilestoneShown}
             isAsking={isAsking}
             onAsk={() => setAsking({ threadKey, after: null })}
             onClose={() => stopAsking()}
@@ -457,6 +526,8 @@ function OpenedPartStudio(props: {
   readonly hasRow: boolean;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
+  /** The one on screen, null while that is another shape. */
+  readonly milestone: CadMilestone | null;
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
@@ -466,10 +537,13 @@ function OpenedPartStudio(props: {
   /** At once, or when this batch is discarded. */
   readonly onAskForLink: (after?: CadBatchId) => void;
   readonly onStopAsking: (after: CadBatchId) => void;
+  /** The server has built another milestone since, as for someone in another window. */
+  readonly onMilestoneGone: () => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
+  const gt = useGT();
   const messages = useMessages();
   const session = useOnshapeSession(threadRef).data;
   const signedOut = session?._tag === "signed-out";
@@ -498,6 +572,12 @@ function OpenedPartStudio(props: {
     onMerging(isMerging);
     return () => onMerging(false);
   }, [isMerging, onMerging]);
+  const isMilestoneGone = props.milestone !== null && phase === "empty";
+  const reportGone = useEffectEvent(props.onMilestoneGone);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
+  useEffect(() => {
+    if (isMilestoneGone) reportGone();
+  }, [isMilestoneGone]);
   const [measuring, setMeasuring] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
@@ -568,13 +648,15 @@ function OpenedPartStudio(props: {
     </>
   );
   // Without a draft there is no editing layer to put them in.
-  const notesAboveToolbar = toolbar && draft !== null;
+  const notesAboveToolbar = toolbar && draft !== null && shows !== null;
   const notes = (
     <>
       <ModelNote
         phase={phase}
         source={source}
-        isUnbuilt={props.syncedAt === null && draft?.workingFeatures.length === 0}
+        isUnbuilt={
+          props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
+        }
       />
       {toolbar && measuring && viewer !== null ? (
         <p role="status" className={NOTE_CLASS}>
@@ -590,10 +672,16 @@ function OpenedPartStudio(props: {
         </p>
       ) : null}
       {props.hasRow && copy && (phase === "live" || phase === "still") ? (
-        <CadShapeLabel shown={source} copy={copy} result={props.localResult} />
+        <CadShapeLabel
+          shown={source}
+          copy={copy}
+          result={props.localResult}
+          milestone={props.milestone}
+        />
       ) : null}
     </>
   );
+  const viewTools = <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />;
   const isUnreadable = phase === "empty" || phase === "failed";
   // Comparing with the synced model does not end the wait for the rebuilt one.
   const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
@@ -651,9 +739,7 @@ function OpenedPartStudio(props: {
           }}
           readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
-          viewTools={
-            <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />
-          }
+          viewTools={viewTools}
           notes={notesAboveToolbar ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
@@ -667,7 +753,11 @@ function OpenedPartStudio(props: {
       <BatchAnnouncement batch={batch} />
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Applying before the last batch is known could start on top of unfinished work. */}
-        {batch !== null || draft === null || batchQuery.error !== null ? null : (
+        {batch !== null ||
+        draft === null ||
+        batchQuery.error !== null ||
+        // Apply sends the draft, and must not seem to send the milestone on screen.
+        props.milestone !== null ? null : (
           <DraftControls
             draft={draft}
             syncing={syncing}
@@ -701,6 +791,16 @@ function OpenedPartStudio(props: {
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesAboveToolbar ? null : notes}
+          {toolbar && props.milestone !== null ? (
+            <div
+              role="toolbar"
+              aria-label={gt`Model tools`}
+              onKeyDown={moveAlong}
+              className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
+            >
+              {viewTools}
+            </div>
+          ) : null}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}

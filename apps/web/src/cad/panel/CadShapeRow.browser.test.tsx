@@ -96,6 +96,8 @@ function colorIn(canvas: HTMLCanvasElement | null | undefined) {
   const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
   const strongest = Math.max(red!, green!, blue!);
   if (strongest < 60) return null;
+  // Yellow. The others have one strong color each.
+  if (Math.min(red!, green!) > strongest * 0.85) return "milestone";
   return strongest === red ? "synced" : strongest === green ? "local" : "batch";
 }
 
@@ -130,17 +132,30 @@ async function openPanel(
       if (source._tag === "local" && replaced.has(source.draftRevision)) {
         return Effect.fail(new CadRequestError({ reason: "no-model" }));
       }
-      return Effect.succeed({
-        ...files.get(source._tag)!,
-        modelId: source._tag === "local" ? `local-${source.draftRevision}` : source._tag,
-        source,
-        ...(source._tag === "local" ? {} : { microversionId: SYNCED }),
-      });
+      // As the server does, it keeps the shape of the last milestone that was rebuilt.
+      if (source._tag === "milestone" && cad.milestonesBuilding.at(-1) !== source.milestoneId) {
+        return Effect.fail(new CadRequestError({ reason: "no-model" }));
+      }
+      const file = files.get(source._tag)!;
+      switch (source._tag) {
+        case "local":
+          return Effect.succeed({ ...file, modelId: `local-${source.draftRevision}`, source });
+        case "milestone":
+          return Effect.succeed({ ...file, modelId: source.milestoneId, source });
+        default:
+          return Effect.succeed({
+            ...file,
+            modelId: source._tag,
+            source,
+            microversionId: SYNCED,
+          });
+      }
     }),
   );
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", theme);
   localStorage.removeItem("t3code:cad-shapes-folded");
+  localStorage.removeItem(`t3code:cad-incomplete-milestones:${scopedThreadKey(ref)}`);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -585,7 +600,7 @@ const later = {
   ...draftOf(CHANGES, 30),
   workingFeatures: applyOperations(draft.baseFeatures, CHANGES),
 };
-const gears = page.getByRole("button", { name: "Gears, a milestone" });
+const gears = page.getByRole("button", { name: /^Gears, a milestone/ });
 const comparison = page.getByRole("region", { name: "Gears compared with now" });
 
 it.each([
@@ -605,9 +620,9 @@ it.each([
     await expect.element(changes).not.toMatchTextContent(/Plate/);
     await expect.element(comparison).toMatchTextContent(/they stay saved as a milestone/);
     // The model is still the draft's, and nothing may suggest otherwise.
-    await expect.element(comparison).toMatchTextContent(/The model does not show this milestone/);
+    await expect.element(comparison).toMatchTextContent(/Building its shape\. Until then/);
     await expect.element(gears).toHaveAttribute("aria-expanded", "true");
-    await expect.element(gears).not.toHaveAttribute("aria-pressed");
+    await expect.element(gears).toHaveAttribute("aria-pressed", "false");
     await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => pictureOf(now), SLOW).toBe("local");
@@ -799,6 +814,297 @@ it("leaves room for the model and the buttons, however much has changed", async 
   }
 });
 
+/** What this computer made of a milestone. */
+const shapeOf = (revision: number, stopsAt: string | null = null) => rebuiltHere(revision, stopsAt);
+const toolbar = page.getByRole("toolbar", { name: "Model tools" });
+
+// With a milestone's own shape, these guard against: it passes for the draft's or Onshape's, or for
+// another milestone; nothing says that it takes minutes or never comes; it cannot be left, or goes on
+// being built for nobody; an edit takes it away; Apply seems to send it.
+it.each([
+  ["narrow", 380, "dark"],
+  ["wide", 760, "light"],
+] as const)(
+  "shows a milestone's own shape once it is built, %s, %i px, %s",
+  async (size, width, theme) => {
+    const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
+    await using app = await openPanel(
+      { draft: later, milestones, ...rebuilt(rebuiltHere(30)) },
+      { width, theme },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await gears.click();
+    // It can take minutes. Until then the draft stays on screen and is called that.
+    await expect.element(comparison).toMatchTextContent(/Building its shape/);
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await expect.element(label).toMatchTextContent(/^On this computer/);
+
+    await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2, "bolts") } }));
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+    const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+    await expect.element(shown).toHaveTextContent("Gears, on this computer3 features not shown");
+    await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
+    await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+    await expect.element(now).toHaveAttribute("aria-pressed", "false");
+    // Looking is all there is to do on it: no editing, and no Apply that seems to send it.
+    await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
+    await expect.element(button("Add hole")).not.toBeInTheDocument();
+    await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.poll(() => pictureOf(gears), SLOW).toBe("milestone");
+    await app.panel.screenshot({
+      path: `__screenshots__/cad-panel/milestone-shape-${size}-${theme}.png`,
+    });
+
+    // An agent goes on working, which changes the draft and not the milestone.
+    await act(() =>
+      app.cad.set({ draft: { ...later, revision: 31 }, ...rebuilt(rebuiltHere(31)) }),
+    );
+    await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+    expect(app.model()).toBe("milestone");
+
+    // Back and forth compares the two, with the comparison still open.
+    await now.click();
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
+    await expect.element(button("Apply")).toBeVisible();
+    await gears.click();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await comparison.getByRole("button", { name: "Close" }).click();
+    await expect.element(comparison).not.toBeInTheDocument();
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    // The picture stays, although the server has no such shape any more.
+    expect(pictureOf(gears)).toBe("milestone");
+    // And it goes on saying that this is not all of it.
+    await expect.element(gears).toHaveAccessibleName("Gears, a milestone, incomplete");
+    expect(app.cad.calls).toEqual([]);
+  },
+);
+
+it("asks for one milestone at a time, and gives up the one the user leaves", async () => {
+  const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
+  await using app = await openPanel({ draft: later, milestones, ...rebuilt(rebuiltHere(30)) });
+  const shafts = page.getByRole("button", { name: "Shafts, a milestone" });
+  await gears.click();
+  await vi.waitFor(() => expect(app.cad.milestonesBuilding).toEqual(["milestone-2"]));
+  await shafts.click();
+  await vi.waitFor(() => expect(app.cad.milestonesLeft).toEqual(["milestone-2"]));
+  await vi.waitFor(() =>
+    expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-1"]),
+  );
+  // An answer about the one the user left changes nothing.
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2) } }));
+  await expect.element(shafts).toHaveAttribute("aria-expanded", "true");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  // Pressed again while there is nothing to see, it closes and ends the rebuild.
+  await shafts.click();
+  await expect.element(shafts).toHaveAttribute("aria-expanded", "false");
+  await vi.waitFor(() => expect(app.cad.milestonesLeft).toEqual(["milestone-2", "milestone-1"]));
+  // Each was started once, because each start can cost minutes.
+  expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-1"]);
+
+  // Chosen again it is asked again, because the server has kept the other one's shape since.
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(app.cad.milestonesBuilding).toHaveLength(3);
+});
+
+it("says why there is no shape of a milestone, and still compares it", async () => {
+  const older = milestoneOf("Gears", 2, { canRestore: false });
+  const first = milestoneOf("First sketch", 1, { source: null, canRestore: false });
+  const stop = {
+    featureId: null,
+    reason: "not-compared",
+    message: "Onshape's shape of this older part is gone, so this one cannot be checked.",
+  } as const;
+  await using app = await openPanel({
+    draft: later,
+    milestones: [first, older],
+    milestoneShapes: {
+      "milestone-2": { ...shapeOf(2, "outline"), hasModel: false, stop },
+      "milestone-1": new CadRequestError({ reason: "storage-failed" }),
+    },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await gears.click();
+  await expect
+    .element(comparison)
+    .toMatchTextContent(
+      /The model does not show this milestone\. Onshape's shape of this older part/,
+    );
+  await expect.element(comparison).toMatchTextContent(/Hole 4 *Added/);
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-no-shape.png" });
+  await page.getByRole("button", { name: "First sketch, a milestone" }).click();
+  const second = page.getByRole("region", { name: "First sketch compared with now" });
+  await expect.element(second).toMatchTextContent(/could not read or save the local copy/);
+  await expect.element(second).toMatchTextContent(/from before this Part Studio was opened/);
+});
+
+it("gives way to a branch the user is waiting for", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  // Merging is about the branch, and its card says so beside any shape.
+  await expect.element(button("Merge 3 changes")).toBeVisible();
+});
+
+it("takes nothing away that is in use when a milestone's shape arrives", async () => {
+  const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
+  await using app = await openPanel({
+    draft: draftOf([], 40),
+    milestones,
+    ...rebuilt(rebuiltHere(40)),
+  });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Add hole"), SLOW).toBeEnabled();
+  await button("Add hole").click();
+  // The tool holds main, also when an agent edits the draft.
+  await act(() => app.cad.set({ draft: { ...later, revision: 41 }, ...rebuilt(rebuiltHere(41)) }));
+  await gears.click();
+  await expect.element(comparison).toBeVisible();
+  await expect.element(main).toHaveAttribute("aria-pressed", "true");
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2) } }));
+  await expect.element(comparison).toMatchTextContent(/Press the milestone to see its own/);
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+  // Now that there is something to see, pressing it is the user's decision.
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+
+  // A size typed in the feature list, which goes away with the editing layer.
+  await now.click();
+  await page.getByRole("button", { name: "Shafts, a milestone" }).click();
+  await button(/^\d+ features$/).click();
+  await button(/^Plate (?!outline)/).click();
+  const depth = page.getByRole("textbox", { name: "Plate Depth" }).first();
+  await userEvent.click(depth);
+  await userEvent.keyboard("{Control>}a{/Control}0.7");
+  await act(() =>
+    app.cad.set({ milestoneShapes: { "milestone-1": shapeOf(1), "milestone-2": shapeOf(2) } }),
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Shafts compared with now" }))
+    .toMatchTextContent(/Press the milestone to see its own/);
+  await expect.element(depth).toHaveValue("0.7");
+  // Main and the branch are of one version, and text that was refused stays through both.
+  await userEvent.keyboard("{Control>}a{/Control}1,500{Enter}");
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+  await main.click();
+  await branch.click();
+  await gears.click();
+  await expect.element(comparison).toMatchTextContent(/Press the milestone to see its own/);
+  await expect.element(depth).toHaveValue("1,500");
+  await page.getByRole("button", { name: "Shafts, a milestone" }).click();
+  await act(() => app.cad.set({ batch: null }));
+  await expect.element(depth).toHaveValue("1,500");
+  await userEvent.click(depth);
+  await userEvent.keyboard("{Escape}");
+  // Nothing is in use any more, so the milestone the user asked for last appears by itself.
+  await expect
+    .element(page.getByRole("button", { name: "Shafts, a milestone" }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("has a milestone built again when another window took its place", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  app.cad.milestonesBuilding.push("milestone-of-another-window");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(page.getByText("There is no model to show yet.")).not.toBeInTheDocument();
+  // As often as it happens.
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  app.cad.milestonesBuilding.push("milestone-of-another-window");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const other = "milestone-of-another-window";
+  expect(app.cad.milestonesBuilding).toEqual([
+    "milestone-2",
+    other,
+    "milestone-2",
+    other,
+    "milestone-2",
+  ]);
+});
+
+it("keeps the draft's news and the way back to the draft apart from a milestone", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30, "bolts")),
+  });
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  await expect.element(comparison).toMatchTextContent(/Its shape is built\./);
+  await expect.element(gears).toHaveAccessibleName("Gears, a milestone");
+  // Folded, only one line is left, and it would be about the draft.
+  await button("Hide shapes").click();
+  await expect.element(page.getByText("3 features cannot be shown here")).not.toBeInTheDocument();
+  await button("Show shapes").click();
+  // A branch comes first, and without it the user is back at the draft.
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+  await act(() => app.cad.set({ batch: null }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(button("Apply")).toBeVisible();
+});
+
+it("never seems to send the milestone on screen to Onshape", async () => {
+  const started = { ...later, manifest: null, baseFeatures: [] };
+  await using app = await openPanel({
+    draft: started,
+    milestones: [milestoneOf("Gears", 2, { source: null })],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  const ask = button("Send to Onshape");
+  await expect.element(ask).toBeVisible();
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  await expect.element(ask).not.toBeInTheDocument();
+
+  // A form that is open already keeps its link and does not send it.
+  await now.click();
+  await ask.click();
+  const link = page.getByRole("textbox", { name: "Onshape Part Studio link" });
+  await link.fill("https://cad.onshape.com/documents/d/w/w/e/e");
+  await expect.element(button("Send")).toBeEnabled();
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  await expect.element(button("Send")).toBeDisabled();
+  await expect.element(page.getByText(/Choose Now to send your draft/)).toBeVisible();
+  await userEvent.click(link);
+  await userEvent.keyboard("{Enter}");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-not-sent.png" });
+  expect(app.cad.calls).toEqual([]);
+  await now.click();
+  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(link).toHaveValue("https://cad.onshape.com/documents/d/w/w/e/e");
+});
+
+// Last, because the app keeps a failed list until the user tries again, also for the threads before.
 it("says so when the milestones cannot be read, instead of showing none", async () => {
   // Also without any change, when nothing else would be in the row.
   await using _app = await openPanel(

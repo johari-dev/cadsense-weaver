@@ -8,6 +8,7 @@ import type {
   CadModelSource,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -27,7 +28,12 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
-import { CompareMilestone, SaveMilestone, useMilestoneName } from "./CadMilestones";
+import {
+  CompareMilestone,
+  type LookedAtMilestone,
+  SaveMilestone,
+  useMilestoneName,
+} from "./CadMilestones";
 import { cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
 
@@ -35,6 +41,8 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 const FOLDED_KEY = "t3code:cad-shapes-folded";
 const NAMES_SHOWN = 3;
+const MilestoneIds = Schema.Array(Schema.String);
+const NO_IDS: ReadonlyArray<string> = [];
 
 const TILE_CLASS =
   "group relative flex cursor-pointer flex-col items-center gap-1 rounded-md text-muted-foreground outline-none hover:text-foreground disabled:pointer-events-none aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:font-medium aria-expanded:text-foreground";
@@ -43,7 +51,8 @@ const PICTURE_CLASS =
 
 /**
  * Everything the draft has been, as small pictures under the model: main, the milestones, now and the
- * temporary branch. Main, now and the branch can be shown. A milestone opens what changed since.
+ * temporary branch. Pressing one shows its shape. A milestone also opens what changed since, and its
+ * shape follows once this computer has rebuilt it.
  */
 export function CadShapeRow(props: {
   readonly threadRef: ScopedThreadRef;
@@ -52,6 +61,8 @@ export function CadShapeRow(props: {
   readonly rebuild: CadLocalRebuild;
   /** Of this Part Studio, oldest first. */
   readonly milestones: ReadonlyArray<CadMilestone>;
+  readonly lookingAt: LookedAtMilestone | null;
+  readonly onLookAt: (milestone: CadMilestoneId | null) => void;
   /** Said when the list of milestones could not be read, so that none of them seems lost. */
   readonly milestonesProblem: ReactNode;
   /** The user has pressed Merge, and the batch does not say so yet. */
@@ -60,27 +71,46 @@ export function CadShapeRow(props: {
   readonly shown: CadShape;
   readonly onShow: (shape: CadShape) => void;
 }) {
-  const { copy, batch, rebuild, milestones, shapes, shown } = props;
+  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
   const news = useLocalNews(copy, rebuild, shapes, shown);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
-  /** What is open under the pictures: a milestone, by its id, or the form that saves one. */
-  const [open, setOpen] = useState<CadMilestoneId | "save" | null>(null);
+  /** Milestones whose picture lacks something. Kept in this browser, like the pictures. */
+  const [incompleteIds, setIncompleteIds] = useLocalStorage(
+    `t3code:cad-incomplete-milestones:${scopedThreadKey(props.threadRef)}`,
+    NO_IDS,
+    MilestoneIds,
+  );
+  /** The form that saves one is open under the pictures. */
+  const [isSaving, setSaving] = useState(false);
   const canSave =
     copy.operationCount > 0 &&
     !milestones.some((one) => one.name !== null && one.draftRevision === copy.draftRevision);
-  const compared = milestones.find(({ milestoneId }) => milestoneId === open);
   // Closed for good, not hidden, or it would come back later and take what is typed elsewhere.
-  if (open !== null && !(open === "save" ? canSave : compared !== undefined)) setOpen(null);
-  /** An answer can come after the user has opened something else. */
-  const close = (what: typeof open) => setOpen((now) => (now === what ? null : now));
+  if (isSaving && !canSave) setSaving(false);
+  const isOpen = isSaving || lookingAt !== null;
+  const openedId = lookingAt?.milestone.milestoneId;
+  const latestOpened = useRef(openedId);
   const root = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a late answer see what is open by then
+  useEffect(() => {
+    latestOpened.current = openedId;
+  }, [openedId]);
+  const answered = lookingAt?.result?.hasModel === true ? lookingAt.result : null;
+  const remember = useEffectEvent((id: string, isPartial: boolean) => {
+    if (incompleteIds.includes(id) === isPartial) return;
+    setIncompleteIds((ids) => (isPartial ? [...ids, id] : ids.filter((one) => one !== id)));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- its picture is stored from now on, and has to say for as long that something is missing
+  useEffect(() => {
+    if (openedId !== undefined && answered !== null) remember(openedId, answered.stop !== null);
+  }, [openedId, answered]);
   const showNewest = useEffectEvent(() => {
     // Not while the user looks at an older one.
-    if (open === null) strip.current?.scrollTo({ left: strip.current.scrollWidth });
+    if (!isOpen) strip.current?.scrollTo({ left: strip.current.scrollWidth });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the newest pictures are at the end, and the row is there again after unfolding or longer after a new milestone
   useEffect(() => {
@@ -101,7 +131,8 @@ export function CadShapeRow(props: {
     rebuild.result.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
-  const tabStop = shapes.some(({ _tag }) => _tag === shown) ? shown : shapes[0]?._tag;
+  const isOffered = shown === "milestone" || shapes.some(({ _tag }) => _tag === shown);
+  const tabStop = isOffered ? shown : shapes[0]?._tag;
 
   const tile = (shape: CadShape, name: string, label: string, badge?: ReactNode) => {
     const source = shapes.find(({ _tag }) => _tag === shape);
@@ -137,7 +168,8 @@ export function CadShapeRow(props: {
   const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
   const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
   // What this computer cannot show is no news about the shape Onshape built.
-  const shownNews = shown === "batch" || (open !== null && !folded) ? null : news;
+  const isDraftShown = shown === "synced" || shown === "local";
+  const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
 
   return (
     <div
@@ -163,21 +195,52 @@ export function CadShapeRow(props: {
               {milestones.map((milestone, index) => {
                 const { milestoneId } = milestone;
                 const name = milestoneName(milestone);
+                const source = { _tag: "milestone", milestoneId } as const;
+                const isOpened = milestoneId === openedId;
+                const isOnScreen = isOpened && lookingAt?.isShown === true;
+                // Pressed again, it closes, unless the user went to another shape and comes back.
+                const isBuilding = lookingAt?.result === null && lookingAt.failure === null;
+                const canCome =
+                  lookingAt?.result?.hasModel === true ||
+                  (isBuilding && lookingAt?.isWanted === false);
+                const closes = isOnScreen || (isOpened && !canCome);
+                const isPartial = incompleteIds.includes(milestoneId);
                 return (
                   <button
                     key={milestoneId}
                     type="button"
-                    aria-label={gt`${{ name }}, a milestone`}
-                    // Not pressed, like the shape on screen: the model does not show it.
-                    aria-expanded={milestoneId === open}
-                    tabIndex={tabStop === undefined && index === 0 ? 0 : -1}
-                    onClick={() => setOpen(milestoneId === open ? null : milestoneId)}
+                    aria-label={
+                      isPartial
+                        ? gt`${{ name }}, a milestone, incomplete`
+                        : gt`${{ name }}, a milestone`
+                    }
+                    // Opened is not yet on screen: its shape may take minutes, or never come.
+                    aria-pressed={isOnScreen}
+                    aria-expanded={isOpened}
+                    tabIndex={isOnScreen || (tabStop === undefined && index === 0) ? 0 : -1}
+                    onClick={() => {
+                      setSaving(false);
+                      onLookAt(closes ? null : milestoneId);
+                    }}
                     className={TILE_CLASS}
                   >
                     <span className={PICTURE_CLASS}>
-                      <FlagIcon aria-hidden className="size-4 group-aria-expanded:fill-current" />
+                      <cadPanelSlots.Picture
+                        threadRef={props.threadRef}
+                        source={source}
+                        revision={modelRevision(source, copy, batch)}
+                        fallback={
+                          <FlagIcon
+                            aria-hidden
+                            className="size-4 group-aria-expanded:fill-current"
+                          />
+                        }
+                      />
                     </span>
                     <span className="w-15 truncate text-center">{name}</span>
+                    {isPartial ? (
+                      <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
+                    ) : null}
                   </button>
                 );
               })}
@@ -239,20 +302,24 @@ export function CadShapeRow(props: {
           )}
         </div>
         {folded ? null : props.milestonesProblem}
-        {folded ? null : open === "save" && canSave ? (
+        {folded ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
             revision={copy.draftRevision}
-            onClose={() => close("save")}
+            onClose={() => setSaving(false)}
           />
-        ) : compared === undefined ? null : (
+        ) : lookingAt === null ? null : (
           <CompareMilestone
-            key={compared.milestoneId}
+            key={openedId}
             threadRef={props.threadRef}
-            milestone={compared}
+            lookingAt={lookingAt}
             batch={batch}
             isMerging={props.isMerging}
-            onClose={() => close(compared.milestoneId)}
+            onClose={() => onLookAt(null)}
+            // An answer can come after the user has opened something else.
+            onWentBack={() => {
+              if (latestOpened.current === openedId) onLookAt(null);
+            }}
           />
         )}
       </div>
@@ -262,9 +329,12 @@ export function CadShapeRow(props: {
           variant="ghost-muted"
           className="shrink-0"
           aria-label={gt`Save milestone`}
-          aria-expanded={open === "save"}
+          aria-expanded={isSaving}
           title={gt`Save milestone`}
-          onClick={() => setOpen(open === "save" ? null : "save")}
+          onClick={() => {
+            setSaving(!isSaving);
+            onLookAt(null);
+          }}
         >
           <FlagIcon aria-hidden />
         </Button>
@@ -420,15 +490,17 @@ function useLocalNews(
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
   readonly copy: LocalCopy;
-  /** This computer's last finished shape. */
+  /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
+  readonly milestone: CadMilestone | null;
 }) {
-  const { copy, result, shown } = props;
+  const { copy, result, shown, milestone } = props;
+  const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
   const isLocal = isDraft || shown._tag === "milestone";
-  const Icon = isLocal ? LaptopIcon : CloudIcon;
-  const count = isDraft && result !== null ? missingFeatures(result).length : 0;
+  const Icon = milestone !== null ? FlagIcon : isLocal ? LaptopIcon : CloudIcon;
+  const count = isLocal && result !== null ? missingFeatures(result).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut = [
     shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,
@@ -459,7 +531,15 @@ export function CadShapeLabel(props: {
       )}
     >
       <Icon aria-hidden className="size-3.5" />
-      <span className="font-medium">{isLocal ? <T>On this computer</T> : <T>From Onshape</T>}</span>
+      <span className="font-medium wrap-anywhere">
+        {milestone !== null ? (
+          gt`${{ name: milestoneName(milestone) }}, on this computer`
+        ) : isLocal ? (
+          <T>On this computer</T>
+        ) : (
+          <T>From Onshape</T>
+        )}
+      </span>
       {leavesOut.length === 0 ? (
         <span className="text-muted-foreground">{place}</span>
       ) : (

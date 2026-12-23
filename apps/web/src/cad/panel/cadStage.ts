@@ -108,7 +108,7 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
   }
 }
 
-/** Main, this computer's rebuild of the draft, or the temporary branch. */
+/** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
 /**
@@ -166,7 +166,8 @@ export const modelRevision = (
     case "local":
       return String(source.draftRevision);
     case "milestone":
-      return source.milestoneId;
+      // The server drops the shape when the part changes in Onshape.
+      return `${source.milestoneId} ${copy.onshape?.source.microversionId}`;
     case "batch":
       return batch?.checkedBranch ?? source.batchId;
   }

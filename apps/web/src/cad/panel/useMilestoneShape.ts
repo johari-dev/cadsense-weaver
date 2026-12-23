@@ -1,0 +1,76 @@
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { CadLocalResult, CadMilestoneId, ScopedThreadRef } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { useEffect, useEffectEvent, useState } from "react";
+
+import { useAtomCommand } from "../../state/use-atom-command";
+import { cadEnvironment } from "./cadEnvironment";
+
+/** Asking while disconnected fails at once and costs nothing. */
+const RECONNECT_CHECK_MS = 500;
+const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/** One decision by the user to look at a milestone. */
+export interface MilestoneChoice {
+  readonly id: symbol;
+  readonly milestoneId: CadMilestoneId;
+  /** Asked again by itself, because someone else had the server build another one meanwhile. */
+  readonly isRepeat: boolean;
+}
+
+/**
+ * Has the server rebuild a milestone for as long as the user looks at it, which can take minutes. It
+ * keeps one shape for a thread, so every choice asks again, and so does another version of the part.
+ */
+export function useMilestoneShape(
+  { environmentId, threadId }: ScopedThreadRef,
+  choice: MilestoneChoice | null,
+  /** What the draft starts from. The server drops the shape when that changes. */
+  base: string | null,
+): { readonly result: CadLocalResult | null; readonly failure: unknown } {
+  const command = useAtomCommand(cadEnvironment.rebuildMilestone, { reportFailure: false });
+  const [answer, setAnswer] = useState<{
+    readonly to: symbol;
+    readonly base: string | null;
+    readonly result: CadLocalResult | null;
+    readonly failure: unknown;
+  } | null>(null);
+  // Not a dependency below: a new function must not start minutes of work over.
+  const rebuild = useEffectEvent(command);
+  const id = choice?.id;
+  const milestoneId = choice?.milestoneId;
+  // Back from another thread.
+  const isAnswered = useEffectEvent(() => answer?.to === id && answer?.base === base);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the rebuild on the server lasts as long as this call, so it has to end when the user looks at something else
+  useEffect(() => {
+    if (id === undefined || milestoneId === undefined || isAnswered()) return;
+    const stop = new AbortController();
+    const { signal } = stop;
+    const ask = async () => {
+      while (!signal.aborted) {
+        const input = { threadId, milestoneId };
+        const answered = await rebuild({ environmentId, input }, { signal });
+        if (signal.aborted) return;
+        if (answered._tag === "Success") {
+          return setAnswer({ to: id, base, result: answered.value, failure: null });
+        }
+        const failure = squashAtomCommandFailure(answered);
+        if (!isUnavailable(failure) && !isAtomCommandOutcomeUnknown(answered)) {
+          return setAnswer({ to: id, base, result: null, failure });
+        }
+        await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
+      }
+    };
+    void ask();
+    return () => stop.abort();
+  }, [id, milestoneId, base, environmentId, threadId]);
+
+  // An answer to an earlier choice may be about a shape that is gone.
+  const isCurrent = answer !== null && answer.to === id && answer.base === base;
+  return isCurrent ? answer : { result: null, failure: null };
+}

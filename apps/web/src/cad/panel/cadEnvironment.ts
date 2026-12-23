@@ -60,6 +60,11 @@ export const cadEnvironment = {
     tag: CAD_WS_METHODS.readMilestone,
     ...rereadOnNewRevision,
   }),
+  /** Ends with the call, which can take minutes. See `useMilestoneShape`. */
+  rebuildMilestone: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:rebuild-milestone",
+    tag: CAD_WS_METHODS.rebuildMilestone,
+  }),
   saveMilestone: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:save-milestone",
     tag: CAD_WS_METHODS.saveMilestone,
