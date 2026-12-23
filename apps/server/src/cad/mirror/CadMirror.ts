@@ -42,7 +42,12 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
-import { lacksIds } from "../batch/featureDiff.ts";
+import {
+  joinReferences,
+  lacksIds,
+  type References,
+  referencesWithoutIds,
+} from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -143,6 +148,10 @@ const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionI
   expected === undefined || expected === main
     ? Effect.void
     : Effect.fail(refuse("main-keeps-changing"));
+
+/** For the manifest, which has the field only when there is something in it. */
+const noted = (unseenReferences: References) =>
+  Object.keys(unseenReferences).length === 0 ? {} : { unseenReferences };
 
 const operationsOf = (copy: CadMilestoneDraft) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
@@ -305,12 +314,13 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
-      const { microversionId: _base, ...source } = copy?.manifest?.source ?? {};
+      const { microversionId: knownVersion, ...source } = copy?.manifest?.source ?? {};
       const known = copy !== null && sameJson(source, studio) ? copy.baseFeatures : null;
       const baseFeatures = known === null ? features : withIdsFrom(known, features);
       const startOver = {
         baseFeatures,
         workingFeatures: baseFeatures,
+        unseen: {},
         history: "start over",
       } as const;
       if (copy === null) return startOver;
@@ -322,6 +332,11 @@ const make = Effect.gen(function* () {
         return {
           baseFeatures: withIdsFrom(features, known),
           workingFeatures: copy.workingFeatures,
+          // At another version, someone may have changed what this base does not know.
+          unseen: joinReferences([
+            copy.manifest?.unseenReferences,
+            knownVersion === microversionId ? {} : referencesWithoutIds(known),
+          ]),
           history: "continue",
         } as const;
       return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
@@ -339,7 +354,7 @@ const make = Effect.gen(function* () {
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
-      const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
+      const { baseFeatures, workingFeatures, unseen, history } = yield* nextDraft(latest);
       if (geometry !== null) {
         yield* models.save({
           threadId,
@@ -355,7 +370,7 @@ const make = Effect.gen(function* () {
         threadId,
         latest,
         {
-          manifest: { ...manifest, syncedAt },
+          manifest: { ...manifest, ...noted(unseen), syncedAt },
           baseFeatures,
           workingFeatures,
           variableTables,
@@ -485,12 +500,14 @@ const make = Effect.gen(function* () {
         yield* requireRevision(latest, discardRevision);
         if (discardRevision === undefined || !hasEdits(latest))
           return yield* copies.touch(threadId, syncedAt);
+        const { unseenReferences: _seen, ...manifest } = latest.manifest;
         yield* copies.save(
           threadId,
           latest,
           {
             ...latest,
-            manifest: { ...latest.manifest, syncedAt },
+            // Whoever draws on it from here sees what it shows now.
+            manifest: { ...manifest, syncedAt },
             workingFeatures: latest.baseFeatures,
           },
           { author: "user", history: "start over" },
@@ -638,6 +655,7 @@ const make = Effect.gen(function* () {
       .add(copies.milestonesDirectory(threadId), {
         milestone,
         draft: { baseFeatures, workingFeatures },
+        ...(manifest?.unseenReferences && { unseenReferences: manifest.unseenReferences }),
       })
       .pipe(Effect.catch(milestonesFailed));
     return { ...milestone, canRestore: true } satisfies CadMilestone;
@@ -718,12 +736,29 @@ const make = Effect.gen(function* () {
         .list(copies.milestonesDirectory(threadId), baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
       const present = contentIdOf(copy.baseFeatures, copy.workingFeatures);
+      // The draft was made on the milestone's base. What that did not know, or only this one does not,
+      // may be someone else's by the time it is known.
+      const [unknownThen, unknownNow] = [found.draft, copy].map(({ baseFeatures }) =>
+        referencesWithoutIds(baseFeatures),
+      ) as [References, References];
+      const isSameVersion =
+        found.milestone.source?.microversionId === copy.manifest?.source.microversionId;
+      const unseenReferences = joinReferences([
+        copy.manifest?.unseenReferences,
+        found.unseenReferences,
+        isSameVersion ? {} : unknownThen,
+        joinReferences([unknownNow], unknownThen),
+      ]);
       const isKept = all.some((one) => one.contentId === present);
       if (!isKept) yield* keep(threadId, copy, null, "user");
       return yield* copies.save(
         threadId,
         copy,
-        { ...copy, workingFeatures: Milestones.draftOn(found, baseOf(copy)) },
+        {
+          ...copy,
+          manifest: copy.manifest && { ...copy.manifest, ...noted(unseenReferences) },
+          workingFeatures: Milestones.draftOn(found, baseOf(copy)),
+        },
         { author: "user", history: "continue" },
       );
     }).pipe(

@@ -1,5 +1,6 @@
 import {
   type CadConflict,
+  type CadManifest,
   type CadMismatch,
   type CadOperation,
   CadRequestError,
@@ -721,6 +722,39 @@ export const restsOnIds = (feature: OnshapeFeature) =>
 const idOnlyPicks = (feature: OnshapeFeature) =>
   picksOf(feature).filter(({ node }) => isIdReference(node));
 
+/** References by feature, each by its path in there. */
+export type References = NonNullable<CadManifest["unseenReferences"]>;
+
+/** The references that are nothing but ids, and do not have them in this list. */
+export const referencesWithoutIds = (features: ReadonlyArray<OnshapeFeature>): References =>
+  Object.fromEntries(
+    features.flatMap((feature) => {
+      const paths = picksOf(feature).flatMap(({ node, path }) =>
+        isEmptyReference(node) ? [path] : [],
+      );
+      return paths.length === 0 ? [] : [[feature.featureId, paths]];
+    }),
+  );
+
+const includesPath = (paths: References[OnshapeFeatureId] = [], path: ReadonlyArray<string>) =>
+  paths.some((one) => sameFeatureJson(one, path));
+
+/** All of `lists` together, each reference once, without those in `except`. */
+export const joinReferences = (
+  lists: ReadonlyArray<References | undefined>,
+  except: References = {},
+): References => {
+  const joined: Record<OnshapeFeatureId, ReadonlyArray<ReadonlyArray<string>>> = {};
+  for (const [id, paths] of lists.flatMap((list) => Object.entries(list ?? {}))) {
+    const featureId = id as OnshapeFeatureId;
+    const more = paths.filter(
+      (path) => !includesPath(joined[featureId], path) && !includesPath(except[featureId], path),
+    );
+    if (more.length > 0) joined[featureId] = [...(joined[featureId] ?? []), ...more];
+  }
+  return joined;
+};
+
 /** How many of a sketch's constraints are not in `before`, whether or not they have an id yet. */
 const countNewConstraints = (feature: OnshapeFeature, before: OnshapeFeature) => {
   const constraintsOf = ({ constraints }: OnshapeFeature): ReadonlyArray<Json> =>
@@ -754,19 +788,21 @@ export const mayBeIgnored = (
 
 /**
  * Whether a change replaces a reference that someone may have pointed elsewhere in main: its ids show in
- * only one of the two copies, or main's list has none at all. That main still has the synced version proves
- * nothing, because a sync may not have seen the ids either. `to` is what was sent, null for a delete.
+ * only one of the two copies, main's list has none at all, or the draft was made without knowing them
+ * (`unseen`). That main still has the synced version proves nothing, because a sync may not have seen the
+ * ids either. `to` is what was sent, null for a delete.
  */
 export const mayUndo = (
   base: OnshapeFeature,
   main: OnshapeFeature,
   to: OnshapeFeature | null,
-  isMainUnread: boolean,
+  { isMainUnread, unseen }: { readonly isMainUnread: boolean; readonly unseen: References },
 ) =>
   picksOf(main).some(({ node, path }) => {
     const known = nodeAt(base, path);
     if (known === undefined || hasQuery(node)) return false;
-    if (!isMainUnread && hasIds(known) === hasIds(node)) return false;
+    const gotLate = hasIds(node) && includesPath(unseen[main.featureId], path);
+    if (!isMainUnread && !gotLate && hasIds(known) === hasIds(node)) return false;
     const sent = to === null ? undefined : nodeAt(to, path)?.deterministicIds;
     return !sameFeatureJson(sent, node.deterministicIds);
   });

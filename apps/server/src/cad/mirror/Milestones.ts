@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  CadManifest,
   CadMilestone,
   CadMilestoneDraft,
   type CadMilestoneId,
@@ -22,6 +23,8 @@ const StoredMilestone = Schema.Struct({
   formatVersion: Schema.Literal(1),
   milestone: Schema.Struct(Struct.omit(CadMilestone.fields, ["canRestore"])),
   draft: CadMilestoneDraft,
+  /** The copy's then. See the manifest. */
+  unseenReferences: CadManifest.fields.unseenReferences,
 });
 export type StoredMilestone = typeof StoredMilestone.Type;
 
@@ -122,14 +125,14 @@ export const make = Effect.gen(function* () {
 
   const add = Effect.fn("Milestones.add")(function* (
     folder: string,
-    { milestone, draft }: Omit<StoredMilestone, "formatVersion">,
+    stored: Omit<StoredMilestone, "formatVersion">,
   ) {
     // Files that cannot be read keep their place.
     const taken = (yield* namesIn(folder)).map((name) => Number.parseInt(name, 10) || 0);
     const position = String(Math.max(0, ...taken) + 1).padStart(6, "0");
-    const contents = yield* encode({ formatVersion: 1, milestone, draft });
+    const contents = yield* encode({ formatVersion: 1, ...stored });
     yield* writeFileStringAtomically({
-      filePath: path.join(folder, `${position}-${milestone.milestoneId}.json`),
+      filePath: path.join(folder, `${position}-${stored.milestone.milestoneId}.json`),
       contents,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
