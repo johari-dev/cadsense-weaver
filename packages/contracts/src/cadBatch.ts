@@ -47,6 +47,28 @@ export const CadDraft = Schema.Struct({
 });
 export type CadDraft = typeof CadDraft.Type;
 
+/** `user` for edits made in the app, `agent` for agent tools and direct edits to the working files. */
+export const CadDraftAuthor = Schema.Literals(["user", "agent"]);
+export type CadDraftAuthor = typeof CadDraftAuthor.Type;
+
+/** A saved version without its features, for listing. */
+export const CadDraftVersionSummary = Schema.Struct({
+  revision: CadDraft.fields.revision,
+  author: CadDraftAuthor,
+  savedAt: IsoDateTime,
+});
+export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
+
+/**
+ * The draft as one edit left it. Versions belong to the base they were edited from: restored onto a
+ * newer base, they would undo what others changed in Onshape since. Import and sync drop them.
+ */
+export const CadDraftVersion = Schema.Struct({
+  ...CadDraftVersionSummary.fields,
+  workingFeatures: CadDraft.fields.workingFeatures,
+});
+export type CadDraftVersion = typeof CadDraftVersion.Type;
+
 /** What Apply sends, fixed at the moment the user clicked it. */
 export const CadPlan = Schema.Struct({
   source: CadPartStudioRef,

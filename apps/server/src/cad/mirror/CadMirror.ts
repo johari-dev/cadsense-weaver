@@ -1,10 +1,13 @@
 import {
   type CadDraft,
+  type CadDraftAuthor,
+  type CadDraftVersionSummary,
   type CadError,
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
   CadNotAvailableError,
+  type CadRestoreDraftVersionInput,
   type CadSyncInput,
   type CadThreadInput,
   type CadUpdateDraftInput,
@@ -24,6 +27,14 @@ export class CadMirror extends Context.Service<
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     readonly updateDraft: (
       input: CadUpdateDraftInput,
+      author: CadDraftAuthor,
+    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
+    readonly listDraftVersions: (
+      input: CadThreadInput,
+    ) => Effect.Effect<ReadonlyArray<CadDraftVersionSummary>, CadLocalError>;
+    readonly restoreDraftVersion: (
+      input: CadRestoreDraftVersionInput,
+      author: CadDraftAuthor,
     ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
     readonly status: (input: CadThreadInput) => Stream.Stream<CadLocalCopyStatus, CadLocalError>;
   }
@@ -36,5 +47,7 @@ export const layer = Layer.succeed(CadMirror)({
   sync: notAvailable,
   readDraft: notAvailable,
   updateDraft: notAvailable,
+  listDraftVersions: notAvailable,
+  restoreDraftVersion: notAvailable,
   status: () => Stream.fail(new CadNotAvailableError()),
 });

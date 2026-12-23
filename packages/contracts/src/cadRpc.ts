@@ -4,7 +4,13 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CadBatch, CadBatchId, CadDraft, CadOperation } from "./cadBatch.ts";
+import {
+  CadBatch,
+  CadBatchId,
+  CadDraft,
+  CadDraftVersionSummary,
+  CadOperation,
+} from "./cadBatch.ts";
 import { CadManifest } from "./cadDocument.ts";
 import { CadModelFile } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
@@ -15,6 +21,8 @@ export const CAD_WS_METHODS = {
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
+  listDraftVersions: "cad.listDraftVersions",
+  restoreDraftVersion: "cad.restoreDraftVersion",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   apply: "cad.apply",
   merge: "cad.merge",
@@ -42,6 +50,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "draft-changed",
     "unknown-feature",
     "invalid-edit",
+    "unknown-version",
     "main-keeps-changing",
     "storage-failed",
     "nothing-to-apply",
@@ -63,6 +72,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The edit names a feature the draft does not have.";
       case "invalid-edit":
         return "The edit does not fit the draft's feature list.";
+      case "unknown-version":
+        return "This version of the draft is no longer available.";
       case "main-keeps-changing":
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
@@ -121,6 +132,15 @@ export const CadUpdateDraftInput = Schema.Struct({
   operations: Schema.Array(CadOperation),
 });
 export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
+
+/** Saves an older version's features as a new version, so restoring can itself be undone. */
+export const CadRestoreDraftVersionInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The current draft, as for any other edit. */
+  revision: NonNegativeInt,
+  restoreRevision: NonNegativeInt,
+});
+export type CadRestoreDraftVersionInput = typeof CadRestoreDraftVersionInput.Type;
 
 export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
 export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
@@ -185,6 +205,19 @@ const CadUpdateDraftRpc = Rpc.make(CAD_WS_METHODS.updateDraft, {
   error: localError,
 });
 
+/** Recent versions, newest first, starting with the current one. */
+const CadListDraftVersionsRpc = Rpc.make(CAD_WS_METHODS.listDraftVersions, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadDraftVersionSummary),
+  error: localError,
+});
+
+const CadRestoreDraftVersionRpc = Rpc.make(CAD_WS_METHODS.restoreDraftVersion, {
+  payload: CadRestoreDraftVersionInput,
+  success: CadUpdateDraftResult,
+  error: localError,
+});
+
 /** Sends the current status first, then every change. */
 const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
   payload: CadThreadInput,
@@ -199,6 +232,8 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadSyncRpc,
   CadReadDraftRpc,
   CadUpdateDraftRpc,
+  CadListDraftVersionsRpc,
+  CadRestoreDraftVersionRpc,
   CadSubscribeLocalCopyRpc,
 );
 

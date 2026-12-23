@@ -136,6 +136,8 @@ export const RPC_REQUIRED_SCOPES = {
   [CAD_WS_METHODS.sync]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.readDraft]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.updateDraft]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.listDraftVersions]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.restoreDraftVersion]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.subscribeLocalCopy]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.apply]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.merge]: AuthOrchestrationOperateScope,
