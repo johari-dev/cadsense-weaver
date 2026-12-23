@@ -31,7 +31,13 @@ import {
   type CadHit,
 } from "./cadGeometry";
 import { measure } from "./cadMeasure";
-import { createCadRenderer, NO_HIGHLIGHTS, type CadGpuModel, type CadScene } from "./cadRenderer";
+import {
+  createCadRenderer,
+  finish,
+  NO_HIGHLIGHTS,
+  type CadGpuModel,
+  type CadScene,
+} from "./cadRenderer";
 
 /** How long, in milliseconds, the camera takes to cover most of the way to where it is headed. */
 const EASE = { drag: 22, wheel: 45, view: 90 };
@@ -47,6 +53,8 @@ let renderer: ReturnType<typeof createCadRenderer> | null = null;
 /** Why there is no renderer. */
 let unavailable: CadViewerError | null = null;
 const models = new Map<string, CadGpuModel>();
+/** Models on their way to the GPU, and the `load` calls that wait for them. */
+const loading = new Map<string, { steps: Generator<void, CadGpuModel>; calls: Array<number> }>();
 let canvas: OffscreenCanvas;
 /** What the canvas should measure. It is resized just before drawing, so it never shows blank. */
 let size = { width: 0, height: 0, ratio: 1 };
@@ -258,6 +266,27 @@ function setMeasured(measuring: boolean, hits: Shown["measured"]) {
   requestFrame();
 }
 
+/** Starts a new task for each piece. Timers would wait a few milliseconds every time. */
+const nextPiece = new MessageChannel();
+nextPiece.port2.onmessage = ({ data }: MessageEvent<string>) => upload(data);
+
+/** Uploads the next piece of a model, or with `whole` all that is left. Frames fit in between pieces. */
+function upload(modelId: string, whole = false) {
+  const { steps, calls } = loading.get(modelId) ?? {};
+  if (!steps || !calls) return;
+  try {
+    if (!renderer) throw unavailable ?? new CadViewerError({ reason: "lost" });
+    const step = whole ? { done: true as const, value: finish(steps) } : steps.next();
+    if (!step.done) return nextPiece.port1.postMessage(modelId);
+    models.set(modelId, step.value);
+    const { gpuBytes } = step.value;
+    for (const call of calls) post({ type: "answer", call, output: { gpuBytes } });
+  } catch (cause) {
+    for (const call of calls) fail(call)(cause);
+  }
+  loading.delete(modelId);
+}
+
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -314,11 +343,18 @@ function answer(message: CadViewerCall) {
   switch (message.name) {
     case "load": {
       const { modelId, bytes } = message.input;
-      if (!models.has(modelId)) models.set(modelId, renderer.upload(read(bytes)));
-      const { gpuBytes } = models.get(modelId)!;
-      return post({ type: "answer", call, output: { gpuBytes } });
+      const loaded = models.get(modelId);
+      if (loaded) {
+        const { gpuBytes } = loaded;
+        return post({ type: "answer", call, output: { gpuBytes } });
+      }
+      const onItsWay = loading.get(modelId);
+      if (onItsWay) return void onItsWay.calls.push(call);
+      loading.set(modelId, { steps: renderer.upload(read(bytes)), calls: [call] });
+      return upload(modelId);
     }
     case "show":
+      upload(message.input.modelId, true);
       return show(message.input.modelId, message.input.camera, call);
     case "pickInside": {
       // The outline was drawn over the picture on the canvas, which `shown` can already be ahead of.
@@ -396,6 +432,7 @@ function receive(message: CadViewerMessage) {
       suspended = false;
       return requestFrame();
     case "release": {
+      upload(message.modelId, true);
       const model = models.get(message.modelId);
       if (!model) return;
       models.delete(message.modelId);

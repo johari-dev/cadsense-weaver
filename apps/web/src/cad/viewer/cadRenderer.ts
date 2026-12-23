@@ -16,6 +16,8 @@ import { CONTACT_SIZE, shaders, SHADOW_SIZE, type CadProgramName } from "./cadSh
 const SAMPLES = 4;
 /** About how far apart two things at one depth can come out, as a share of their distance to the eye. */
 const ROUNDING = 2e-5;
+/** How much of a model, in bytes, goes to the GPU at a time, unless a single mesh is larger. */
+const PIECE = 4e6;
 /** Three rows of the part's matrix, its explode offset, its size and its color. */
 const INSTANCE_BYTES = 68;
 
@@ -59,6 +61,8 @@ export interface CadGpuModel {
   readonly opaque: ReadonlyArray<Batch>;
   readonly translucent: ReadonlyArray<Batch>;
   readonly edges: ReadonlyArray<Batch>;
+  /** Where the triangles of each mesh start in their index buffer, in bytes. */
+  readonly indicesAt: ReadonlyArray<number>;
   /** Where each part is in the instance buffers. */
   readonly instanceOf: Uint32Array;
   /** The other way around. */
@@ -247,29 +251,77 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   }
   gl.bindVertexArray(null);
 
-  function upload(geometry: CadGeometry): CadGpuModel {
+  /**
+   * Uploads a model in steps short enough to draw frames between them, because the whole page waits
+   * for the GPU while it copies.
+   */
+  function* upload(geometry: CadGeometry): Generator<void, CadGpuModel> {
     const { parts, meshes } = geometry.header;
     let gpuBytes = 0;
+    const buffers: Array<WebGLBuffer> = [];
+    const vertexArrays: Array<WebGLVertexArrayObject> = [];
+    const free = () => {
+      for (const each of vertexArrays) gl.deleteVertexArray(each);
+      for (const each of buffers) gl.deleteBuffer(each);
+    };
     const buffer = (
       target: number,
       data: ArrayBufferView<ArrayBuffer>,
       usage: number = gl.STATIC_DRAW,
     ) => {
+      // Otherwise the last one drawn with would lose its own index buffer.
+      gl.bindVertexArray(null);
       const created = gl.createBuffer();
       gl.bindBuffer(target, created);
       gl.bufferData(target, data, usage);
+      gl.bindBuffer(target, null);
+      buffers.push(created);
       gpuBytes += data.byteLength;
       return created;
     };
-    gl.bindVertexArray(null);
-    const positions = buffer(gl.ARRAY_BUFFER, geometry.positions);
-    const normals = buffer(gl.ARRAY_BUFFER, geometry.normals);
-    const edgePoints = buffer(gl.ARRAY_BUFFER, geometry.edgePoints);
+    /** Neighboring meshes share a buffer up to the size of a piece. Returns where each one's run went. */
+    function* inPieces(
+      target: number,
+      data: Float32Array<ArrayBuffer> | Int16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>,
+      runs: ReadonlyArray<{ readonly start: number; readonly count: number }>,
+    ) {
+      const placed: Array<{ buffer: WebGLBuffer; offset: number }> = [];
+      const size = data.BYTES_PER_ELEMENT;
+      while (placed.length < runs.length) {
+        const { start, count } = runs[placed.length]!;
+        const offsets = [0];
+        let end = start + count;
+        for (const run of runs.slice(placed.length + 1)) {
+          if (run.start !== end || (end + run.count - start) * size > PIECE) break;
+          offsets.push((end - start) * size);
+          end += run.count;
+        }
+        const piece = buffer(target, data.subarray(start, end));
+        for (const offset of offsets) placed.push({ buffer: piece, offset });
+        checkMemory(free);
+        yield;
+      }
+      return placed;
+    }
+    const vertexRuns = meshes.map((mesh) => mesh.positions);
+    const positions = yield* inPieces(gl.ARRAY_BUFFER, geometry.positions, vertexRuns);
+    const normals = yield* inPieces(
+      gl.ARRAY_BUFFER,
+      geometry.normals,
+      vertexRuns.map(({ start, count }) => ({ start: (start / 3) * 4, count: (count / 3) * 4 })),
+    );
+    const edgePoints = yield* inPieces(
+      gl.ARRAY_BUFFER,
+      geometry.edgePoints,
+      meshes.map((mesh) => mesh.edgePoints),
+    );
 
-    // Parts that share a mesh and its painted faces become one draw call.
+    // Parts that share a mesh and its painted faces become one draw call, unless only some are invisible.
     const groups = new Map<string, Array<number>>();
     for (const [index, part] of parts.entries()) {
-      const key = `${part.mesh} ${part.color[3] < 255} ${JSON.stringify(part.faceColors)}`;
+      const opacity = part.color[3];
+      const kind = opacity === 0 ? "invisible" : opacity < 255 ? "see-through" : "solid";
+      const key = `${part.mesh} ${kind} ${JSON.stringify(part.faceColors)}`;
       const group = groups.get(key);
       if (group) group.push(index);
       else groups.set(key, [index]);
@@ -316,11 +368,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       }
       return { start, count: written - start };
     });
-    const indices = buffer(gl.ELEMENT_ARRAY_BUFFER, geometry.indices);
-    const segmentIndices = buffer(gl.ELEMENT_ARRAY_BUFFER, segments);
+    const indices = yield* inPieces(
+      gl.ELEMENT_ARRAY_BUFFER,
+      geometry.indices,
+      meshes.map((mesh) => mesh.indices),
+    );
+    const segmentIndices = yield* inPieces(gl.ELEMENT_ARRAY_BUFFER, segments, segmentRuns);
 
     const pointAt: CadGpuModel["pointAt"] = (mesh, instance, edges) => {
-      const { positions: vertexRun, edgePoints: pointRun } = meshes[mesh]!;
       const attribute = (at: number, size: number, type: number, normalized: boolean) => {
         gl.enableVertexAttribArray(at);
         return (stride: number, offset: number, divisor: number) => {
@@ -328,12 +383,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
           gl.vertexAttribDivisor(at, divisor);
         };
       };
-      gl.bindBuffer(gl.ARRAY_BUFFER, edges ? edgePoints : positions);
-      attribute(0, 3, gl.FLOAT, false)(12, (edges ? pointRun : vertexRun).start * 4, 0);
+      const points = (edges ? edgePoints : positions)[mesh]!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, points.buffer);
+      attribute(0, 3, gl.FLOAT, false)(12, points.offset, 0);
       if (!edges) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, normals);
+        const { buffer: facing, offset } = normals[mesh]!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, facing);
         // Direct3D has no format for three shorts, so take the unused fourth too.
-        attribute(1, 4, gl.SHORT, true)(8, (vertexRun.start / 3) * 8, 0);
+        attribute(1, 4, gl.SHORT, true)(8, offset, 0);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, instances);
       const base = instance * INSTANCE_BYTES;
@@ -342,13 +399,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       attribute(6, 4, gl.UNSIGNED_BYTE, true)(INSTANCE_BYTES, base + 64, 1);
       gl.bindBuffer(gl.ARRAY_BUFFER, states);
       attribute(7, 1, gl.FLOAT, false)(4, instance * 4, 1);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, edges ? segmentIndices : indices);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, (edges ? segmentIndices : indices)[mesh]!.buffer);
     };
 
     const opaque: Array<Batch> = [];
     const translucent: Array<Batch> = [];
     const edges: Array<Batch> = [];
-    const vertexArrays: Array<WebGLVertexArrayObject> = [];
     const vertexArrayFor = (mesh: number, instance: number, forEdges: boolean) => {
       const created = gl.createVertexArray();
       gl.bindVertexArray(created);
@@ -370,11 +426,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         to: number,
         color: (typeof part.faceColors)[number]["color"] | null,
       ) => {
-        if (to > from)
-          ((color ?? part.color)[3] < 255 ? translucent : opaque).push({
+        const opacity = (color ?? part.color)[3];
+        // Drawn, an invisible face would still hide what is behind it.
+        if (to > from && opacity > 0)
+          (opacity < 255 ? translucent : opaque).push({
             ...shared,
             vertexArray,
-            offset: (mesh.indices.start + from) * 4,
+            offset: indices[part.mesh]!.offset + from * 4,
             count: to - from,
             color: color && color.map((channel) => channel / 255),
           });
@@ -397,7 +455,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         edges.push({
           ...shared,
           vertexArray: vertexArrayFor(part.mesh, instanceOf[first!]!, true),
-          offset: run.start * 4,
+          offset: segmentIndices[part.mesh]!.offset,
           count: run.count,
           color: null,
         });
@@ -405,21 +463,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const partArray = gl.createVertexArray();
     vertexArrays.push(partArray);
     gl.bindVertexArray(null);
-    // A buffer left bound here would outlive its model.
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
-    const free = () => {
-      for (const each of vertexArrays) gl.deleteVertexArray(each);
-      for (const each of [
-        positions,
-        normals,
-        edgePoints,
-        instances,
-        states,
-        indices,
-        segmentIndices,
-      ])
-        gl.deleteBuffer(each);
-    };
     checkMemory(free);
     return {
       geometry,
@@ -427,6 +470,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       opaque,
       translucent,
       edges,
+      indicesAt: indices.map(({ offset }) => offset),
       instanceOf,
       partOf,
       states,
@@ -825,13 +869,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       let pointed: number | null = null;
       for (const { part, state, paint, start, end } of faces) {
         const { mesh, color } = model.geometry.header.parts[part]!;
-        if ((paint ?? color)[3] < 255 !== seeThrough) continue;
+        const opacity = (paint ?? color)[3];
+        if (opacity === 0 || opacity < 255 !== seeThrough) continue;
         gl.uniform4fv(surface("faceColor"), paint?.map((channel) => channel / 255) ?? [0, 0, 0, 0]);
         if (part !== pointed) model.pointAt(mesh, model.instanceOf[part]!, false);
         pointed = part;
         gl.uniform1f(surface("faceState"), state);
-        const first = model.geometry.header.meshes[mesh]!.indices.start + start;
-        gl.drawElementsInstanced(gl.TRIANGLES, end - start, gl.UNSIGNED_INT, first * 4, 1);
+        const first = model.indicesAt[mesh]! + start * 4;
+        gl.drawElementsInstanced(gl.TRIANGLES, end - start, gl.UNSIGNED_INT, first, 1);
       }
       gl.uniform1f(surface("faceState"), 0);
     };
@@ -964,7 +1009,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   let sample: CadGpuModel | null = null;
   try {
     shadowTargets = createShadowTargets(1 / 256);
-    sample = upload(sampleModel());
+    sample = finish(upload(sampleModel()));
     draw(
       sample,
       {
@@ -984,6 +1029,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   renderer.freeTargets();
   renderer.clear();
   return renderer;
+}
+
+/** Runs every step that is left, and returns the result. */
+export function finish<Result>(steps: Generator<void, Result>): Result {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 }
 
 /** A box around `center`, seen along `axes`, as a column-major matrix. */
