@@ -30,6 +30,12 @@ export const NORMAL_TOLERANCE = 1e-5;
 const MAX_VERTICES = 200_000;
 /** Bodies whose points are less exact than this never share a mesh. */
 const MAX_TOLERANCE = 2e-6;
+/**
+ * How many points one file may spend on looking for copies. A round part fits its copy in every turn
+ * until an edge says otherwise, so a model full of them could take minutes. Past this, bodies get
+ * meshes of their own. Counted, not timed, so that the same model always gives the same file.
+ */
+const MAX_COMPARED_POINTS = 40_000_000;
 /** Nor do bodies this many times smaller than their points are exact. */
 const MIN_SIZE_IN_TOLERANCES = 1_000;
 
@@ -65,13 +71,7 @@ const turn = (r: ReadonlyArray<number>, [x, y, z]: Vector): Vector => [
  * How far apart two points may be and still be the same, in meters. Onshape sends 32-bit numbers,
  * which are less exact far from the origin, and that is all recorded copies differ by.
  */
-const toleranceOf = (...shapes: ReadonlyArray<Shape>) => {
-  let farthest = 0;
-  for (const { points } of shapes) {
-    for (const value of points) farthest = Math.max(farthest, Math.abs(value));
-  }
-  return 1e-7 + farthest * 2 ** -22;
-};
+const toleranceAt = (farthest: number) => 1e-7 + farthest * 2 ** -22;
 
 /** What survives any move and any order of the lists. */
 interface Fingerprint {
@@ -79,6 +79,8 @@ interface Fingerprint {
   /** Bodies with different counts cannot match. */
   readonly counts: string;
   readonly center: Vector;
+  /** The largest coordinate. */
+  readonly farthest: number;
   /** Each point's distance from the center. */
   readonly distances: ReadonlyArray<number>;
   readonly sortedDistances: Float64Array;
@@ -91,6 +93,8 @@ const sizes = (ends: ReadonlyArray<number>) =>
 export function fingerprint(shape: Shape): Fingerprint {
   const count = shape.points.length / 3;
   let [x, y, z] = [0, 0, 0];
+  let farthest = 0;
+  for (const value of shape.points) farthest = Math.max(farthest, Math.abs(value));
   for (let index = 0; index < shape.points.length; index += 3) {
     x += shape.points[index]!;
     y += shape.points[index + 1]!;
@@ -103,6 +107,7 @@ export function fingerprint(shape: Shape): Fingerprint {
   return {
     shape,
     center,
+    farthest,
     distances,
     sortedDistances: Float64Array.from(distances).sort(),
     counts: [count, sizes(shape.faceEnds), sizes(shape.faceVertexEnds), sizes(shape.edgeEnds)].join(
@@ -158,9 +163,9 @@ function axes(first: Vector, second: Vector): ReadonlyArray<Vector> {
  * Two points that, with the center, fix how the body is turned. The first is one of few at its
  * distance, so few turns have to be tried.
  */
-function anchorsOf({ shape, center, distances, sortedDistances }: Fingerprint) {
-  const tolerance = toleranceOf(shape);
-  const farthest = sortedDistances.at(-1) ?? 0;
+function anchorsOf({ shape, center, farthest, distances, sortedDistances }: Fingerprint) {
+  const tolerance = toleranceAt(farthest);
+  const size = sortedDistances.at(-1) ?? 0;
   let rarest = Infinity;
   let rare = -1;
   for (let from = 0; from < sortedDistances.length;) {
@@ -171,7 +176,7 @@ function anchorsOf({ shape, center, distances, sortedDistances }: Fingerprint) {
     ) {
       to += 1;
     }
-    if (sortedDistances[from]! > farthest / 4 && to - from < rarest) {
+    if (sortedDistances[from]! > size / 4 && to - from < rarest) {
       rarest = to - from;
       rare = sortedDistances[from]!;
     }
@@ -251,12 +256,13 @@ function facePoints(shape: Shape, face: number, pointOf: (point: number) => numb
  * matched by where it is.
  */
 function placeOver(
-  { shape: mesh, center, distances, sortedDistances }: Fingerprint,
+  { shape: mesh, center, farthest, distances, sortedDistances }: Fingerprint,
   anchors: NonNullable<ReturnType<typeof anchorsOf>>,
   body: Fingerprint,
+  budget: { points: number },
 ): Placement | null {
   const copy = body.shape;
-  const tolerance = toleranceOf(mesh, copy);
+  const tolerance = toleranceAt(Math.max(farthest, body.farthest));
   const count = distances.length;
   const size = sortedDistances.at(-1) ?? 0;
   if (tolerance > MAX_TOLERANCE || tolerance * MIN_SIZE_IN_TOLERANCES > size) return null;
@@ -266,8 +272,14 @@ function placeOver(
     }
   }
 
+  budget.points -= count;
+  if (budget.points <= 0) return null;
   const copyPoints = Array.from({ length: count }, (_, index) => vectorAt(copy.points, index));
   const copyPointAt = pointGrid(copyPoints, tolerance);
+  const copyEdgeFrom = pointGrid(
+    copy.edgeEnds.map((_, edge) => vectorAt(copy.edgePoints, start(copy.edgeEnds, edge))),
+    tolerance,
+  );
   const toFirst = minus(vectorAt(mesh.points, anchors.first), center);
   const toSecond = minus(vectorAt(mesh.points, anchors.second), center);
   const between = length(minus(toFirst, toSecond));
@@ -281,6 +293,8 @@ function placeOver(
   const seconds = like(anchors.second);
 
   for (const first of like(anchors.first)) {
+    // Ruling out a second anchor by its distance costs far less than comparing a point.
+    budget.points -= seconds.length / 16;
     for (const second of seconds) {
       if (Math.abs(length(minus(first, second)) - between) > tolerance * 2) continue;
       const to = axes(first, second);
@@ -293,12 +307,15 @@ function placeOver(
         const [x, y, z] = turn(rotation, minus(point, center));
         return [x + body.center[0], y + body.center[1], z + body.center[2]];
       };
-      const pointOf = matchPoints(mesh, count, place, copyPointAt);
+      if (budget.points <= 0) return null;
+      // Edges first: they are few, and tell a round part's turns apart at once.
+      const edges = matchEdges(mesh, copy, place, tolerance, copyEdgeFrom, budget);
+      if (edges === null) continue;
+      const pointOf = matchPoints(mesh, count, place, copyPointAt, budget);
       if (pointOf === null) continue;
+      budget.points -= mesh.vertexPoints.length + mesh.indices.length;
       const faces = matchFaces(mesh, copy, rotation, pointOf, tolerance);
       if (faces === null) continue;
-      const edges = matchEdges(mesh, copy, place, tolerance);
-      if (edges === null) continue;
       return { rotation, translation: place([0, 0, 0]), faces, edges };
     }
   }
@@ -311,10 +328,12 @@ function matchPoints(
   count: number,
   place: (point: Vector) => Vector,
   copyPointAt: ReturnType<typeof pointGrid>,
+  budget: { points: number },
 ) {
   const matched: Array<number> = [];
   const taken = new Set<number>();
   for (let point = 0; point < count; point += 1) {
+    budget.points -= 1;
     const found = copyPointAt(place(vectorAt(mesh.points, point)));
     if (found === -1 || taken.has(found)) return null;
     taken.add(found);
@@ -388,15 +407,19 @@ function matchFaces(
   return matched;
 }
 
-function matchEdges(mesh: Shape, copy: Shape, place: (point: Vector) => Vector, tolerance: number) {
-  const starts = copy.edgeEnds.map((_, edge) =>
-    vectorAt(copy.edgePoints, start(copy.edgeEnds, edge)),
-  );
-  const edgeFrom = pointGrid(starts, tolerance);
+function matchEdges(
+  mesh: Shape,
+  copy: Shape,
+  place: (point: Vector) => Vector,
+  tolerance: number,
+  edgeFrom: ReturnType<typeof pointGrid>,
+  budget: { points: number },
+) {
   const taken = new Set<number>();
   const matched: Array<number> = [];
   for (const [edge, end] of mesh.edgeEnds.entries()) {
     const first = start(mesh.edgeEnds, edge);
+    budget.points -= end - first;
     const points = Array.from({ length: end - first }, (_, index) =>
       place(vectorAt(mesh.edgePoints, first + index)),
     );
@@ -419,6 +442,7 @@ function matchEdges(mesh: Shape, copy: Shape, place: (point: Vector) => Vector, 
 
 /** Finds, among the bodies seen so far, a mesh that draws the next one exactly. */
 export function createMeshMatcher<Mesh>() {
+  const budget = { points: MAX_COMPARED_POINTS };
   const byCounts = new Map<
     string,
     Array<{
@@ -430,7 +454,7 @@ export function createMeshMatcher<Mesh>() {
   return {
     find: (body: Fingerprint) => {
       for (const { mesh, known, anchors } of byCounts.get(body.counts) ?? []) {
-        const placement = placeOver(known, anchors, body);
+        const placement = placeOver(known, anchors, body, budget);
         if (placement) return { mesh, placement };
       }
       return null;

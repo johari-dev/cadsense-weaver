@@ -54,6 +54,7 @@ interface Gltf {
     readonly componentType?: number;
     readonly count?: number;
     readonly type?: string;
+    readonly sparse?: unknown;
   }>;
   readonly bufferViews?: ReadonlyArray<{
     readonly buffer?: number;
@@ -105,6 +106,7 @@ export function readFaces(path: string): Array<TessellatedBody> {
     offset = 0,
   ) => {
     const accessor = present(gltf.accessors?.[present(accessorIndex, "accessor")], "accessor");
+    if (accessor.sparse !== undefined) throw unreadable("sparse accessor");
     const view = present(gltf.bufferViews?.[present(accessor.bufferView, "view")], "view");
     if (accessor.type !== (width === 1 ? "SCALAR" : "VEC3")) throw unreadable("accessor type");
     const [size, number] = present(
@@ -170,6 +172,7 @@ export function readFaces(path: string): Array<TessellatedBody> {
         faceEnds: [],
       };
       for (const face of faces) {
+        if (face.children?.length) throw unreadable("node inside a face");
         let color = colorOf(undefined);
         for (const primitive of present(gltf.meshes?.[face.mesh!]?.primitives, "mesh")) {
           if ((primitive.mode ?? TRIANGLES) !== TRIANGLES) throw unreadable("mesh mode");

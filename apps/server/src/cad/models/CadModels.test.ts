@@ -531,6 +531,7 @@ it.layer(layerTest)("CadModels", (it) => {
         [edited('"VEC3"', '"VEC2"'), recordedEdgesJson],
         [edited('"byteLength" : 600', '"byteLength" : 1'), recordedEdgesJson],
         [edited('"mesh" : 0', '"scale":1'), recordedEdgesJson],
+        [edited('"byteOffset" : 0', '"sparse" : {}'), recordedEdgesJson],
         [glb, recordedEdgesJson.subarray(0, -100)],
         [glb, bytesOf({ ...recordedEdges, errorEnum: "REGEN_ERROR" })],
       ] as const) {
