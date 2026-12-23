@@ -73,7 +73,7 @@ export function CadSizeField(props: {
       <label
         className={cn(
           "inline-flex h-5.5 max-w-full items-center gap-1.25 rounded-md border border-foreground/18 bg-card px-1.75 text-foreground text-xs tabular-nums",
-          "has-focus:border-primary has-focus:ring-2 has-focus:ring-primary/35",
+          "has-focus:border-primary has-focus:ring-2 has-focus:ring-inset has-focus:ring-primary/35",
           problem !== null && "border-destructive has-focus:border-destructive",
         )}
       >

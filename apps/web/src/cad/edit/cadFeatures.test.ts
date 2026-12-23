@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import type { CadDraftVersionSummary, CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { OnshapeFeature as OnshapeFeatureSchema } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -16,20 +14,17 @@ import {
   unknownVariable,
   variablesOf,
 } from "./cadFeatures";
+import recordedBracket from "./fixtures/bracket-features.json";
+import recordedDrawn from "./fixtures/drawn-features.json";
 
-// Failures these guard against: changing one size damages the rest of the feature, or changes the
-// wrong dimension; a stored input that Onshape ignores is offered as a size; a bare number loses its
-// unit; undo goes back and forth or names the wrong step; restoring a version sends operations the
-// server cannot run; a delete warns about nothing although a readable query, a compressed pick, a
-// sketch region, a pattern or a variable refers to the feature.
+// Failures these guard against: a size edit damages other fields, a stored input that Onshape ignores
+// is offered as a size, undo loops or misnames a step, a restore sends operations the server cannot
+// run, or a delete misses a feature that refers to it.
 
-const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeatureSchema));
-const recorded = (name: string) =>
-  decodeFeatures(
-    JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8")),
-  );
-const bracket = recorded("bracket-features");
-const drawn = recorded("drawn-features");
+const decodeFeatures = Schema.decodeSync(Schema.Array(OnshapeFeatureSchema));
+const decodeFeature = Schema.decodeSync(OnshapeFeatureSchema);
+const bracket = decodeFeatures(recordedBracket);
+const drawn = decodeFeatures(recordedDrawn);
 
 const named = (features: ReadonlyArray<OnshapeFeature>, name: string) =>
   features.find((feature) => feature.name === name)!;
@@ -181,12 +176,12 @@ describe("dependents", () => {
 
 describe("versions", () => {
   const bore = named(bracket, "Bore");
-  const placeholder = Schema.decodeSync(OnshapeFeatureSchema)({
+  const placeholder = decodeFeature({
     ...bore,
     featureId: "added-1",
     name: "Hole 4",
   });
-  const second = Schema.decodeSync(OnshapeFeatureSchema)({
+  const second = decodeFeature({
     ...bore,
     featureId: "added-2",
     name: "Hole 5",

@@ -11,7 +11,6 @@ import { type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState }
 
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -575,7 +574,7 @@ function DeleteDialog(props: {
               <AlertDialogClose render={<Button variant="outline" />}>
                 <T>Cancel</T>
               </AlertDialogClose>
-              <AlertDialogAction
+              <Button
                 onClick={() => {
                   props.onConfirm(deleting);
                   props.onClose();
@@ -583,7 +582,7 @@ function DeleteDialog(props: {
                 variant="destructive"
               >
                 <T>Delete anyway</T>
-              </AlertDialogAction>
+              </Button>
             </AlertDialogFooter>
           </>
         )}

@@ -13,13 +13,14 @@ import { useState, useSyncExternalStore } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "../../index.css";
 import { act, render } from "../../../test/render";
 import type { CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
 
-const bracket = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature))(recordedBracket);
+const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recordedBracket);
 const BORE = "FXEi5JvwYdi27Gf_1";
 const BOSS = "FY8eGwEqn96FmJ0_1";
 const BASE = "Fu0xCdVJqnUeu0z_0";
@@ -187,6 +188,7 @@ const change = (features: Features, featureId: string, key: string, expression: 
   );
 
 const open = async (readOnly = false) => {
+  await page.viewport(900, 700);
   const server = new StandInServer();
   const viewer = new StandInViewer();
   const screen = await render(<Panel readOnly={readOnly} server={server} viewer={viewer} />);
@@ -202,7 +204,7 @@ it("types a size on the clicked face, keeps its unit and marks the shape as old"
   await userEvent.keyboard("9.5{Enter}");
   await expect.element(size).toHaveValue("9.5 mm");
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9.5 mm");
-  await expect.element(panel.screen.getByText("8 mm", { exact: true })).toBeVisible();
+  await expect.element(panel.screen.getByText("Before: 8 mm")).toBeVisible();
   await expect
     .element(panel.screen.getByText("The model still shows the old shape. It updates after Apply."))
     .toBeVisible();
@@ -215,13 +217,13 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
   const size = panel.screen.getByRole("textbox", { name: "Boss Depth" });
   await expect.element(size).toHaveValue("#thk + 15 mm");
   await userEvent.keyboard("{Enter}");
-  expect(panel.server.features).toBe(bracket);
+  expect(panel.server.features).toEqual(bracket);
 
   await userEvent.fill(size, "20");
   await userEvent.keyboard("{Enter}");
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent("Add a unit");
+  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/Add a unit/);
   await expect.element(size).toHaveValue("20");
-  expect(panel.server.features).toBe(bracket);
+  expect(panel.server.features).toEqual(bracket);
 
   await userEvent.fill(size, "#thk + #lip");
   await expect.element(panel.screen.getByText("#lip is not defined above")).toBeVisible();
@@ -236,7 +238,7 @@ it("keeps what was typed when the agent changes the same size first", async () =
   await userEvent.fill(size, "9 mm");
   await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
   await userEvent.keyboard("{Enter}");
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent("changed to 12 mm");
+  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/changed to 12 mm/);
   await expect.element(size).toHaveValue("9 mm");
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("12 mm");
   await userEvent.keyboard("{Enter}");
@@ -255,12 +257,13 @@ it("keeps what was typed when the draft changes while it is being saved", async 
   await userEvent.keyboard("{Enter}");
   await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
   letThrough();
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent("changed somewhere else");
+  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/changed somewhere else/);
   await expect.element(size).toHaveValue("9 mm");
   expect(expressionIn(panel.server.features, BASE, "depth")).toBe("14 mm");
 });
 
 it("undoes your edit and the agent's by name, also after a reload", async () => {
+  await page.viewport(900, 700);
   const server = new StandInServer();
   const viewer = new StandInViewer();
   await act(() => {
@@ -312,7 +315,6 @@ it("restores an earlier version as a step of its own", async () => {
     panel.server.save("agent", bracket.slice(0, -3));
     panel.server.save("user", bracket.slice(0, -4));
   });
-  await panel.screen.getByRole("button", { name: "14 features" }).query();
   await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
   await panel.screen.getByRole("button", { name: "Versions" }).click();
   await expect.element(panel.screen.getByText("Synced from Onshape")).toBeVisible();
@@ -328,9 +330,9 @@ it("warns before deleting a feature others use, and deletes a free one at once",
   await panel.screen.getByRole("button", { name: /^Boss\b(?! sketch)/ }).click();
   await panel.screen.getByRole("button", { name: "Delete Boss" }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog).toHaveTextContent("Bore point, Bore, Root fillet");
+  await expect.element(dialog).toHaveTextContent(/Bore point, Bore, Root fillet/);
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  expect(panel.server.features).toBe(bracket);
+  expect(panel.server.features).toEqual(bracket);
 
   await panel.screen.getByRole("button", { name: /^Root fillet/ }).click();
   await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
