@@ -32,20 +32,24 @@ export interface LatestShape {
 
 /**
  * The branch's version as Onshape checked it, while a merge would still bring it in. After a merge or
- * a discard the branch no longer stands for anything, though its model can linger.
+ * a discard the branch no longer stands for anything, though its model can linger. And while a batch
+ * is at work, it does not say what is in its changes, so nobody could tell what the shape has.
  */
 const checkedVersion = ({ state, checkedBranch }: CadBatch) =>
-  state._tag === "discarded" || state._tag.startsWith("merged") ? null : checkedBranch;
+  state._tag === "discarded" ||
+  state._tag === "applying" ||
+  state._tag === "checking" ||
+  state._tag.startsWith("merged")
+    ? null
+    : checkedBranch;
 
 /** Null for a shape rebuilt on this computer, which Onshape has not seen. */
 const versionOf = (file: CadModelFile) => ("microversionId" in file ? file.microversionId : null);
 
 /** What the branch's checked shape no longer says for sure. */
 const branchDoubts = ({ state, checkedAgainst, mayBeInMain }: CadBatch, draft: CadDraft) => [
-  ...(state._tag === "applying" ||
-  state._tag === "checking" ||
-  (state._tag === "interrupted" && state.during === "applying")
-    ? ["The branch is being worked on again now, and this is its shape from before that."]
+  ...(state._tag === "interrupted" && state.during === "applying"
+    ? ["Work on this branch was cut off, and this is its shape from before that."]
     : []),
   ...(mayBeInMain ||
   state._tag === "merging" ||

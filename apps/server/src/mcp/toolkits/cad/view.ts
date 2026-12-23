@@ -121,7 +121,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         if (shape === null)
           return yield* invalid(
             [
-              `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and Onshape has not built the draft's changes.`,
+              `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and no shape of the draft's changes is here.`,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations)),
             ].join("\n"),

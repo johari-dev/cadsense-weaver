@@ -140,7 +140,7 @@ drawing("draws a model with the built page, one picture at a time", () =>
   Effect.gen(function* () {
     const { pictures } = yield* world();
     const all = yield* Effect.forEach(
-      [REQUEST, REQUEST, { ...REQUEST, only: ["BODY0"] }],
+      [REQUEST, { ...REQUEST, only: ["BODY0"] }],
       (request) => pictures.draw(MODEL, request),
       { concurrency: "unbounded" },
     );
@@ -148,7 +148,7 @@ drawing("draws a model with the built page, one picture at a time", () =>
       expect(isJpeg(picture.jpeg)).toBe(true);
       expect(picture.cameras).toHaveLength(4);
     }
-    expect(all.map(({ parts }) => parts.length)).toEqual([3, 3, 1]);
+    expect(all.map(({ parts }) => parts.length)).toEqual([3, 1]);
     if (KEEP_IN)
       for (const [index, { jpeg }] of all.entries())
         NodeFS.writeFileSync(

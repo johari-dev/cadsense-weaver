@@ -333,9 +333,31 @@ live("never draws a branch that stands for nothing any more", () =>
       expect(view.modelId, state._tag).toBe("thread-mine synced");
       expect(view.notShown, state._tag).toEqual(['Deleted "Neck"']);
     }
-    // One still being checked has no shape to trust either.
-    world.batch = { ...checked, state: { _tag: "checking" }, checkedBranch: null };
-    expect((yield* look()).modelId).toBe("thread-mine synced");
+  }),
+);
+
+live("lists the changes as not shown while a checked branch is being sent again", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    // Without what is in the features, as `CadBatches` sends a batch that is at work.
+    const operations = checked.plan.operations.map((operation) =>
+      operation._tag === "delete-feature"
+        ? operation
+        : { ...operation, feature: { ...operation.feature, parameters: [] } },
+    );
+    for (const state of [
+      { _tag: "applying", appliedOperations: 1 },
+      { _tag: "checking" },
+    ] as const) {
+      world.batch = { ...checked, state, plan: { ...checked.plan, operations } };
+      const view = yield* look();
+      expect(view.modelId).toBe("thread-mine synced");
+      expect(view.notShown).toEqual([expect.stringMatching(/Edited "Plate".*7 mm/)]);
+      expect(view.caption).not.toContain("NO LONGER IN THE DRAFT");
+    }
   }),
 );
 
@@ -350,7 +372,6 @@ live("says what is not sure about a branch whose merge or start went differently
       [{ state: { _tag: "merging" } }, "result is not known"],
       [{ state: { _tag: "interrupted", during: "merging" } }, "result is not known"],
       [{ state: { _tag: "failed", failure } }, "may have changed or be gone"],
-      [{ state: { _tag: "applying", appliedOperations: 0 } }, "from before that"],
       [{ state: { _tag: "interrupted", during: "applying" } }, "from before that"],
       [{ mayBeInMain: true }, "result is not known"],
       [{ checkedAgainst: EARLIER }, "another version of main"],

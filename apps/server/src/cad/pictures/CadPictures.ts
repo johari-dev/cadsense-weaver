@@ -1,5 +1,6 @@
 import { type CadPictureRequest, CadPictureResult } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -82,13 +83,12 @@ const MODEL_CHUNK = /^\/model\/(\d+)-(\d+)$/;
 
 /** Agents' tool calls end at about 60 seconds. This also covers waiting for the browser's install. */
 const CALL_TIMEOUT = "55 seconds";
-const DRAW_TIMEOUT = "35 seconds";
+const DRAW_TIMEOUT_MS = 35_000;
 const TURN_TIMEOUT = "20 seconds";
 /** Even a whole robot takes a few seconds on a graphics card, so past this the card is stuck. */
 const GRAPHICS_CARD_TIMEOUT = "12 seconds";
-/** Leaves a margin before `DRAW_TIMEOUT`, also when the card used up some of it first. */
-const TIME_FOR_VIEWS_MS = 30_000;
-const TIME_FOR_VIEWS_AFTER_CARD_MS = 18_000;
+/** Kept free before `DRAW_TIMEOUT_MS`, to start the browser and to pack the picture. */
+const DRAW_MARGIN_MS = 5_000;
 /** What the viewer calls trouble with the graphics, as opposed to the model. */
 const GRAPHICS_TROUBLE = new Set(["unsupported", "lost", "out-of-memory"]);
 
@@ -164,9 +164,12 @@ const make = Effect.gen(function* () {
     modelId: string,
     request: PictureRequest,
     graphics: ReadonlyArray<string>,
-    timeForViewsMs = TIME_FOR_VIEWS_MS,
+    drawingSince: number,
   ) {
     const model = yield* openModel(modelId);
+    // A graphics card that failed first has used some of the time.
+    const spent = (yield* Clock.currentTimeMillis) - drawingSince;
+    const timeForViewsMs = Math.max(0, DRAW_TIMEOUT_MS - DRAW_MARGIN_MS - spent);
     const json = encodeRequest({ ...request, byteLength: model.byteLength, timeForViewsMs });
     const result = yield* HeadlessChrome.runAppPage({
       executable,
@@ -206,13 +209,12 @@ const make = Effect.gen(function* () {
       if (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
         return yield* new CadPictureError({ reason: "page-missing" });
       const executable = yield* previewBrowser.executable;
-      const inSoftware = (timeForViewsMs?: number) =>
-        attempt(executable, modelId, request, SOFTWARE, timeForViewsMs);
-      // Suspended, because a picture ahead of this one may find out that the graphics card fails.
-      const drawing = Effect.suspend(() =>
-        graphicsCard === undefined || !useGraphicsCard
-          ? inSoftware()
-          : attempt(executable, modelId, request, graphicsCard).pipe(
+      // Decided when its turn comes: a picture ahead of this one may find out that the card fails.
+      const drawing = Effect.flatMap(Clock.currentTimeMillis, (since) => {
+        const inSoftware = attempt(executable, modelId, request, SOFTWARE, since);
+        return graphicsCard === undefined || !useGraphicsCard
+          ? inSoftware
+          : attempt(executable, modelId, request, graphicsCard, since).pipe(
               Effect.timeoutOrElse({
                 duration: GRAPHICS_CARD_TIMEOUT,
                 orElse: () => {
@@ -229,10 +231,7 @@ const make = Effect.gen(function* () {
                   (isCadPictureError(error) && error.reason === "graphics"),
                 (cause) =>
                   Effect.logWarning("Drawing a CAD picture in software instead.", { cause }).pipe(
-                    Effect.andThen(
-                      // Already off means that it timed out, which took time from the software.
-                      inSoftware(useGraphicsCard ? undefined : TIME_FOR_VIEWS_AFTER_CARD_MS),
-                    ),
+                    Effect.andThen(inSoftware),
                     Effect.tap(() =>
                       Effect.sync(() => {
                         // A model too large for the card says nothing about the next one.
@@ -241,8 +240,8 @@ const make = Effect.gen(function* () {
                     ),
                   ),
               ),
-            ),
-      );
+            );
+      });
       return yield* Effect.acquireUseRelease(
         turns.take(1).pipe(
           Effect.timeoutOrElse({
@@ -253,7 +252,7 @@ const make = Effect.gen(function* () {
         () =>
           drawing.pipe(
             Effect.timeoutOrElse({
-              duration: DRAW_TIMEOUT,
+              duration: DRAW_TIMEOUT_MS,
               orElse: () => Effect.fail(new CadPictureError({ reason: "too-slow" })),
             }),
           ),
