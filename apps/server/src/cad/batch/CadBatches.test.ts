@@ -2,6 +2,7 @@
 /** Runs the real batch code against a stand-in Onshape. Every step it saw goes to `apps/server/.logs/cad-batches.md`. */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -25,6 +26,7 @@ import {
   type OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -63,6 +65,8 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  GO: "Going on after a lost answer lands a step twice, in the wrong place, or over someone's edit.",
+  AP: "Not every problem is named, a cause is mistaken, or a branch with something missing can be merged.",
   SV: "What Onshape answered is lost, taken twice, or the panel is told something old.",
   RB: "The rollback bar runs out of moves, or puts a feature in the wrong place.",
   L1: "Main and the draft changed the same field, and one side wins silently.",
@@ -445,7 +449,13 @@ const startWorld = Effect.fn("startWorld")(function* (
       );
       draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
     },
+    /** Some time later, when no lost request can still be on its way. */
     apply: Effect.suspend(() => {
+      click("Apply");
+      ahead += 60_000;
+      return batches().apply({ threadId, revision: draft.revision });
+    }),
+    applyAtOnce: Effect.suspend(() => {
       click("Apply");
       return batches().apply({ threadId, revision: draft.revision });
     }),
@@ -541,6 +551,24 @@ const startWorld = Effect.fn("startWorld")(function* (
 });
 type World = Effect.Success<ReturnType<typeof startWorld>>;
 
+/** How far this file's clock runs ahead, so that nobody has to wait. */
+let ahead = 0;
+const withClockAhead = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const millis = () => clock.currentTimeMillisUnsafe() + ahead;
+    const faster: Clock.Clock = {
+      currentTimeMillisUnsafe: millis,
+      currentTimeMillis: Effect.sync(millis),
+      monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: clock.monotonicTimeNanos,
+      currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+      currentTimeNanos: clock.currentTimeNanos,
+      sleep: (duration) => clock.sleep(duration),
+    };
+    return yield* Effect.provideService(effect, Clock.Clock, faster);
+  });
+
 /** True for every scenario, whatever else happens in it. */
 const checkInvariants = (world: World) => {
   const { onshape, clicks } = world;
@@ -589,6 +617,7 @@ const scenario = <E>(
       );
       yield* exit;
     }).pipe(
+      withClockAhead,
       Effect.scoped,
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-batches-" }).pipe(
@@ -847,8 +876,9 @@ scenario("M1 R2 L5 a failed rebuild behind a 200 cannot be merged, and the draft
       state.failure.problems.map(({ name, operationIndex }) => [name, operationIndex]),
       [
         ["Extrude 1", null],
-        ["Fillet 1", null],
         ["Boss", null],
+        // Only a consequence of the first.
+        ["Fillet 1", null],
       ],
     );
     assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
@@ -881,7 +911,7 @@ const lostPick = {
   brokenBefore: false,
 };
 
-scenario("R15 a new feature loses one of its two picks, and Apply stops there", (world) =>
+scenario("R15 a new feature loses one of its two picks, and the rest is still sent", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
     world.change(
@@ -896,7 +926,7 @@ scenario("R15 a new feature loses one of its two picks, and Apply stops there", 
     if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") return assert.fail();
     assert.strictEqual(state.failure.problems.length, 1);
     assert.include(state.failure.problems[0], { ...lostPick, name: "Two edges", status: "ERROR" });
-    assert.strictEqual(onshape.calls.filter(isAdd).length, 1, "went on after the lost pick");
+    assert.strictEqual(onshape.calls.filter(isAdd).length, 2);
     assert.isFalse(onshape.calls.some(isAskWhy));
     assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
   }),
@@ -1955,21 +1985,786 @@ scenario(
   [...plate, fillet("Broken", "Old break", "Gone", "1 mm")],
 );
 
-scenario("R1 a refused expression names the operation that was refused", (world) =>
+const row = (count: number, name: string) =>
+  Array.from({ length: count }, (_, at) =>
+    extrude(`${name}${at}`, `${name} ${at}`, "Sketch", "1 mm"),
+  );
+/** A new feature right after each of the first `count` old ones. */
+const addBetween =
+  (count: number): Change =>
+  (features) =>
+    features.flatMap((one) => {
+      const at = one.featureId.startsWith("Old") ? Number(one.featureId.slice(3)) : count;
+      return at < count ? [one, extrude(`new${at}`, `New ${at}`, one.featureId, "2 mm")] : [one];
+    });
+const longPart = [...plate, ...row(80, "Old")];
+const problemsOf = (state: CadBatchState) => {
+  if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
+    return assert.fail(describeState(state));
+  }
+  return state.failure.problems;
+};
+/** Each problem by name, with the first cause it is put down to. */
+const causesOf = (state: CadBatchState) => {
+  const problems = problemsOf(state);
+  const names = new Map(problems.map(({ featureId, name }) => [featureId, name]));
+  return problems.map(({ name, causedBy }) => [
+    name,
+    causedBy === null || causedBy === undefined ? null : (names.get(causedBy) ?? causedBy),
+  ]);
+};
+/** Neither now, nor after a restart, nor by trying again on the same branch. */
+const neverMerges = Effect.fn("neverMerges")(function* (world: World) {
+  const { state } = (yield* world.read)!;
+  assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
+  yield* world.restart;
+  assert.deepEqual((yield* world.read)!.state, state);
+  assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
+  assert.strictEqual(yield* reasonOf(world.apply), "batch-in-progress");
+  assert.isFalse(world.onshape.calls.some(isMerge));
+});
+
+scenario("AP every refused change is named after one send", (world) =>
   Effect.gen(function* () {
-    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "#missing")));
+    const { onshape } = world;
+    world.change(
+      all(
+        setValue("Vheight", "lengthValue", "35 mm"),
+        setValue("Fillet", "radius", "#missing"),
+        addLast(extrude("good", "Good", "Sketch", "2 mm")),
+        setValue("Boss", "depth", "#gone"),
+      ),
+    );
     yield* world.apply;
     const { state } = yield* world.settled;
-    assert.deepEqual(state, {
-      _tag: "failed",
-      failure: {
-        _tag: "rejected",
-        step: "operation",
-        operationIndex: 1,
-        status: 400,
-        message: "A parameter does not match its feature spec",
-      },
+    assert.deepEqual(causesOf(state), [
+      ["Fillet 1", null],
+      ["Boss", null],
+    ]);
+    assert.include(problemsOf(state)[0], {
+      status: "ERROR",
+      reason: "A parameter does not match its feature spec",
+      operationIndex: 1,
+      brokenBefore: false,
     });
+    assert.strictEqual(onshape.calls.filter(isAdd).length, 1, "the good one was sent as well");
+    yield* neverMerges(world);
+  }),
+);
+
+const refuseAdd = ({ onshape }: World, name: string, status = 400) =>
+  onshape.interfere({
+    on: (call) => isAdd(call) && JSON.stringify(call).includes(`"name":"${name}"`),
+    answer: { status, body: { message: "No such option" } },
+  });
+
+for (const count of [2, 30]) {
+  scenario(
+    `AP a new feature is refused, what needs it is left out, and the rest lands in place (${count} places)`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(
+          all(
+            addBetween(count),
+            addAfter("new1", extrude("needs", "Needs it", "new1", "1 mm")),
+            addLast(extrude("far", "Needs that", "needs", "1 mm")),
+            remove("Old70"),
+          ),
+        );
+        refuseAdd(world, "New 1");
+        yield* world.apply;
+        const settled = yield* world.settled;
+        assert.deepEqual(causesOf(settled.state), [
+          ["New 1", null],
+          ["Needs it", "New 1"],
+          ["Needs that", "New 1"],
+        ]);
+        const [refused, left] = problemsOf(settled.state);
+        assert.strictEqual(refused?.reason, "No such option");
+        assert.strictEqual(left?.reason, 'Not sent, because it needs "New 1".');
+        const missing = new Set(["New 1", "Needs it", "Needs that"]);
+        assert.deepEqual(
+          onshape.workspace(settled.branchWorkspaceId!)!.studio.features.map(({ name }) => name),
+          world
+            .draft()
+            .workingFeatures.map(({ name }) => name)
+            .filter((name) => !missing.has(name)),
+        );
+        yield* neverMerges(world);
+      }),
+    longPart,
+  );
+}
+
+scenario("AP a refused variable takes along what uses it", (world) =>
+  Effect.gen(function* () {
+    world.change(
+      all(
+        addAfter("Vheight", variable("new-gap", "gap", "4 mm")),
+        addLast(extrude("uses", "Uses it", "Sketch", "#gap")),
+        addLast(extrude("other", "Other", "Sketch", "#gapless")),
+      ),
+    );
+    refuseAdd(world, "#gap");
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["#gap", null],
+      ["Other", null],
+      ["Uses it", "#gap"],
+    ]);
+    yield* neverMerges(world);
+  }),
+);
+
+scenario("AP a pattern names the refused feature only by its id", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const pattern = feature("pattern", "linearPattern", "Pattern", [
+      { parameterId: "note", namespace: "", value: 'a 5" plate' },
+      { parameterId: "instanceFunction", featureIds: ["depth"] },
+    ]);
+    world.change(
+      all(
+        addLast(extrude("depth", "Refused", "Sketch", "1 mm")),
+        addLast(pattern),
+        // Has an input called like the refused feature's id, and does not need it.
+        addLast(extrude("other", "Other", "Sketch", "1 mm")),
+      ),
+    );
+    refuseAdd(world, "Refused");
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["Refused", null],
+      ["Pattern", "Refused"],
+    ]);
+    assert.strictEqual(onshape.calls.filter(isAdd).length, 2, "Refused and Other");
+  }),
+);
+
+const madeInOnshape = "Fabcdefghijklmn_0";
+for (const [title, padding, cause] of [
+  ["a pick made in Onshape names its cause", 10, "Named"],
+  ["a tiny pick that unpacks to a gigantic one is not unpacked", 2_000_000, null],
+] as const) {
+  scenario(
+    `AP ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const text = Buffer.concat([Buffer.alloc(padding), Buffer.from(madeInOnshape)]);
+        const packed = NodeZlib.deflateSync(text).toString("base64");
+        const queryString = `query=qCompressed(1.0,"&1$${packed}",id);`;
+        world.change(
+          all(
+            setValue(madeInOnshape, "depth", "999 mm"),
+            addLast(
+              feature("huge", "fillet", "Huge", [
+                { parameterId: "entities", queries: [{ queryString }] },
+                quantity("radius", "999 mm"),
+              ]),
+            ),
+          ),
+        );
+        yield* world.apply;
+        assert.deepEqual(causesOf((yield* world.settled).state), [
+          ["Named", null],
+          ["Huge", cause],
+        ]);
+      }),
+    [...plate, extrude(madeInOnshape, "Named", "Sketch", "2 mm")],
+  );
+}
+
+scenario(
+  "AP an edit that needs a refused feature is left out, and is not a cause itself",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(
+        all(
+          addAfter("Sketch", variable("new-gap", "gap", "4 mm")),
+          setValue("Boss", "depth", "#gap"),
+          addLast(extrude("on-boss", "On the boss", "Boss", "999 mm")),
+        ),
+      );
+      refuseAdd(world, "#gap");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.deepEqual(causesOf(state), [
+        ["#gap", null],
+        ["Boss", "#gap"],
+        ["On the boss", "#gap"],
+      ]);
+      yield* neverMerges(world);
+    }),
+);
+
+scenario("AP main got a variable of the same name at the same place as the refused one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(
+        addAfter("Sketch", variable("new-gap", "gap", "4 mm")),
+        setValue("Boss", "depth", "#gap"),
+      ),
+    );
+    const theirs = addAfter("Sketch", variable("their-gap", "gap", "6 mm"));
+    onshape.edit(onshape.mainId, "Another gap", theirs);
+    refuseAdd(world, "#gap");
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["#gap", null],
+      ["Boss", "#gap"],
+    ]);
+  }),
+);
+
+scenario("AP a refused variable is set again by a good one", (world) =>
+  Effect.gen(function* () {
+    world.change(
+      all(
+        addLast(variable("w1", "w", "1 mm")),
+        addLast(extrude("early", "Early", "Sketch", "#w")),
+        addLast(variable("w2", "w", "2 mm")),
+        addLast(extrude("late", "Late", "Sketch", "#w")),
+      ),
+    );
+    world.onshape.interfere({
+      on: (call) => isAdd(call) && JSON.stringify(call).includes("1 mm"),
+      answer: { status: 400, body: { message: "No such option" } },
+    });
+    yield* world.apply;
+    const { state, branchWorkspaceId } = yield* world.settled;
+    assert.deepEqual(causesOf(state), [
+      ["#w", null],
+      ["Early", "#w"],
+    ]);
+    const { features } = world.onshape.workspace(branchWorkspaceId!)!.studio;
+    assert.include(summary(features), "Late #w");
+  }),
+);
+
+for (const [title, before] of [
+  ["an empty text", '""'],
+  ["a text with a quote in it", String.raw`"a\"b"`],
+] as const) {
+  scenario(`AP a query names the refused feature after ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const queryString = `query=foo(${before}, makeId("depth"));`;
+      world.change(
+        all(
+          addLast(extrude("depth", "Refused", "Sketch", "1 mm")),
+          addLast(
+            feature("on-it", "fillet", "On it", [
+              { parameterId: "entities", queries: [{ queryString }] },
+              quantity("radius", "1 mm"),
+            ]),
+          ),
+        ),
+      );
+      refuseAdd(world, "Refused");
+      yield* world.apply;
+      assert.deepEqual(causesOf((yield* world.settled).state), [
+        ["Refused", null],
+        ["On it", "Refused"],
+      ]);
+      assert.strictEqual(
+        onshape.calls.filter(isAdd).length,
+        1,
+        "sent with an id Onshape never saw",
+      );
+    }),
+  );
+}
+
+scenario("AP main got a feature since the sync, and something else there uses it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Extrude/1+0", "depth", "999 mm"));
+    onshape.edit(onshape.mainId, "Theirs on the extrude, and the boss on it", (features) =>
+      addAfter(
+        "Extrude/1+0",
+        extrude("theirs", "Theirs", "Extrude/1+0", "1 mm"),
+      )(features).map((one) =>
+        one.featureId === "Boss" ? extrude("Boss", "Boss", "theirs", "5 mm") : one,
+      ),
+    );
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["Extrude 1", null],
+      ["Theirs", "Extrude 1"],
+      ["Fillet 1", "Extrude 1"],
+      ["Boss", "Extrude 1"],
+    ]);
+  }),
+);
+
+scenario(
+  "AP a feature that was broken in main gets a bad repair",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(
+        all(setValue("Broken", "radius", "#missing"), setValue("Boss", "depth", "999 mm")),
+      );
+      yield* world.apply;
+      const problems = problemsOf((yield* world.settled).state);
+      assert.deepEqual(
+        problems.map(({ name, reason }) => [name, reason]),
+        [
+          ["Boss", "Extrude no selected region"],
+          ["Old break", "A parameter does not match its feature spec"],
+        ],
+      );
+      assert.notInclude(JSON.stringify(onshape.calls.filter(isAskWhy)), "Broken");
+    }),
+  [...plate, fillet("Broken", "Old break", "Gone", "1 mm")],
+);
+
+scenario("AP Onshape refuses a new feature without saying why", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(addLast(extrude("mute", "Mute", "Sketch", "1 mm")), setValue("Boss", "depth", "999 mm")),
+    );
+    onshape.interfere({ on: isAdd, answer: { status: 400, body: {} } });
+    yield* world.apply;
+    const problems = problemsOf((yield* world.settled).state);
+    assert.deepEqual(
+      problems.map(({ name, reason }) => [name, reason]),
+      [
+        ["Boss", "Extrude no selected region"],
+        ["Mute", null],
+      ],
+    );
+    assert.notInclude(JSON.stringify(onshape.calls.filter(isAskWhy)), "mute");
+  }),
+);
+
+scenario("AP a variable that failed is set again by a good one", (world) =>
+  Effect.gen(function* () {
+    world.change(
+      all(
+        addLast(variable("w1", "w", "999 mm")),
+        addLast(variable("w2", "w", "2 mm")),
+        addLast(extrude("uses", "Uses it", "Gone", "#w")),
+      ),
+    );
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["#w", null],
+      ["Uses it", null],
+    ]);
+  }),
+);
+
+scenario("AP the first feature of a chain fails, and 40 others with it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const chain = Array.from({ length: 41 }, (_, at) =>
+      extrude(
+        `c${at}`,
+        `Chain ${at}`,
+        at === 0 ? "Sketch" : `c${at - 1}`,
+        at === 0 ? "999 mm" : "1 mm",
+      ),
+    );
+    world.change(
+      all(
+        (features) => [...features, ...chain],
+        addLast(extrude("alone", "Alone", "Gone", "1 mm")),
+      ),
+    );
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    const problems = problemsOf(state);
+    assert.strictEqual(problems.length, 42);
+    assert.deepEqual(causesOf(state).slice(0, 3), [
+      ["Chain 0", null],
+      ["Alone", null],
+      ["Chain 1", "Chain 0"],
+    ]);
+    assert.isTrue(
+      causesOf(state)
+        .slice(2)
+        .every(([, cause]) => cause === "Chain 0"),
+    );
+    const asked = onshape.calls.filter(isAskWhy);
+    assert.strictEqual(asked.length, 1);
+    assert.include(JSON.stringify(asked[0]), problems[0]!.featureId);
+    assert.notInclude(JSON.stringify(asked[0]), problems[2]!.featureId);
+  }),
+);
+
+scenario(
+  "AP what was broken in main is not the cause of something new",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(setValue("Boss", "depth", "999 mm"), setValue("Uses", "depth", "2 mm")));
+      onshape.forceState("Uses", "ERROR");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      const [first] = problemsOf(state).filter(({ brokenBefore }) => !brokenBefore);
+      assert.strictEqual(first?.name, "Boss");
+      assert.isNull(first?.causedBy);
+      assert.deepEqual(
+        causesOf(state).filter(([name]) => name === "Uses"),
+        [["Uses", null]],
+      );
+    }),
+  [
+    ...plate,
+    fillet("Broken", "Old break", "Gone", "1 mm"),
+    extrude("Uses", "Uses", "Broken", "1 mm"),
+  ],
+);
+
+for (const status of [401, 403, 409]) {
+  scenario(`AP a ${status} is about more than one change, so the send stops`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(everyKind);
+      onshape.interfere({ on: isUpdate, answer: { status, body: { message: "No" } } });
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "rejected", step: "operation", operationIndex: 0, status, message: "No" },
+      });
+      assert.isFalse(onshape.calls.some(isAdd));
+    }),
+  );
+}
+
+scenario(
+  "AP a reference looks lost, main has lost it too, and Onshape did not store what was sent",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(resizeTwo);
+      onshape.interfere({
+        on: isUpdate,
+        before: Effect.sync(() => onshape.removeGeometry("qNthElement", { inMain: true })),
+        answer: {
+          status: 200,
+          get body() {
+            return { features: onshape.readMain() };
+          },
+        },
+      });
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "stopped") {
+        return assert.fail(describeState(state));
+      }
+      assert.strictEqual(state.failure.reason, "unexpected-result");
+    }),
+  [...plate, twoPicks("Two", "Two edges")],
+);
+
+// An answer is lost in the middle of a long send.
+
+const longSend: Change = (features) => [...features, ...row(30, "Late")];
+const lateNames = Array.from({ length: 30 }, (_, at) => `Late ${at}`);
+const isLate = (at: number) => (call: OnshapeCall) =>
+  isAdd(call) && JSON.stringify(call).includes(`"name":"Late ${at}"`);
+/** The send is cut off at its 20th feature. Returns the branch and the request. */
+const cutOffAt20 = Effect.fn("cutOffAt20")(function* (world: World, lose: "request" | "answer") {
+  const { onshape } = world;
+  world.change(longSend);
+  onshape.interfere({ on: isLate(19), lose });
+  yield* world.apply;
+  const { state, branchWorkspaceId } = yield* world.settled;
+  assert.deepEqual(state, { _tag: "interrupted", during: "applying" });
+  return { branch: branchWorkspaceId!, request: onshape.calls.findLast(isLate(19))! };
+});
+const lateOnesIn = ({ onshape }: World) =>
+  onshape
+    .main()
+    .studio.features.map(({ name }) => name)
+    .filter((name) => name.startsWith("Late"));
+
+for (const lose of ["request", "answer"] as const) {
+  const goesOn = lose === "request";
+  scenario(
+    `GO the 20th of 30 ${lose}s is lost, and the send ${goesOn ? "goes on from there" : "starts over"}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const { branch } = yield* cutOffAt20(world, lose);
+        const lists = onshape.calls.filter(isListRead).length;
+        const merged = yield* applyAndMerge(world);
+        assert.strictEqual(merged.state._tag, "merged");
+        assert.deepEqual(lateOnesIn(world), lateNames);
+        assert.strictEqual(onshape.calls.filter(isAdd).length, goesOn ? 31 : 50);
+        assert.strictEqual(onshape.calls.filter(isCreateBranch).length, goesOn ? 1 : 2);
+        assert.strictEqual(onshape.calls.filter(isListRead).length - lists, 2);
+        assert.strictEqual(onshape.workspace(branch) === undefined, goesOn);
+      }),
+  );
+}
+
+scenario("GO the lost request arrives after the version was read", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const { request } = yield* cutOffAt20(world, "request");
+    onshape.interfere({
+      on: isLate(25),
+      before: Effect.sync(() => onshape.arriveLate(request)),
+    });
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    if (state._tag !== "failed" || state.failure._tag !== "stopped") {
+      return assert.fail(describeState(state));
+    }
+    assert.strictEqual(state.failure.reason, "branch-changed");
+    assert.strictEqual(state.failure.mismatch?.name, "Late 19");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
+  }),
+);
+
+scenario("GO someone edited the branch while contact was lost", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const { branch } = yield* cutOffAt20(world, "request");
+    onshape.edit(branch, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+    const theirs = onshape.workspace(branch)!.microversion;
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(lateOnesIn(world), lateNames);
+    assert.strictEqual(onshape.workspace(branch)?.microversion, theirs, "it was written to");
+  }),
+);
+
+scenario("GO Onshape does not say which version its writes made", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.keepVersionsQuiet();
+    yield* cutOffAt20(world, "request");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(lateOnesIn(world), lateNames);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+  }),
+);
+
+for (const count of [10, 40]) {
+  scenario(
+    `GO features go between others, ${count} places, and one request in the middle is lost`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        // Two neighbors, so that the bar does not move right before the second.
+        world.change(
+          all(addBetween(count), addAfter("new5", extrude("n5", "Next 5", "new5", "1 mm"))),
+        );
+        const wanted = summary(world.draft().workingFeatures);
+        onshape.interfere({
+          on: (call) => isAdd(call) && JSON.stringify(call).includes('"name":"Next 5"'),
+          lose: "request",
+        });
+        yield* world.apply;
+        yield* world.settled;
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.deepEqual(summary(onshape.main().studio.features), wanted);
+        assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+      }),
+    longPart,
+  );
+}
+
+scenario("GO a change was refused before contact was lost", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    refuseAdd(world, "Late 3");
+    world.change(addLast(extrude("on3", "On late 3", "Late3", "1 mm")));
+    world.change((features) => [
+      ...features.slice(0, -1),
+      ...row(30, "Late"),
+      ...features.slice(-1),
+    ]);
+    onshape.interfere({ on: isLate(19), lose: "request" });
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.restart;
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [
+      ["Late 3", null],
+      ["On late 3", "Late 3"],
+    ]);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+    const isDependent = (call: OnshapeCall) => JSON.stringify(call).includes('"On late 3"');
+    assert.isFalse(onshape.calls.some(isDependent), "sent although it needs the refused one");
+    yield* neverMerges(world);
+  }),
+);
+
+scenario("GO a limit in the middle needs no wait and no new branch", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(longSend);
+    onshape.interfere({ on: isLate(19), fail: new OnshapeBlockedError({ reason: "limited" }) });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "failed");
+    yield* world.applyAtOnce;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.strictEqual(onshape.calls.filter(isAdd).length, 31);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+  }),
+);
+
+scenario(
+  "GO a limit stops the bar in the middle, and the next feature belongs at the end",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(addBetween(40), addLast(extrude("last", "Last", "Sketch", "1 mm"))));
+      const wanted = summary(world.draft().workingFeatures);
+      // The 41st move would take the bar from the last place to the end.
+      let moves = 0;
+      onshape.interfere({
+        on: (call) => isBarMove(call) && ++moves === 41,
+        fail: new OnshapeBlockedError({ reason: "limited" }),
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "failed");
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(summary(onshape.main().studio.features), wanted);
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+    }),
+  longPart,
+);
+
+for (const [count, nth, moves] of [
+  [10, 9, 22],
+  [40, 31, 43],
+] as const) {
+  scenario(
+    `GO a limit on the ${nth}th of ${count} features in many places, right after the bar has moved`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(addBetween(count));
+        const wanted = summary(world.draft().workingFeatures);
+        let adds = 0;
+        onshape.interfere({
+          on: (call) => isAdd(call) && ++adds === nth,
+          fail: new OnshapeBlockedError({ reason: "limited" }),
+        });
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "failed");
+        yield* world.restart;
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.deepEqual(summary(onshape.main().studio.features), wanted);
+        assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+        assert.strictEqual(onshape.calls.filter(isAdd).length, count + 1);
+        assert.strictEqual(barMoves(world), moves);
+      }),
+    longPart,
+  );
+}
+
+scenario(
+  "GO the user tries again before Onshape allows enough moves of the bar",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addBetween(40));
+      let moves = 0;
+      onshape.interfere({
+        on: (call) => isBarMove(call) && ++moves === 30,
+        fail: new OnshapeBlockedError({ reason: "limited" }),
+      });
+      yield* world.apply;
+      yield* world.settled;
+      onshape.allowBarMoves(5);
+      yield* world.apply;
+      assert.include(describeState((yield* world.settled).state), "limited");
+      onshape.allowBarMoves(90);
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+      assert.strictEqual(onshape.calls.filter(isAdd).length, 40);
+    }),
+  longPart,
+);
+
+for (const [title, isClockBack, seconds] of [
+  ["the clock was set back an hour", true, 30],
+  ["the first look at the branch got no answer", false, 0],
+] as const) {
+  scenario(`GO ${title}, and the wait is no longer than it has to be`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* Effect.gen(function* () {
+        yield* cutOffAt20(world, "request");
+        if (isClockBack) {
+          yield* TestClock.adjust("-1 hour");
+        } else {
+          yield* TestClock.adjust("31 seconds");
+          onshape.interfere({
+            on: (call) => call.path.endsWith("/currentmicroversion"),
+            fail: new OnshapeUnavailableError({ maybeSent: true }),
+          });
+          yield* world.applyAtOnce;
+          yield* TestClock.adjust("0 seconds");
+          assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        }
+        yield* world.applyAtOnce;
+        yield* TestClock.adjust(`${seconds} seconds`);
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      }).pipe(Effect.provide(TestClock.layer()));
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
+    }),
+  );
+}
+
+scenario("GO a batch from before Weaver kept versions starts over", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* cutOffAt20(world, "request");
+    const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+    delete saved.versionAfter;
+    NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+    yield* world.restart;
+    yield* world.read;
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(lateOnesIn(world), lateNames);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+  }),
+);
+
+scenario("GO trying again at once waits until a lost request can no longer arrive", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const { request } = yield* Effect.gen(function* () {
+      const cut = yield* cutOffAt20(world, "request");
+      const looks = () =>
+        onshape.calls.filter((call) => call.path.endsWith("/currentmicroversion")).length;
+      const before = looks();
+      yield* world.applyAtOnce;
+      yield* TestClock.adjust("29 seconds");
+      assert.strictEqual(looks(), before, "looked too early");
+      onshape.arriveLate(cut.request);
+      yield* TestClock.adjust("1 second");
+      return cut;
+    }).pipe(Effect.provide(TestClock.layer()));
+    assert.isDefined(request);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+  }),
+);
+
+scenario("AP a change is refused, and the check is cut off", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(setValue("Boss", "depth", "#gone"), setValue("Vheight", "lengthValue", "35 mm")),
+    );
+    onshape.interfere({ on: isListRead, lose: "request" });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    yield* world.restart;
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [["Boss", null]]);
+    yield* neverMerges(world);
   }),
 );
 
@@ -2107,19 +2902,6 @@ scenario("M10 main's rollback bar is not at the end", (world) =>
 
 // Many places at once. Onshape allows about 90 moves of the bar.
 
-const row = (count: number, name: string) =>
-  Array.from({ length: count }, (_, at) =>
-    extrude(`${name}${at}`, `${name} ${at}`, "Sketch", "1 mm"),
-  );
-/** A new feature right after each of the first `count` old ones. */
-const addBetween =
-  (count: number): Change =>
-  (features) =>
-    features.flatMap((one) => {
-      const at = one.featureId.startsWith("Old") ? Number(one.featureId.slice(3)) : count;
-      return at < count ? [one, extrude(`new${at}`, `New ${at}`, one.featureId, "2 mm")] : [one];
-    });
-const longPart = [...plate, ...row(80, "Old")];
 const barMoves = ({ onshape }: World) => onshape.calls.filter(isBarMove).length;
 
 for (const [title, change, moves] of [
@@ -2387,14 +3169,14 @@ scenario("the plain path makes the number of calls the scenarios above cut off",
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 16, () => undefined],
+  ["a batch that merges", 18, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 16 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 18 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -2411,7 +3193,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 16) {
+          if (saveCount === 18) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -2500,7 +3282,13 @@ scenario("SV every answer is on record, and only the check is left after a crash
       { _tag: "updated", answer: answers.Vheight },
       { _tag: "added", placeholder: "new", answer: answers[createdFeatureIds[0]] },
     ].map((result, index) =>
-      JSON.stringify({ batchId: batch.batchId, branchId: batch.branchWorkspaceId, index, result }),
+      JSON.stringify({
+        batchId: batch.batchId,
+        branchId: batch.branchWorkspaceId,
+        index,
+        version: null,
+        result,
+      }),
     );
     NodeFS.writeFileSync(world.records, `\n${records.join("\n")}`);
     NodeFS.writeFileSync(
@@ -2524,12 +3312,32 @@ scenario("SV every answer is on record, and only the check is left after a crash
   }),
 );
 
+scenario("GO SV records from before Weaver kept versions count as unanswered", (world) =>
+  Effect.gen(function* () {
+    const older = (yield* dieBeforeTheLast(world)).map((line) => {
+      const { version: _, ...record } = JSON.parse(line);
+      return JSON.stringify(record);
+    });
+    NodeFS.writeFileSync(world.records, `\n${older.join("\n")}`);
+    yield* world.restart;
+    yield* world.read;
+    world.onshape.clearInterference();
+    yield* mergesAll(world);
+    assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 2);
+  }),
+);
+
 scenario("SV records left behind by an older branch are not taken for new ones", (world) =>
   Effect.gen(function* () {
     const old = yield* dieBeforeTheLast(world);
     yield* world.restart;
+    // The panel reads it at once, so the time since contact was lost starts here.
+    yield* world.read;
     const { onshape } = world;
     onshape.clearInterference();
+    // So that Weaver cannot go on there.
+    const [older] = onshape.branches();
+    onshape.edit(older!.id, "Fillet to 9 mm", setValue("Fillet", "radius", "9 mm"));
     const reached = yield* Deferred.make<void>();
     onshape.interfere({
       on: isUpdate,
@@ -2541,6 +3349,7 @@ scenario("SV records left behind by an older branch are not taken for new ones",
     yield* world.apply;
     yield* Deferred.await(reached);
     yield* world.restart;
+    yield* world.read;
     onshape.clearInterference();
     yield* mergesAll(world);
   }),
@@ -3534,7 +4343,7 @@ for (const [title, fail] of [
       assert.strictEqual((yield* world.settled).state._tag, "failed");
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
-      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
     }),
   );
 }
@@ -4181,7 +4990,7 @@ scenario(
     }),
 );
 
-scenario("M9 a block stops every call until the user acts, then Apply uses a new branch", (world) =>
+scenario("M9 a block stops every call until the user acts, then Apply goes on there", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
     world.change(everyKind);
@@ -4195,7 +5004,7 @@ scenario("M9 a block stops every call until the user acts, then Apply uses a new
     assert.isTrue(isDeleteFeature(onshape.calls.at(-1)!), "called again after being told to stop");
     yield* world.apply;
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
   }),
 );
 
@@ -4528,8 +5337,11 @@ scenario(
       world.onshape.removeGeometry("Origin");
       yield* world.apply;
       const { state } = yield* world.settled;
-      if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
-      assert.strictEqual(state.failure.mismatch?.field, `${constraint}.queryString`);
+      assert.include(problemsOf(state)[0], {
+        ...lostPick,
+        name: "Side hole point",
+        parameterId: "externalSecond",
+      });
     }),
   partBefore,
   everythingRebuilds,
