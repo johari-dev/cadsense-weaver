@@ -120,6 +120,11 @@ const browserTestProject = {
   },
   test: {
     name: "browser",
+    // All pages share one browser. On CI they stop drawing together for up to 2 seconds, mostly while
+    // a CAD test draws, and most waits here allow 1 second. That happens less often with two pages
+    // at a time, after the unit tests.
+    sequence: { groupOrder: 1 },
+    ...(process.env.CI ? { maxWorkers: 2 } : {}),
     include: ["src/**/*.browser.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
