@@ -2153,6 +2153,25 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(why(replay([...moved, rounded("Round_1", "1 mm", pick)]))).toMatch(
         /Which edges are still \w+'s isn't certain/,
       );
+    // The origin has no edges to lose, and most sketches are tied to it.
+    const tied = replay([
+      ...moved,
+      feature("On_1", "newSketch", [byId("sketchPlane", "JDC")], {
+        btType: "BTMSketch-151",
+        entities: [circle("dot", [60, 10], 2)],
+        constraints: [
+          {
+            entityId: "tie",
+            constraintType: "COINCIDENT",
+            parameters: [
+              { btType: "BTMParameterString-149", parameterId: "localFirst", value: "dot.center" },
+              written("externalSecond", 'qCreatedBy(makeId("Origin"), EntityType.VERTEX)'),
+            ],
+          },
+        ],
+      }),
+    ]);
+    expect(tied.last.status, why(tied)).toBe("OK");
     // Its faces are, with their edges.
     const top = replay([
       ...moved,

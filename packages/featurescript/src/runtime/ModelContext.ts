@@ -86,6 +86,8 @@ export function creatorOf(
   return undefined;
 }
 
+/** Operations that make points and planes, which no other operation changes. */
+const APART = new Set(["opPoint", "opPlane", "opMateConnector"]);
 /**
  * Operations that rebuild a solid from its changed faces. The faces go on, but the edges and
  * vertices around them come back as new ones the operation made.
@@ -327,6 +329,8 @@ export class ModelContext {
     const covered = ofFeature.filter((other) =>
       own ? sameId(other.id, named) : under(other.id, named),
     );
+    // The origin, a plane or a mate connector isn't part of any solid.
+    const apart = covered.every(({ builtin }) => APART.has(builtin));
     const all = [...this.state.operations.values()];
     const since = covered.length ? all.slice(all.indexOf(covered[0]!)) : [];
     const edited = (operation: OperationRecord) => EDITS_FACES.has(operation.builtin);
@@ -334,8 +338,9 @@ export class ModelContext {
       id: named,
       partly: covered.length < ofFeature.length,
       losesEdges:
-        since.some((operation) => edited(operation) && !covered.includes(operation)) ||
-        (covered.length > 0 && covered.every(edited)),
+        !apart &&
+        (since.some((operation) => edited(operation) && !covered.includes(operation)) ||
+          covered.every(edited)),
       builtins: covered.map(({ builtin, definition }) => {
         const fields = untag(definition);
         if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;
