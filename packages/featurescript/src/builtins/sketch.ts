@@ -548,12 +548,26 @@ export const SKETCH_BUILTINS = {
       const placed = guess ? withGuess(entity, guess) : entity;
       return typeof placed === "string" ? call.unsupported(placed) : placed;
     });
-    const settled = solveConstraints(
-      [...entities, ...target.externals],
-      target.constraints,
-      call.unsupported,
-    );
-    if (!settled) return regenError(call, "SKETCH_SOLVE_FAILED");
+    const solve = (constraints: readonly SketchConstraint[]) =>
+      solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
+    const settled = solve(target.constraints);
+    if (!settled) {
+      // Such as lines told to run the same way but drawn opposite ways, and nothing else wrong. No
+      // recording shows whether Onshape turns one round, fails too, or looks past it.
+      const loose = target.constraints.map((constraint) => ({
+        ...constraint,
+        alignment: "UNSPECIFIED" as const,
+      }));
+      if (
+        model.exact &&
+        target.constraints.some(({ alignment }) => alignment !== "UNSPECIFIED") &&
+        solve(loose)
+      )
+        return call.unsupported(
+          "The sketch only solves without a constraint's alignment, and what Onshape does then isn't known. Leave alignment out of constraints between lines.",
+        );
+      return regenError(call, "SKETCH_SOLVE_FAILED");
+    }
     const solved = settled.slice(0, entities.length);
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");

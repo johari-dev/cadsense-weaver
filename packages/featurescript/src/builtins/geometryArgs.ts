@@ -61,6 +61,14 @@ export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: F
       fail: call.fail,
       unsupported: call.unsupported,
       locate: (id) => model.locate(id),
+      named: (id) => model.named(id),
+      picked: (pick, found, key = pick) => {
+        if (!model.picked(key, found))
+          // The message goes with its feature, so it leaves the feature's id out.
+          call.unsupported(
+            `The pick "${pick.slice(pick.indexOf("/") + 1)}" finds nothing in the local model, so what Onshape would make isn't known.`,
+          );
+      },
     },
     query,
   );
