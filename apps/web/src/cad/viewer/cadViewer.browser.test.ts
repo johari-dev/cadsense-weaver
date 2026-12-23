@@ -417,6 +417,12 @@ it("shows the model asked for last, exactly when show resolves", async () => {
   );
   expect(red).toBeGreaterThan(green!);
 
+  // Loading what is on screen again changes nothing, and one release is still enough.
+  const again = () => viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  const [one, other] = await Promise.all([again(), again()]);
+  expect(one).toEqual(other);
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+
   viewer.release("green");
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBeNull());
   expect(viewer.project([0, 0, 0])).toBeNull();
