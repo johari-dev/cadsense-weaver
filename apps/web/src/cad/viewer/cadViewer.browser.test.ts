@@ -1129,6 +1129,57 @@ it("shows all of what an edit would add, also far out of the model", async () =>
   expect(hueAt(viewer, x, y)).toBe("red");
 });
 
+it("does not hide what an edit would add below the model behind the floor", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("cubes", cubes([{ id: "near", at: [0, 0, 0], color: RED }]));
+  await viewer.show("cubes", TOP_CAMERA);
+  const { x, y } = viewer.project([0, -0.004, -0.015])!;
+  /** How much of the page behind the canvas shows through. */
+  const through = () => {
+    const { canvas } = viewer;
+    const ratio = canvas.width / 400;
+    const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
+    return 1 - pixels(canvas, canvas.width, canvas.height)[at + 3]! / 255;
+  };
+  const before = through();
+  viewer.setHint([{ effect: "add", loops: [square(0.004, -0.005)], along: [0, 0, -0.02] }]);
+  await until(() => expect(through()).toBeLessThan(before - 0.1));
+  expect(1 - through() / before).toBeCloseTo(0.4, 1);
+});
+
+it("changes nothing in the picture away from what an edit would cut", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("cubes", cubes(THREE_CUBES.slice(0, 2)));
+  await viewer.show("cubes", { ...TOP_CAMERA, target: [0.015, 0, 0], distance: 0.16 });
+  viewer.select(EDGES.map((_, edge) => `near-edge${edge}`));
+  const edge = viewer.project([0, -0.005, 0.005])!;
+  await until(() => expect(hueAt(viewer, edge.x, edge.y)).toBe("blue"));
+  const { canvas } = viewer;
+  /** The half with the first cube, its highlighted edges and the floor around it, on a white page. */
+  const left = () => {
+    const all = pixels(canvas, canvas.width, canvas.height);
+    return Uint8ClampedArray.from(all, (value, at) => {
+      if (at % 4 === 3 || (at >> 2) % canvas.width > canvas.width / 2 - 10) return 0;
+      const alpha = all[at - (at % 4) + 3]! / 255;
+      return value * alpha + 255 * (1 - alpha);
+    });
+  };
+  const beside = viewer.project([0.03, 0, 0.005])!;
+  const before = left();
+  viewer.setHint([
+    {
+      effect: "cut",
+      loops: [square(0.003, 0.005).map(([x, y, z]) => [x + 0.03, y, z] as const)],
+      along: [0, 0, -0.008],
+    },
+  ]);
+  await until(() => expect(hueAt(viewer, beside.x, beside.y)).toBe("red"));
+  // Lines that write depth change 0.3% here, and a floor that does not 0.2%.
+  expect(changed(left(), before)).toBeLessThan(0.0015);
+});
+
 it("tells hidden outlines apart without their color: dashed for a cut, solid for an addition", async () => {
   using opened = open();
   const { viewer } = opened;

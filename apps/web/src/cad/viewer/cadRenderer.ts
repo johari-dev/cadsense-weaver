@@ -940,7 +940,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
 
     if (shadows?.model !== model || shadows.explode !== explode)
       shadows = drawShadows(model, explode);
-    const { bounds } = shadows;
+    const { bounds, contact, reach } = shadows;
     const aspect = width / height;
     const { hint } = highlights;
     if (hint && explode === 0 && hinted?.volumes !== hint) hinted = writeHint(hint);
@@ -992,15 +992,19 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     drawFaces(false);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
 
-    if (CAD_LOOK.floor && eye[2] > bounds.floor) {
+    const drawFloor = () => {
+      if (!CAD_LOOK.floor || eye[2] <= bounds.floor) return;
       const at = use("floor");
       gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
       gl.uniform4f(at("disc"), bounds.center[0], bounds.center[1], bounds.floor, floorRadius);
-      gl.uniform1f(at("contactScale"), floorRadius / shadows.reach);
-      bindTexture(0, shadows.contact, at("contact"));
+      gl.uniform1f(at("contactScale"), floorRadius / reach);
+      bindTexture(0, contact, at("contact"));
       gl.bindVertexArray(empty);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
+    };
+    // Only its shadow shows, so a volume that goes below it is still in sight.
+    gl.depthMask(tinted === null);
+    drawFloor();
 
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -1026,8 +1030,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     if (tinted) {
       gl.depthMask(false);
       drawHint(tinted, camera, eye, matrix, { width, height, ratio });
+      // The model still darkens the floor around it, which takes the floor's depth.
+      gl.depthMask(true);
+      gl.colorMask(false, false, false, false);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      drawFloor();
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.colorMask(true, true, true, true);
     }
     gl.disable(gl.BLEND);
+    // The lines are nearer than the surfaces they are on, which would look like a ridge that darkens them.
+    gl.depthMask(false);
 
     if (highlighted.lines.length > 0) {
       gl.bindVertexArray(lineArray);
