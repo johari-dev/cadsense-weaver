@@ -75,9 +75,11 @@ function onScreen() {
   return `${thread ?? "no text"}, ${seen() ?? "no picture"}`;
 }
 
-/** How many stills the browser has saved. */
-const savedStills = () =>
-  new Promise<number>((resolve, reject) => {
+/** How many stills the browser has saved. Opening a database that is not there yet would create it. */
+const savedStills = async () => {
+  const databases = await indexedDB.databases();
+  if (!databases.some(({ name }) => name === "cadsense-weaver:cad-stills")) return 0;
+  return new Promise<number>((resolve, reject) => {
     const opening = indexedDB.open("cadsense-weaver:cad-stills");
     opening.addEventListener("error", () => reject(opening.error));
     opening.addEventListener("success", () => {
@@ -89,6 +91,7 @@ const savedStills = () =>
       });
     });
   });
+};
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
