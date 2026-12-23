@@ -1,0 +1,259 @@
+import {
+  type CadDraft,
+  type CadLocalError,
+  type CadOperation,
+  OnshapeFeature,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { BUILT_IN, type CadProblem, checkDraft, usersOf } from "./check.ts";
+import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
+import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
+import { incompleteInputs, newProblems } from "./requiredInputs.ts";
+import { type CadEdit, CadToolkit } from "./tools.ts";
+
+const FEATURES_PER_PAGE = 60;
+const MAX_LINES = 60;
+
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const toFailure = (error: CadLocalError) => {
+  if (error._tag === "CadNotAvailableError" || error.reason === "storage-failed")
+    return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+  switch (error.reason) {
+    case "no-local-copy":
+      return invalid("This thread has no Part Studio. Only the user can import one.");
+    case "draft-changed":
+      return invalid(
+        "The draft changed since that revision. Nothing was saved. Use cad_read again.",
+      );
+    default:
+      return invalid(`${error.message} Nothing was saved.`);
+  }
+};
+
+/** The caller's own thread is the only one these tools can name. */
+const threadId = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  ({ thread }) => thread.threadId,
+);
+
+const readDraft = Effect.gen(function* () {
+  const mirror = yield* CadMirror.CadMirror;
+  return yield* mirror.readDraft({ threadId: yield* threadId }).pipe(Effect.mapError(toFailure));
+});
+
+const MAX_TEXT = 500;
+const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
+const bounded = (lines: ReadonlyArray<string>) =>
+  lines.length > MAX_LINES
+    ? [...lines.slice(0, MAX_LINES).map(clip), `${lines.length - MAX_LINES} more not shown.`]
+    : lines.map(clip);
+const boundedProblems = (problems: ReadonlyArray<CadProblem>) =>
+  problems.slice(0, MAX_LINES).map((item) => ({
+    ...item,
+    feature: clip(item.feature),
+    problem: clip(item.problem),
+  }));
+
+const nameOf = ({ name, featureId }: OnshapeFeature) => `"${name}" (${featureId})`;
+
+const decodeOnshapeFeature = Schema.decodeUnknownEffect(OnshapeFeature);
+const decodeFeature = (json: unknown) =>
+  decodeOnshapeFeature(json).pipe(
+    Effect.mapError((error) =>
+      invalid(`This is not a feature, so nothing was saved. ${error.message}`),
+    ),
+  );
+
+/**
+ * Turns the agent's edits into draft operations. Refuses a feature that lacks an input it needs: Onshape
+ * would accept it, fail to build it and not say why.
+ */
+const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
+  draft: CadDraft,
+  edits: ReadonlyArray<CadEdit>,
+) {
+  const current = new Map<string, OnshapeFeature>(
+    draft.workingFeatures.map((feature) => [feature.featureId, feature]),
+  );
+  const order = draft.workingFeatures.map(({ featureId }) => featureId);
+  const operations: Array<CadOperation> = [];
+  const existing = Effect.fnUntraced(function* (featureId: string) {
+    return (
+      current.get(featureId) ??
+      (yield* invalid(`The draft has no feature ${featureId}. Nothing was saved.`))
+    );
+  });
+  const complete = Effect.fnUntraced(function* (next: OnshapeFeature, before?: OnshapeFeature) {
+    if (Object.values(next).some(hasNotShown))
+      return yield* invalid(
+        `"${next.name}" has a value that cad_read left out for its length (${NOT_SHOWN}), and it cannot be copied. Nothing was saved.`,
+      );
+    const incomplete = newProblems(
+      before ? incompleteInputs(before) : [],
+      incompleteInputs(next),
+      () => next.featureId,
+    );
+    if (incomplete.length > 0)
+      return yield* invalid(
+        [
+          `"${next.name}" is incomplete, so nothing was saved.`,
+          ...incomplete.map(({ input, problem, fix }) => `${input}: ${problem} ${fix}`),
+        ].join("\n"),
+      );
+    current.set(next.featureId, next);
+    return next;
+  });
+
+  for (const edit of edits) {
+    if (edit.action === "add") {
+      const added = yield* decodeFeature({
+        // Onshape needs this, and an agent writing a feature by hand often leaves it out.
+        btType: edit.feature.featureType === "newSketch" ? "BTMSketch-151" : "BTMFeature-134",
+        ...edit.feature,
+      });
+      const { featureId } = added;
+      if (current.has(featureId) || BUILT_IN.has(featureId))
+        return yield* invalid(
+          `Feature id ${featureId} is taken. Choose a new one. Nothing was saved.`,
+        );
+      const after = edit.afterFeatureId;
+      const afterFeatureId =
+        after === undefined
+          ? (order.at(-1) ?? null)
+          : BUILT_IN.has(after)
+            ? null
+            : (yield* existing(after)).featureId;
+      const feature = yield* complete(added);
+      operations.push({ _tag: "add-feature", feature, afterFeatureId });
+      order.splice(afterFeatureId === null ? 0 : order.indexOf(afterFeatureId) + 1, 0, featureId);
+    } else if (edit.action === "update") {
+      const before = yield* existing(edit.featureId);
+      const merged = mergeFeature(before, edit.changes);
+      if (Result.isFailure(merged)) return yield* invalid(`${merged.failure} Nothing was saved.`);
+      const feature = yield* complete(yield* decodeFeature(merged.success), before);
+      operations.push({ _tag: "update-feature", feature });
+    } else {
+      const { featureId } = yield* existing(edit.featureId);
+      current.delete(featureId);
+      operations.push({ _tag: "delete-feature", featureId });
+      order.splice(order.indexOf(featureId), 1);
+    }
+  }
+  return operations;
+});
+
+export const layer = McpToolAccess.toLayer(CadToolkit, {
+  cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
+    Effect.gen(function* () {
+      const draft = yield* readDraft;
+      const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
+      if (featureId !== undefined) {
+        const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
+        if (feature === undefined) return yield* invalid(`The draft has no feature ${featureId}.`);
+        return {
+          revision,
+          ...featurePage(feature, cursor),
+          usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
+        };
+      }
+
+      const changed = new Map(
+        draft.operations.flatMap((operation) =>
+          operation._tag === "delete-feature"
+            ? []
+            : [
+                [
+                  operation.feature.featureId,
+                  operation._tag === "add-feature" ? "added in this draft" : "edited in this draft",
+                ] as const,
+              ],
+        ),
+      );
+      const wanted = search?.toLowerCase() ?? "";
+      const lines = workingFeatures.flatMap((feature, index) => {
+        const { name, featureType } = feature;
+        const change = changed.get(feature.featureId);
+        return [name, featureType, feature.featureId].some((text) =>
+          text.toLowerCase().includes(wanted),
+        )
+          ? [featureLine(feature, index, change === undefined ? [] : [change])]
+          : [];
+      });
+      const end = cursor + FEATURES_PER_PAGE;
+      const failed = workingFeatures.filter(
+        (feature) => manifest.featureStatuses[feature.featureId] === "ERROR",
+      );
+      return {
+        revision,
+        partStudio: `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}`,
+        features: lines.slice(cursor, end).map(clip),
+        ...(cursor === 0 && wanted === "" ? { variables: bounded(variableLines(draft)) } : {}),
+        failedInOnshape: bounded(failed.map(nameOf)),
+        nextCursor: end < lines.length ? end : null,
+        ...(workingFilesProblem === null ? {} : { warning: workingFilesProblem }),
+      };
+    }),
+  ),
+  cad_edit: McpToolAccess.actsAsCaller(({ revision, edits }) =>
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      const draft = yield* readDraft;
+      const operations = yield* operationsFor(draft, edits);
+      const saved = yield* mirror
+        .updateDraft({ threadId: yield* threadId, revision, operations }, "agent")
+        .pipe(Effect.mapError(toFailure));
+      // The edit is saved, so nothing after this may look like a failed edit.
+      const after = yield* readDraft.pipe(Effect.orElseSucceed(() => null));
+      if (after?.revision !== saved.revision)
+        return {
+          revision: saved.revision,
+          changes: [],
+          problems: [],
+          warning:
+            "Saved, but not checked: the draft changed again right after. Use cad_read, then cad_check.",
+        };
+      return {
+        revision: saved.revision,
+        changes: bounded(changeLines(after)),
+        problems: boundedProblems(checkDraft(after).problems),
+      };
+    }),
+  ),
+  cad_check: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const draft = yield* readDraft;
+      const { problems, withoutRules, untraceable } = checkDraft(draft);
+      return {
+        revision: draft.revision,
+        changes: bounded(changeLines(draft)),
+        problems: boundedProblems(problems),
+        notChecked: [
+          "Whether Onshape can rebuild the part. That is only known after the user applies.",
+          ...(problems.length > MAX_LINES
+            ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
+            : []),
+          ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
+          ...(withoutRules.length === 0
+            ? []
+            : [
+                `Required inputs of ${bounded(withoutRules.map(nameOf)).join(", ")}: no rules for this feature type. Make sure featureType is spelled as Onshape does.`,
+              ]),
+          ...(untraceable.length === 0
+            ? []
+            : [
+                `Some picks in these do not say which feature they are of, so they could not be checked: ${bounded(untraceable.map(nameOf)).join(", ")}.`,
+              ]),
+        ],
+      };
+    }),
+  ),
+});

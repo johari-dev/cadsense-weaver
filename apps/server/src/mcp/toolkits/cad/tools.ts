@@ -1,0 +1,124 @@
+import { NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { Tool, Toolkit } from "effect/ai";
+
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    CadMirror.CadMirror,
+  ],
+};
+
+const Lines = Schema.Array(Schema.String);
+const Problems = Schema.Array(
+  Schema.Struct({
+    featureId: Schema.String,
+    feature: Schema.String,
+    input: Schema.String,
+    problem: Schema.String,
+    fix: Schema.String,
+  }),
+);
+const Revision = NonNegativeInt.annotate({ description: "From your last cad_read or cad_edit." });
+
+const CadReadTool = Tool.make("cad_read", {
+  ...shared,
+  description:
+    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`.",
+  parameters: Schema.Struct({
+    featureId: Schema.optional(Schema.String),
+    search: Schema.optional(
+      Schema.String.annotate({
+        description: "List only features whose name, type or id has this.",
+      }),
+    ),
+    cursor: Schema.optional(NonNegativeInt),
+  }),
+  success: Schema.Struct({
+    revision: NonNegativeInt,
+    partStudio: Schema.optional(Schema.String),
+    features: Schema.optional(Lines),
+    variables: Schema.optional(Lines),
+    failedInOnshape: Schema.optional(Lines),
+    feature: Schema.optional(Schema.Json),
+    usedBy: Schema.optional(Lines),
+    nextCursor: Schema.NullOr(NonNegativeInt),
+    warning: Schema.optional(Schema.String),
+  }),
+})
+  .annotate(Tool.Title, "Read the CAD draft")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+const CadEdit = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("add"),
+    feature: Schema.Record(Schema.String, Schema.Json).annotate({
+      description:
+        "Onshape feature JSON with featureId, featureType, name and parameters. Read a similar feature for the shape. Choose a new featureId; later features can refer to it.",
+    }),
+    afterFeatureId: Schema.optional(
+      Schema.String.annotate({ description: "Default: last. `Origin` puts it first." }),
+    ),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("update"),
+    featureId: Schema.String,
+    changes: Schema.Record(Schema.String, Schema.Json).annotate({
+      description:
+        'Only what changes. `parameters`, `entities`, `constraints` and `subFeatures` merge by parameterId, entityId or featureId and keep what you leave out, e.g. {"parameters":[{"parameterId":"depth","expression":"12 mm"}]}. Other values are replaced.',
+    }),
+  }),
+  Schema.Struct({ action: Schema.Literal("delete"), featureId: Schema.String }),
+]);
+
+export type CadEdit = typeof CadEdit.Type;
+
+const CadEditTool = Tool.make("cad_edit", {
+  ...shared,
+  description:
+    "Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable's feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Only the draft changes: nothing is rebuilt or sent to Onshape, and only the user can apply it.",
+  parameters: Schema.Struct({
+    revision: Revision,
+    edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  }),
+  success: Schema.Struct({
+    revision: NonNegativeInt,
+    changes: Lines,
+    problems: Problems,
+    warning: Schema.optional(Schema.String),
+  }),
+})
+  .annotate(Tool.Title, "Edit the CAD draft")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+const CadCheckTool = Tool.make("cad_check", {
+  ...shared,
+  description:
+    "Check the draft without Onshape: required inputs, expressions, references, and features that use a deleted one. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
+  success: Schema.Struct({
+    revision: NonNegativeInt,
+    changes: Lines,
+    problems: Problems,
+    notChecked: Lines,
+  }),
+})
+  .annotate(Tool.Title, "Check the CAD draft")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const CadToolkit = Toolkit.make(CadReadTool, CadEditTool, CadCheckTool);

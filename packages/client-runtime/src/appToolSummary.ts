@@ -178,6 +178,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "cad": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Worked on the CAD draft ${{ count }} time`,
+                other: part`Worked on the CAD draft ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to work on the CAD draft ${{ count }} time`,
+                other: part`Tried to work on the CAD draft ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

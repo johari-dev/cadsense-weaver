@@ -161,6 +161,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Worked on the CAD draft ", ["count"], " time"],
+        "other": ["Worked on the CAD draft ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to work on the CAD draft ", ["count"], " time"],
+        "other": ["Tried to work on the CAD draft ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1356,6 +1376,48 @@
         "inProgress": "Rendering an HTML page",
         "other": "Rendering an HTML page",
         "stopped": "Stopped rendering an HTML page"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read the CAD draft",
+        "declined": "Declined to read the CAD draft",
+        "failed": "Failed to read the CAD draft",
+        "inProgress": "Reading the CAD draft",
+        "other": "Reading the CAD draft",
+        "stopped": "Stopped reading the CAD draft"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Edited the CAD draft",
+        "declined": "Declined to edit the CAD draft",
+        "failed": "Failed to edit the CAD draft",
+        "inProgress": "Editing the CAD draft",
+        "other": "Editing the CAD draft",
+        "stopped": "Stopped editing the CAD draft"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked the CAD draft",
+        "declined": "Declined to check the CAD draft",
+        "failed": "Failed to check the CAD draft",
+        "inProgress": "Checking the CAD draft",
+        "other": "Checking the CAD draft",
+        "stopped": "Stopped checking the CAD draft"
       }
     ]
   ],

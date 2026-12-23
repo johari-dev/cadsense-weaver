@@ -164,6 +164,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arbetade med CAD-utkastet ", ["count"], " gång"],
+        "other": ["Arbetade med CAD-utkastet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte arbeta med CAD-utkastet ", ["count"], " gång"],
+        "other": ["Försökte arbeta med CAD-utkastet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1352,6 +1372,48 @@
         "inProgress": "Renderar en HTML-sida",
         "other": "Renderar en HTML-sida",
         "stopped": "Slutade rendera en HTML-sida"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste CAD-utkastet",
+        "declined": "Avböjde att läsa CAD-utkastet",
+        "failed": "Kunde inte läsa CAD-utkastet",
+        "inProgress": "Läser CAD-utkastet",
+        "other": "Läser CAD-utkastet",
+        "stopped": "Slutade läsa CAD-utkastet"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Redigerade CAD-utkastet",
+        "declined": "Avböjde att redigera CAD-utkastet",
+        "failed": "Kunde inte redigera CAD-utkastet",
+        "inProgress": "Redigerar CAD-utkastet",
+        "other": "Redigerar CAD-utkastet",
+        "stopped": "Slutade redigera CAD-utkastet"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kontrollerade CAD-utkastet",
+        "declined": "Avböjde att kontrollera CAD-utkastet",
+        "failed": "Kunde inte kontrollera CAD-utkastet",
+        "inProgress": "Kontrollerar CAD-utkastet",
+        "other": "Kontrollerar CAD-utkastet",
+        "stopped": "Slutade kontrollera CAD-utkastet"
       }
     ]
   ],

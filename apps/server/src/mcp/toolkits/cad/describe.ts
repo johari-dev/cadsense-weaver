@@ -1,0 +1,173 @@
+import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
+
+import { allInputs, inputsOf, inputText, isObject, NOT_SHOWN, withoutNoise } from "./feature.ts";
+import { quantitiesInUse } from "./requiredInputs.ts";
+
+type Json = Schema.Json;
+
+const MAX_SIZES = 6;
+const MAX_CHANGES = 12;
+/** Choices that say what a feature does, beside its sizes. */
+const CHOICES = ["operationType", "endBound", "endStyleV2"];
+
+const firstFew = (items: ReadonlyArray<string>, max: number) =>
+  items.length > max
+    ? `${items.slice(0, max).join(", ")}, and ${items.length - max} more`
+    : items.join(", ");
+
+/** The sizes a person would name the feature by: its number fields in use, or a sketch's dimensions. */
+const sizesOf = (feature: OnshapeFeature): ReadonlyArray<string> => {
+  const inUse = quantitiesInUse(feature);
+  const topLevel = inputsOf(feature.parameters);
+  const choices = CHOICES.flatMap((id) => {
+    const value = topLevel.get(id)?.value;
+    return typeof value === "string" ? [`${id}=${value}`] : [];
+  });
+  const sizes = allInputs(feature).flatMap(({ name, parameter: { parameterId, expression } }) =>
+    typeof expression !== "string" ||
+    // Where a sketch draws a dimension's label.
+    String(parameterId).startsWith("label") ||
+    (inUse !== null && topLevel.has(name) && !inUse.has(name))
+      ? []
+      : [`${name}=${expression}`],
+  );
+  return [...choices, ...sizes];
+};
+
+export const featureLine = (
+  feature: OnshapeFeature,
+  index: number,
+  notes: ReadonlyArray<string>,
+) => {
+  const sizes = firstFew(sizesOf(feature), MAX_SIZES);
+  const marks = [...(feature.suppressed === true ? ["suppressed"] : []), ...notes];
+  return [
+    `${index + 1}. ${feature.featureId} ${feature.featureType} "${feature.name}"`,
+    ...(sizes === "" ? [] : [sizes]),
+    ...(marks.length === 0 ? [] : [`[${marks.join(", ")}]`]),
+  ].join(" ");
+};
+
+const textsOf = (feature: OnshapeFeature) =>
+  new Map([
+    ["name", feature.name],
+    ["suppressed", String(feature.suppressed === true)],
+    ...allInputs(feature).flatMap(({ name, parameter }): ReadonlyArray<[string, string]> => {
+      const text = inputText(parameter);
+      return text === null ? [] : [[`input ${name}`, text]];
+    }),
+  ]);
+
+const editsBetween = (before: OnshapeFeature, after: OnshapeFeature) => {
+  const old = textsOf(before);
+  const next = textsOf(after);
+  const edits = [...new Set([...old.keys(), ...next.keys()])].flatMap((key) => {
+    const from = old.get(key);
+    const to = next.get(key);
+    return from === to
+      ? []
+      : [`${key.replace("input ", "")}: ${from ?? "none"} -> ${to ?? "none"}`];
+  });
+  return edits.length === 0 ? "picks or geometry changed" : firstFew(edits, MAX_CHANGES);
+};
+
+/** The draft against Onshape's last synced list, one line for each feature. */
+export const changeLines = ({ baseFeatures, operations }: CadDraft): ReadonlyArray<string> => {
+  const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
+  return operations.map((operation) => {
+    if (operation._tag === "delete-feature")
+      return `Deleted "${base.get(operation.featureId)?.name ?? operation.featureId}"`;
+    const { feature } = operation;
+    const before = base.get(feature.featureId);
+    return operation._tag === "add-feature" || before === undefined
+      ? `Added ${feature.featureType} "${feature.name}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
+      : `Edited "${before.name}" ${editsBetween(before, feature)}`;
+  });
+};
+
+/** `name = expression` for every variable, taken from the draft and not from the last sync. */
+export const variableLines = (draft: CadDraft): ReadonlyArray<string> => [
+  ...draft.workingFeatures.flatMap((feature) => {
+    if (feature.featureType !== "assignVariable") return [];
+    const name = inputsOf(feature.parameters).get("name")?.value;
+    return typeof name === "string"
+      ? [`#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`]
+      : [];
+  }),
+  ...draft.variableTables
+    .filter((table) => table.variableStudioReference)
+    .flatMap((table) =>
+      table.variables.map(
+        ({ name, expression }) =>
+          `#${name}: ${expression} (from a Variable Studio, not editable here)`,
+      ),
+    ),
+];
+
+const PAGE_LENGTH = 16_000;
+const LISTS = ["parameters", "entities", "constraints", "subFeatures"] as const;
+
+const OWN_FIELDS_LENGTH = 4_000;
+
+const note = (length: number) => `${length} characters, too long to show. It stays as it is.`;
+
+/** An item too long to show, with what is needed to recognize it. */
+const shortened = (item: Json): Json => {
+  const { length } = JSON.stringify(item);
+  if (length <= PAGE_LENGTH) return item;
+  const ids = Object.entries(isObject(item) ? item : {}).filter(
+    ([key, value]) =>
+      ["btType", "parameterId", "entityId", "featureId"].includes(key) &&
+      typeof value === "string" &&
+      value.length < 200,
+  );
+  return { ...Object.fromEntries(ids), [NOT_SHOWN]: note(length) };
+};
+
+/** The feature's fields beside its lists. They share one small budget; the rest get a note. */
+const ownFields = (feature: OnshapeFeature): Readonly<Record<string, Json>> => {
+  let left = OWN_FIELDS_LENGTH;
+  return Object.fromEntries(
+    Object.entries(feature)
+      .filter(([key]) => !LISTS.some((list) => list === key))
+      .map(([key, value]) => {
+        const shown = withoutNoise(value);
+        const { length } = JSON.stringify(shown);
+        if (length > left) return [key, { [NOT_SHOWN]: note(length) }];
+        left -= length;
+        return [key, shown];
+      }),
+  );
+};
+
+/**
+ * One feature as JSON, in pages small enough for an agent's context. A page has only the lists it
+ * shows items of, so a missing list means "on another page", not "empty".
+ */
+export const featurePage = (feature: OnshapeFeature, cursor: number) => {
+  const items = LISTS.flatMap((list) => {
+    const value = feature[list];
+    return Array.isArray(value)
+      ? value.map((item: Json) => ({ list, item: shortened(withoutNoise(item)) }))
+      : [];
+  });
+  let end = cursor;
+  for (let length = 0; end < items.length; end += 1) {
+    length += JSON.stringify(items[end]?.item).length;
+    if (length > PAGE_LENGTH && end > cursor) break;
+  }
+  const page = items.slice(cursor, end);
+  return {
+    feature: {
+      ...(cursor === 0 ? ownFields(feature) : { featureId: feature.featureId, name: feature.name }),
+      ...Object.fromEntries(
+        LISTS.flatMap((list) => {
+          const shown = page.flatMap((entry) => (entry.list === list ? [entry.item] : []));
+          return shown.length === 0 ? [] : [[list, shown]];
+        }),
+      ),
+    },
+    nextCursor: end < items.length ? end : null,
+  };
+};

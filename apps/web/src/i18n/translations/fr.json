@@ -164,6 +164,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Brouillon CAO utilisé ", ["count"], " fois"],
+        "other": ["Brouillon CAO utilisé ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’utiliser le brouillon CAO ", ["count"], " fois"],
+        "other": ["Tentative d’utiliser le brouillon CAO ", ["count"], " fois"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1362,6 +1382,48 @@
         "inProgress": "Rendu d’une page HTML",
         "other": "Rendu d’une page HTML",
         "stopped": "Arrêt du rendu d’une page HTML"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Brouillon CAO lu",
+        "declined": "Refus de lire le brouillon CAO",
+        "failed": "Impossible de lire le brouillon CAO",
+        "inProgress": "Lecture du brouillon CAO",
+        "other": "Lecture du brouillon CAO",
+        "stopped": "Arrêt de la lecture du brouillon CAO"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Brouillon CAO modifié",
+        "declined": "Refus de modifier le brouillon CAO",
+        "failed": "Impossible de modifier le brouillon CAO",
+        "inProgress": "Modification du brouillon CAO",
+        "other": "Modification du brouillon CAO",
+        "stopped": "Arrêt de la modification du brouillon CAO"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Brouillon CAO vérifié",
+        "declined": "Refus de vérifier le brouillon CAO",
+        "failed": "Impossible de vérifier le brouillon CAO",
+        "inProgress": "Vérification du brouillon CAO",
+        "other": "Vérification du brouillon CAO",
+        "stopped": "Arrêt de la vérification du brouillon CAO"
       }
     ]
   ],

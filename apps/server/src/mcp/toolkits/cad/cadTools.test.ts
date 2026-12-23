@@ -1,0 +1,1090 @@
+// oxlint-disable effecttsgo/node-builtin-import -- reads recorded lists from a local folder
+import * as NodeFS from "node:fs";
+
+import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import {
+  type CadDraft,
+  type CadOperation,
+  EnvironmentId,
+  type OnshapeFeature,
+  OnshapeFeatureId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { parseExpression } from "./expression.ts";
+import { inputsOf } from "./feature.ts";
+import { importParts } from "./localCopies.testkit.ts";
+import { packedPick, plate, plateIds, plateSketch } from "./plate.testkit.ts";
+import bracket from "./fixtures/bracket.json" with { type: "json" };
+
+// Every call goes through the MCP server's HTTP route with an issued credential.
+const ids = {
+  width: "FXgBGO8gfl9rvYX_0",
+  thickness: "F5AxEyxIiaK465S_0",
+  baseSketch: "FHIszZEKPYqDKG0_0",
+  base: "Fu0xCdVJqnUeu0z_0",
+  bossSketch: "F0e6NETG1EIktxA_1",
+  boss: "FY8eGwEqn96FmJ0_1",
+  drill: "FjZZIk1ESGFtWuJ_1",
+  borePoint: "FO5J1NMFuyJMHAK_1",
+  bore: "FXEi5JvwYdi27Gf_1",
+} as const;
+
+const mine = ThreadId.make("thread-mine");
+const other = ThreadId.make("thread-other");
+const environmentId = EnvironmentId.make("environment-cad-tools");
+const layerSessions = McpSessionRegistry.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(environmentId),
+        getDescriptor: Effect.die("unused"),
+      }),
+    ),
+  ),
+  Layer.provide(NodeCrypto.layer),
+);
+
+interface Problem {
+  readonly featureId: string;
+  readonly feature: string;
+  readonly input: string;
+  readonly problem: string;
+  readonly fix: string;
+}
+interface Result {
+  readonly revision: number;
+  readonly features?: ReadonlyArray<string>;
+  readonly variables?: ReadonlyArray<string>;
+  readonly feature?: Record<string, ReadonlyArray<Record<string, unknown>>>;
+  readonly usedBy?: ReadonlyArray<string>;
+  readonly nextCursor?: number | null;
+  readonly changes: ReadonlyArray<string>;
+  readonly problems: ReadonlyArray<Problem>;
+  readonly notChecked: ReadonlyArray<string>;
+  readonly warning?: string;
+}
+
+/** The server with `features` imported into this thread, null for none, and an agent's calls there. */
+const connect = Effect.fn("connect")(function* (features: unknown) {
+  const copies = yield* importParts(
+    new Map([[other, plate], ...(features === null ? [] : [[mine, features] as const])]),
+  );
+  const { mirror } = copies;
+  /** Each thread's draft as it was after the last call. */
+  const drafts = new Map<ThreadId, CadDraft>();
+  const look = Effect.gen(function* () {
+    for (const threadId of features === null ? [other] : [mine, other])
+      drafts.set(threadId, yield* mirror.readDraft({ threadId }));
+  });
+  yield* look;
+  const sessions = yield* Layer.build(layerSessions);
+  const { config } = yield* Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
+    threadId: mine,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  });
+  yield* HttpRouter.serve(
+    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
+      Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
+      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(Layer.succeedContext(sessions)),
+    ),
+    { disableListenLog: true, disableLogger: true },
+  ).pipe(Layer.build);
+  const http = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", config.authorizationHeader)),
+  );
+  const post = (method: string, params: object, headers: Record<string, string> = {}) =>
+    http.post("/mcp", {
+      headers: { accept: "application/json, text/event-stream", ...headers },
+      body: HttpBody.text(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        "application/json",
+      ),
+    });
+  const opened = yield* post("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "cad-tools-test", version: "1.0.0" },
+  });
+  const session = {
+    "mcp-session-id": opened.headers["mcp-session-id"] ?? "",
+    "mcp-protocol-version": "2025-06-18",
+  };
+  const request = (method: string, params: object) =>
+    post(method, params, session).pipe(Effect.flatMap((response) => response.json));
+  const raw = (name: string, args: object) =>
+    Effect.map(
+      request("tools/call", { name, arguments: args }).pipe(Effect.tap(look)),
+      (body) =>
+        body as unknown as {
+          /** Set instead of a result when the arguments do not fit the tool. */
+          readonly error?: { readonly message: string };
+          readonly result?: {
+            readonly isError?: boolean;
+            readonly structuredContent: Result;
+            readonly content: ReadonlyArray<{ readonly text: string }>;
+          };
+        },
+    );
+  return {
+    drafts,
+    copies,
+    history: mirror.readHistory({ threadId: mine }),
+    editAsUser: (operations: ReadonlyArray<CadOperation>) =>
+      copies.editAsUser(mine, operations).pipe(Effect.andThen(look)),
+    request,
+    call: (name: string, args: object = {}) =>
+      Effect.map(raw(name, args), ({ result, error }) => {
+        if (!result || result.isError === true)
+          throw new Error(`${name} failed: ${error?.message ?? result?.content[0]?.text}`);
+        return result.structuredContent;
+      }),
+    refusal: (name: string, args: object = {}) =>
+      Effect.map(raw(name, args), ({ result, error }) => {
+        expect(result === undefined || result.isError).toBe(true);
+        if (error) return error.message;
+        const failure: { readonly message: string } = JSON.parse(result?.content[0]?.text ?? "");
+        return failure.message;
+      }),
+  };
+});
+
+const live = <A, E>(
+  name: string,
+  test: () => Effect.Effect<A, E, Effect.Services<ReturnType<typeof connect>>>,
+) => it.effect(name, () => Effect.scoped(test()).pipe(Effect.provide(NodeHttpServer.layerTest)));
+
+const featureIn = (drafts: ReadonlyMap<ThreadId, CadDraft>, featureId: string): OnshapeFeature => {
+  const feature = drafts.get(mine)?.workingFeatures.find((item) => item.featureId === featureId);
+  if (!feature) throw new Error(`${featureId} is not in the draft`);
+  return feature;
+};
+
+const quantity = (parameterId: string, expression: string) => ({
+  btType: "BTMParameterQuantity-147",
+  parameterId,
+  expression,
+});
+const query = (parameterId: string, queryString: string) => ({
+  btType: "BTMParameterQueryList-148",
+  parameterId,
+  queries: [{ btType: "BTMIndividualQuery-138", queryString }],
+});
+const update = (featureId: string, ...parameters: ReadonlyArray<object>) => ({
+  action: "update",
+  featureId,
+  changes: { parameters },
+});
+
+live("offers reading, editing and checking, and nothing that reaches Onshape", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const listed = (yield* agent.request("tools/list", {})) as {
+      result: { tools: ReadonlyArray<{ name: string; description: string }> };
+    };
+    expect(listed.result.tools.map(({ name }) => name).sort()).toEqual([
+      "cad_check",
+      "cad_edit",
+      "cad_read",
+    ]);
+    for (const tool of listed.result.tools.filter(({ name }) => name !== "cad_read"))
+      expect(tool.description).toMatch(/only the user can apply/i);
+    const asked = agent.copies.calls.length;
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "delete", featureId: ids.bore }],
+    });
+    const { notChecked } = yield* agent.call("cad_check");
+    expect(notChecked[0]).toContain("Whether Onshape can rebuild");
+    expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("changes a size held in a variable and keeps every other field", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const before = featureIn(agent.drafts, ids.thickness);
+    const list = yield* agent.call("cad_read");
+    expect(list.features?.[3]).toBe(
+      `4. ${ids.base} extrude "Base" operationType=NEW, endBound=BLIND, depth=#thk`,
+    );
+    const one = yield* agent.call("cad_read", { featureId: ids.thickness });
+    expect(one.usedBy).toHaveLength(3);
+
+    const edited = yield* agent.call("cad_edit", {
+      revision: list.revision,
+      edits: [update(ids.thickness, { parameterId: "lengthValue", expression: "14 mm" })],
+    });
+    expect(edited.changes).toEqual(['Edited "#thk" lengthValue: 12 mm -> 14 mm']);
+    expect(edited.problems).toEqual([]);
+    expect((yield* agent.history)[0]).toMatchObject({ revision: 2, author: "agent" });
+    const after = featureIn(agent.drafts, ids.thickness);
+    expect(JSON.stringify(after).replace("14 mm", "12 mm")).toBe(JSON.stringify(before));
+    const again = yield* agent.call("cad_read");
+    expect(again.variables).toContain(`#thk: lengthValue=14 mm (feature ${ids.thickness})`);
+  }),
+);
+
+live("changes one sketch dimension without the rest of the sketch", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const sketch = plateIds.outline;
+    const before = JSON.stringify(featureIn(agent.drafts, sketch));
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "update",
+          featureId: sketch,
+          changes: {
+            constraints: [
+              {
+                entityId: "width",
+                parameters: [{ parameterId: "length", expression: "64 mm" }],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(featureIn(agent.drafts, sketch))).toBe(before.replace("60 mm", "64 mm"));
+  }),
+);
+
+live("names what a new hole lacks, saves nothing, then takes the complete one", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { feature } = yield* agent.call("cad_read", { featureId: ids.bore });
+    const parameters = feature?.parameters ?? [];
+    const without = (...names: ReadonlyArray<string>) => ({
+      ...feature,
+      featureId: "secondBore",
+      name: "Second bore",
+      parameters: parameters.filter(({ parameterId }) => !names.includes(String(parameterId))),
+    });
+    // The two inputs Onshape was seen to answer with a bare REGEN_ERROR.
+    const message = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [
+        update(ids.thickness, { parameterId: "lengthValue", expression: "14 mm" }),
+        { action: "add", feature: without("isoHoleTableEx", "tappedDepthV3") },
+      ],
+    });
+    expect(message).toContain('"Second bore" is incomplete, so nothing was saved.');
+    expect(message).toContain('isoHoleTableEx: Required input is missing. Add {"btType"');
+    expect(message).toContain("tappedDepthV3: Required input is missing.");
+    const renamed = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [{ action: "update", featureId: ids.bore, changes: { name: 7 } }],
+    });
+    expect(renamed).toContain("This is not a feature, so nothing was saved.");
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+
+    const added = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature: without(), afterFeatureId: ids.bore }],
+    });
+    expect(added.problems).toEqual([]);
+    expect(agent.drafts.get(mine)?.workingFeatures[11]?.featureId).toBe("secondBore");
+  }),
+);
+
+live("names every feature that used a deleted one, compressed picks included", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "delete", featureId: ids.boss }],
+    });
+    // Onshape saved both picks compressed: the plane under the bore point, and the boss's root edge.
+    expect(problems.map(({ feature, input }) => [feature, input])).toEqual([
+      ["Bore point", "sketchPlane"],
+      ["Root fillet", "entities"],
+    ]);
+    expect(problems[0]?.problem).toContain(`"Boss" (${ids.boss}), which the draft deleted`);
+
+    const drill = yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [{ action: "delete", featureId: ids.drill }],
+    });
+    expect(drill.problems.map(({ feature, input }) => [feature, input])).toContainEqual([
+      "Drill pattern",
+      "instanceFunction",
+    ]);
+    const checked = yield* agent.call("cad_check");
+    expect(checked.problems).toEqual(drill.problems);
+    expect(checked.changes).toEqual(expect.arrayContaining(['Deleted "Boss"', 'Deleted "Drill"']));
+  }),
+);
+
+live("says when a pick is saved without saying what it is of", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "delete", featureId: plateIds.plate }],
+    });
+    const { notChecked } = yield* agent.call("cad_check");
+    expect(notChecked.join("\n")).toContain('"Slot outline"');
+  }),
+);
+
+live("still says so when Onshape sent its list without the picks' ids", () =>
+  Effect.gen(function* () {
+    const withoutIds: unknown = JSON.parse(
+      JSON.stringify(plate).replaceAll('"deterministicIds":["JDC"]', '"deterministicIds":[]'),
+    );
+    const agent = yield* connect(withoutIds);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "delete", featureId: plateIds.plate }],
+    });
+    const { notChecked } = yield* agent.call("cad_check");
+    expect(notChecked.join("\n")).toContain('"Slot outline"');
+  }),
+);
+
+live("finds bad expressions, unknown variables, and missing or later references", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        update(ids.base, { parameterId: "depth", expression: "#thk + " }),
+        update(ids.boss, { parameterId: "depth", expression: "#height" }),
+        update(ids.drill, { parameterId: "depth", expression: "thk" }),
+        update(
+          ids.borePoint,
+          query("sketchPlane", 'query=qCreatedBy(makeId("Nope"), EntityType.FACE);'),
+        ),
+        update(
+          ids.bossSketch,
+          query("sketchPlane", `query=qCreatedBy(makeId("${ids.bore}"), EntityType.FACE);`),
+        ),
+      ],
+    });
+    const found = Object.fromEntries(problems.map((item) => [item.feature, item.problem]));
+    expect(found).toEqual({
+      Base: 'The expression "#thk + " is not valid: it ends where a value is expected.',
+      Boss: "Variable #height does not exist.",
+      Drill: 'The expression "thk" is not valid: "thk" is not a unit; a variable is written #thk.',
+      "Boss sketch": 'It refers to "Bore", which is not built before it.',
+      "Bore point": "It refers to feature Nope, which does not exist.",
+    });
+    expect(problems.every(({ fix, input }) => fix.length > 0 && input.length > 0)).toBe(true);
+  }),
+);
+
+for (const [name, { features }] of Object.entries({ bracket, plate: { features: plate } }))
+  live(`finds nothing wrong with the ${name}`, () =>
+    Effect.gen(function* () {
+      // Drawn in the draft of an empty part, so nothing in the list is excused as an old problem.
+      const agent = yield* connect([]);
+      yield* agent.copies.drawAsUser(mine, features);
+      expect((yield* agent.call("cad_check")).problems).toEqual([]);
+    }),
+  );
+
+live("leaves out problems that were there before the draft", () =>
+  Effect.gen(function* () {
+    const broken = bracket.features.map((feature) =>
+      feature.featureId === ids.boss
+        ? { ...feature, parameters: [quantity("depth", "#gone")] }
+        : feature,
+    );
+    const agent = yield* connect(broken);
+    expect((yield* agent.call("cad_check")).problems).toEqual([]);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(ids.base, { parameterId: "depth", expression: "#gone" })],
+    });
+    expect(problems.map(({ feature }) => feature)).toEqual(["Base"]);
+  }),
+);
+
+live("refuses an edit made on an old revision, and stays in its own thread", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const theirs = agent.drafts.get(other);
+    const { revision } = yield* agent.call("cad_read");
+    // The user edits in the panel after the agent read.
+    const byUser = { _tag: "delete-feature", featureId: OnshapeFeatureId.make(ids.drill) } as const;
+    yield* agent.editAsUser([byUser]);
+    const message = yield* agent.refusal("cad_edit", {
+      revision,
+      edits: [{ action: "delete", featureId: ids.bore }],
+    });
+    expect(message).toContain("The draft changed since that revision. Nothing was saved.");
+    expect(agent.drafts.get(mine)?.operations).toEqual([byUser]);
+    yield* agent.refusal("cad_read", { threadId: other });
+    expect(agent.drafts.get(other)).toEqual(theirs);
+  }),
+);
+
+live("says who can import a part when the thread has none", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(null);
+    for (const tool of ["cad_read", "cad_check"])
+      expect(yield* agent.refusal(tool)).toContain("Only the user can import one.");
+  }),
+);
+
+live("pages a long list without dropping anything", () =>
+  Effect.gen(function* () {
+    const many = Array.from({ length: 35 }, (_, copy) =>
+      plate.map((feature) => ({
+        ...feature,
+        featureId: `${feature.featureId}_${copy}`,
+      })),
+    ).flat();
+    const agent = yield* connect(many);
+    const lines: Array<string> = [];
+    for (let cursor: number | null = 0; cursor !== null;) {
+      const page: Result = yield* agent.call("cad_read", { cursor });
+      expect(JSON.stringify(page).length).toBeLessThan(25_000);
+      lines.push(...(page.features ?? []));
+      cursor = page.nextCursor ?? null;
+    }
+    expect(lines).toHaveLength(35 * plate.length);
+    expect((yield* agent.call("cad_read", { search: "Slot outline" })).features).toHaveLength(35);
+  }),
+);
+
+live("pages a large sketch without dropping anything", () =>
+  Effect.gen(function* () {
+    const large = {
+      ...plateSketch,
+      entities: Array.from({ length: 40 }, (_, copy) =>
+        plateSketch.entities.map((item) => ({ ...item, entityId: `${item.entityId}.${copy}` })),
+      ).flat(),
+    };
+    const drawn = yield* connect([large]);
+    const seen: Array<unknown> = [];
+    let pages = 0;
+    for (let cursor: number | null = 0; cursor !== null; pages += 1) {
+      const page: Result = yield* drawn.call("cad_read", { featureId: large.featureId, cursor });
+      expect(JSON.stringify(page).length).toBeLessThan(25_000);
+      seen.push(...(page.feature?.entities ?? []), ...(page.feature?.constraints ?? []));
+      cursor = page.nextCursor ?? null;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(seen).toHaveLength(large.entities.length + large.constraints.length);
+
+    // An agent that sends the first page back must not erase what the page left out.
+    const { feature } = yield* drawn.call("cad_read", { featureId: large.featureId });
+    expect(feature).not.toHaveProperty("constraints");
+    const whole = JSON.stringify(drawn.drafts.get(mine)?.workingFeatures);
+    yield* drawn.call("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "update",
+          featureId: large.featureId,
+          changes: { ...feature, constraints: [], parameters: [] },
+        },
+      ],
+    });
+    expect(JSON.stringify(drawn.drafts.get(mine)?.workingFeatures)).toBe(whole);
+    const unnamed = yield* drawn.refusal("cad_edit", {
+      revision: 2,
+      edits: [
+        {
+          action: "update",
+          featureId: large.featureId,
+          changes: { constraints: [{ constraintType: "FIX" }] },
+        },
+      ],
+    });
+    expect(unnamed).toContain("Every item in constraints needs its entityId.");
+  }),
+);
+
+for (const [name, { features }] of Object.entries({ bracket, plate: { features: plate } }))
+  live(`changes nothing when the ${name}'s features are sent back as they were read`, () =>
+    Effect.gen(function* () {
+      const agent = yield* connect(features);
+      const edits: Array<object> = [];
+      for (const { featureId } of features) {
+        for (let cursor: number | null = 0; cursor !== null;) {
+          const page: Result = yield* agent.call("cad_read", { featureId, cursor });
+          edits.push({ action: "update", featureId, changes: page.feature });
+          cursor = page.nextCursor ?? null;
+        }
+      }
+      yield* agent.call("cad_edit", { revision: 1, edits });
+      const draft = agent.drafts.get(mine);
+      expect(JSON.stringify(draft?.workingFeatures)).toBe(JSON.stringify(draft?.baseFeatures));
+    }),
+  );
+
+live("keeps subfeatures that a page left out, and needs an id on every list item", () =>
+  Effect.gen(function* () {
+    const [, , , child] = bracket.features;
+    const agent = yield* connect([
+      {
+        featureId: "parent",
+        featureType: "custom",
+        namespace: "custom",
+        name: "Parent",
+        parameters: [],
+        constraints: [],
+        subFeatures: Array.from({ length: 40 }, (_, copy) => ({
+          ...child,
+          featureId: `child${copy}`,
+        })),
+      },
+    ]);
+    const whole = JSON.stringify(featureIn(agent.drafts, "parent"));
+    const { feature, nextCursor } = yield* agent.call("cad_read", { featureId: "parent" });
+    expect(nextCursor).not.toBeNull();
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "update", featureId: "parent", changes: feature }],
+    });
+    expect(JSON.stringify(featureIn(agent.drafts, "parent"))).toBe(whole);
+    const unnamed = yield* agent.refusal("cad_edit", {
+      revision: 2,
+      edits: [
+        {
+          action: "update",
+          featureId: "parent",
+          changes: { constraints: [{ constraintType: "FIX" }] },
+        },
+      ],
+    });
+    expect(unnamed).toContain("Every item in constraints needs its entityId.");
+  }),
+);
+
+live("keeps hidden fields of list items when one is removed or edited", () =>
+  Effect.gen(function* () {
+    const row = (name: string) => ({
+      btType: "BTMArrayParameterItem-1843",
+      nodeId: `node-${name}`,
+      parameters: [
+        {
+          btType: "BTMParameterString-149",
+          parameterId: "column",
+          value: name,
+          nodeId: `c-${name}`,
+        },
+        { btType: "BTMParameterString-149", parameterId: "value", value: "", nodeId: `v-${name}` },
+      ],
+    });
+    const rows = [row("a"), row("b"), row("c")];
+    const agent = yield* connect([
+      {
+        featureId: "table",
+        featureType: "custom",
+        namespace: "custom",
+        name: "Table",
+        parameters: [{ btType: "BTMParameterArray-2025", parameterId: "rows", items: rows }],
+      },
+    ]);
+    const itemsNow = () => inputsOf(featureIn(agent.drafts, "table").parameters).get("rows")?.items;
+    const { feature } = yield* agent.call("cad_read", { featureId: "table" });
+    const shown = feature?.parameters?.[0]?.items as ReadonlyArray<{
+      parameters: ReadonlyArray<object>;
+    }>;
+    const [first, second, third] = shown;
+    const edited = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        update("table", {
+          parameterId: "rows",
+          items: [
+            {
+              ...first,
+              parameters: [{ ...first?.parameters[0], value: "A" }, first?.parameters[1]],
+            },
+            second,
+            third,
+          ],
+        }),
+      ],
+    });
+    expect(edited.changes).toEqual(['Edited "Table" rows[0].column: a -> A']);
+    expect(JSON.stringify(itemsNow())).toBe(
+      JSON.stringify(rows).replace('"value":"a"', '"value":"A"'),
+    );
+    yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [update("table", { parameterId: "rows", items: [second, third] })],
+    });
+    expect(itemsNow()).toEqual(rows.slice(1));
+    // As many items as before, but "b" is still there, so the new one must not take after it.
+    const added = { btType: "BTMArrayParameterItem-1843", parameters: [first?.parameters[0]] };
+    yield* agent.call("cad_edit", {
+      revision: 3,
+      edits: [update("table", { parameterId: "rows", items: [added, second] })],
+    });
+    expect(itemsNow()).toEqual([added, rows[1]]);
+  }),
+);
+
+live("keeps apart list items that look alike, and problems whose item moved", () =>
+  Effect.gen(function* () {
+    const row = (nodeId: string, column: string, target: string) => ({
+      btType: "BTMArrayParameterItem-1843",
+      nodeId,
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "column", value: column },
+        query("pick", `query=qCreatedBy(makeId("${target}"), EntityType.FACE);`),
+      ],
+    });
+    const rows = [row("1", "a", "Top"), row("2", "a", "Top"), row("3", "b", "Gone")];
+    const agent = yield* connect([
+      {
+        featureId: "table",
+        featureType: "custom",
+        namespace: "custom",
+        name: "Table",
+        parameters: [{ btType: "BTMParameterArray-2025", parameterId: "rows", items: rows }],
+      },
+    ]);
+    const { feature } = yield* agent.call("cad_read", { featureId: "table" });
+    const [first, twin, last] = (feature?.parameters?.[0]?.items ?? []) as ReadonlyArray<{
+      parameters: ReadonlyArray<object>;
+    }>;
+    const renamed = { ...last, parameters: [{ ...last?.parameters[0], value: "B" }] };
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update("table", { parameterId: "rows", items: [first, twin, renamed] })],
+    });
+    expect(inputsOf(featureIn(agent.drafts, "table").parameters).get("rows")?.items).toMatchObject([
+      { nodeId: "1" },
+      { nodeId: "2" },
+      { nodeId: "3" },
+    ]);
+    // The last item's reference was already broken. Moving up a place does not make that news.
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [update("table", { parameterId: "rows", items: [twin, last] })],
+    });
+    expect(problems).toEqual([]);
+    // A second item with the same broken reference is news. Which of the two is new cannot be told.
+    const again = yield* agent.call("cad_edit", {
+      revision: 3,
+      edits: [update("table", { parameterId: "rows", items: [twin, last, last] })],
+    });
+    expect(again.problems.map(({ input }) => input)).toEqual(["rows[1].pick", "rows[2].pick"]);
+  }),
+);
+
+live("keeps what an edited look-alike hides, and gives a copy nothing of it", () =>
+  Effect.gen(function* () {
+    const row = (nodeId: string) => ({
+      btType: "BTMArrayParameterItem-1843",
+      nodeId,
+      parameters: [{ btType: "BTMParameterString-149", parameterId: "column", value: "a" }],
+    });
+    const agent = yield* connect([
+      {
+        featureId: "table",
+        featureType: "custom",
+        namespace: "custom",
+        name: "Table",
+        parameters: [
+          { btType: "BTMParameterArray-2025", parameterId: "rows", items: [row("1"), row("2")] },
+        ],
+      },
+    ]);
+    const { nodeId: _hidden, ...shown } = row("1");
+    const renamed = { ...shown, parameters: [{ ...shown.parameters[0], value: "z" }] };
+    const nodeIds = () =>
+      (
+        (inputsOf(featureIn(agent.drafts, "table").parameters).get("rows")?.items ??
+          []) as ReadonlyArray<{
+          nodeId?: string;
+        }>
+      ).map(({ nodeId }) => nodeId);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update("table", { parameterId: "rows", items: [shown, renamed] })],
+    });
+    expect(nodeIds()).toEqual(["1", "2"]);
+    yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [update("table", { parameterId: "rows", items: [shown, shown, renamed] })],
+    });
+    expect(nodeIds()).toEqual(["1", undefined, "2"]);
+  }),
+);
+
+live("refuses to copy a value it did not show", () =>
+  Effect.gen(function* () {
+    const spline = {
+      btType: "BTMSketchCurveSegment-155",
+      entityId: "spline",
+      points: Array.from({ length: 6_000 }, (_, point) => point),
+    };
+    const agent = yield* connect([{ ...bracket.features[2], entities: [spline] }]);
+    const { feature } = yield* agent.call("cad_read", { featureId: ids.baseSketch });
+    const message = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature: { ...feature, featureId: "copy" } }],
+    });
+    expect(message).toContain("left out for its length");
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("finds every compressed pick in a query that combines several", () =>
+  Effect.gen(function* () {
+    const both = [plateIds.plate, plateIds.slot].map((id) => packedPick(id, "opExtrude"));
+    const agent = yield* connect(plate);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        update(plateIds.edges, query("entities", `query=qUnion([${both.join(",")}]);`)),
+        { action: "delete", featureId: plateIds.slot },
+      ],
+    });
+    const { problems } = yield* agent.call("cad_check");
+    expect(problems.map(({ feature }) => feature)).toContain("Slot edges");
+  }),
+);
+
+live("bounds a feature whose input is longer than a page", () =>
+  Effect.gen(function* () {
+    const items = Array.from({ length: 1000 }, (_, item) => quantity(`size${item}`, "1 mm"));
+    const agent = yield* connect([
+      {
+        featureId: "many",
+        featureType: "custom",
+        namespace: "custom",
+        name: "Many",
+        ...Object.fromEntries(
+          Array.from({ length: 10 }, (_, field) => [`field${field}`, "x".repeat(15_900)]),
+        ),
+        parameters: [{ btType: "BTMParameterArray-2025", parameterId: "rows", items }],
+      },
+    ]);
+    const page = yield* agent.call("cad_read", { featureId: "many" });
+    expect(JSON.stringify(page).length).toBeLessThan(5_000);
+    expect(page.feature?.parameters?.[0]).toMatchObject({
+      parameterId: "rows",
+      notShown: expect.stringContaining("too long to show"),
+    });
+    const whole = JSON.stringify(featureIn(agent.drafts, "many"));
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "update", featureId: "many", changes: page.feature }],
+    });
+    expect(JSON.stringify(featureIn(agent.drafts, "many"))).toBe(whole);
+  }),
+);
+
+live("finds references to suppressed and later features inside picks too", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const suppress = (featureId: string) => ({
+      action: "update",
+      featureId,
+      changes: { suppressed: true },
+    });
+    const first = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [suppress(ids.baseSketch), suppress(ids.boss)],
+    });
+    // "Base" names its sketch outright. "Bore point" has the boss only inside a compressed pick.
+    expect(first.problems.map(({ feature, problem }) => [feature, problem])).toEqual(
+      expect.arrayContaining([
+        ["Base", 'It refers to "Base sketch", which is suppressed.'],
+        ["Bore point", 'It refers to "Boss", which is suppressed.'],
+      ]),
+    );
+    const point = bracket.features.find(({ featureId }) => featureId === ids.borePoint);
+    const early = yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [
+        {
+          action: "add",
+          feature: { ...point, featureId: "early", name: "Early point" },
+          afterFeatureId: ids.base,
+        },
+      ],
+    });
+    expect(early.problems).toContainEqual(
+      expect.objectContaining({
+        feature: "Early point",
+        input: "sketchPlane",
+        problem: 'It refers to "Boss", which is not built before it.',
+      }),
+    );
+  }),
+);
+
+live("refuses inputs that are there but hold nothing, and a cut without a scope", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { feature } = yield* agent.call("cad_read", { featureId: ids.boss });
+    const withInputs = (
+      ...changed: ReadonlyArray<{ readonly parameterId: string; readonly [key: string]: unknown }>
+    ) => ({
+      revision: 1,
+      edits: [
+        {
+          action: "add",
+          feature: {
+            ...feature,
+            featureId: "copy",
+            parameters: [
+              ...(feature?.parameters ?? []).filter(
+                ({ parameterId }) => !changed.some((one) => one.parameterId === parameterId),
+              ),
+              ...changed,
+            ],
+          },
+        },
+      ],
+    });
+    const depth = { btType: "BTMParameterQuantity-147", parameterId: "depth" };
+    const scope = { btType: "BTMParameterBoolean-144", parameterId: "defaultScope", value: false };
+    expect(yield* agent.refusal("cad_edit", withInputs(depth))).toContain(
+      "depth: Required input has no value.",
+    );
+    expect(
+      yield* agent.refusal("cad_edit", withInputs({ ...depth, btType: "BTMParameterString-149" })),
+    ).toContain("depth: The input is a BTMParameterString-149, not a BTMParameterQuantity-147.");
+    expect(
+      yield* agent.refusal(
+        "cad_edit",
+        withInputs({ ...depth, btType: "BTMParameterQuantity", expression: null }),
+      ),
+    ).toContain("depth: The input is a BTMParameterQuantity, not a BTMParameterQuantity-147.");
+    expect(
+      yield* agent.refusal(
+        "cad_edit",
+        withInputs({ btType: "BTMParameterQueryList-148", parameterId: "entities", queries: [] }),
+      ),
+    ).toContain("entities: Nothing is selected.");
+    const entities = { btType: "BTMParameterQueryList-148", parameterId: "entities" };
+    const individual = { btType: "BTMIndividualQuery-138" };
+    for (const [pick, reason] of [
+      [{ ...individual, queryString: "" }, "Nothing is selected."],
+      [{ ...individual, deterministicIds: [] }, "Nothing is selected."],
+      [{ queryString: "query=qEverything();" }, "Every query needs a btType."],
+      ["x", "Every query needs a btType."],
+    ])
+      expect(
+        yield* agent.refusal("cad_edit", withInputs({ ...entities, queries: [pick] })),
+      ).toContain(`entities: ${reason}`);
+    const profile = { btType: "BTMArrayParameterItem-1843", parameters: [] };
+    const loft = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "add",
+          feature: {
+            featureId: "loft",
+            featureType: "loft",
+            name: "Loft",
+            parameters: [
+              {
+                btType: "BTMParameterArray-2025",
+                parameterId: "sheetProfilesArray",
+                items: [profile, profile],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(loft).toContain(
+      "sheetProfilesArray[1].sheetProfileEntities: Required input is missing.",
+    );
+    // What the refusal says to write is accepted as a list, and leads on to the next thing missing.
+    expect(loft).not.toContain("sheetProfilesArray: ");
+    const noList = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "add",
+          feature: { featureId: "loft", featureType: "loft", name: "Loft", parameters: [] },
+        },
+      ],
+    });
+    expect(noList).toContain('"items":[{"btType":"BTMArrayParameterItem-1843","parameters":[]}]');
+    for (const item of [{ parameters: [] }, "x"])
+      expect(
+        yield* agent.refusal("cad_edit", {
+          revision: 1,
+          edits: [
+            {
+              action: "add",
+              feature: {
+                featureId: "loft",
+                featureType: "loft",
+                name: "Loft",
+                parameters: [
+                  {
+                    btType: "BTMParameterArray-2025",
+                    parameterId: "sheetProfilesArray",
+                    items: [item],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      ).toContain("sheetProfilesArray: Every item must be a BTMArrayParameterItem-1843.");
+    expect(yield* agent.refusal("cad_edit", withInputs(scope))).toContain(
+      "booleanScope: Required input is missing.",
+    );
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("appends after the feature that is last at that point of the call", () =>
+  Effect.gen(function* () {
+    const sketch = (featureId: string) => ({
+      featureId,
+      featureType: "newSketch",
+      name: featureId,
+      parameters: [query("sketchPlane", 'query=qCreatedBy(makeId("Top"), EntityType.FACE);')],
+    });
+    const agent = yield* connect([sketch("a"), sketch("b"), sketch("c")]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        { action: "add", feature: sketch("x"), afterFeatureId: "a" },
+        { action: "delete", featureId: "c" },
+        { action: "add", feature: sketch("y") },
+        { action: "add", feature: sketch("z"), afterFeatureId: "Origin" },
+      ],
+    });
+    expect(agent.drafts.get(mine)?.workingFeatures.map(({ featureId }) => featureId)).toEqual([
+      "z",
+      "a",
+      "x",
+      "b",
+      "y",
+    ]);
+  }),
+);
+
+live("lists only later users, up to where a variable is set again", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "add",
+          feature: { ...variable, featureId: "again" },
+          afterFeatureId: ids.base,
+        },
+      ],
+    });
+    const usersOf = (featureId: string) =>
+      Effect.map(agent.call("cad_read", { featureId }), ({ usedBy }) => usedBy);
+    expect(yield* usersOf(ids.thickness)).toEqual([`"Base" (${ids.base})`]);
+    expect(yield* usersOf("again")).toEqual([`"Boss" (${ids.boss})`, `"Drill" (${ids.drill})`]);
+  }),
+);
+
+live("does not report another revision's changes as its own", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    // The user's edit lands between the agent's save and the check that follows it.
+    agent.copies.afterAgentSaves(
+      agent.copies.editAsUser(mine, [
+        { _tag: "delete-feature", featureId: OnshapeFeatureId.make(ids.bore) },
+      ]),
+    );
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "delete", featureId: ids.boss }],
+    });
+    expect(saved).toMatchObject({ revision: 2, changes: [], problems: [] });
+    expect(saved.warning).toContain("Saved, but not checked");
+  }),
+);
+
+it("reads number fields the way Onshape does", () => {
+  for (const good of [
+    "25 mm",
+    "-1.5707963267948966*rad",
+    "5.0E-4*m",
+    "(32/2) mm",
+    "3 ft 2 in",
+    "1 1/2 in",
+    "#a > 2 mm ? #b : max(1 mm, #c.x[0])",
+  ])
+    expect(parseExpression(good).problem, good).toBeNull();
+  for (const bad of [
+    "",
+    "1.2.3 mm",
+    "2 + 2 2 mm",
+    "1 ? 2",
+    "1 : 2",
+    "(1 mm",
+    "1 mm)",
+    "2 * ",
+    "wide",
+  ])
+    expect(parseExpression(bad).problem, bad).not.toBeNull();
+});
+
+// Recorded Onshape feature lists that may not be redistributed. Set CAD_FIXTURES_DIR to run these.
+const recordedDir = process.env.CAD_FIXTURES_DIR;
+const recordedLists = recordedDir
+  ? NodeFS.readdirSync(recordedDir).filter((name) =>
+      /^(onshape-sample-.*|new-holes)-features\.json$/.test(name),
+    )
+  : [];
+const readRecorded = (
+  name: string,
+): {
+  readonly features: ReadonlyArray<{ readonly featureId: string }>;
+  readonly featureStates: Readonly<Record<string, { readonly featureStatus: string }>>;
+} => JSON.parse(NodeFS.readFileSync(`${recordedDir}/${name}`, "utf8"));
+for (const name of recordedLists)
+  live(`changes nothing when the features of ${name} are sent back as they were read`, () =>
+    Effect.gen(function* () {
+      const recorded = readRecorded(name);
+      const agent = yield* connect(recorded.features);
+      for (const { featureId } of recorded.features)
+        for (let cursor: number | null = 0; cursor !== null;) {
+          const page: Result = yield* agent.call("cad_read", { featureId, cursor });
+          yield* agent.call("cad_edit", {
+            revision: page.revision,
+            edits: [{ action: "update", featureId, changes: page.feature }],
+          });
+          cursor = page.nextCursor ?? null;
+        }
+      expect(agent.drafts.get(mine)?.operations).toEqual([]);
+    }),
+  );
+for (const name of recordedLists)
+  live(`finds nothing wrong with what Onshape built in ${name}`, () =>
+    Effect.gen(function* () {
+      const recorded = readRecorded(name);
+      const agent = yield* connect([]);
+      yield* agent.copies.drawAsUser(mine, recorded.features);
+      const { problems } = yield* agent.call("cad_check");
+      expect(
+        problems.filter(
+          ({ featureId }) => recorded.featureStates[featureId]?.featureStatus !== "ERROR",
+        ),
+      ).toEqual([]);
+    }),
+  );

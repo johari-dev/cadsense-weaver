@@ -156,6 +156,24 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["CAD ドラフトを ", ["count"], " 回操作しました"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["CAD ドラフトを ", ["count"], " 回操作しようとしました"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1309,6 +1327,48 @@
         "inProgress": "HTML ページをレンダリングしています",
         "other": "HTML ページをレンダリングしています",
         "stopped": "HTML ページのレンダリングを中止しました"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD ドラフトを読み取りました",
+        "declined": "CAD ドラフトの読み取りは拒否されました",
+        "failed": "CAD ドラフトを読み取れませんでした",
+        "inProgress": "CAD ドラフトを読み取っています",
+        "other": "CAD ドラフトを読み取っています",
+        "stopped": "CAD ドラフトの読み取りを中止しました"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD ドラフトを編集しました",
+        "declined": "CAD ドラフトの編集は拒否されました",
+        "failed": "CAD ドラフトを編集できませんでした",
+        "inProgress": "CAD ドラフトを編集しています",
+        "other": "CAD ドラフトを編集しています",
+        "stopped": "CAD ドラフトの編集を中止しました"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD ドラフトを確認しました",
+        "declined": "CAD ドラフトの確認は拒否されました",
+        "failed": "CAD ドラフトを確認できませんでした",
+        "inProgress": "CAD ドラフトを確認しています",
+        "other": "CAD ドラフトを確認しています",
+        "stopped": "CAD ドラフトの確認を中止しました"
       }
     ]
   ],

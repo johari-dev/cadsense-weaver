@@ -88,6 +88,7 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import { BROWSER_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { CadToolkit } from "../../mcp/toolkits/cad/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { McpServersToolkit } from "../../mcp/toolkits/mcpServers/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -747,6 +748,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       PreviewToolkit.tools.t3_preview_list,
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
+      ...Object.values(CadToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__t3-code__${tool.name}`)
