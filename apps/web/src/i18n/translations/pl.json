@@ -7748,5 +7748,51 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Dodaj ", ["name"]]
+  "616ec985c9a18180": ["Dodaj ", ["name"]],
+  "986396403faa7eb8": "W poziomie, od początku układu",
+  "d777633e2c021d59": "W pionie, od początku układu",
+  "ccd3ba33a25316b9": "Poziomo",
+  "cf6a9d19804b5af2": "Pionowo",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wybrano: ", ["count"], "."],
+        "many": ["Wybrano: ", ["count"], "."],
+        "one": ["Wybrano: ", ["count"], "."],
+        "other": ["Wybrano: ", ["count"], "."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Przelotowy",
+  "2d62560b5c9fef00": "Nieprzelotowy",
+  "3b608eb794dba263": "Dodaj materiał",
+  "30562657489b719c": "Wytnij",
+  "18e91138b699f2ed": "Obejmuje też krawędzie, które płynnie przechodzą dalej.",
+  "0d2faca1d2d0e558": "Weaver nie mógł sprawdzić, gdzie powstały nowe otwory. Obejrzyj je przed scaleniem.",
+  "80c51a82cc0c3cd2": ["Nie tam, gdzie kliknięto: ", ["names"], ". Sprawdź przed scaleniem."],
+  "83ab6c409a223b17": "Ta operacja nie przebudowała się w Onshape.",
+  "79d8d31279bb3752": "Jeszcze nie ma tego w modelu. Pojawi się po zastosowaniu zmian.",
+  "84acaf67487f85b1": "Dodaj otwór",
+  "5818dfe43f6f728b": "Wyciągnij ścianę",
+  "6f49840f35868465": "Dodaj zaokrąglenie",
+  "d63395f7dcc8ebf3": "Dodaj fazowanie",
+  "f2505e7a24bb68ee": "Kliknij płaską ścianę w miejscu otworu.",
+  "9f025a2810186563": "Kliknij płaską ścianę do wyciągnięcia.",
+  "a2577356bd3ed178": "Kliknij krawędzie lub ściany do zaokrąglenia.",
+  "653bd187ad170b53": "Kliknij krawędzie lub ściany do sfazowania.",
+  "031e2b72bdb876fe": "Najpierw wybierz krawędź lub ścianę.",
+  "88b4cfb6148a827a": "Wybierz płaską ścianę.",
+  "ef9138f769e7b5f4": "Na razie otwory można dodawać tylko na ścianach poziomych lub pionowych. Ta jest pochylona.",
+  "3d45cbd996d32d2a": "Wpisz wymiar.",
+  "11bafa88c375a9ff": "Dodaj jednostkę do wymiaru, na przykład 6 mm lub 0.25 in.",
+  "5bf9324b3d7adefa": "Wpisz pozycję jako zwykłą długość, na przykład 12 mm.",
+  "d8c5ce6bac0fffd7": "Inna nowa operacja już używa tej ściany. Najpierw ją zastosuj.",
+  "2b39ff5006478d80": "Ta zmienna jest zdefiniowana niżej. Najpierw ją zastosuj.",
+  "8c494be9a5bc0dac": "Wpisz głębokość albo wybierz otwór przelotowy.",
+  "abd7e5797df77309": "Dodaj jednostkę do głębokości, na przykład 6 mm lub 0.25 in.",
+  "cd57d97b9a421de8": "Głębokość otworu",
+  "e2a0dc8c92ec9567": "Wyciągnij",
+  "2f92ba9f7c892152": "Ma problem"
 }

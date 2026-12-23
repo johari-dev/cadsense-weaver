@@ -7310,5 +7310,49 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Lägg till ", ["name"]]
+  "616ec985c9a18180": ["Lägg till ", ["name"]],
+  "986396403faa7eb8": "I sidled, från origo",
+  "d777633e2c021d59": "I höjdled, från origo",
+  "ccd3ba33a25316b9": "I sidled",
+  "cf6a9d19804b5af2": "I höjdled",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vald."],
+        "other": [["count"], " valda."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Genomgående",
+  "2d62560b5c9fef00": "Med djup",
+  "3b608eb794dba263": "Lägg till material",
+  "30562657489b719c": "Skär bort",
+  "18e91138b699f2ed": "Den följer också kanter som fortsätter mjukt.",
+  "0d2faca1d2d0e558": "Weaver kunde inte kontrollera var de nya hålen hamnade. Titta innan du slår samman.",
+  "80c51a82cc0c3cd2": ["Inte där du klickade: ", ["names"], ". Kontrollera innan du slår samman."],
+  "83ab6c409a223b17": "Den här funktionen byggdes inte om i Onshape.",
+  "79d8d31279bb3752": "Finns inte på modellen än. Den visas när du har tillämpat ändringarna.",
+  "84acaf67487f85b1": "Lägg till hål",
+  "5818dfe43f6f728b": "Extrudera en yta",
+  "6f49840f35868465": "Lägg till avrundning",
+  "d63395f7dcc8ebf3": "Lägg till fas",
+  "f2505e7a24bb68ee": "Klicka på en plan yta där hålet ska vara.",
+  "9f025a2810186563": "Klicka på en plan yta att extrudera.",
+  "a2577356bd3ed178": "Klicka på kanterna eller ytorna att runda av.",
+  "653bd187ad170b53": "Klicka på kanterna eller ytorna att fasa.",
+  "031e2b72bdb876fe": "Välj först en kant eller yta.",
+  "88b4cfb6148a827a": "Välj en plan yta.",
+  "ef9138f769e7b5f4": "Hål går just nu bara på vågräta eller lodräta ytor. Den här lutar.",
+  "3d45cbd996d32d2a": "Skriv ett mått.",
+  "11bafa88c375a9ff": "Lägg till en enhet till måttet, till exempel 6 mm eller 0.25 in.",
+  "5bf9324b3d7adefa": "Skriv positionen som en enkel längd, till exempel 12 mm.",
+  "d8c5ce6bac0fffd7": "En annan ny funktion använder redan den här ytan. Tillämpa den först.",
+  "2b39ff5006478d80": "Variabeln definieras längre ned. Tillämpa den först.",
+  "8c494be9a5bc0dac": "Skriv ett djup eller borra igenom.",
+  "abd7e5797df77309": "Lägg till en enhet till djupet, till exempel 6 mm eller 0.25 in.",
+  "cd57d97b9a421de8": "Håldjup",
+  "e2a0dc8c92ec9567": "Extrudera",
+  "2f92ba9f7c892152": "Har ett problem"
 }

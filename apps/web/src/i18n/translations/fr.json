@@ -7364,5 +7364,53 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Ajouter ", ["name"]]
+  "616ec985c9a18180": ["Ajouter ", ["name"]],
+  "986396403faa7eb8": "Horizontalement, depuis l'origine",
+  "d777633e2c021d59": "Verticalement, depuis l'origine",
+  "ccd3ba33a25316b9": "Horizontal",
+  "cf6a9d19804b5af2": "Vertical",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sélectionnée."],
+        "other": [["count"], " sélectionnées."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Débouchant",
+  "2d62560b5c9fef00": "Borgne",
+  "3b608eb794dba263": "Ajouter de la matière",
+  "30562657489b719c": "Enlever de la matière",
+  "18e91138b699f2ed": "Les arêtes qui se prolongent en continuité sont aussi incluses.",
+  "0d2faca1d2d0e558": "Weaver n'a pas pu vérifier l'emplacement des nouveaux perçages. Regardez avant de fusionner.",
+  "80c51a82cc0c3cd2": [
+    "Pas là où vous avez cliqué : ",
+    ["names"],
+    ". Vérifiez avant de fusionner."
+  ],
+  "83ab6c409a223b17": "Cette fonction ne s'est pas reconstruite dans Onshape.",
+  "79d8d31279bb3752": "Pas encore sur le modèle. Elle apparaît après l'application.",
+  "84acaf67487f85b1": "Ajouter un perçage",
+  "5818dfe43f6f728b": "Extruder une face",
+  "6f49840f35868465": "Ajouter un congé",
+  "d63395f7dcc8ebf3": "Ajouter un chanfrein",
+  "f2505e7a24bb68ee": "Cliquez sur une face plane, là où va le perçage.",
+  "9f025a2810186563": "Cliquez sur une face plane à extruder.",
+  "a2577356bd3ed178": "Cliquez sur les arêtes ou faces à arrondir.",
+  "653bd187ad170b53": "Cliquez sur les arêtes ou faces à chanfreiner.",
+  "031e2b72bdb876fe": "Choisissez d'abord une arête ou une face.",
+  "88b4cfb6148a827a": "Choisissez une face plane.",
+  "ef9138f769e7b5f4": "Pour l'instant, les perçages ne vont que sur des faces horizontales ou verticales. Celle-ci est inclinée.",
+  "3d45cbd996d32d2a": "Saisissez une cote.",
+  "11bafa88c375a9ff": "Ajoutez une unité à la cote, par exemple 6 mm ou 0.25 in.",
+  "5bf9324b3d7adefa": "Saisissez la position sous forme de longueur simple, par exemple 12 mm.",
+  "d8c5ce6bac0fffd7": "Une autre nouvelle fonction utilise déjà cette face. Appliquez-la d'abord.",
+  "2b39ff5006478d80": "Cette variable est définie plus bas. Appliquez-la d'abord.",
+  "8c494be9a5bc0dac": "Saisissez une profondeur ou percez de part en part.",
+  "abd7e5797df77309": "Ajoutez une unité à la profondeur, par exemple 6 mm ou 0.25 in.",
+  "cd57d97b9a421de8": "Profondeur du perçage",
+  "e2a0dc8c92ec9567": "Extruder",
+  "2f92ba9f7c892152": "A un problème"
 }

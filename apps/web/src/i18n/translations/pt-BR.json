@@ -7365,5 +7365,49 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Adicionar ", ["name"]]
+  "616ec985c9a18180": ["Adicionar ", ["name"]],
+  "986396403faa7eb8": "Horizontal, a partir da origem",
+  "d777633e2c021d59": "Vertical, a partir da origem",
+  "ccd3ba33a25316b9": "Horizontal",
+  "cf6a9d19804b5af2": "Vertical",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selecionada."],
+        "other": [["count"], " selecionadas."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Passante",
+  "2d62560b5c9fef00": "Cego",
+  "3b608eb794dba263": "Adicionar material",
+  "30562657489b719c": "Cortar",
+  "18e91138b699f2ed": "Também segue as arestas que continuam suavemente.",
+  "0d2faca1d2d0e558": "O Weaver não conseguiu verificar onde os novos furos ficaram. Olhe antes de mesclar.",
+  "80c51a82cc0c3cd2": ["Não está onde você clicou: ", ["names"], ". Confira antes de mesclar."],
+  "83ab6c409a223b17": "Este recurso não foi reconstruído no Onshape.",
+  "79d8d31279bb3752": "Ainda não está no modelo. Aparece depois de aplicar.",
+  "84acaf67487f85b1": "Adicionar furo",
+  "5818dfe43f6f728b": "Extrudar uma face",
+  "6f49840f35868465": "Adicionar arredondamento",
+  "d63395f7dcc8ebf3": "Adicionar chanfro",
+  "f2505e7a24bb68ee": "Clique em uma face plana onde o furo vai ficar.",
+  "9f025a2810186563": "Clique em uma face plana para extrudar.",
+  "a2577356bd3ed178": "Clique nas arestas ou faces para arredondar.",
+  "653bd187ad170b53": "Clique nas arestas ou faces para chanfrar.",
+  "031e2b72bdb876fe": "Escolha primeiro uma aresta ou face.",
+  "88b4cfb6148a827a": "Escolha uma face plana.",
+  "ef9138f769e7b5f4": "Por enquanto, furos só vão em faces horizontais ou verticais. Esta é inclinada.",
+  "3d45cbd996d32d2a": "Digite uma medida.",
+  "11bafa88c375a9ff": "Adicione uma unidade à medida, como 6 mm ou 0.25 in.",
+  "5bf9324b3d7adefa": "Digite a posição como um comprimento simples, como 12 mm.",
+  "d8c5ce6bac0fffd7": "Outro recurso novo já usa esta face. Aplique-o primeiro.",
+  "2b39ff5006478d80": "Esta variável é definida mais abaixo. Aplique-a primeiro.",
+  "8c494be9a5bc0dac": "Digite uma profundidade ou fure de lado a lado.",
+  "abd7e5797df77309": "Adicione uma unidade à profundidade, como 6 mm ou 0.25 in.",
+  "cd57d97b9a421de8": "Profundidade do furo",
+  "e2a0dc8c92ec9567": "Extrudar",
+  "2f92ba9f7c892152": "Tem um problema"
 }

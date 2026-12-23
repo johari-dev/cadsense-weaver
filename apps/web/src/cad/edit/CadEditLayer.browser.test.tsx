@@ -1,9 +1,11 @@
 import {
+  CadBatch,
   CadDraft,
   type CadDraftVersionSummary,
   type CadOperation,
   CadRequestError,
   OnshapeFeature,
+  OnshapeFeatureId,
   ThreadId,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -15,10 +17,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { toastManager } from "~/components/ui/toast";
 
-import type { CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
+import type { CadBounds, CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
+import { CadBatchChecks } from "./CadBatchChecks";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
@@ -27,6 +30,8 @@ const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recordedBracket)
 const BORE = "FXEi5JvwYdi27Gf_1";
 const BOSS = "FY8eGwEqn96FmJ0_1";
 const BASE = "Fu0xCdVJqnUeu0z_0";
+
+const NEW = OnshapeFeatureId.make("New1");
 
 type Features = ReadonlyArray<OnshapeFeature>;
 type Author = "user" | "agent";
@@ -187,16 +192,22 @@ class StandInViewer implements CadEditViewer {
     this.#view.add(listener);
     return () => void this.#view.delete(listener);
   };
-  readonly project = () => this.screen;
+  /** `screen` is where the origin is. A millimeter is three pixels. */
+  readonly project = ([x, y]: CadEditPick["point"]) =>
+    this.screen && { x: this.screen.x + x * 3000, y: this.screen.y - y * 3000 };
+  /** What the model on screen holds, by Onshape's feature id. */
+  boxes: Readonly<Record<string, CadBounds>> = {};
+  readonly boundsOf = async (featureId: string) => this.boxes[featureId] ?? null;
 
+  /** Lights up what was clicked, or nothing, before it reports the click, as the real one does. */
+  click(pick: Partial<CadEditPick> | null) {
+    const full =
+      pick && ({ kind: "face", id: "JXK", partId: "JHD", point: [0, 0, 0], ...pick } as const);
+    this.selected = full === null ? [] : [full.id];
+    return act(() => this.#select.forEach((listener) => listener(full)));
+  }
   clickFace(featureIds?: ReadonlyArray<string>) {
-    const pick = {
-      kind: "face",
-      id: "JUC",
-      point: [0, 0, 0],
-      ...(featureIds && { featureIds }),
-    } as const;
-    return act(() => this.#select.forEach((listener) => listener(pick)));
+    return this.click({ id: "JUC", ...(featureIds && { featureIds }) });
   }
   turnTo(screen: StandInViewer["screen"]) {
     this.screen = screen;
@@ -208,6 +219,8 @@ function Panel(props: {
   server: StandInServer;
   viewer: StandInViewer | null;
   readOnly?: boolean;
+  measuring?: boolean;
+  batch?: CadBatch | null;
   thread?: string;
 }) {
   const { server, viewer } = props;
@@ -225,6 +238,9 @@ function Panel(props: {
             environmentId: EnvironmentId.make("environment-1"),
             threadId: ThreadId.make(props.thread ?? "thread-1"),
           }}
+          batch={props.batch ?? null}
+          measuring={props.measuring ?? false}
+          onStopMeasuring={() => {}}
           readOnly={props.readOnly ?? false}
           readVersion={server.readVersion}
           toolbar
@@ -467,6 +483,22 @@ it("stops undo where the kept history ends, and still offers the synced version"
   await panel.screen.getByRole("button", { name: "Versions" }).click();
   await expect.element(panel.screen.getByText("Earlier edits")).toBeVisible();
   await panel.screen.getByRole("button", { name: "Restore" }).last().click();
+  await expect.poll(() => panel.server.features).toEqual(bracket);
+});
+
+it("follows the server's undo pointer where the kept versions alone would mislead", async () => {
+  await using panel = await open();
+  panel.server.oldestKept = 4;
+  await act(() => {
+    for (const size of ["9 mm", "10 mm", "9 mm"]) {
+      panel.server.save("user", change(bracket, BORE, "holeDiameterV3", size));
+    }
+  });
+  // Only versions 4 and 1 are left, and 4 was an undo back to the first edit after 1.
+  await expect
+    .poll(() => panel.server.state.history.map(({ revision }) => revision))
+    .toEqual([4, 1]);
+  await panel.screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
   await expect.poll(() => panel.server.features).toEqual(bracket);
 });
 
@@ -736,4 +768,367 @@ it("allows no edits while a batch is running", async () => {
     .element(panel.screen.getByRole("button", { name: /^Undo/ }))
     .toHaveAttribute("aria-disabled", "true");
   expect(panel.screen.container.querySelector("input")).toBeNull();
+});
+
+const addedNames = (server: StandInServer) =>
+  server.features.slice(bracket.length).map(({ name }) => name);
+
+it("adds a hole where the face was clicked, as one step, once nothing is missing", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: "Add hole" }).click();
+  await expect
+    .element(panel.screen.getByText("Click a flat face where the hole goes."))
+    .toBeVisible();
+  await panel.viewer.click({ point: [0.02, 0.01, 0.012], normal: [0, 0, 1] });
+  const form = panel.screen.getByRole("form", { name: "Add hole" });
+  // It starts from the last hole's size, ready to type over.
+  await expect.element(form.getByRole("textbox", { name: "Diameter" })).toHaveFocus();
+  await expect.element(form.getByRole("textbox", { name: "Diameter" })).toHaveValue("8 mm");
+  await form.getByRole("button", { name: "Blind" }).click();
+  await form.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent("Type a depth, or drill through.");
+  expect(panel.server.features).toEqual(bracket);
+
+  await form.getByRole("textbox", { name: "Depth" }).fill("4 mm");
+  // Key by key, as a person types.
+  const across = form.getByRole("textbox", { name: "Across, from the origin" });
+  await across.click();
+  await userEvent.keyboard("25 mm");
+  await expect.element(across).toHaveValue("25 mm");
+  // On the way to `12 mm` the text reads `12 m`, which is nowhere near the screen.
+  await userEvent.keyboard("{Control>}a{/Control}12 mm");
+  await expect.element(across).toHaveFocus();
+  await expect.element(across).toHaveValue("12 mm");
+  await userEvent.keyboard("{Control>}a{/Control}25 mm");
+  await expect.element(form.getByRole("textbox", { name: "Diameter" })).toHaveValue("5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Hole 1 point", "Hole 1"]);
+  expect(panel.server.revision).toBe(2);
+  expect(JSON.stringify(panel.server.features.at(-2))).toContain('"x":0.025,"y":0.01');
+  await expect.element(form).not.toBeInTheDocument();
+  // The list shows it, because the model cannot yet.
+  await expect.element(panel.screen.getByRole("button", { name: /^Hole 1 ⌀/ })).toHaveFocus();
+  await expect
+    .element(panel.screen.getByText("Not on the model yet. It appears after Apply."))
+    .toBeVisible();
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Undo: Add Hole 1" }))
+    .toBeVisible();
+  // The hole and its point go together too, which is the version before, so it counts as an undo.
+  await panel.screen.getByRole("button", { name: "Delete Hole 1", exact: true }).click();
+  await expect.poll(() => addedNames(panel.server)).toEqual([]);
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Redo: Add Hole 1" }))
+    .toBeVisible();
+});
+
+it("collects edges for a fillet instead of opening their sizes, and drops them on Escape", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWFB" });
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  await panel.viewer.click({ id: "JUC", featureIds: [BORE] });
+  await panel.viewer.click({ kind: "edge", id: "KWFB" });
+  expect(panel.viewer.selected).toEqual(["KWRB", "JUC"]);
+  await expect.element(panel.screen.getByText(/^2 picked\./)).toBeVisible();
+  // A click on nothing changes nothing, so both stay lit.
+  await panel.viewer.click(null);
+  expect(panel.viewer.selected).toEqual(["KWRB", "JUC"]);
+  await expect
+    .element(panel.screen.getByRole("textbox", { name: "Bore Diameter" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(panel.viewer.selected).toEqual([]);
+  expect(panel.server.features).toEqual(bracket);
+
+  // The face already picked is the tool's first pick.
+  await panel.viewer.click({ id: "JUC", featureIds: [BORE] });
+  await panel.screen.getByRole("button", { name: "Add chamfer" }).click();
+  await panel.screen.getByRole("textbox", { name: "Distance" }).fill("1 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Chamfer 1"]);
+  expect(JSON.stringify(panel.server.features.at(-1))).toContain('"deterministicIds":["JUC"]');
+});
+
+it("refuses a slanted face for a hole and keeps the tool on", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: "Add hole" }).click();
+  await panel.viewer.click({ normal: [0, 0.6, 0.8] });
+  await expect.element(panel.screen.getByText(/This one is slanted\./)).toBeVisible();
+  await panel.viewer.click({ normal: [0, -1, 0] });
+  await expect.element(panel.screen.getByRole("form", { name: "Add hole" })).toBeVisible();
+});
+
+it("saves the position it shows after a refused save", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: "Add hole" }).click();
+  await panel.viewer.click({ point: [0.02, 0.01, 0.012], normal: [0, 0, 1] });
+  // A curved face is refused, and the flat one stays the pick.
+  await panel.viewer.click({ id: "CURVED", normal: null });
+  expect(panel.viewer.selected).toEqual(["JXK"]);
+  const letThrough = holdSaves(panel.server);
+  const across = panel.screen.getByRole("textbox", { name: "Across, from the origin" });
+  await across.click();
+  await userEvent.keyboard("{Enter}30 mm");
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("The draft just changed somewhere else. Check it, then try again.");
+  await expect.element(across).toHaveValue("20 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Hole 1 point", "Hole 1"]);
+  expect(JSON.stringify(panel.server.features.at(-2))).toContain('"x":0.02,"y":0.01');
+});
+
+it("deletes one of two new holes without asking about the other", async () => {
+  await using panel = await open();
+  for (const point of [[0.02, 0.01, 0.012] as const, [-0.02, 0.01, 0.012] as const]) {
+    await panel.screen.getByRole("button", { name: "Add hole" }).click();
+    await panel.viewer.click({ point, normal: [0, 0, 1] });
+    const count = addedNames(panel.server).length;
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => addedNames(panel.server).length).toBe(count + 2);
+    await expect.element(panel.screen.getByRole("form")).not.toBeInTheDocument();
+  }
+  await panel.screen.getByRole("button", { name: /^Hole 1 ⌀/ }).click();
+  await panel.screen.getByRole("button", { name: "Delete Hole 1", exact: true }).click();
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Hole 2 point", "Hole 2"]);
+});
+
+it("keeps the inputs of a refused feature, so it can be tried again", async () => {
+  await using panel = await open();
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  const radius = panel.screen.getByRole("textbox", { name: "Radius" });
+  await radius.fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("The draft just changed somewhere else. Check it, then try again.");
+  await expect.element(radius).toHaveValue("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Fillet 1"]);
+  expect(expressionIn(panel.server.features, BASE, "depth")).toBe("14 mm");
+});
+
+it("leaves the model to the measure tool while it is on", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await screen.rerender(<Panel measuring server={server} viewer={viewer} />);
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await viewer.click({ id: "JUC", featureIds: [BORE] });
+  // A face picked before measuring is let go as well.
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await viewer.click({ id: "JUC", featureIds: [BORE] });
+  await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await screen.rerender(<Panel measuring server={server} viewer={viewer} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Add fillet" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(screen.container.querySelector("input")).toBeNull();
+});
+
+const makeBatch = Schema.decodeUnknownSync(CadBatch);
+const batchOf = (server: StandInServer, state: unknown, featureIds: Record<string, string>) =>
+  makeBatch({
+    batchId: "batch-1",
+    plan: {
+      source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
+      draftRevision: server.revision,
+      operations: server.features
+        .slice(bracket.length)
+        .map((feature) => ({ _tag: "add-feature", feature, afterFeatureId: null })),
+    },
+    state,
+    branchWorkspaceId: id,
+    checkedAgainst: id,
+    checkedBranch: null,
+    replacedBranchIds: [],
+    featureIds,
+    createdAt: savedAt,
+  });
+
+it("warns about a hole that Onshape reports as fine but built somewhere else", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  // The front side of the recorded bracket, in meters.
+  await viewer.click({ point: [0.01, -0.025, 0.006], normal: [0, -1, 0] });
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Hole 1 point", "Hole 1"]);
+  const ready = batchOf(
+    server,
+    { _tag: "ready-to-merge", problems: [] },
+    { [server.features.at(-1)!.featureId]: "FBuiltHole" },
+  );
+
+  const measured = vi.spyOn(viewer, "boundsOf");
+  // Where a hole from the front belongs, then the sealed pocket Onshape once made and called fine.
+  viewer.boxes = { FBuiltHole: { min: [0.0086, -0.025, 0.0045], max: [0.0114, -0.019, 0.0075] } };
+  await screen.rerender(<CadBatchChecks batch={ready} viewer={viewer} />);
+  await expect.poll(() => measured.mock.settledResults.length).toBe(1);
+  await act(() => {});
+  expect(screen.container.querySelector("[role=alert]")).toBeNull();
+  viewer.boxes = { FBuiltHole: { min: [0.0086, 0, 0.0045], max: [0.0114, 0.0069, 0.0075] } };
+  await screen.rerender(<CadBatchChecks batch={{ ...ready }} viewer={viewer} />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
+});
+
+it("shows what Apply found wrong on the feature itself, until the draft changes", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await act(() =>
+    server.save("user", [...bracket, { ...bracket.at(-1)!, featureId: NEW, name: "Fillet 9" }]),
+  );
+  const failed = batchOf(
+    server,
+    {
+      _tag: "failed",
+      failure: {
+        _tag: "rebuild-failed",
+        problems: [
+          {
+            featureId: "FBuiltFillet",
+            name: "Fillet 9",
+            featureType: "fillet",
+            status: "ERROR",
+            reason: "A pick is gone.",
+            parameterId: "entities",
+            operationIndex: 0,
+            brokenBefore: false,
+          },
+        ],
+      },
+    },
+    { [NEW]: "FBuiltFillet" },
+  );
+  await using screen = await render(<Panel batch={failed} server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Fillet 9 Has a problem/ }).click();
+  await expect.element(screen.getByText("A pick is gone.")).toBeVisible();
+  await screen.getByRole("textbox", { name: "Fillet 9 Radius" }).fill("1 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("A pick is gone.")).not.toBeInTheDocument();
+});
+
+const holdSaves = (server: StandInServer) => {
+  let letThrough = () => {};
+  server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  return () => letThrough();
+};
+
+it("adds a feature once however often Enter is pressed", async () => {
+  await using panel = await open();
+  const letThrough = holdSaves(panel.server);
+  await panel.screen.getByRole("button", { name: "Extrude a face" }).click();
+  await panel.viewer.click({ normal: [0, 0, 1] });
+  await panel.screen.getByRole("textbox", { name: "Depth" }).fill("5 mm");
+  await userEvent.keyboard("{Enter}{Enter}");
+  // A click now cannot be part of what is being saved, so it is not shown as if it were.
+  await panel.viewer.click({ id: "JUG", normal: [0, 0, 1] });
+  expect(panel.viewer.selected).toEqual(["JXK"]);
+  // The screen stays behind after the save, and the form with it.
+  panel.server.late = true;
+  letThrough();
+  await expect.poll(() => panel.server.revision).toBe(2);
+  await userEvent.keyboard("{Enter}");
+  await act(() => panel.server.deliver("draft", "history"));
+  await expect.element(panel.screen.getByRole("button", { name: /^Extrude 1/ })).toBeVisible();
+  expect(addedNames(panel.server)).toEqual(["Extrude 1"]);
+});
+
+it("leaves the next tool alone when an earlier one finishes saving", async () => {
+  await using panel = await open();
+  const letThrough = holdSaves(panel.server);
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  await panel.screen.getByRole("textbox", { name: "Radius" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await panel.screen.getByRole("button", { name: "Add chamfer" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWFB" });
+  const distance = panel.screen.getByRole("textbox", { name: "Distance" });
+  await distance.fill("1 mm");
+  letThrough();
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Fillet 1"]);
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Undo: Add Fillet 1" }))
+    .toBeVisible();
+  await expect.element(distance).toHaveValue("1 mm");
+  await expect.element(distance).toHaveFocus();
+});
+
+it("leaves the next thread's picks lit when a save from the last one finishes", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  const letThrough = holdSaves(first);
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("textbox", { name: "Radius" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  await screen.getByRole("button", { name: "Add chamfer" }).click();
+  await viewer.click({ kind: "edge", id: "KWFB" });
+  // The first thread is gone, so its edit stops waiting for the screen only when time runs out.
+  {
+    using _timers = fakeTimers();
+    letThrough();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  }
+  expect(addedNames(first)).toEqual(["Fillet 1"]);
+  expect(viewer.selected).toEqual(["KWFB"]);
+});
+
+it("keeps the feature chosen in the list lit when a tool is cancelled", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  await panel.screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  await panel.screen.getByRole("button", { name: "Cancel" }).click();
+  await expect
+    .element(panel.screen.getByRole("form", { name: "Add fillet" }))
+    .not.toBeInTheDocument();
+  expect(panel.viewer.selected).toEqual([BORE]);
+});
+
+it("closes a tool for good when a batch starts", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ normal: [0, 0, 1] });
+  await expect.element(screen.getByRole("form", { name: "Add hole" })).toBeVisible();
+  await screen.rerender(<Panel readOnly server={server} viewer={viewer} />);
+  expect(viewer.selected).toEqual([]);
+  const chat = screen.getByRole("textbox", { name: "Chat" });
+  await chat.click();
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await userEvent.keyboard("7 mm");
+  await expect.element(chat).toHaveValue("7 mm");
+  await expect.element(screen.getByRole("form", { name: "Add hole" })).not.toBeInTheDocument();
+  expect(server.features).toEqual(bracket);
 });

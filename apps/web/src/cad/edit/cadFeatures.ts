@@ -422,21 +422,28 @@ export const variablesOf = (
 const usedVariables = (expression: string) =>
   Array.from(expression.matchAll(/#([\p{L}_][\p{L}\p{N}_]*)/gu), ([, name]) => name!);
 
-/** The first variable in `expression` that nothing above the feature defines. */
+/** The first variable in `expression` that neither `above` nor anything outside the draft defines. */
+export const undefinedVariable = (
+  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  above: Features,
+  expression: string,
+): string | null => {
+  const defined = new Set<string | null>([
+    ...above.filter(({ suppressed }) => suppressed !== true).map(variableName),
+    ...variablesOf(draft).flatMap(({ featureId, name }) => (featureId === null ? [name] : [])),
+  ]);
+  return usedVariables(expression).find((name) => !defined.has(name)) ?? null;
+};
+
+/** The same for an expression in a feature that is already in the draft. */
 export const unknownVariable = (
   draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
   featureId: OnshapeFeatureId,
   expression: string,
 ): string | null => {
-  const above = new Set<string | null>();
-  for (const feature of draft.workingFeatures) {
-    if (feature.featureId === featureId) break;
-    if (feature.suppressed !== true) above.add(variableName(feature));
-  }
-  for (const variable of variablesOf(draft)) {
-    if (variable.featureId === null) above.add(variable.name);
-  }
-  return usedVariables(expression).find((name) => !above.has(name)) ?? null;
+  const at = draft.workingFeatures.findIndex((feature) => feature.featureId === featureId);
+  const above = at === -1 ? draft.workingFeatures : draft.workingFeatures.slice(0, at);
+  return undefinedVariable(draft, above, expression);
 };
 
 /** The features that a pattern repeats. */
@@ -545,6 +552,31 @@ export const dependentsOf = async (
   };
 };
 
+/**
+ * The sketch that holds a new hole's point, when nothing else uses it. The hole tool adds the two
+ * together, so they go together.
+ */
+export const pointOfNewHole = (
+  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures">,
+  hole: OnshapeFeature,
+): OnshapeFeatureId | null => {
+  if (hole.featureType !== "hole") return null;
+  const usersOf = (sketch: OnshapeFeature) =>
+    draft.workingFeatures.filter(
+      (feature) =>
+        feature !== sketch && JSON.stringify(feature.parameters ?? null).includes(sketch.featureId),
+    );
+  const synced = new Set(draft.baseFeatures.map(({ featureId }) => featureId));
+  const sketch = draft.workingFeatures.find(
+    (feature) =>
+      feature.featureType === "newSketch" &&
+      !synced.has(feature.featureId) &&
+      usersOf(feature).every(({ featureId }) => featureId === hole.featureId) &&
+      usersOf(feature).length === 1,
+  );
+  return sketch?.featureId ?? null;
+};
+
 /** The operations that turn `from` into `to`. A feature that changed place is deleted and added again. */
 export const draftOperations = (from: Features, to: Features): ReadonlyArray<CadOperation> => {
   const before = new Map(from.map((feature, index) => [feature.featureId, { feature, index }]));
@@ -640,7 +672,18 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
       );
     }
   }
-  const [step] = changed.values();
+  const [step, next, ...more] = changed.values();
   if (step === undefined) return { kind: "none" };
+  // A hole comes and goes with the sketch that holds its point, and reads as one step.
+  const { kind } = step;
+  if (next?.kind === kind && more.length === 0 && (kind === "add" || kind === "delete")) {
+    const pair = (kind === "add" ? after : before).filter(({ featureId }) =>
+      changed.has(featureId),
+    );
+    const hole = pair.find(({ featureType }) => featureType === "hole");
+    if (hole !== undefined && pair.some(({ featureType }) => featureType === "newSketch")) {
+      return { kind, name: hole.name };
+    }
+  }
   return changed.size === 1 ? step : { kind: "several", count: changed.size };
 };
