@@ -60,10 +60,14 @@ type PictureRequest = Omit<CadPictureRequest, "byteLength" | "timeForViewsMs">;
 export class CadPictures extends Context.Service<
   CadPictures,
   {
-    /** `modelId` must come from `CadModels`, which knows whose model it is. */
+    /**
+     * `modelId` must come from `CadModels`, which knows whose model it is. Draws fewer views rather than
+     * run past `deadline`, in milliseconds as `Clock` gives them.
+     */
     readonly draw: (
       modelId: string,
       request: PictureRequest,
+      deadline?: number,
     ) => Effect.Effect<
       Drawn,
       | CadPictureError
@@ -162,12 +166,12 @@ const make = Effect.gen(function* () {
     modelId: string,
     request: PictureRequest,
     graphics: ReadonlyArray<string>,
-    drawingSince: number,
+    mustEndAt: number,
   ) {
     const model = yield* openModel(modelId);
     // A graphics card that failed first has used some of the time.
-    const spent = (yield* Clock.currentTimeMillis) - drawingSince;
-    const timeForViewsMs = Math.max(0, DRAW_TIMEOUT_MS - DRAW_MARGIN_MS - spent);
+    const left = mustEndAt - (yield* Clock.currentTimeMillis);
+    const timeForViewsMs = Math.max(0, left - DRAW_MARGIN_MS);
     const json = encodeRequest({ ...request, byteLength: model.byteLength, timeForViewsMs });
     const result = yield* HeadlessChrome.runAppPage({
       executable,
@@ -205,16 +209,18 @@ const make = Effect.gen(function* () {
   const draw: CadPictures["Service"]["draw"] = Effect.fn("CadPictures.draw")(function* (
     modelId,
     request,
+    deadline = Infinity,
   ) {
     if (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
       return yield* new CadPictureError({ reason: "page-missing" });
     const executable = yield* previewBrowser.executable;
     // Decided when its turn comes: a picture ahead of this one may find out that the card fails.
     const drawing = Effect.flatMap(Clock.currentTimeMillis, (since) => {
-      const inSoftware = attempt(executable, modelId, request, SOFTWARE, since);
+      const mustEndAt = Math.min(since + DRAW_TIMEOUT_MS, deadline);
+      const inSoftware = attempt(executable, modelId, request, SOFTWARE, mustEndAt);
       return graphicsCard === undefined || !useGraphicsCard
         ? inSoftware
-        : attempt(executable, modelId, request, graphicsCard, since).pipe(
+        : attempt(executable, modelId, request, graphicsCard, mustEndAt).pipe(
             Effect.timeoutOrElse({
               duration: GRAPHICS_CARD_TIMEOUT,
               orElse: () => {

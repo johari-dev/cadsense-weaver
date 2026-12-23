@@ -15,10 +15,11 @@ import * as CadBatches from "../batch/CadBatches.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadModels from "../models/CadModels.ts";
 
-/** The last shape Onshape built for a thread, and how it differs from the thread's draft. */
+/** A shape to draw for a thread, and how it differs from the thread's draft. */
 export interface LatestShape {
   readonly modelId: string;
-  readonly source: "synced" | "branch";
+  /** Onshape built the first two. A `local` one is this computer's own rebuild of the draft. */
+  readonly source: "synced" | "branch" | "local";
   /** Draft changes it does not have, as the draft has them now. */
   readonly missing: ReadonlyArray<CadOperation>;
   /** Changes it does have. Empty for a synced shape, which is what the draft is compared with. */
@@ -69,7 +70,14 @@ const branchDoubts = (
     : ["The branch started from another version of main than this draft, so more may differ."]),
 ];
 
-/** Null while Onshape has built no part for this thread, as for one that is only on this computer. */
+/** Saved files that the draft refused hold edits that nothing else can list. */
+export const refusedEdits = ({ workingFilesProblem }: CadDraft) =>
+  workingFilesProblem === null ? [] : [workingFilesProblem];
+
+/**
+ * The last shape Onshape built. Null while it has built no part for this thread, as for one that is
+ * only on this computer.
+ */
 export const latestShape = Effect.fn("cad.latestShape")(function* (
   threadId: ThreadId,
   draft: CadDraft,
@@ -86,8 +94,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     batch.plan.source.workspaceId === source.workspaceId &&
     batch.plan.source.elementId === source.elementId;
   const checked = batch && isOfDraft ? checkedVersion(batch) : null;
-  // Saved files that the draft refused hold edits that nothing else here can list.
-  const refused = draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem];
+  const refused = refusedEdits(draft);
 
   const readShape = (shape: CadModelSource) =>
     models.read({ threadId, source: shape }).pipe(

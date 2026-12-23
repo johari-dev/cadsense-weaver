@@ -198,7 +198,7 @@ jobs:
         working-directory: apps/server
         run: |
           T3CODE_TEST_HEADLESS_SHELL=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit) \
-            vp test run src/cad/pictures/CadPictures.test.ts
+            vp test run src/cad/pictures
 
   # The affected packages except `t3` (apps/server) and the web app, which have their
   # own jobs below. `--parallel` drops the package dependency ordering that `vp run`

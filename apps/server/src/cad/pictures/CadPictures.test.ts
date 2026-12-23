@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { type CadPictureRequest, OnshapeFeatureId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as Fiber from "effect/Fiber";
@@ -359,6 +360,16 @@ drawing("says what it does not know, leaves out or cannot mark", () =>
 
     const none = yield* draw({ hide: ["R", "G"] }).pipe(Effect.flip);
     expect(none).toMatchObject({ reason: "nothing-left" });
+  }),
+);
+
+drawing("draws fewer views rather than run past the caller's deadline", () =>
+  Effect.gen(function* () {
+    const { pictures } = yield* world();
+    // Less than the margin, so only the first view may start.
+    const deadline = (yield* Clock.currentTimeMillis) + 4_900;
+    const picture = yield* pictures.draw(MODEL, REQUEST, deadline);
+    expect(picture.cameras).toHaveLength(1);
   }),
 );
 

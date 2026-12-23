@@ -4,6 +4,8 @@ import { expect, it } from "@effect/vitest";
 import {
   type CadBatch,
   CadBatchId,
+  type CadLocalError,
+  CadLocalResult,
   type CadDraft,
   type CadOperation,
   type CadPictureRequest,
@@ -30,6 +32,7 @@ import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
@@ -66,6 +69,7 @@ const layerSessions = McpSessionRegistry.layer.pipe(
 
 interface View {
   readonly shape: string;
+  readonly draftRevision: number;
   readonly notShown: ReadonlyArray<string>;
   readonly notes: ReadonlyArray<string>;
   readonly screenshot: { readonly mimeType: string; readonly width: number };
@@ -87,6 +91,13 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
     batch: null as CadBatch | null,
     /** Runs before a draft is read, as another holder of its lock would. */
     beforeRead: Effect.void as Effect.Effect<void>,
+    /** What a rebuild on this computer answers. Unless a test says so, it cannot be done. */
+    rebuild: Effect.fail(new CadRequestError({ reason: "storage-failed" })) as Effect.Effect<
+      CadLocalResult,
+      CadLocalError
+    >,
+    rebuilds: 0,
+    rebuiltRevision: -1,
     /** Why saved working files were refused. */
     problem: null as string | null,
     result: {} as Partial<Extract<CadPictureResult, { _tag: "drawn" }>>,
@@ -94,6 +105,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
   const asked: Array<{
     modelId: string;
     request: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs">;
+    deadline: number | undefined;
   }> = [];
   const file = (modelId: string, microversionId: OnshapeMicroversionId) =>
     ({ modelId, microversionId, relativeUrl: "/model", byteLength: 1 }) as const;
@@ -121,7 +133,16 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           Layer.succeed(CadModels.CadModels)({
             read: ({ threadId: of, source }) => {
               const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
-              if (source._tag === "local") return noModel;
+              // As in `CadModels`, only one revision has a shape.
+              if (source._tag === "local")
+                return source.draftRevision === world.rebuiltRevision
+                  ? Effect.succeed({
+                      modelId: `${of} local ${source.draftRevision}`,
+                      relativeUrl: "/model",
+                      byteLength: 1,
+                      source,
+                    })
+                  : noModel;
               const version = source._tag === "synced" ? world.synced : world.branch;
               return version === null
                 ? noModel
@@ -134,6 +155,16 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
             dropLocal: () => Effect.die("unused"),
             shapesOf: () => Effect.die("unused"),
           }),
+          Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
+            watch: () => Stream.never,
+            rebuild: () =>
+              Effect.suspend(() => {
+                world.rebuilds += 1;
+                return Effect.tap(world.rebuild, ({ draftRevision }) =>
+                  Effect.sync(() => (world.rebuiltRevision = draftRevision)),
+                );
+              }),
+          }),
           Layer.succeed(CadBatches.CadBatches)({
             latest: () => Stream.make(world.batch),
             setTarget: () => Effect.die("Looking links nothing."),
@@ -143,9 +174,9 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
             discard: () => Effect.die("Looking discards nothing."),
           }),
           Layer.succeed(CadPictures.CadPictures)({
-            draw: (modelId, request) =>
+            draw: (modelId, request, deadline) =>
               Effect.sync(() => {
-                asked.push({ modelId, request });
+                asked.push({ modelId, request, deadline });
                 return {
                   _tag: "drawn",
                   jpeg: "AAAA",
@@ -214,9 +245,16 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
     look: (args: object = {}) =>
       Effect.map(call(args), (result) => {
         if (result.isError) throw new Error(result.content[0]?.text);
-        const { modelId, request } = asked.at(-1)!;
+        const { modelId, request, deadline } = asked.at(-1)!;
         const caption = request.caption.map(({ text }) => text).join("\n");
-        return { ...result.structuredContent, modelId, request, caption, content: result.content };
+        return {
+          ...result.structuredContent,
+          modelId,
+          request,
+          deadline,
+          caption,
+          content: result.content,
+        };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
     startPart: copies.mirror.startPart({ threadId: mine }),
@@ -503,6 +541,297 @@ live("cuts long names between characters", () =>
     world.result = { parts: [{ partId: "JHD", name: `${"a".repeat(78)}😀 plate` }] };
     const { content } = yield* look();
     expect(content[0]?.text.isWellFormed()).toBe(true);
+  }),
+);
+
+/** What the rebuild says of `draft` when it ends at `stopAt`, or builds everything. */
+const rebuilt = (
+  draft: CadDraft,
+  stopAt?: string,
+  change: Partial<CadLocalResult> = {},
+): CadLocalResult => {
+  const { workingFeatures, operations, revision } = draft;
+  const end = workingFeatures.findIndex(({ featureId }) => featureId === stopAt);
+  const absent = new Set(
+    end === -1 ? [] : workingFeatures.slice(end).map(({ featureId }) => featureId),
+  );
+  return decodeResult({
+    draftRevision: revision,
+    features: workingFeatures.map(({ featureId }) => ({
+      featureId,
+      status: absent.has(featureId) ? "NOT_BUILT" : "OK",
+      message: null,
+      parameterId: null,
+    })),
+    stop:
+      stopAt === undefined
+        ? null
+        : { featureId: stopAt, reason: "not-supported", message: "This pick finds nothing." },
+    leftOut: operations.flatMap((operation) =>
+      operation._tag !== "delete-feature" && absent.has(operation.feature.featureId)
+        ? [
+            {
+              featureId: operation.feature.featureId,
+              name: operation.feature.name,
+              change: "edited",
+            },
+          ]
+        : [],
+    ),
+    hasModel: true,
+    ...change,
+  });
+};
+const decodeResult = Schema.decodeUnknownSync(CadLocalResult);
+const rename = (featureId: string, name: string): CadOperation => ({
+  _tag: "update-feature",
+  feature: decodeFeature({ ...plate.find((one) => one.featureId === featureId)!, name }),
+});
+
+live("shows the draft as this computer rebuilt it, and never as Onshape's", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"), remove(plateIds.group));
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    const view = yield* look();
+    expect(view.modelId).toMatch(/^thread-mine local/);
+    expect(view.shape).toContain("ONSHAPE HAS NOT CHECKED IT");
+    expect(view.request.caption[0]).toEqual({
+      text: expect.stringMatching(/LOCAL PREVIEW.*ONSHAPE HAS NOT CHECKED IT/),
+      warning: true,
+    });
+    expect(view.notShown).toEqual([]);
+    expect(view.request.highlight).toEqual([{ id: plateIds.plate, name: '"Plate"' }]);
+    expect(view.caption).toContain('Deleted in the draft: "Group"');
+
+    const onshape = yield* look({ onshape: true });
+    expect(onshape.modelId).toBe("thread-mine synced");
+    expect(onshape.notShown).toHaveLength(2);
+    expect(world.rebuilds).toBe(1);
+  }),
+);
+
+live("says where the rebuild ended and everything that is not in its shape", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"), rename(plateIds.loft, "Long neck"));
+    world.rebuild = Effect.succeed(rebuilt(yield* draft, plateIds.edges));
+    const view = yield* look();
+    expect(view.modelId).toMatch(/^thread-mine local/);
+    expect(view.notShown).toEqual([expect.stringContaining('Edited "Neck"')]);
+    expect(view.caption).toContain(
+      'ended at "Slot edges" (Onshape may still build it): This pick finds nothing.',
+    );
+    // Also what the draft never touched, which would otherwise look deleted.
+    expect(view.caption).toContain(
+      'NOT BUILT, so not in this shape, 3 features: "Slot edges", "Long neck", "Group"',
+    );
+    expect(view.request.highlight).toEqual([{ id: plateIds.plate, name: '"Plate"' }]);
+    expect(view.caption).not.toContain("Every change");
+  }),
+);
+
+live("shows Onshape's shape, and says why, when the rebuild has nothing more to show", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(rename(plateIds.loft, "Long neck"));
+    const now = yield* draft;
+    const failed = { featureId: null, message: "Not as Onshape has it." };
+    for (const [rebuild, reason] of [
+      [Effect.succeed(rebuilt(now, plateIds.edges)), 'ended at "Slot edges"'],
+      [
+        Effect.succeed(
+          rebuilt(now, plateIds.outline, {
+            stop: { ...failed, reason: "differs-from-onshape" },
+            hasModel: false,
+          }),
+        ),
+        "Not as Onshape has it.",
+      ],
+      [Effect.succeed(rebuilt(now, undefined, { hasModel: false })), "makes no solid"],
+      [Effect.fail(new CadRequestError({ reason: "storage-failed" })), "could not rebuild"],
+      [
+        Effect.succeed(rebuilt(now, undefined, { draftRevision: now.revision + 1 })),
+        "was edited while",
+      ],
+    ] as const) {
+      world.rebuild = rebuild;
+      const view = yield* look();
+      expect(view.modelId, reason).toBe("thread-mine synced");
+      expect(view.caption, reason).toContain(reason);
+      expect(view.notShown, reason).toHaveLength(1);
+      expect(view.caption, reason).not.toContain("LOCAL PREVIEW");
+      // What the other shape lacks says nothing about this one.
+      expect(view.caption + view.notes.join(), reason).not.toContain("NOT BUILT");
+    }
+  }),
+);
+
+live("does not wait long for a rebuild", () =>
+  Effect.gen(function* () {
+    const { look, edit, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const [asked, done] = [yield* Deferred.make<void>(), yield* Deferred.make<never>()];
+    // Parts of the real one cannot be interrupted either.
+    world.rebuild = Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(done)).pipe(
+      Effect.uninterruptible,
+    );
+    const looking = yield* Effect.forkChild(look());
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("15 seconds");
+    const view = yield* Fiber.join(looking);
+    yield* Deferred.interrupt(done);
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.caption).toContain("still rebuilding the draft");
+  }),
+);
+
+live("names features that failed in the rebuild, also when it went on to the end", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const result = rebuilt(yield* draft);
+    world.rebuild = Effect.succeed({
+      ...result,
+      features: result.features.map((one) => ({
+        ...one,
+        status:
+          one.featureId === plateIds.edges
+            ? "ERROR"
+            : one.featureId === plateIds.loft
+              ? "WARNING"
+              : one.status,
+      })),
+    });
+    const { caption } = yield* look();
+    expect(caption).toContain("LOCAL PREVIEW");
+    expect(caption).toContain(
+      'FAILED, as in Onshape before, so not in this shape, 1 feature: "Slot edges"',
+    );
+    expect(caption).toContain('Rebuilt with a warning, 1 feature: "Neck"');
+    expect(caption).not.toContain("Every change");
+  }),
+);
+
+live("speaks of the newer draft when somebody edits it during the rebuild", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const before = (yield* draft).revision;
+    const edited = Effect.andThen(edit(rename(plateIds.loft, "Long neck")), draft).pipe(
+      Effect.orDie,
+    );
+    world.rebuild = Effect.map(edited, (now) => rebuilt(now));
+    const view = yield* look();
+    const { revision } = yield* draft;
+    expect(revision).toBeGreaterThan(before);
+    expect(view.modelId).toBe(`thread-mine local ${revision}`);
+    expect(view.draftRevision).toBe(revision);
+    expect(view.caption).toContain(`Draft revision ${revision}.`);
+    expect(view.request.highlight.map(({ id }) => id)).toEqual([plateIds.plate, plateIds.loft]);
+
+    // The same when the rebuild shows nothing more, so that Onshape's shape is drawn.
+    const again = Effect.andThen(edit(rename(plateIds.edges, "Rounded")), draft).pipe(Effect.orDie);
+    world.rebuild = Effect.map(again, (now) => rebuilt(now, plateIds.plate));
+    const fallback = yield* look();
+    expect(fallback.modelId).toBe("thread-mine synced");
+    expect(fallback.draftRevision).toBe(revision + 1);
+    expect(fallback.notShown).toHaveLength(3);
+  }),
+);
+
+live("goes back to Onshape's shape when that has everything after the rebuild", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const now = yield* draft;
+    // The user takes the edit back meanwhile, so nothing is left that Onshape's shape lacks.
+    const back = Effect.andThen(edit(resize("6 mm")), draft).pipe(Effect.orDie);
+    world.rebuild = Effect.map(back, (later) => rebuilt(later));
+    const view = yield* look();
+    expect(view.draftRevision).toBe(now.revision + 1);
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.notShown).toEqual([]);
+  }),
+);
+
+live("notices a branch that is checked or discarded during the rebuild", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const now = yield* draft;
+    const checked = checkedBatch(now);
+    world.branch = CHECKED;
+    world.rebuild = Effect.sync(() => {
+      world.batch = checked;
+      return rebuilt(now);
+    });
+    expect((yield* look()).modelId).toBe("thread-mine batch");
+
+    yield* edit(rename(plateIds.loft, "Long neck"));
+    const later = yield* draft;
+    world.rebuild = Effect.sync(() => {
+      world.batch = { ...checked, state: { _tag: "discarded", mayBeInMain: false } };
+      return rebuilt(later, plateIds.plate);
+    });
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.caption).not.toContain("temporary branch");
+  }),
+);
+
+live("gives the drawing only the time that the rebuild left", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const result = rebuilt(yield* draft);
+    const asked = yield* Deferred.make<void>();
+    world.rebuild = Effect.andThen(
+      Deferred.succeed(asked, undefined),
+      Effect.sleep("10 seconds"),
+    ).pipe(Effect.as(result));
+    const looking = yield* Effect.forkChild(look());
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("10 seconds");
+    const { deadline } = yield* Fiber.join(looking);
+    expect(deadline).toBe(55_000);
+  }),
+);
+
+live("rebuilds nothing when Onshape's shape has all of the draft", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    world.rebuild = Effect.die("There is nothing to rebuild.");
+    expect((yield* look()).modelId).toBe("thread-mine synced");
+    yield* edit(resize("7 mm"));
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    expect((yield* look()).modelId).toBe("thread-mine batch");
+  }),
+);
+
+live("goes from the checked branch to the rebuild once the draft has more", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    yield* edit(rename(plateIds.loft, "Long neck"));
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    const view = yield* look();
+    expect(view.modelId).toMatch(/^thread-mine local/);
+    expect(view.notShown).toEqual([]);
+  }),
+);
+
+live("shows the first part of a Part Studio that had none", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.synced = null;
+    expect((yield* call()).content[0]?.text).toContain("could not rebuild");
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    expect((yield* look()).modelId).toMatch(/^thread-mine local/);
   }),
 );
 

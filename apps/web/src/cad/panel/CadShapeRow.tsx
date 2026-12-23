@@ -62,7 +62,7 @@ export function CadShapeRow(props: {
 }) {
   const { copy, batch, rebuild, milestones, shapes, shown } = props;
   const gt = useGT();
-  const news = useLocalNews(copy, rebuild);
+  const news = useLocalNews(copy, rebuild, shapes, shown);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
   /** What is open under the pictures: a milestone, by its id, or the form that saves one. */
@@ -233,7 +233,7 @@ export function CadShapeRow(props: {
             </p>
           )}
           {folded || shownNews === null || shownNews.text === null ? null : (
-            <p className="line-clamp-4 wrap-anywhere text-muted-foreground">{shownNews.text}</p>
+            <p className="wrap-anywhere text-muted-foreground">{shownNews.text}</p>
           )}
         </div>
         {folded ? null : props.milestonesProblem}
@@ -357,7 +357,12 @@ interface LocalNews {
 }
 
 /** What the user must know about the draft on this computer that no picture says. */
-function useLocalNews(copy: LocalCopy, { result }: CadLocalRebuild): LocalNews | null {
+function useLocalNews(
+  copy: LocalCopy,
+  { result }: CadLocalRebuild,
+  shapes: ReadonlyArray<CadModelSource>,
+  shown: CadShape,
+): LocalNews | null {
   const gt = useGT();
   if (copy.operationCount === 0) return null;
   if (result === null || (!result.hasModel && result.draftRevision !== copy.draftRevision)) {
@@ -381,6 +386,14 @@ function useLocalNews(copy: LocalCopy, { result }: CadLocalRebuild): LocalNews |
       : more > 0
         ? gt`Your changes that are not shown: ${{ names: listed }} and ${{ count: more }} more.`
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
+  // By the shape on screen, which can be an older one of this computer's while a tool holds it.
+  const instead = hasModel
+    ? null
+    : copy.onshape === null || shapes.length === 0
+      ? gt`So there is no shape to show.`
+      : shown === "synced"
+        ? gt`So you see the part as it is in Onshape, without your changes.`
+        : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
   const count = missingFeatures(result).length;
   return {
@@ -393,7 +406,9 @@ function useLocalNews(copy: LocalCopy, { result }: CadLocalRebuild): LocalNews |
           },
         )}`
       : gt`This computer cannot show your changes`,
-    text: [stop.message, hasModel ? missing : null, hint].filter((each) => each !== null).join(" "),
+    text: [stop.message, instead, hasModel ? missing : null, hint]
+      .filter((each) => each !== null)
+      .join(" "),
     isProblem: true,
   };
 }
