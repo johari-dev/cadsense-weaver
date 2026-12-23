@@ -431,6 +431,8 @@ describe("replaying a feature list", () => {
       [pick(`query=qNothing()])}); ${deleting}; println({"a" : qUnion([qNothing();`), "5 mm"],
       [pick(`query=qCompressed(1.0,"${repeats}",id);`), "5 mm"],
       [pick('query=qCompressed(1.0,"%R-1",id);'), "5 mm"],
+      // It can be read, but Onshape would have written the second "same" as a repeat.
+      [pick('query=qCompressed(1.0,"%A2S4$sameS4$same",id);'), "5 mm"],
     ] as const) {
       const result = replay([plateSketch, plate, extrude("Bad_1", entities, depth, "NEW")]);
       expect(result.last.status).not.toBe("OK");

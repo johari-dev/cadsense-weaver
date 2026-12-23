@@ -1,4 +1,5 @@
 /** Feature JSON as Onshape's feature list holds it, for tests that replay one. */
+import { writeSavedPick, type SavedValue } from "../src/geometry/SavedPick.ts";
 import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
 
 export const choice = (parameterId: string, enumName: string, value: string): ParameterJson => ({
@@ -95,22 +96,20 @@ export type Saved =
   | readonly Saved[]
   | { readonly [key: string]: Saved };
 export const hex = (n: number) => n.toString(16);
-const text = (value: string) => `S${hex(value.length)}$${value}`;
-/** A value in Onshape's saved form, written in full (without repeats). */
-function save(value: Saved, key = ""): string {
-  if (key === "entityType") return `Ba$EntityType${text(String(value))}`;
+/** The value as the reader and writer of saved picks hold it. */
+function valueOf(value: Saved, key = ""): SavedValue {
+  if (key === "entityType") return { kind: "tagged", tag: "EntityType", value: String(value) };
   if (key === "operationId") {
     const parts = String(value).split("/");
-    return `B2$IdA1S${parts.map((part) => hex(part.length)).join(".")}$${parts.join("")}`;
+    const id: SavedValue = { kind: "parts", parts };
+    return { kind: "tagged", tag: "Id", value: { kind: "array", items: [id] } };
   }
-  if (typeof value === "string") return text(value);
-  if (typeof value === "number") return `D${value}`;
-  if (typeof value === "boolean") return value ? "T" : "F";
+  if (typeof value !== "object") return value;
   if (Array.isArray(value))
-    return `A${hex(value.length)}${value.map((item: Saved) => save(item)).join("")}`;
-  const entries = Object.entries(value);
-  const map = `M${hex(entries.length)}${entries.map(([k, item]) => text(k) + save(item, k)).join("")}`;
-  return "queryType" in value ? `B5$Query${map}` : map;
+    return { kind: "array", items: value.map((item: Saved) => valueOf(item)) };
+  const entries = new Map(Object.entries(value).map(([k, item]) => [k, valueOf(item, k)] as const));
+  const map: SavedValue = { kind: "map", entries };
+  return "queryType" in value ? { kind: "tagged", tag: "Query", value: map } : map;
 }
 export const made = (queryType: string, entityType: string, operationId: string, more = {}) => ({
   ...more,
@@ -137,7 +136,7 @@ export const region = (sketch: string, id: string, side: 1 | -1) =>
     ],
   });
 export const TOP = made("DUMMY", "FACE", "Top/planeOp");
-export const packed = (saved: Saved) => `qCompressed(1.0,"%${save(saved)}",id)`;
+export const packed = (saved: Saved) => `qCompressed(1.0,"${writeSavedPick(valueOf(saved))}",id)`;
 
 export const picks = (parameterId: string, ...saved: Saved[]): ParameterJson => ({
   btType: "BTMParameterQueryList-148",

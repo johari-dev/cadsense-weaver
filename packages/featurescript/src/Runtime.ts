@@ -7,7 +7,7 @@ import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
 import { PartStudio } from "./replay/PartStudio.ts";
-import { featureListModule } from "./replay/FeatureList.ts";
+import { featureListModule, pickText } from "./replay/FeatureList.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -353,6 +353,7 @@ export class FeatureScriptRuntime {
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {
     const start = this.newContext(true);
+    let picks = 0;
     return new PartStudio({
       start,
       load: (list, references) => {
@@ -370,6 +371,21 @@ export class FeatureScriptRuntime {
         this.interpreter.console.length = 0;
         this.interpreter.notices.length = 0;
         return this.runStep(context, step, index);
+      },
+      find: (context, query) => {
+        const module = this.load(
+          `studio/pick${picks++}.fs`,
+          `${SCOPE}export const pick = function(id is Id) { return ${pickText(query)}; };\n`,
+        );
+        const pick = this.interpreter.topLevelValue(module, "pick");
+        const root = this.callStd("context.fs", "newId");
+        const found = this.callStd("query.fs", "evaluateQuery", [
+          context,
+          this.interpreter.callFunction(pick, [root]),
+        ]);
+        return (untag(found) as readonly FsValue[]).map((one) =>
+          String(untag((untag(one) as FsMap).getField("transientId"))),
+        );
       },
     });
   }
