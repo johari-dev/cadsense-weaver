@@ -13,6 +13,7 @@ import {
   type CadBatchState,
   type CadDraft,
   CadRequestError,
+  CadTargetNotEmptyError,
   OnshapeBlockedError,
   type OnshapeCall,
   OnshapeDocumentId,
@@ -275,24 +276,33 @@ const startWorld = Effect.fn("startWorld")(function* (
   let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
+  /** Another document of the same user, empty. */
+  const elsewhere = makeFakeOnshape([]);
+  const places = {
+    here: { onshape, documentId: "d".repeat(24), elementId: "e".repeat(24) },
+    elsewhere: { onshape: elsewhere, documentId: "9".repeat(24), elementId: "8".repeat(24) },
+  };
+  /** The Part Studio the draft goes to. */
+  let place: keyof typeof places = "here";
   const importMain = (revision: number) => {
-    const main = onshape.main();
-    const features = onshape.readMain();
+    const { onshape: target, documentId, elementId } = places[place];
+    const main = target.main();
+    const features = target.readMain();
     draft = {
       manifest: {
         formatVersion: 1,
         name: "Plate",
         source: {
-          documentId: OnshapeDocumentId.make("d".repeat(24)),
-          workspaceId: onshape.mainId,
-          elementId: OnshapeElementId.make("e".repeat(24)),
+          documentId: OnshapeDocumentId.make(documentId),
+          workspaceId: target.mainId,
+          elementId: OnshapeElementId.make(elementId),
           microversionId: main.microversion,
         },
         accountId,
         apiVersion: "v17",
         serializationVersion: "1.2.26",
         libraryVersion: 3149,
-        featureStatuses: onshape.reportedStatuses(),
+        featureStatuses: target.reportedStatuses(),
         syncedAt: "2026-12-23T00:00:00.000Z",
       },
       baseFeatures: features,
@@ -310,6 +320,24 @@ const startWorld = Effect.fn("startWorld")(function* (
       Layer.succeed(CadMirror.CadMirror)({
         importPartStudio: () => Effect.void,
         startPart: () => Effect.void,
+        // As the real one: whatever it refuses leaves the draft as it is.
+        setTarget: ({ revision, url }) =>
+          Effect.gen(function* () {
+            if (revision !== draft.revision) {
+              return yield* new CadRequestError({ reason: "draft-changed" });
+            }
+            if (draft.baseFeatures.length > 0) {
+              return yield* new CadRequestError({ reason: "already-in-onshape" });
+            }
+            const next = url === "elsewhere" ? "elsewhere" : "here";
+            const featureCount = places[next].onshape.readMain().length;
+            if (featureCount > 0) return yield* new CadTargetNotEmptyError({ featureCount });
+            const { workingFeatures } = draft;
+            place = next;
+            importMain(revision + 1);
+            draft = { ...draft, workingFeatures };
+            return { revision: draft.revision };
+          }),
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
         status: () => Stream.empty,
         readHistory: () => Effect.succeed([]),
@@ -325,7 +353,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               return yield* new CadRequestError({ reason: "draft-changed" });
             }
             beforeSyncReads();
-            const mainNow = onshape.main().microversion;
+            const mainNow = places[place].onshape.main().microversion;
             if (expectedMicroversionId !== undefined && expectedMicroversionId !== mainNow) {
               return yield* new CadRequestError({ reason: "main-keeps-changing" });
             }
@@ -363,7 +391,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(OnshapeBridge.OnshapeBridge)({
-        call: (call) => Effect.suspend(() => (isDead() ? Effect.never : onshape.call(call))),
+        call: (call) =>
+          Effect.suspend(() => {
+            if (isDead()) return Effect.never;
+            const isElsewhere = call.path.includes(places.elsewhere.documentId);
+            return (isElsewhere ? elsewhere : onshape).call(call);
+          }),
         session: Stream.empty,
       }),
     ),
@@ -406,7 +439,7 @@ const startWorld = Effect.fn("startWorld")(function* (
 
   const click = (name: string) => void onshape.events.push(`User: clicks ${name}`);
 
-  onshape.beforeWrite((call) => {
+  const checkWrite = (call: OnshapeCall) => {
     // M8, R14: checked on every write of every scenario.
     if (!isMerge(call) && !isCreateBranch(call)) {
       assert.notInclude(call.path, onshape.mainId, "wrote to main");
@@ -416,10 +449,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     // A bar that was left in the middle goes back to the end before the check reads the branch.
     if (isBarMove(call) && saved.batch.state._tag === "checking") return;
     assert.strictEqual(saved.batch.state._tag, isMerge(call) ? "merging" : "applying");
-  });
+  };
+  onshape.beforeWrite(checkWrite);
+  elsewhere.beforeWrite(checkWrite);
 
   return {
     onshape,
+    elsewhere,
     file,
     records,
     read,
@@ -445,6 +481,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       const revision = draft.revision + 1;
       draft = { ...draft, manifest: null, baseFeatures: [], workingFeatures, revision };
     },
+    /** The user pastes the link of one of the two Part Studios. */
+    setTarget: (url: keyof typeof places) =>
+      Effect.suspend(() => {
+        click(`Send, with the link of the Part Studio ${url}`);
+        return batches().setTarget({ threadId, revision: draft.revision, url });
+      }),
     /** As if the last sync had read a list without ids. */
     forgetIds: () => {
       const baseFeatures = draft.baseFeatures.map((one) =>
@@ -4699,6 +4741,226 @@ scenario("M6 a merge that arrives twice is reported as not fully checked", (worl
     const { state } = yield* applyAndMerge(world);
     assert.isTrue(state._tag === "merged" && state.unchecked);
     assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
+  }),
+);
+
+// The first send of a new part. T: it is added to what somebody else has put in its Part Studio
+// meanwhile. Every way a branch can start is here, each with somebody who is faster.
+
+const theirs = extrude("Theirs", "Their plate", "Origin", "4 mm");
+const addsTheirs = ({ onshape }: World) =>
+  onshape.edit(onshape.mainId, "adds a feature to the empty Part Studio", addLast(theirs));
+
+/** Sends the new part to the empty Part Studio, up to where `apply` leaves it. */
+const linkPart = Effect.fn("linkPart")(function* (world: World) {
+  world.startPart(plate);
+  yield* world.setTarget("here");
+});
+
+/** The batch stopped before its first write, and the part and their work are as they were. */
+const expectRefused = Effect.fn("expectRefused")(function* (world: World) {
+  const { onshape } = world;
+  const { state } = yield* world.settled;
+  assert.deepEqual(state, {
+    _tag: "failed",
+    failure: { _tag: "target-not-empty", featureCount: 1 },
+  });
+  assert.deepEqual(
+    onshape.main().studio.features.map(({ name }) => name),
+    [theirs.name],
+  );
+  assert.deepEqual(world.draft().workingFeatures, plate);
+});
+const writesOf = ({ onshape }: World) =>
+  onshape.calls.filter(
+    (call) =>
+      call.method !== "GET" && !isAskWhy(call) && !isCreateBranch(call) && !isDeleteBranch(call),
+  );
+
+const firstSend = (
+  title: string,
+  run: (world: World) => Effect.Effect<void, unknown, Scope.Scope>,
+) => scenario(`T ${title}`, run, []);
+
+firstSend("a new part reaches its empty Part Studio, and then belongs to it", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(summary(world.onshape.main().studio.features), summary(plate));
+    assert.strictEqual(world.draft().baseFeatures.length, plate.length);
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+  }),
+);
+
+firstSend("a save in another tab of the document changes nothing", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    world.onshape.edit(world.onshape.mainId, "saves another tab", (features) => features);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+firstSend("someone is faster than the first Apply, and than the one after Discard", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    addsTheirs(world);
+    yield* world.apply;
+    yield* expectRefused(world);
+    yield* world.discard;
+    yield* world.apply;
+    yield* expectRefused(world);
+    assert.deepEqual(writesOf(world), []);
+  }),
+);
+
+firstSend("someone is faster than Merge", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    const sent = writesOf(world).length;
+    addsTheirs(world);
+    yield* world.merge;
+    yield* expectRefused(world);
+    assert.strictEqual(writesOf(world).length, sent);
+  }),
+);
+
+for (const lose of ["answer", "request"] as const) {
+  firstSend(`someone is faster than the retry after a lost ${lose}`, (world) =>
+    Effect.gen(function* () {
+      yield* linkPart(world);
+      world.onshape.interfere({ on: isAdd, lose });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      addsTheirs(world);
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      // The first branch started empty, so going on there is fine. Merging it is not.
+      if (state._tag === "ready-to-merge") yield* world.merge;
+      yield* expectRefused(world);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
+  );
+}
+
+firstSend("someone is faster than a branch whose creation was not heard of", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    world.onshape.interfere({
+      on: isCreateBranch,
+      before: Effect.sync(() => addsTheirs(world)),
+      lose: "answer",
+    });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    yield* world.apply;
+    yield* expectRefused(world);
+    assert.deepEqual(writesOf(world), []);
+  }),
+);
+
+const REFUSED_SAVES = 6;
+for (let nth = 1; nth <= REFUSED_SAVES; nth += 1) {
+  firstSend(`someone is faster, and Weaver dies after save ${nth} of ${REFUSED_SAVES}`, (world) =>
+    Effect.gen(function* () {
+      yield* linkPart(world);
+      addsTheirs(world);
+      const died = yield* world.dieAfterSave(nth);
+      const drive = Effect.andThen(world.apply, Effect.never);
+      yield* Effect.raceFirst(died, drive);
+      yield* world.restart;
+      if ((yield* world.settled).state._tag === "interrupted") yield* world.apply;
+      yield* expectRefused(world);
+      assert.deepEqual(writesOf(world), []);
+    }),
+  );
+}
+firstSend("a refused first send makes the number of saves the scenarios above cut off", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    addsTheirs(world);
+    yield* world.apply;
+    yield* expectRefused(world);
+    assert.strictEqual(world.saves(), REFUSED_SAVES);
+  }),
+);
+
+firstSend("another link takes the part elsewhere, and nothing stays in the first place", (world) =>
+  Effect.gen(function* () {
+    const { onshape, elsewhere } = world;
+    yield* linkPart(world);
+    yield* world.apply;
+    yield* world.settled;
+    const old = world.draft().revision;
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "batch-in-progress");
+    assert.strictEqual(onshape.branches().length, 1);
+
+    yield* world.discard;
+    assert.deepEqual(onshape.branches(), []);
+    yield* world.setTarget("elsewhere");
+    assert.strictEqual(yield* reasonOf(world.applyRevision(old)), "draft-changed");
+    addsTheirs(world);
+    const before = onshape.calls.length;
+    yield* world.apply;
+    const ready = yield* world.settled;
+    assert.strictEqual(ready.state._tag, "ready-to-merge");
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    assert.deepEqual(summary(elsewhere.main().studio.features), summary(plate));
+    assert.deepEqual(elsewhere.branches(), []);
+    assert.strictEqual(onshape.calls.length, before, "the first place was asked or changed again");
+    assert.deepEqual(
+      onshape.main().studio.features.map(({ name }) => name),
+      [theirs.name],
+    );
+  }),
+);
+
+firstSend("another link is refused while a send runs", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    const reached = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isAdd,
+      before: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(goOn))),
+    });
+    yield* world.apply;
+    yield* Deferred.await(reached);
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "batch-in-progress");
+    yield* Deferred.succeed(goOn, undefined);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.deepEqual(world.elsewhere.calls, []);
+  }),
+);
+
+firstSend("a merge that was not heard of keeps the part from going to a second place", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    yield* world.apply;
+    yield* world.settled;
+    world.onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "batch-in-progress");
+    yield* world.discard;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+    assert.deepEqual(world.elsewhere.calls, []);
+  }),
+);
+
+firstSend("a link to a Part Studio with features is refused, and the old one stays", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    const linked = world.draft();
+    world.elsewhere.edit(world.elsewhere.mainId, "adds a feature", addLast(theirs));
+    const refused = yield* Effect.flip(world.setTarget("elsewhere"));
+    assert.deepEqual(refused, new CadTargetNotEmptyError({ featureCount: 1 }));
+    assert.deepEqual(world.draft(), linked);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
   }),
 );
 

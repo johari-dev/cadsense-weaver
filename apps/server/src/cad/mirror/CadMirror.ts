@@ -9,8 +9,10 @@ import {
   type CadLocalError,
   type CadReadDraftVersionInput,
   CadRequestError,
+  type CadSetTargetInput,
   type CadStartPartInput,
   type CadSyncInput,
+  CadTargetNotEmptyError,
   type CadThreadInput,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
@@ -55,6 +57,11 @@ export class CadMirror extends Context.Service<
      * an import. Never contacts Onshape.
      */
     readonly startPart: (input: CadStartPartInput) => Effect.Effect<void, CadLocalError>;
+    /**
+     * Makes an empty Part Studio the place a part goes to that was never merged. Only
+     * `CadBatches.setTarget` may call it, because it knows whether a batch still needs the old place.
+     */
+    readonly setTarget: (input: CadSetTargetInput) => Effect.Effect<CadUpdateDraftResult, CadError>;
     /**
      * Fails with `not-in-onshape` for a part started here. With `expectedMicroversionId`, fails with
      * `main-keeps-changing` and changes nothing unless main is still there. For a caller that checked main before giving up the draft.
@@ -158,6 +165,29 @@ const make = Effect.gen(function* () {
           .open(threadId)
           .pipe(Effect.catchTags({ DamagedCopyError: () => Effect.succeed(null) }));
 
+  const signedInAccount = Effect.gen(function* () {
+    const session = Option.getOrUndefined(yield* Stream.runHead(bridge.session));
+    return session?._tag === "signed-in" ? session.accountId : yield* new OnshapeSignedOutError();
+  });
+
+  /** Main at one microversion, without its shapes. */
+  const readMain = Effect.fn("CadMirror.readMain")(function* (
+    studio: PartStudioReads.PartStudio,
+    accountId: OnshapeUserId,
+    current: OnshapeMicroversionId,
+    expected?: OnshapeMicroversionId,
+  ) {
+    const reads = PartStudioReads.make(bridge, studio, accountId);
+    const { microversionId, variableTables } = yield* reads.variables(current);
+    // Reading the variables follows main when it changes, so the first check does not cover this.
+    yield* requireMain(microversionId, expected);
+    const name = yield* reads.name(microversionId);
+    const { features, ...list } = yield* reads.features(microversionId);
+    const source = { ...studio, microversionId };
+    const manifest = { formatVersion: 1, name, source, accountId, ...list } as const;
+    return { features, variableTables, manifest };
+  });
+
   /**
    * Reads all of main at one microversion and makes it the thread's copy. Everything that decides
    * whether the draft may be replaced is checked again under the lock, because Onshape can take
@@ -174,12 +204,14 @@ const make = Effect.gen(function* () {
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
   }) {
     const { threadId, studio, discardRevision } = input;
+    const { features, variableTables, manifest } = yield* readMain(
+      studio,
+      input.accountId,
+      input.current,
+      input.expectedMicroversionId,
+    );
+    const { microversionId } = manifest.source;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
-    const { microversionId, variableTables } = yield* reads.variables(input.current);
-    // Reading the variables follows main when it changes, so the first check does not cover this.
-    yield* requireMain(microversionId, input.expectedMicroversionId);
-    const name = yield* reads.name(microversionId);
-    const { features, ...list } = yield* reads.features(microversionId);
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
@@ -231,14 +263,7 @@ const make = Effect.gen(function* () {
         threadId,
         latest,
         {
-          manifest: {
-            formatVersion: 1,
-            name,
-            source: { ...studio, microversionId },
-            accountId: input.accountId,
-            ...list,
-            syncedAt,
-          },
+          manifest: { ...manifest, syncedAt },
           baseFeatures,
           workingFeatures,
           variableTables,
@@ -257,9 +282,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openToReplace(threadId, discardRevision));
-      const session = Option.getOrUndefined(yield* Stream.runHead(bridge.session));
-      if (session?._tag !== "signed-in") return yield* new OnshapeSignedOutError();
-      const { accountId } = session;
+      const accountId = yield* signedInAccount;
       yield* replaceCopy({
         threadId,
         studio: studio.value,
@@ -302,6 +325,41 @@ const make = Effect.gen(function* () {
       // Waits for a running import or sync, which would otherwise replace the new part.
       (start) => whileSyncing(threadId, start),
     );
+  });
+
+  const setTarget: CadMirror["Service"]["setTarget"] = Effect.fn("CadMirror.setTarget")(function* ({
+    threadId,
+    revision,
+    url,
+  }) {
+    const studio = PartStudioReads.parsePartStudioUrl(url);
+    if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
+    /** Checked again after reading Onshape, which can take long enough for someone to edit the part. */
+    const openNew = Effect.gen(function* () {
+      const copy = yield* openExisting(threadId);
+      yield* requireRevision(copy, revision);
+      return copy.baseFeatures.length > 0 ? yield* refuse("already-in-onshape") : copy;
+    });
+    return yield* Effect.gen(function* () {
+      yield* copyLock.withLock(threadId, openNew);
+      const accountId = yield* signedInAccount;
+      const current = yield* PartStudioReads.make(bridge, studio.value, accountId).microversion;
+      const main = yield* readMain(studio.value, accountId, current);
+      if (main.features.length > 0)
+        return yield* new CadTargetNotEmptyError({ featureCount: main.features.length });
+      const syncedAt = DateTime.formatIso(yield* DateTime.now);
+      const saved = yield* Effect.gen(function* () {
+        const copy = yield* openNew;
+        const manifest = { ...main.manifest, syncedAt };
+        return yield* copies.save(
+          threadId,
+          copy,
+          { ...copy, manifest, variableTables: main.variableTables },
+          { author: "user", history: "continue" },
+        );
+      }).pipe((save) => copyLock.withLock(threadId, save));
+      return { revision: saved };
+    }).pipe((run) => whileSyncing(threadId, run));
   });
 
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
@@ -456,6 +514,7 @@ const make = Effect.gen(function* () {
   return CadMirror.of({
     importPartStudio,
     startPart,
+    setTarget,
     sync,
     readDraft,
     updateDraft,

@@ -2500,6 +2500,7 @@
   "50c9c58a16e62511": "The changes did not rebuild",
   "774362878616028a": [["name"], " did not rebuild"],
   "3048e6f34e67028e": [["count"], " features did not rebuild"],
+  "f61eb3c3e9e442a9": "The Part Studio is no longer empty",
   "3b875e4979a798c4": "The changes were not applied",
   "e611e51dc36f7a0d": "The changes could not be checked",
   "e02a11db9a4f23d0": "This merge did not go through",
@@ -4045,6 +4046,7 @@
     },
     ")."
   ],
+  "79d3770d870b4324": "Someone added features to it in Onshape, and Weaver never adds a new part to someone else's work. Your part is safe here.",
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
   "9f22ff07f313d901": "The same things changed in Onshape since you last synced.",
@@ -4169,6 +4171,7 @@
   "62fdf315821def87": "This link does not open an Onshape Part Studio.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
+  "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",
   "618565bc477744cc": "The draft has changes that this would drop.",
   "e8abd55ae337cb96": "The draft changed a moment ago. Check the changes and try again.",
   "197c19b16bd8486d": "This edit is for a feature the draft no longer has.",
@@ -4184,6 +4187,18 @@
   "08482aed8a52f62c": "These changes have moved on since you last saw them. Look again before you decide.",
   "5b2a10b3ed33e2fb": "These changes were already merged. Sync before you apply again.",
   "c3f79d31f6fd36ea": "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
+  "3169b7dff23bd2fe": [
+    "That Part Studio is not empty. It already has ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " feature"],
+        "other": [["count"], " features"]
+      }
+    ],
+    ". Nothing was sent, and your part is safe here."
+  ],
   "0ff098528b476c91": "This version of the app cannot do this yet.",
   "8edf81fc41a4fafd": "You are signed out of Onshape. Sign in to continue.",
   "b9b28f2f7853bc91": "This Part Studio was opened with another Onshape account. Sign in with that one.",

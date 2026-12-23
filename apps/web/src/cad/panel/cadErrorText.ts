@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { CadError, type CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { cadPanelSlots } from "./slots";
@@ -16,6 +16,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("Open a Part Studio in this thread first."));
     case "not-in-onshape":
       return resolve(msg("This part is only on this computer. It is not in Onshape yet."));
+    case "already-in-onshape":
+      return resolve(msg("This part already belongs to a Part Studio in Onshape."));
     case "draft-has-edits":
       return resolve(msg("The draft has changes that this would drop."));
     case "draft-changed":
@@ -63,6 +65,16 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
   switch (error._tag) {
     case "CadRequestError":
       return requestErrorText(error.reason, resolve);
+    case "CadTargetNotEmptyError":
+      return resolve(
+        msg`That Part Studio is not empty. It already has ${plural(
+          { count: error.featureCount },
+          {
+            one: part`${{ count: error.featureCount }} feature`,
+            other: part`${{ count: error.featureCount }} features`,
+          },
+        )}. Nothing was sent, and your part is safe here.`,
+      );
     case "CadNotAvailableError":
       return resolve(msg("This version of the app cannot do this yet."));
     case "OnshapeSignedOutError":

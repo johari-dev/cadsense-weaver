@@ -2510,6 +2510,7 @@
   "50c9c58a16e62511": "Les modifications n'ont pas pu être reconstruites",
   "774362878616028a": [["name"], " n'a pas pu être reconstruit"],
   "3048e6f34e67028e": [["count"], " fonctions n'ont pas pu être reconstruites"],
+  "f61eb3c3e9e442a9": "Le Part Studio n'est plus vide",
   "3b875e4979a798c4": "Les modifications n'ont pas été appliquées",
   "e611e51dc36f7a0d": "Les modifications n'ont pas pu être vérifiées",
   "e02a11db9a4f23d0": "Cette fusion n'a pas abouti",
@@ -4103,6 +4104,7 @@
     },
     ")."
   ],
+  "79d3770d870b4324": "Quelqu'un y a ajouté des fonctions dans Onshape, et Weaver n'ajoute jamais une nouvelle pièce au travail de quelqu'un d'autre. Votre pièce est en sécurité ici.",
   "6be0ba08a9c11595": "Toutes les modifications sont sur la branche temporaire, et réessayer reprend à partir de là.",
   "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",
   "9f22ff07f313d901": "Les mêmes éléments ont changé dans Onshape depuis votre dernière synchronisation.",
@@ -4227,6 +4229,7 @@
   "62fdf315821def87": "Ce lien n'ouvre pas un Part Studio Onshape.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",
+  "71044d3530edb4e1": "Cette pièce appartient déjà à un Part Studio dans Onshape.",
   "618565bc477744cc": "Le brouillon contient des modifications qui seraient perdues.",
   "e8abd55ae337cb96": "Le brouillon vient de changer. Vérifiez les modifications et réessayez.",
   "197c19b16bd8486d": "Cette modification concerne une fonction que le brouillon ne contient plus.",
@@ -4242,6 +4245,18 @@
   "08482aed8a52f62c": "Ces modifications ont évolué depuis que vous les avez vues. Regardez à nouveau avant de décider.",
   "5b2a10b3ed33e2fb": "Ces modifications ont déjà été fusionnées. Synchronisez avant d'appliquer à nouveau.",
   "c3f79d31f6fd36ea": "Vos modifications précédentes ont été fusionnées, et le brouillon a été modifié après leur application. La synchronisation supprime les modifications plus récentes.",
+  "3169b7dff23bd2fe": [
+    "Ce Part Studio n'est pas vide. Il contient déjà ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonction"],
+        "other": [["count"], " fonctions"]
+      }
+    ],
+    ". Rien n'a été envoyé, et votre pièce est en sécurité ici."
+  ],
   "0ff098528b476c91": "Cette version de l'application ne peut pas encore faire cela.",
   "8edf81fc41a4fafd": "Vous êtes déconnecté d'Onshape. Connectez-vous pour continuer.",
   "b9b28f2f7853bc91": "Ce Part Studio a été ouvert avec un autre compte Onshape. Connectez-vous avec ce compte.",

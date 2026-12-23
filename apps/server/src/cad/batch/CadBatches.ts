@@ -6,6 +6,9 @@ import {
   type CadBatchInput,
   type CadDiscardInput,
   type CadMergeInput,
+  type CadPartStudioRef,
+  type CadSetTargetInput,
+  type CadUpdateDraftResult,
   type CadBatchState,
   type CadMismatch,
   type CadError,
@@ -76,6 +79,11 @@ import {
 export class CadBatches extends Context.Service<
   CadBatches,
   {
+    /**
+     * Says where a part goes that was never merged, or changes that. Refused while a batch is open, and
+     * for good once one has landed.
+     */
+    readonly setTarget: (input: CadSetTargetInput) => Effect.Effect<CadUpdateDraftResult, CadError>;
     /** Also continues this draft's batch if it was cut off. */
     readonly apply: (input: CadApplyInput) => Effect.Effect<CadBatch, CadError>;
     /**
@@ -512,6 +520,11 @@ const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
   const created = new Set(saved.createdFeatureIds);
   return main.some(({ featureId }) => created.has(featureId));
 };
+
+/** The batch was made from a draft of this Part Studio at this microversion. */
+const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
+  plan.source.elementId === source.elementId &&
+  plan.source.microversionId === source.microversionId;
 
 /** Weaver sent a merge, or the branch holds new features and someone may have merged it by hand. */
 const mayBeMerged = ({ createdFeatureIds, mergeSentAt }: SavedBatch) =>
@@ -1158,7 +1171,12 @@ const make = Effect.gen(function* () {
     const isResumed = job.saved.start !== null;
     const start = job.saved.start ?? (yield* findStart(job, branchId));
     if (start === null) return;
-    // Every time, because a crash may have come between saving the start and this verdict.
+    // Every time, because a crash may have come between saving the start and these verdicts.
+    // Without a base, nothing of this part was ever merged, so what is there is someone else's.
+    if (job.saved.baseFeatures.length === 0 && start.length > 0) {
+      const failure = { _tag: "target-not-empty", featureCount: start.length } as const;
+      return yield* new BatchStopped({ failure });
+    }
     const { conflicts, unreadable, hasMissingPick } = stepsOf(job.saved, start);
     if (conflicts.length > 0) return yield* job.setState({ _tag: "conflicted", conflicts });
     if (hasMissingPick) return yield* stopped("pick-missing");
@@ -1453,6 +1471,45 @@ const make = Effect.gen(function* () {
     return { isUnknown };
   });
 
+  /**
+   * Makes sure that a thread's earlier batch is over, and nothing of it is left in Onshape. Main is
+   * asked first about a merge that may have landed. Fails with `landed` if the draft is from before one.
+   */
+  const requireOver = Effect.fn("CadBatches.requireOver")(function* (
+    threadId: ThreadId,
+    ref: Ref,
+    previous: SavedBatch,
+    { sameSource, landed }: { sameSource: boolean; landed: CadRequestError["reason"] },
+  ) {
+    const { state, batchId } = previous.batch;
+    // A draft from another source was synced or imported since, so it holds none of that batch.
+    if (state._tag === "failed" && sameSource && mayBeMerged(previous)) {
+      const job = jobFor(threadId, ref, previous);
+      yield* settleFor(job, { threadId, batchId }).pipe(BatchOnshape.refusedMeansBlocked);
+      if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
+    }
+    const merged = hasLanded(state);
+    if (merged && sameSource) return yield* requestError(landed);
+    const over = merged || state._tag === "discarded" || state._tag === "failed";
+    if (!over || previous.creatingBranch || branchesOf(previous).length > 0)
+      return yield* requestError("batch-in-progress");
+  });
+
+  const setTarget = Effect.fn("CadBatches.setTarget")(
+    function* (input: CadSetTargetInput) {
+      const { threadId } = input;
+      const ref = yield* open(threadId);
+      const { manifest } = yield* mirror.readDraft({ threadId });
+      const previous = yield* SubscriptionRef.get(ref);
+      if (previous !== null) {
+        const sameSource = manifest !== null && isFrom(previous, manifest.source);
+        yield* requireOver(threadId, ref, previous, { sameSource, landed: "already-in-onshape" });
+      }
+      return yield* mirror.setTarget(input);
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+  );
+
   const apply = Effect.fn("CadBatches.apply")(
     function* ({ threadId, revision }: CadApplyInput) {
       const ref = yield* open(threadId);
@@ -1467,9 +1524,7 @@ const make = Effect.gen(function* () {
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
-        const sameSource =
-          plan.source.elementId === source.elementId &&
-          plan.source.microversionId === source.microversionId;
+        const sameSource = isFrom(previous, source);
         const cutOff =
           (state._tag === "interrupted" && state.during === "applying") ||
           (state._tag === "failed" &&
@@ -1483,22 +1538,8 @@ const make = Effect.gen(function* () {
           const since = Math.max(0, now - (previous.lostAt ?? now));
           return yield* startApply(job, previous, Math.max(0, LATE_REQUEST_MS - since));
         }
-        const alreadyMerged =
-          plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
-        // A draft from another source was synced or imported since, so it holds none of that batch.
-        if (state._tag === "failed" && sameSource && mayBeMerged(previous)) {
-          const { batchId } = previous.batch;
-          const job = jobFor(threadId, ref, previous);
-          yield* settleFor(job, { threadId, batchId }).pipe(BatchOnshape.refusedMeansBlocked);
-          if (hasLanded(job.saved.batch.state)) return yield* requestError(alreadyMerged);
-        }
-        const merged = hasLanded(state);
-        if (merged && sameSource) {
-          return yield* requestError(alreadyMerged);
-        }
-        const over = merged || state._tag === "discarded" || state._tag === "failed";
-        if (!over || previous.creatingBranch || branchesOf(previous).length > 0)
-          return yield* requestError("batch-in-progress");
+        const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
+        yield* requireOver(threadId, ref, previous, { sameSource, landed });
       }
 
       const operations = yield* Effect.fromResult(
@@ -1731,6 +1772,7 @@ const make = Effect.gen(function* () {
   );
 
   return CadBatches.of({
+    setTarget,
     apply,
     merge,
     checkMerge,

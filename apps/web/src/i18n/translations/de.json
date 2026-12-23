@@ -2527,6 +2527,7 @@
   "50c9c58a16e62511": "Die Änderungen ließen sich nicht neu aufbauen",
   "774362878616028a": [["name"], " ließ sich nicht neu aufbauen"],
   "3048e6f34e67028e": [["count"], " Features ließen sich nicht neu aufbauen"],
+  "f61eb3c3e9e442a9": "Das Part Studio ist nicht mehr leer",
   "3b875e4979a798c4": "Die Änderungen wurden nicht angewendet",
   "e611e51dc36f7a0d": "Die Änderungen konnten nicht geprüft werden",
   "e02a11db9a4f23d0": "Diese Zusammenführung ist nicht durchgegangen",
@@ -4116,6 +4117,7 @@
     },
     ")."
   ],
+  "79d3770d870b4324": "Jemand hat in Onshape Features darin angelegt, und Weaver fügt ein neues Teil nie zur Arbeit anderer hinzu. Dein Teil ist hier sicher.",
   "6be0ba08a9c11595": "Alle Änderungen sind auf dem temporären Branch, und ein neuer Versuch macht dort weiter.",
   "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
   "9f22ff07f313d901": "Dieselben Dinge haben sich seit deiner letzten Synchronisierung in Onshape geändert.",
@@ -4240,6 +4242,7 @@
   "62fdf315821def87": "Dieser Link öffnet kein Onshape Part Studio.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
   "7706c6c8066799f4": "Dieses Teil ist nur auf diesem Computer. Es ist noch nicht in Onshape.",
+  "71044d3530edb4e1": "Dieses Teil gehört bereits zu einem Part Studio in Onshape.",
   "618565bc477744cc": "Der Entwurf enthält Änderungen, die dabei verloren gingen.",
   "e8abd55ae337cb96": "Der Entwurf wurde gerade geändert. Prüfe die Änderungen und versuche es erneut.",
   "197c19b16bd8486d": "Diese Bearbeitung gilt für ein Feature, das der Entwurf nicht mehr enthält.",
@@ -4255,6 +4258,18 @@
   "08482aed8a52f62c": "Diese Änderungen haben sich verändert, seit du sie zuletzt gesehen hast. Sieh noch einmal nach, bevor du entscheidest.",
   "5b2a10b3ed33e2fb": "Diese Änderungen wurden bereits zusammengeführt. Synchronisiere, bevor du erneut anwendest.",
   "c3f79d31f6fd36ea": "Deine früheren Änderungen wurden zusammengeführt, und der Entwurf wurde nach dem Anwenden bearbeitet. Das Synchronisieren verwirft die neueren Änderungen.",
+  "3169b7dff23bd2fe": [
+    "Dieses Part Studio ist nicht leer. Es hat bereits ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feature"],
+        "other": [["count"], " Features"]
+      }
+    ],
+    ". Es wurde nichts gesendet, und dein Teil ist hier sicher."
+  ],
   "0ff098528b476c91": "Diese Version der App kann das noch nicht.",
   "8edf81fc41a4fafd": "Du bist bei Onshape abgemeldet. Melde dich an, um fortzufahren.",
   "b9b28f2f7853bc91": "Dieses Part Studio wurde mit einem anderen Onshape-Konto geöffnet. Melde dich mit diesem Konto an.",

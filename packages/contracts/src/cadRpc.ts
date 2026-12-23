@@ -22,6 +22,7 @@ export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
   importPartStudio: "cad.importPartStudio",
   startPart: "cad.startPart",
+  setTarget: "cad.setTarget",
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
@@ -53,6 +54,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "not-a-part-studio",
     "no-local-copy",
     "not-in-onshape",
+    "already-in-onshape",
     "draft-has-edits",
     "draft-changed",
     "unknown-feature",
@@ -78,6 +80,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":
         return "This part is only on this computer. It is not in Onshape yet.";
+      case "already-in-onshape":
+        return "This part already belongs to a Part Studio in Onshape.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
       case "draft-changed":
@@ -112,12 +116,27 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
   }
 }
 
+/** A new part can only go to a Part Studio without features. Nothing was changed. */
+export class CadTargetNotEmptyError extends Schema.TaggedError<CadTargetNotEmptyError>()(
+  "CadTargetNotEmptyError",
+  { featureCount: NonNegativeInt },
+) {
+  override get message() {
+    return "That Part Studio is not empty.";
+  }
+}
+
 /** For calls that only touch this machine. */
 export const CadLocalError = Schema.Union([CadNotAvailableError, CadRequestError]);
 export type CadLocalError = typeof CadLocalError.Type;
 
 /** For calls that may contact Onshape. */
-export const CadError = Schema.Union([CadNotAvailableError, CadRequestError, OnshapeError]);
+export const CadError = Schema.Union([
+  CadNotAvailableError,
+  CadRequestError,
+  CadTargetNotEmptyError,
+  OnshapeError,
+]);
 export type CadError = typeof CadError.Type;
 
 const localError = Schema.Union([CadLocalError, EnvironmentAuthorizationError]);
@@ -148,6 +167,15 @@ export const CadStartPartInput = Schema.Struct({
   ...discardFields,
 });
 export type CadStartPartInput = typeof CadStartPartInput.Type;
+
+export const CadSetTargetInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The draft the user reviewed. */
+  revision: NonNegativeInt,
+  /** The address of an empty Part Studio in Onshape. */
+  url: CadImportInput.fields.url,
+});
+export type CadSetTargetInput = typeof CadSetTargetInput.Type;
 
 export const CadSyncInput = Schema.Struct({
   ...CadThreadInput.fields,
@@ -306,6 +334,17 @@ export const CadMirrorRpcGroup = RpcGroup.make(
 );
 
 /**
+ * Says where in Onshape a new part goes, or changes that, until its first merge. Only reads there. The
+ * part keeps its features and history and gets a new revision, for `apply`. Refused while a batch is
+ * open: discard that first, which deletes its branch in the old place.
+ */
+const CadSetTargetRpc = Rpc.make(CAD_WS_METHODS.setTarget, {
+  payload: CadSetTargetInput,
+  success: CadUpdateDraftResult,
+  error,
+});
+
+/**
  * Returns once the batch is saved. Progress arrives on `subscribeBatch`. Fails with `not-in-onshape`
  * for a part started here.
  */
@@ -344,8 +383,9 @@ const CadSubscribeBatchRpc = Rpc.make(CAD_WS_METHODS.subscribeBatch, {
   stream: true,
 });
 
-/** Apply, merge and discard. Served by `apps/server/src/cad/batch`. */
+/** The target of a new part, apply, merge and discard. Served by `apps/server/src/cad/batch`. */
 export const CadBatchRpcGroup = RpcGroup.make(
+  CadSetTargetRpc,
   CadApplyRpc,
   CadMergeRpc,
   CadCheckMergeRpc,

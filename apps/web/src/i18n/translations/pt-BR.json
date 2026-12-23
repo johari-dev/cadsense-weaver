@@ -2526,6 +2526,7 @@
   "50c9c58a16e62511": "Não foi possível reconstruir as alterações",
   "774362878616028a": ["Não foi possível reconstruir ", ["name"]],
   "3048e6f34e67028e": ["Não foi possível reconstruir ", ["count"], " recursos"],
+  "f61eb3c3e9e442a9": "O Part Studio não está mais vazio",
   "3b875e4979a798c4": "As alterações não foram aplicadas",
   "e611e51dc36f7a0d": "Não foi possível verificar as alterações",
   "e02a11db9a4f23d0": "Esta mesclagem não foi concluída",
@@ -4102,6 +4103,7 @@
     },
     ")."
   ],
+  "79d3770d870b4324": "Alguém adicionou recursos a ele no Onshape, e o Weaver nunca adiciona uma peça nova ao trabalho de outra pessoa. Sua peça está segura aqui.",
   "6be0ba08a9c11595": "Todas as alterações estão na ramificação temporária, e tentar novamente continua a partir daí.",
   "ebdad1f4c4b54fc9": "Você poderá descartar estas alterações quando isto terminar.",
   "9f22ff07f313d901": "As mesmas coisas mudaram no Onshape desde a sua última sincronização.",
@@ -4226,6 +4228,7 @@
   "62fdf315821def87": "Este link não abre um Part Studio do Onshape.",
   "26b505531753470b": "Abra primeiro um Part Studio nesta thread.",
   "7706c6c8066799f4": "Esta peça está apenas neste computador. Ela ainda não está no Onshape.",
+  "71044d3530edb4e1": "Esta peça já pertence a um Part Studio no Onshape.",
   "618565bc477744cc": "O rascunho tem alterações que seriam perdidas.",
   "e8abd55ae337cb96": "O rascunho mudou agora há pouco. Confira as alterações e tente novamente.",
   "197c19b16bd8486d": "Esta edição é de um recurso que o rascunho não tem mais.",
@@ -4241,6 +4244,18 @@
   "08482aed8a52f62c": "O estado destas alterações mudou desde que você as viu. Olhe de novo antes de decidir.",
   "5b2a10b3ed33e2fb": "Estas alterações já foram mescladas. Sincronize antes de aplicar de novo.",
   "c3f79d31f6fd36ea": "Suas alterações anteriores foram mescladas, e o rascunho foi editado depois que você as aplicou. A sincronização descarta as edições mais recentes.",
+  "3169b7dff23bd2fe": [
+    "Esse Part Studio não está vazio. Ele já tem ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recurso"],
+        "other": [["count"], " recursos"]
+      }
+    ],
+    ". Nada foi enviado, e sua peça está segura aqui."
+  ],
   "0ff098528b476c91": "Esta versão do aplicativo ainda não consegue fazer isso.",
   "8edf81fc41a4fafd": "Você saiu do Onshape. Entre para continuar.",
   "b9b28f2f7853bc91": "Este Part Studio foi aberto com outra conta do Onshape. Entre com essa conta.",

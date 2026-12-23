@@ -120,6 +120,7 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.subscribeSession]: "cad",
   [CAD_WS_METHODS.importPartStudio]: "cad",
   [CAD_WS_METHODS.startPart]: "cad",
+  [CAD_WS_METHODS.setTarget]: "cad",
   [CAD_WS_METHODS.sync]: "cad",
   [CAD_WS_METHODS.readDraft]: "cad",
   [CAD_WS_METHODS.updateDraft]: "cad",

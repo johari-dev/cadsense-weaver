@@ -158,6 +158,11 @@ export const CadBatchFailure = Schema.Union([
     status: Schema.Int,
     message: Schema.NullOr(Schema.String),
   }),
+  /**
+   * The draft is a part that was never merged, and by now somebody has added features to the Part Studio
+   * it goes to. Weaver never adds a whole part to someone else's.
+   */
+  Schema.TaggedStruct("target-not-empty", { featureCount: NonNegativeInt }),
   Schema.TaggedStruct("onshape", {
     error: OnshapeError,
     /**

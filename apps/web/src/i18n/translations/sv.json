@@ -2505,6 +2505,7 @@
   "50c9c58a16e62511": "Ändringarna gick inte att bygga om",
   "774362878616028a": [["name"], " gick inte att bygga om"],
   "3048e6f34e67028e": [["count"], " funktioner gick inte att bygga om"],
+  "f61eb3c3e9e442a9": "Part Studion är inte längre tom",
   "3b875e4979a798c4": "Ändringarna tillämpades inte",
   "e611e51dc36f7a0d": "Ändringarna kunde inte kontrolleras",
   "e02a11db9a4f23d0": "Den här sammanslagningen gick inte igenom",
@@ -4077,6 +4078,7 @@
     },
     ")."
   ],
+  "79d3770d870b4324": "Någon har lagt till funktioner i den i Onshape, och Weaver lägger aldrig till en ny del i någon annans arbete. Din del är säker här.",
   "6be0ba08a9c11595": "Alla ändringar finns på den tillfälliga grenen, och ett nytt försök fortsätter därifrån.",
   "ebdad1f4c4b54fc9": "Du kan kassera de här ändringarna när det här är klart.",
   "9f22ff07f313d901": "Samma saker har ändrats i Onshape sedan du senast synkroniserade.",
@@ -4201,6 +4203,7 @@
   "62fdf315821def87": "Den här länken öppnar ingen Part Studio i Onshape.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",
+  "71044d3530edb4e1": "Den här delen hör redan till en Part Studio i Onshape.",
   "618565bc477744cc": "Utkastet har ändringar som skulle gå förlorade.",
   "e8abd55ae337cb96": "Utkastet ändrades alldeles nyss. Granska ändringarna och försök igen.",
   "197c19b16bd8486d": "Den här ändringen gäller en funktion som inte längre finns i utkastet.",
@@ -4216,6 +4219,18 @@
   "08482aed8a52f62c": "De här ändringarna har gått vidare sedan du såg dem senast. Titta igen innan du bestämmer dig.",
   "5b2a10b3ed33e2fb": "De här ändringarna har redan slagits samman. Synkronisera innan du tillämpar igen.",
   "c3f79d31f6fd36ea": "Dina tidigare ändringar slogs samman, och utkastet redigerades efter att du tillämpade dem. De nyare ändringarna försvinner när du synkroniserar.",
+  "3169b7dff23bd2fe": [
+    "Den Part Studion är inte tom. Den har redan ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " funktion"],
+        "other": [["count"], " funktioner"]
+      }
+    ],
+    ". Inget skickades, och din del är säker här."
+  ],
   "0ff098528b476c91": "Den här versionen av appen kan inte göra det här ännu.",
   "8edf81fc41a4fafd": "Du är utloggad från Onshape. Logga in för att fortsätta.",
   "b9b28f2f7853bc91": "Den här Part Studio öppnades med ett annat Onshape-konto. Logga in med det kontot.",
