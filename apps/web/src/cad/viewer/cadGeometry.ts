@@ -7,6 +7,8 @@ import { CadViewerError, type CadPick, type CadPickMode, type Vec3 } from "./cad
 const MAGIC = 0x4d444143;
 /** Triangles that share one bounding box when looking for what a ray hits. */
 const CLUSTER = 64;
+/** How far apart equal directions can be stored, in the file's units of 1/32767. */
+const NORMAL_ROUNDING = 2;
 /** A share of the distance to the eye, small enough to tell the sides of a thin plate apart. */
 const SIGHT_SLACK = 2e-4;
 
@@ -57,6 +59,8 @@ export function readCadModel(bytes: ArrayBuffer) {
     // Built the first time a ray reaches a mesh.
     triangleBoxes: new Map<number, Float32Array>(),
     edgeBoxes: new Map<number, Float32Array>(),
+    // Built the first time a face is picked, by its place among all meshes' faces.
+    flatNormals: new Map<number, Vec3 | null>(),
   };
 }
 
@@ -75,7 +79,14 @@ function place({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 {
   ];
 }
 
-/** Undoes the rotation of `place`, which is all a direction needs. */
+/** Only the rotation of `place`, which is all a direction needs. */
+const rotate = ({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 => [
+  m[0]! * x + m[4]! * y + m[8]! * z,
+  m[1]! * x + m[5]! * y + m[9]! * z,
+  m[2]! * x + m[6]! * y + m[10]! * z,
+];
+
+/** Undoes `rotate`. */
 const unrotate = ({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 => [
   m[0]! * x + m[1]! * y + m[2]! * z,
   m[4]! * x + m[5]! * y + m[6]! * z,
@@ -105,13 +116,16 @@ export function entityRange(geometry: CadGeometry, { kind, part, index }: CadEnt
   };
 }
 
+/** The parts, faces and edges with these ids, and the faces made by features with them. */
 export function findEntities(geometry: CadGeometry, ids: ReadonlyArray<string>): Array<CadEntity> {
   const wanted = new Set(ids);
   if (wanted.size === 0) return [];
-  return geometry.header.parts.flatMap(({ partId, faceIds, edgeIds }, part) => [
+  return geometry.header.parts.flatMap(({ partId, faceIds, faceFeatureIds, edgeIds }, part) => [
     ...(wanted.has(partId) ? [{ kind: "part" as const, part, index: 0 }] : []),
     ...faceIds.flatMap((id, index) =>
-      wanted.has(id) ? [{ kind: "face" as const, part, index }] : [],
+      wanted.has(id) || faceFeatureIds[index]!.some((feature) => wanted.has(feature))
+        ? [{ kind: "face" as const, part, index }]
+        : [],
     ),
     ...edgeIds.flatMap((id, index) =>
       wanted.has(id) ? [{ kind: "edge" as const, part, index }] : [],
@@ -204,7 +218,17 @@ export function pickModel(
       entity.kind === "part"
         ? part.partId
         : (entity.kind === "face" ? part.faceIds : part.edgeIds)[entity.index]!;
-    return { entity, depth, pick: { kind: entity.kind, id, partId: part.partId, point } };
+    const face = entity.kind === "face" ? entity.index : null;
+    const normal = face === null ? null : flatNormal(geometry, part.mesh, face);
+    const pick: CadPick = {
+      kind: entity.kind,
+      id,
+      partId: part.partId,
+      point,
+      normal: normal && rotate(part, normal),
+      featureIds: face === null ? [] : part.faceFeatureIds[face]!,
+    };
+    return { entity, depth, pick };
   };
 
   if (view.mode === "geometry") {
@@ -425,4 +449,47 @@ export function entityPoints(geometry: CadGeometry, entity: CadEntity): Float64A
     points.set(place(part, [source[at]!, source[at + 1]!, source[at + 2]!]), (i - start) * 3);
   }
   return points;
+}
+
+/** The box around the assembled faces that a feature made, if it made any. */
+export function featureBounds(geometry: CadGeometry, featureId: string) {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const [part, { faceFeatureIds }] of geometry.header.parts.entries())
+    for (const [index, makers] of faceFeatureIds.entries()) {
+      if (!makers.some((maker) => maker === featureId)) continue;
+      const points = entityPoints(geometry, { kind: "face", part, index });
+      for (let at = 0; at < points.length; at += 3)
+        for (const axis of [0, 1, 2] as const) {
+          min[axis] = Math.min(min[axis], points[at + axis]!);
+          max[axis] = Math.max(max[axis], points[at + axis]!);
+        }
+    }
+  return min[0] <= max[0] ? { min, max } : null;
+}
+
+/**
+ * Which way a mesh's face points, out of the part, or null if it is not flat. The file has the
+ * direction of Onshape's own surface at every corner, and on a flat face they are all the same.
+ */
+function flatNormal(geometry: CadGeometry, meshIndex: number, face: number): Vec3 | null {
+  const { header, normals, indices, faceEnds, flatNormals } = geometry;
+  const mesh = header.meshes[meshIndex]!;
+  const key = mesh.faces.start + face;
+  const known = flatNormals.get(key);
+  if (known !== undefined) return known;
+
+  const from = mesh.indices.start + (face === 0 ? 0 : faceEnds[key - 1]!);
+  const to = mesh.indices.start + faceEnds[key]!;
+  const stored = (corner: number): Vec3 => {
+    const at = (mesh.positions.start / 3 + indices[corner]!) * 4;
+    return [normals[at]!, normals[at + 1]!, normals[at + 2]!];
+  };
+  const first = stored(from);
+  const length = Math.hypot(...first);
+  let normal: Vec3 | null = length > 0 ? add([0, 0, 0], first, 1 / length) : null;
+  for (let corner = from + 1; corner < to && normal; corner++)
+    if (Math.hypot(...subtract(stored(corner), first)) > NORMAL_ROUNDING) normal = null;
+  flatNormals.set(key, normal);
+  return normal;
 }

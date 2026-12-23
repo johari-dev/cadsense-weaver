@@ -173,6 +173,7 @@ export function createCadViewer(): CadViewer {
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => void (await call("show", { modelId, camera })),
     camera: () => drawn && drawn.camera,
+    boundsOf: (featureId) => call("boundsOf", { featureId }),
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
@@ -193,7 +194,10 @@ export function createCadViewer(): CadViewer {
     select: (ids) => send({ type: "select", ids }),
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
-    project: (point) => drawn && projectPoint(drawn.camera, point, drawn.width, drawn.height),
+    project: (point) =>
+      drawn && !drawn.exploded
+        ? projectPoint(drawn.camera, point, drawn.width, drawn.height)
+        : null,
     onViewChange: viewChange.subscribe,
     onCameraSettled: settled.subscribe,
     onHover: hover.subscribe,

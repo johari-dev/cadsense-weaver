@@ -1,4 +1,9 @@
-import type { CadColor, CadModelHeader, CadPart } from "@t3tools/contracts";
+import {
+  OnshapeFeatureId,
+  type CadColor,
+  type CadModelHeader,
+  type CadPart,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
@@ -14,6 +19,10 @@ interface TestPart {
   readonly at: readonly [number, number, number];
   readonly color: CadColor;
   readonly paint?: CadPart["faceColors"];
+  /** Turned a quarter around Z, so its front faces +X. */
+  readonly turned?: boolean;
+  /** The features that made each side, in the order of `SIDES`. */
+  readonly makers?: ReadonlyArray<ReadonlyArray<string>>;
 }
 
 const CORNERS = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, i >> 2] as const);
@@ -35,9 +44,10 @@ const CIRCLE = EDGES.length;
 
 /**
  * A model file in which every part is the same 10 mm cube, so they are all instances of one mesh.
- * Each cube also has a circular edge of radius 3 mm on its top face.
+ * Each cube also has a circular edge of radius 3 mm on its top face. With `bent`, a cube has two
+ * faces of three sides each instead of six flat ones.
  */
-function cubes(parts: ReadonlyArray<TestPart>): ArrayBuffer {
+function cubes(parts: ReadonlyArray<TestPart>, bent = false): ArrayBuffer {
   const place = (corner: number) => CORNERS[corner]!.map((v) => (v - 0.5) * 0.01);
   const positions = SIDES.flatMap((side) => side.flatMap(place));
   const normals = SIDES.flatMap((_, side) => {
@@ -55,7 +65,7 @@ function cubes(parts: ReadonlyArray<TestPart>): ArrayBuffer {
     positions: new Float32Array(positions),
     normals: new Int16Array(normals),
     indices: new Uint32Array(indices),
-    faceEnds: new Uint32Array(SIDES.map((_, side) => (side + 1) * 6)),
+    faceEnds: new Uint32Array(bent ? [18, 36] : SIDES.map((_, side) => (side + 1) * 6)),
     edgePoints: new Float32Array(edgePoints),
     edgeEnds: new Uint32Array([...EDGES.map((_, edge) => (edge + 1) * 2), CIRCLE * 2 + 17]),
   };
@@ -83,15 +93,25 @@ function cubes(parts: ReadonlyArray<TestPart>): ArrayBuffer {
         bounds: { min: [-0.005, -0.005, -0.005], max: [0.005, 0.005, 0.005] },
       },
     ],
-    parts: parts.map(({ id, at, color, paint = [] }) => ({
+    parts: parts.map(({ id, at, color, paint = [], turned = false, makers = [] }) => ({
       partId: id,
       name: id,
       mesh: 0,
-      transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1],
+      transform: [
+        ...(turned ? [0, 1, 0, 0, -1, 0, 0, 0] : [1, 0, 0, 0, 0, 1, 0, 0]),
+        0,
+        0,
+        1,
+        0,
+        ...at,
+        1,
+      ],
       color,
       faceColors: paint,
       faceIds: SIDES.map((_, side) => `${id}-face${side}`),
-      faceFeatureIds: SIDES.map(() => []),
+      faceFeatureIds: SIDES.map((_, side) =>
+        (makers[side] ?? []).map((feature) => OnshapeFeatureId.make(feature)),
+      ),
       edgeIds: [...EDGES, []].map((_, edge) => `${id}-edge${edge}`),
     })),
     sections: {
@@ -237,6 +257,87 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
   );
   await click(viewer, 60, 40);
   await until(() => expect(picks.select).toHaveBeenLastCalledWith(null));
+});
+
+it("says which features made a picked face, and which way it faces if it is flat", async () => {
+  const makers = [[], [], ["extrude", "pattern"]];
+  using opened = await openCubes([
+    { ...THREE_CUBES[0]!, makers },
+    // Its left side is now in front.
+    { ...THREE_CUBES[1]!, turned: true, makers: [["cut"]] },
+  ]);
+  const rounded = (pick: CadPick) => pick.normal!.map((v) => Math.round(v * 1e6) / 1e6 + 0);
+  const { viewer, picks } = opened;
+  const pickAt = async (x: number, y: number) => {
+    picks.select.mockClear();
+    await click(viewer, x, y);
+    await until(() => expect(picks.select).toHaveBeenCalled());
+    return picks.select.mock.lastCall![0]!;
+  };
+  const front = await pickAt(210, 145);
+  expect(front).toMatchObject({ kind: "face", featureIds: ["extrude", "pattern"] });
+  expect(rounded(front)).toEqual([0, -1, 0]);
+
+  const beside = 200 + 0.03 * PIXELS_PER_METER;
+  const turned = await pickAt(beside, 150);
+  expect(turned).toMatchObject({ id: `beside-face${LEFT}`, featureIds: ["cut"] });
+  expect(rounded(turned)).toEqual([0, -1, 0]);
+  // The turned cube's front is the mesh's front too, but it points another way.
+  viewer.setView("right");
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
+  const spot = viewer.project([0.035, 0, 0])!;
+  const right = await pickAt(spot.x, spot.y);
+  expect(right.id).toBe(`beside-face${FRONT}`);
+  expect(rounded(right)).toEqual([1, 0, 0]);
+  await viewer.show("cubes", FRONT_CAMERA);
+
+  expect(await pickAt(beside, 121)).toMatchObject({ kind: "edge", featureIds: [], normal: null });
+  viewer.setPickMode("part");
+  expect(await pickAt(210, 145)).toMatchObject({ kind: "part", featureIds: [], normal: null });
+
+  await viewer.load("bent", cubes(THREE_CUBES.slice(0, 1), true));
+  await viewer.show("bent", FRONT_CAMERA);
+  viewer.setPickMode("geometry");
+  expect(await pickAt(210, 145)).toMatchObject({ kind: "face", id: "near-face0", normal: null });
+});
+
+it("highlights and measures the faces a feature made", async () => {
+  using opened = await openCubes([
+    { ...THREE_CUBES[0]!, makers: [[], [], ["hole"], ["hole"]] },
+    { ...THREE_CUBES[1]!, makers: [[], [], ["other"]] },
+  ]);
+  const { viewer } = opened;
+  viewer.select(["hole"]);
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green");
+
+  // Exploding does not move the answer, which is about the assembled model.
+  viewer.setExplode(0.5);
+  const { min, max } = (await viewer.boundsOf("hole"))!;
+  for (const axis of [0, 1, 2] as const) {
+    expect(min[axis]).toBeCloseTo(-0.005, 7);
+    expect(max[axis]).toBeCloseTo(0.005, 7);
+  }
+  const other = (await viewer.boundsOf("other"))!;
+  expect([other.min[0], other.max[0]].map((v) => v.toFixed(4))).toEqual(["0.0250", "0.0350"]);
+  // Only the front, so the box has no depth.
+  expect(other.max[1]).toBeCloseTo(other.min[1], 9);
+  expect(await viewer.boundsOf("made-nothing")).toBeNull();
+  viewer.release("cubes");
+  expect(await viewer.boundsOf("hole")).toBeNull();
+});
+
+it("has no place for points while exploded, and says when that changes", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const changed = vi.fn<() => void>();
+  viewer.onViewChange(changed);
+  for (const amount of [0.4, 0]) {
+    changed.mockClear();
+    viewer.setExplode(amount);
+    await until(() => expect(changed).toHaveBeenCalled());
+    expect(viewer.project([0, 0, 0]) === null).toBe(amount > 0);
+  }
 });
 
 it("reports what the pointer enters and leaves", async () => {

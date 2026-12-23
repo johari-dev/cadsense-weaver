@@ -20,7 +20,14 @@ import {
   TAN_HALF_FOV,
   zoom,
 } from "./cadCamera";
-import { findEntities, partCorners, pickModel, readCadModel, type CadHit } from "./cadGeometry";
+import {
+  featureBounds,
+  findEntities,
+  partCorners,
+  pickModel,
+  readCadModel,
+  type CadHit,
+} from "./cadGeometry";
 import { measure } from "./cadMeasure";
 import { createCadRenderer, NO_HIGHLIGHTS, type CadGpuModel, type CadScene } from "./cadRenderer";
 
@@ -56,7 +63,8 @@ let shown: Shown | null = null;
 /** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
 let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
-let onCanvas: { model: CadGpuModel; camera: CadCamera; size: typeof size } | null = null;
+let onCanvas: { model: CadGpuModel; camera: CadCamera; explode: number; size: typeof size } | null =
+  null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
 let ease = EASE.view;
@@ -148,12 +156,13 @@ function onFrame(now: number) {
     }
     if (showing) showing.drawn = true;
     replaced = null;
-    const { model, camera } = shown;
-    const news = onCanvas?.camera !== camera || onCanvas.size !== size;
-    onCanvas = { model, camera, size };
+    const { model, camera, explode } = shown;
+    const news =
+      onCanvas?.camera !== camera || onCanvas.explode !== explode || onCanvas.size !== size;
+    onCanvas = { model, camera, explode, size };
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-      post({ type: "drawn", camera, width, height });
+      post({ type: "drawn", camera, exploded: explode > 0, width, height });
     }
   }
   if (settled) post({ type: "settled" });
@@ -301,6 +310,10 @@ function answer(message: CadViewerCall) {
     }
     case "show":
       return show(message.input.modelId, message.input.camera, call);
+    case "boundsOf": {
+      const output = shown && featureBounds(shown.model.geometry, message.input.featureId);
+      return post({ type: "answer", call, output });
+    }
     case "capture": {
       // A picture that `show` has yet to draw is not the current one.
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
