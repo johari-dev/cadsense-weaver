@@ -37,8 +37,11 @@ import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 // a click measures and edits, or neither; a typed size never reaches the draft; controls cover each
 // other; undo ignores the model; measuring cannot be turned off; a misplaced hole gets no warning.
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws the real viewer in software, where one test took over 15 s, all of it drawing and not a hidden wait.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** The viewer draws in software here, which can take seconds. */
-const SLOW = { timeout: 10_000 };
+const SLOW = { timeout: 20_000 };
 const REACH = { timeout: 5_000 };
 const thread = threadWithHistory("thread-tools", 1);
 const button = (name: string | RegExp) => page.getByRole("button", { name });

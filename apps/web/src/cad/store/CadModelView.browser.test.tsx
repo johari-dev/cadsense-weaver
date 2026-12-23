@@ -93,8 +93,11 @@ const savedStills = async () => {
   });
 };
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws the real viewer in software, where one test took over 15 s, all of it drawing and not a hidden wait.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** The viewer draws in software here, which can take seconds. */
-const SLOW = { timeout: 10_000 };
+const SLOW = { timeout: 20_000 };
 
 const socket = installFakeSocket();
 // One world for the whole file: the app keeps its connection and caches between tests.
