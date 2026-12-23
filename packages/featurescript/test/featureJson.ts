@@ -30,7 +30,7 @@ export const written = (parameterId: string, ...queries: string[]): ParameterJso
 export const regionsOf = (featureId: string, filterInnerLoops?: boolean): ParameterJson => ({
   btType: "BTMParameterQueryList-148",
   parameterId: "entities",
-  queries: [{ btType: "BTMIndividualSketchRegionQuery-140", featureId, ...{ filterInnerLoops } }],
+  queries: [{ btType: "BTMIndividualSketchRegionQuery-140", featureId, ...(filterInnerLoops === undefined ? {} : { filterInnerLoops }) }],
 });
 export const feature = (
   featureId: string,
