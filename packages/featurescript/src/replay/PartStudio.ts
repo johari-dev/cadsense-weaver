@@ -36,7 +36,10 @@ export interface Rebuild {
   readonly complete: boolean;
   /** How many leading features were kept from the last rebuild instead of run again. */
   readonly reused: number;
-  /** What's built so far. A feature that ended the rebuild left nothing in it. */
+  /**
+   * What's built so far. A feature that ended the rebuild left nothing of its own in it; a point or
+   * sketch Onshape made for it, run just before, stays.
+   */
   readonly geometry: GeometryState | null;
   /** The kernel that holds it, for `tessellate`; null without one. */
   readonly oc: Oc | null;

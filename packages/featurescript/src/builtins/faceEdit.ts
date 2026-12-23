@@ -8,6 +8,7 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  commonOf,
   planeFacing,
   curveKind,
   seamEdges,
@@ -1073,8 +1074,7 @@ export const piecesOf =
   (oc: Oc, targets: readonly { readonly id: string; readonly shape: Shape }[]) =>
   (result: Shape): readonly string[] | undefined => {
     if (targets.length === 1) return [targets[0]!.id];
-    const common = (one: Shape, other: Shape) =>
-      new oc.BRepAlgoAPI_Common(one, other, new oc.Message_ProgressRange()).Shape();
+    const common = (one: Shape, other: Shape) => commonOf(oc, one, other).Shape();
     const owners = (holds: (solid: Shape) => boolean) => {
       const found = targets.filter(({ shape }) => holds(shape)).map(({ id }) => id);
       return found.length ? found : undefined;

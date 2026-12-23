@@ -7,8 +7,24 @@ import {
 } from "../src/replay/FeatureList.ts";
 import type { PartStudio, Rebuild, RebuildOptions } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import type { ModelContext } from "../src/runtime/ModelContext.ts";
+import { untag, type FsBuiltin } from "../src/runtime/Value.ts";
+import type { Shape } from "../src/geometry/occt.ts";
 import { tessellate } from "../src/geometry/Tessellate.ts";
-import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  line,
+  regionsOf,
+  written,
+  curve,
+  from,
+  made,
+  picks,
+} from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
 /**
@@ -24,6 +40,9 @@ import { solidVolumes } from "./partStudio.ts";
  * leaves something behind; once it's fixed, what was kept is from before the fix; an allowed error
  * stays allowed; two Part Studios in one runtime get into each other's way; meshing what's built, or
  * running something in its context, changes the next rebuild.
+ * A feature that's gone again has changed the shape it was given, by a hair that makes a later
+ * boolean come out differently; one that did nothing counts as done for the shape before it; two
+ * features with one id leave the first one's old result; a rebuild forgets modules a caller loaded.
  */
 
 const runtime = await FeatureScriptRuntime.withGeometry();
@@ -117,10 +136,24 @@ const volume = (thickness = 10, holeRadius = 2, holes = 3, bossHeight = 5, drill
   Math.PI * 64 * bossHeight -
   (holes * holeRadius ** 2 + drills * 4) * Math.PI * thickness;
 
-/** What a rebuild made, down to the ids later picks would go by. */
+const { oc } = runtime.partStudio().rebuild({ features: [] });
+/** How far off a face, edge or vertex may be, in micrometers: OpenCascade loosens what it changes. */
+const looseness = (type: string, shape: Shape) => {
+  const { BRep_Tool: tool, TopoDS: as } = oc!;
+  const tolerance =
+    type === "FACE"
+      ? tool.Tolerance(as.Face(shape))
+      : type === "EDGE"
+        ? tool.Tolerance(as.Edge(shape))
+        : type === "VERTEX"
+          ? tool.Tolerance(as.Vertex(shape))
+          : 0;
+  return (tolerance * 1e6).toFixed(3);
+};
+/** What a rebuild made, down to the ids later picks would go by and how exact it is. */
 const shapeOf = ({ geometry }: Pick<Rebuild, "geometry">) =>
-  [...geometry!.entities.values()].map(({ id, type, bodyType, createdBy, order }) =>
-    [id, type, bodyType, createdBy.join("."), order].join(" "),
+  [...geometry!.entities.values()].map(({ id, type, bodyType, createdBy, order, shape }) =>
+    [id, type, bodyType, createdBy.join("."), order, looseness(type, shape)].join(" "),
   );
 const outcomes = ({ features }: Pick<Rebuild, "features">) =>
   features.map(({ featureId, status, message, statusEnum, fault, variables }) => ({
@@ -301,9 +334,155 @@ describe("rebuilding a Part Studio", () => {
         '{ "entities" : qAllModifiableSolidBodies() }',
       ),
     ]);
+    // Neither what's kept, nor what's built on it.
+    expect(rebuild(studio, all).ran).toEqual([]);
+    const added = [...all, sketchOn("Last_1", TOP, [circle("last", [100, 0], 5)])];
+    expect(
+      rebuild(studio, added.concat(extrude("Last_2", "Last_1", "NEW", "1 mm"))).volumes,
+    ).toHaveLength(2);
     const deeper = extrude("Boss_2", "Boss_1", "ADD", "7 mm");
     const result = rebuild(studio, replaced(deeper));
     expect(result.ran).toEqual(idsFrom(boss));
     expect(result.volumes[0]).toBeCloseTo(volume(10, 2, 3, 7), 6);
+  });
+
+  /** A plane `offset` to the right of the origin. */
+  const planeAt = (id: string, offset: string) =>
+    feature(id, "cPlane", [
+      written("entities", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      choice("cplaneType", "CPlaneType", "OFFSET"),
+      amount("offset", offset),
+      flag("oppositeDirection", false),
+      amount("width", "150 mm"),
+      amount("height", "150 mm"),
+    ]);
+
+  it("comes out the same after a feature that nearly touched the part is gone", () => {
+    // OpenCascade makes up for a tool a fraction of a micrometer from an edge by loosening the edge.
+    const disc = [
+      sketchOn("Plate_1", TOP, [circle("disc", [30, 20], 20)]),
+      extrude("Plate_2", "Plate_1", "NEW", "10 mm"),
+    ];
+    const split = feature("Split_1", "splitPart", [
+      choice("splitType", "SplitType", "PART"),
+      written("targets", 'qCreatedBy(makeId("Plate_2"), EntityType.BODY)'),
+      written("tool", 'qCreatedBy(makeId("Near_1"), EntityType.FACE)'),
+      flag("keepTools", true),
+    ]);
+    const round = (at: [number, number], radius: number, operation: string) => [
+      sketchOn("Next_1", TOP, [circle("next", at, radius)]),
+      extrude("Next_2", "Next_1", operation, "20 mm"),
+    ];
+    for (const [offset, next] of [
+      ["49.9998 mm", round([49.98, 20], 0.05, "REMOVE")],
+      ["1.9685 in", round([45.05, 20], 5, "ADD")],
+      ["1.9685 in", round([50, 18.05], 2, "REMOVE")],
+    ] as const) {
+      const studio = runtime.partStudio();
+      rebuild(studio, [...disc, planeAt("Near_1", offset), split]);
+      expect(rebuild(studio, [...disc, ...next]).complete).toBe(true);
+    }
+    // A hole feature's cut, a tenth of a micrometer from the plate's corner.
+    const large = {
+      ...drilled,
+      parameters: drilled.parameters.map((old) =>
+        old.parameterId === "holeDiameterV3" ? amount("holeDiameterV3", "20 mm") : old,
+      ),
+    };
+    const near = { ...spot, entities: [{ ...spot.entities![0]!, x: 0.0099999, y: 0 }] };
+    const studio = runtime.partStudio();
+    rebuild(studio, [thick, outline, plate, near, large]);
+    const result = rebuild(studio, [thick, outline, plate, ...round([0.02, 0.02], 0.05, "REMOVE")]);
+    expect(result.volumes).toHaveLength(1);
+  });
+
+  it("follows a pick through a split that did nothing the last time", () => {
+    const top = made("CAP_FACE", "FACE", "Plate_2/opExtrude", {
+      ...from(...["s1", "s2", "s3", "s4"].map((id) => curve("Plate_1", id))),
+      isStart: false,
+    });
+    const splitBy = (plane: string) =>
+      feature("Split_1", "splitPart", [
+        choice("splitType", "SplitType", "FACE"),
+        written("faceTargets", 'qCapEntity(makeId("Plate_2"), CapType.END, EntityType.FACE)'),
+        written("faceTools", `qCreatedBy(makeId("${plane}"), EntityType.FACE)`),
+        flag("keepTools", true),
+      ]);
+    const left = made("SPLIT", "FACE", "Split_1/opSplitFace", {
+      derivedFrom: top,
+      disambiguationData: [
+        {
+          disambiguationType: "TOPOLOGY",
+          entities: [made("SWEPT_FACE", "FACE", "Plate_2/opExtrude", from(curve("Plate_1", "s4")))],
+        },
+      ],
+    });
+    const before = [thick, outline, plate, planeAt("Mid_1", "30 mm"), planeAt("Far_1", "100 mm")];
+    const post = [
+      feature("On_1", "newSketch", [picks("sketchPlane", left)], {
+        btType: "BTMSketch-151",
+        entities: [circle("post", [10, 10], 3)],
+        constraints: [],
+      }),
+      extrude("On_2", "On_1", "ADD", "5 mm"),
+    ];
+    const studio = runtime.partStudio();
+    rebuild(studio, [...before, splitBy("Far_1")]);
+    const result = rebuild(studio, [...before, splitBy("Mid_1"), ...post]);
+    expect(result.complete).toBe(true);
+    expect(result.volumes[0]).toBeCloseTo(24000 + Math.PI * 9 * 5, 6);
+  });
+
+  it("stops at an id two features have, and no longer once one is gone", () => {
+    const studio = runtime.partStudio();
+    const again = extrude("Boss_2", "Hole_1", "REMOVE", "50 mm");
+    rebuild(studio, [thick, outline, plate, round, boss]);
+    const twice = rebuild(studio, [thick, outline, plate, round, boss, dot, again]);
+    expect(twice.features.at(-1)!.fault?.message).toMatch(/An id two features have \("Boss_2"\)/);
+    expect(twice.features).toHaveLength(5);
+    expect(rebuild(studio, [thick, outline, plate, round, boss]).complete).toBe(true);
+  });
+
+  it("leaves what a caller loaded alone", () => {
+    const own = runtime.load(
+      "own/pair.fs",
+      `FeatureScript 3095;
+import(path : "onshape/std/geometry.fs", version : "3095.0");
+export type Pair typecheck canBePair;
+export predicate canBePair(value) { value is map; }
+export operator+(a is Pair, b is Pair) returns Pair { return { "x" : a.x + b.x } as Pair; }
+export const sum = function() { return (({ "x" : 1 } as Pair) + ({ "x" : 2 } as Pair)).x; };
+`,
+    );
+    const sum = () =>
+      runtime.interpreter.callFunction(runtime.interpreter.topLevelValue(own, "sum"), []);
+    expect(sum()).toBe(3);
+    runtime.partStudio().rebuild({ features: all });
+    expect(sum()).toBe(3);
+  });
+
+  it("forks everything a context knows", () => {
+    const whole = { ...row, parameters: [...row.parameters, flag("fullFeaturePattern", true)] };
+    const model = (
+      untag(rebuild(runtime.partStudio(), replaced(whole)).context) as FsBuiltin<ModelContext>
+    ).native;
+    const inside = (context: ModelContext) => context as unknown as Record<string, unknown>;
+    const fork = model.fork();
+    for (const key of Object.keys(model)) {
+      const mine = inside(model)[key];
+      // What's open while a feature runs, and its picks: nothing between features.
+      if (key === "transactions" || key === "found") continue;
+      if (mine instanceof Map || mine instanceof Set) expect(mine.size, key).toBeGreaterThan(0);
+      if (Array.isArray(mine)) expect(mine.length, key).toBeGreaterThan(0);
+      expect(inside(fork)[key], key).toEqual(mine);
+      if (
+        typeof mine === "object" &&
+        key !== "state" &&
+        key !== "version" &&
+        key !== "oc" &&
+        key !== "lastActiveId"
+      )
+        expect(inside(fork)[key], key).not.toBe(mine);
+    }
   });
 });

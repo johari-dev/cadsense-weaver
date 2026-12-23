@@ -356,7 +356,8 @@ export class FeatureScriptRuntime {
     return new PartStudio({
       start,
       load: (list, references) => {
-        this.loader.unloadUserModules();
+        // The last rebuild's own, and nothing a caller loaded.
+        this.loader.unload((path) => path.startsWith("studio/"));
         const scope = this.load("studio/scope.fs", SCOPE);
         const { source, features } = featureListModule(
           list,

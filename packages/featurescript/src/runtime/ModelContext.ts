@@ -421,6 +421,8 @@ export class ModelContext {
    * changed. Rolled back with the feature that ran it.
    */
   recordOperation(id: FsValue, before: GeometryState, builtin: string, definition: FsValue) {
+    // One that changed nothing gets a state of its own: what ran up to `before` doesn't include it.
+    if (this.state.geometry === before) this.geometry = { ...before };
     const after = this.state.geometry;
     const operation = untag(id);
     const modifiedBy = new Map<string, FsValue>();

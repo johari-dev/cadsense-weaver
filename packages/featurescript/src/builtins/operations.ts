@@ -14,6 +14,7 @@ import {
 import { distance } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  runOn,
   planeFacing,
   curveKind,
   ShapeSet,
@@ -1943,7 +1944,7 @@ export const OPERATION_BUILTINS = {
       const splitter = new oc.BRepAlgoAPI_Splitter();
       splitter.SetArguments(toList(oc, [target.shape]));
       splitter.SetTools(toList(oc, [tool]));
-      splitter.Build(new oc.Message_ProgressRange());
+      runOn(oc, splitter);
       if (splitter.HasErrors()) return regenError(call, "SPLIT_FAILED");
       /** Whether `shape`'s centroid is in front of the planar tool. */
       const ahead = (shape: Shape, plane: { origin: Vec3; normal: Vec3 }) => {

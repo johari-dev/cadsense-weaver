@@ -84,3 +84,66 @@ export const circle = (id: string, [x, y]: [number, number], radius: number) => 
     yDir: 0,
   },
 });
+
+// ------------------------------------------------------------------ writing saved picks
+
+/** A saved pick's value, as Onshape's compressed form holds it. */
+export type Saved =
+  | string
+  | number
+  | boolean
+  | readonly Saved[]
+  | { readonly [key: string]: Saved };
+export const hex = (n: number) => n.toString(16);
+export const text = (value: string) => `S${hex(value.length)}$${value}`;
+/** A value in Onshape's saved form, written in full (without repeats). */
+function save(value: Saved, key = ""): string {
+  if (key === "entityType") return `Ba$EntityType${text(String(value))}`;
+  if (key === "operationId") {
+    const parts = String(value).split("/");
+    return `B2$IdA1S${parts.map((part) => hex(part.length)).join(".")}$${parts.join("")}`;
+  }
+  if (typeof value === "string") return text(value);
+  if (typeof value === "number") return `D${value}`;
+  if (typeof value === "boolean") return value ? "T" : "F";
+  if (Array.isArray(value))
+    return `A${hex(value.length)}${value.map((item: Saved) => save(item)).join("")}`;
+  const entries = Object.entries(value);
+  const map = `M${hex(entries.length)}${entries.map(([k, item]) => text(k) + save(item, k)).join("")}`;
+  return "queryType" in value ? `B5$Query${map}` : map;
+}
+export const made = (queryType: string, entityType: string, operationId: string, more = {}) => ({
+  ...more,
+  entityType,
+  historyType: "CREATION",
+  operationId,
+  queryType,
+});
+export const curve = (sketch: string, id: string) =>
+  made("SKETCH_ENTITY", "EDGE", `${sketch}/wireOp`, { sketchEntityId: id });
+export const from = (...originals: Saved[]) => ({
+  disambiguationData: [{ disambiguationType: "ORIGINAL_DEPENDENCY", originals }],
+});
+/** The region on the left (1) or right (-1) of a sketch curve. */
+export const region = (sketch: string, id: string, side: 1 | -1) =>
+  made("IMPRINT", "FACE", `${sketch}/imprint`, {
+    disambiguationData: [
+      {
+        disambiguationType: "TOPOLOGY",
+        entities: [
+          [made("IMPRINT", "EDGE", `${sketch}/imprint`, { derivedFrom: curve(sketch, id) }), side],
+        ],
+      },
+    ],
+  });
+export const TOP = made("DUMMY", "FACE", "Top/planeOp");
+export const packed = (saved: Saved) => `qCompressed(1.0,"%${save(saved)}",id)`;
+
+export const picks = (parameterId: string, ...saved: Saved[]): ParameterJson => ({
+  btType: "BTMParameterQueryList-148",
+  parameterId,
+  queries: saved.map((pick) => ({
+    btType: "BTMIndividualQuery-138",
+    queryString: `query=${packed(pick)};`,
+  })),
+});
