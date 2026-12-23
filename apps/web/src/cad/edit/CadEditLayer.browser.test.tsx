@@ -278,17 +278,17 @@ it("undoes your edit and the agent's by name, also after a reload", async () => 
   });
   {
     await using screen = await render(<Panel server={server} viewer={viewer} />);
-    await screen.getByRole("button", { name: "Undo: Base: Depth 14 mm" }).click();
+    await screen.getByRole("button", { name: "Undo: Base Depth = 14 mm" }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Undo: Bore: Diameter 9 mm" }))
+      .element(screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }))
       .toBeEnabled();
     expect(expressionIn(server.features, BASE, "depth")).toBe("#thk");
   }
   await using screen = await render(<Panel server={server} viewer={viewer} />);
   await expect
-    .element(screen.getByRole("button", { name: "Redo: Base: Depth 14 mm" }))
+    .element(screen.getByRole("button", { name: "Redo: Base Depth = 14 mm" }))
     .toBeEnabled();
-  await screen.getByRole("button", { name: "Undo: Bore: Diameter 9 mm" }).click();
+  await screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
   await expect.element(screen.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(server.features).toEqual(bracket);
 

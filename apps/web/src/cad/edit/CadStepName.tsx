@@ -33,7 +33,7 @@ const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string =
     case "size": {
       const label =
         step.size.label === null ? step.size.parameterId : m(SIZE_LABELS[step.size.label]);
-      return `${step.name}: ${label} ${step.size.expression}`;
+      return `${step.name} ${label} = ${step.size.expression}`;
     }
   }
 };

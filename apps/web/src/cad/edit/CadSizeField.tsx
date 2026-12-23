@@ -77,9 +77,12 @@ export function CadSizeField(props: {
           problem !== null && "border-destructive has-focus:border-destructive",
         )}
       >
-        <span className={size.label === "diameter" ? undefined : "text-muted-foreground"}>
-          {(size.label !== null && SYMBOLS[size.label]) || label}
-        </span>
+        {/* A variable's name is already beside its value. */}
+        {size.label === "value" ? null : (
+          <span className="text-muted-foreground">
+            {(size.label !== null && SYMBOLS[size.label]) || label}
+          </span>
+        )}
         {was === null || was === size.expression ? null : (
           <s className="text-muted-foreground">
             <span className="sr-only">{gt`Before:`} </span>
