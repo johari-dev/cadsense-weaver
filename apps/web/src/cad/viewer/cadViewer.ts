@@ -107,24 +107,37 @@ export function createCadViewer(): CadViewer {
     }
   });
 
-  // The shared observer misses a move to a display with another pixel ratio.
-  // oxlint-disable-next-line t3code/no-raw-resize-observer
-  const resizes = new ResizeObserver(([entry]) => {
-    const ratio = window.devicePixelRatio;
-    const pixels = entry!.devicePixelContentBoxSize?.[0];
-    send({
-      type: "resize",
-      width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
-      height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
-      ratio,
+  let sizes: { readonly view: Window; readonly observer: ResizeObserver } | null = null;
+  /**
+   * Follows the canvas to the window it is in now, a thread pop-out's or the main one, because an
+   * observer reports only while its own window draws.
+   */
+  const watchSize = () => {
+    const view = canvas.ownerDocument.defaultView ?? window;
+    if (sizes?.view === view) return;
+    // The size in the last window does not count, so nothing is drawn or fitted for it.
+    if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1 });
+    sizes?.observer.disconnect();
+    // The shared observer misses a move to a display with another pixel ratio.
+    const observer = new view.ResizeObserver(([entry]) => {
+      const ratio = view.devicePixelRatio;
+      const pixels = entry!.devicePixelContentBoxSize?.[0];
+      send({
+        type: "resize",
+        width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
+        height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
+        ratio,
+      });
     });
-  });
-  try {
-    resizes.observe(canvas, { box: "device-pixel-content-box" });
-  } catch {
-    // Safari cannot report device pixels.
-    resizes.observe(canvas);
-  }
+    sizes = { view, observer };
+    try {
+      observer.observe(canvas, { box: "device-pixel-content-box" });
+    } catch {
+      // Safari cannot report device pixels.
+      observer.observe(canvas);
+    }
+  };
+  watchSize();
 
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
   const release = (event: PointerEvent) => {
@@ -173,7 +186,10 @@ export function createCadViewer(): CadViewer {
   return {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
-    show: async (modelId, camera) => void (await call("show", { modelId, camera })),
+    show: async (modelId, camera) => {
+      watchSize();
+      await call("show", { modelId, camera });
+    },
     camera: () => drawn && drawn.camera,
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
@@ -185,7 +201,7 @@ export function createCadViewer(): CadViewer {
     release: (modelId) => send({ type: "release", modelId }),
     dispose: () => {
       end("disposed");
-      resizes.disconnect();
+      sizes?.observer.disconnect();
       worker.terminate();
       canvas.remove();
     },
