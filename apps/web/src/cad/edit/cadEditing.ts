@@ -1,0 +1,223 @@
+import {
+  type CadDraft,
+  type CadDraftVersionSummary,
+  type CadOperation,
+  CadRequestError,
+  type CadUpdateDraftInput,
+  type CadUpdateDraftResult,
+  type OnshapeFeature,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  type AtomCommandResult,
+  atomCommandFailureMessage,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import * as Schema from "effect/Schema";
+import type { useGT } from "gt-react";
+
+import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
+
+type Vec3 = readonly [number, number, number];
+type Unsubscribe = () => void;
+type Features = ReadonlyArray<OnshapeFeature>;
+
+export interface CadEditPick {
+  readonly kind: "part" | "face" | "edge";
+  readonly id: string;
+  /** The clicked spot on the model. */
+  readonly point: Vec3;
+  /**
+   * The features that made the face, in build order. Several when flush blocks merged into one face.
+   * Empty or absent when nobody knows, which must be shown as unknown.
+   */
+  readonly featureIds?: ReadonlyArray<string>;
+}
+
+/** The part of the viewer that editing uses. */
+export interface CadEditViewer {
+  readonly select: (ids: ReadonlyArray<string>) => void;
+  readonly onSelect: (listener: (pick: CadEditPick | null) => void) => Unsubscribe;
+  /** CSS pixels from the canvas's top left. Null behind the camera. */
+  readonly project: (point: Vec3) => { readonly x: number; readonly y: number } | null;
+  readonly onViewChange: (listener: () => void) => Unsubscribe;
+}
+
+export type UpdateDraft = (
+  input: CadUpdateDraftInput,
+) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
+
+/** Null when the version could not be loaded. */
+export type ReadVersion = (revision: number) => Promise<ReadonlyArray<OnshapeFeature> | null>;
+
+/** Why an edit was not saved, in the user's language. Null when it was. */
+export type EditProblem = string | null;
+
+interface Shown {
+  readonly draft: CadDraft;
+  /** Newest first. */
+  readonly history: ReadonlyArray<CadDraftVersionSummary>;
+}
+
+/** Works out an edit from the draft as it is when the edit's turn comes, or says why it cannot. */
+type BuildEdit = (
+  shown: Shown,
+) =>
+  | ReadonlyArray<CadOperation>
+  | { readonly problem: string }
+  | Promise<ReadonlyArray<CadOperation> | { readonly problem: string }>;
+
+const isRequestError = Schema.is(CadRequestError);
+
+type SaveFailure = Extract<Awaited<ReturnType<UpdateDraft>>, { readonly _tag: "Failure" }>;
+
+/** Says why a save failed. The translator is its own parameter so that the catalog finds the text. */
+export const saveProblem = (gt: ReturnType<typeof useGT>, failure: SaveFailure): string => {
+  if (isAtomCommandOutcomeUnknown(failure)) {
+    return gt`The connection dropped, so this change may not be saved. Check it before trying again.`;
+  }
+  const error = squashAtomCommandFailure(failure);
+  return isRequestError(error) && error.reason === "draft-changed"
+    ? gt`The draft just changed somewhere else. Check it, then try again.`
+    : gt`Not saved. ${{ reason: atomCommandFailureMessage(failure) }}`;
+};
+
+/** How long an edit waits for the draft or version list on screen to catch up with the last save. */
+const CATCH_UP_MS = 5_000;
+
+/**
+ * Saves edits one at a time. The server accepts a save only on top of the revision it was made from,
+ * so after a save the next draft is known without waiting for it, and two quick edits both land. An
+ * edit is refused when anyone else changed the draft since.
+ */
+export class DraftWriter {
+  /** The newest draft known here, which may be ahead of the one on screen. */
+  #latest: CadDraft;
+  #shown: Shown;
+  #queue: Promise<unknown> = Promise.resolve();
+  readonly #waiting = new Set<() => void>();
+
+  constructor(shown: Shown) {
+    this.#shown = shown;
+    this.#latest = shown.draft;
+  }
+
+  show(shown: Shown) {
+    this.#shown = shown;
+    if (shown.draft.revision >= this.#latest.revision) this.#latest = shown.draft;
+    for (const check of this.#waiting) check();
+  }
+
+  async run(
+    input: {
+      readonly threadId: ThreadId;
+      readonly updateDraft: UpdateDraft;
+      readonly explain: (failure: SaveFailure) => string;
+      /** Set for an edit that reads the version list. Says that the list did not arrive in time. */
+      readonly historyProblem?: string;
+    },
+    build: BuildEdit,
+  ): Promise<EditProblem> {
+    const saving = this.#queue.then(async (): Promise<EditProblem> => {
+      if (input.historyProblem !== undefined) {
+        const arrived = await this.#until(
+          () => this.#shown.history[0]?.revision === this.#latest.revision,
+        );
+        if (!arrived) return input.historyProblem;
+      }
+      const draft = this.#latest;
+      const edit = await build({ draft, history: this.#shown.history });
+      if ("problem" in edit) return edit.problem;
+      if (edit.length === 0) return null;
+      const { revision } = draft;
+      const saved = await input.updateDraft({
+        threadId: input.threadId,
+        revision,
+        operations: edit,
+      });
+      if (saved._tag === "Failure") return input.explain(saved);
+      if (saved.value.revision > this.#latest.revision) {
+        this.#latest = {
+          ...draft,
+          revision: saved.value.revision,
+          workingFeatures: applyOperations(draft.workingFeatures, edit),
+        };
+      }
+      return null;
+    });
+    this.#queue = saving.catch(() => {});
+    const problem = await saving;
+    // Until then the screen still has the old values. The edit is saved whether or not this is late.
+    if (problem === null) {
+      const { revision } = this.#latest;
+      await this.#until(() => this.#shown.draft.revision >= revision);
+    }
+    return problem;
+  }
+
+  #until(isReady: () => boolean): Promise<boolean> {
+    return new Promise((resolve) => {
+      const settle = (ready: boolean) => {
+        clearTimeout(timer);
+        this.#waiting.delete(check);
+        resolve(ready);
+      };
+      const check = () => {
+        if (isReady()) settle(true);
+      };
+      const timer = setTimeout(() => settle(false), CATCH_UP_MS);
+      this.#waiting.add(check);
+      check();
+    });
+  }
+}
+
+/** How many loaded versions to keep. One can be most of a megabyte. */
+const KEPT_VERSIONS = 4;
+
+/** Loads saved versions and names the steps between them. A saved version never changes. */
+export class VersionCache {
+  readonly #versions = new Map<number, Promise<Features | null>>();
+  readonly #steps = new Map<string, Promise<DraftStep | null>>();
+  readonly #failed = new Set<string>();
+
+  async load(revision: number, read: ReadVersion): Promise<Features | null> {
+    const loading = this.#versions.get(revision) ?? read(revision).catch(() => null);
+    this.#remember(revision, loading);
+    const features = await loading;
+    if (features === null) this.#versions.delete(revision);
+    return features;
+  }
+
+  /** The same promise for the same step, which `use` needs. Null when a version cannot be loaded. */
+  step(from: number, to: number, read: ReadVersion): Promise<DraftStep | null> {
+    const key = `${from} ${to}`;
+    const known = this.#steps.get(key);
+    if (known) return known;
+    const naming = Promise.all([this.load(from, read), this.load(to, read)]).then(
+      ([before, after]) => {
+        if (before && after) return draftStep(before, after);
+        this.#failed.add(key);
+        return null;
+      },
+    );
+    this.#steps.set(key, naming);
+    return naming;
+  }
+
+  /** Forgets steps that did not load. Not done at once, or a render that waits for one never ends. */
+  retryFailed() {
+    for (const key of this.#failed) this.#steps.delete(key);
+    this.#failed.clear();
+  }
+
+  #remember(revision: number, loading: Promise<Features | null>) {
+    this.#versions.delete(revision);
+    this.#versions.set(revision, loading);
+    for (const old of this.#versions.keys()) {
+      if (this.#versions.size <= KEPT_VERSIONS) return;
+      this.#versions.delete(old);
+    }
+  }
+}

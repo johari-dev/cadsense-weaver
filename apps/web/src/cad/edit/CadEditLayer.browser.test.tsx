@@ -1,0 +1,739 @@
+import {
+  CadDraft,
+  type CadDraftVersionSummary,
+  type CadOperation,
+  CadRequestError,
+  OnshapeFeature,
+  ThreadId,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { useState, useSyncExternalStore } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "../../index.css";
+import { act, render } from "../../../test/render";
+import { toastManager } from "~/components/ui/toast";
+
+import type { CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
+import { CadEditLayer } from "./CadEditLayer";
+import { setSize } from "./cadFeatures";
+import recordedBracket from "./fixtures/bracket-features.json";
+
+const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recordedBracket);
+const BORE = "FXEi5JvwYdi27Gf_1";
+const BOSS = "FY8eGwEqn96FmJ0_1";
+const BASE = "Fu0xCdVJqnUeu0z_0";
+
+type Features = ReadonlyArray<OnshapeFeature>;
+type Author = "user" | "agent";
+
+const id = "0123456789abcdef01234567";
+const savedAt = "2026-12-23T06:00:00.000Z";
+const makeDraft = Schema.decodeUnknownSync(CadDraft);
+
+/** The server's side of the draft: one list, a revision that goes up, and every version kept. */
+class StandInServer {
+  readonly #listeners = new Set<() => void>();
+  readonly #versions: Array<{ features: Features; author: Author }> = [
+    { features: bracket, author: "user" },
+  ];
+  #historyStart = 1;
+  /** The server drops old versions, except the synced one. */
+  oldestKept = 1;
+  /** Set to hold saves until the test lets them through. */
+  gate: Promise<void> | null = null;
+  /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
+  late = false;
+  state = this.#read();
+
+  #read() {
+    const { features } = this.#versions.at(-1)!;
+    return {
+      draft: makeDraft({
+        manifest: {
+          formatVersion: 1,
+          name: "Bracket",
+          source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
+          accountId: id,
+          apiVersion: "v17",
+          serializationVersion: "1.2.26",
+          libraryVersion: 3149,
+          featureStatuses: {},
+          syncedAt: savedAt,
+        },
+        baseFeatures: bracket,
+        workingFeatures: features,
+        variableTables: [],
+        revision: this.#versions.length,
+        operations: [],
+        workingFilesProblem: null,
+      }),
+      history: this.#history(),
+    };
+  }
+
+  /** Undo pointers by the server's own rule: each follows from the entry before. */
+  #history(): ReadonlyArray<CadDraftVersionSummary> {
+    const entries: Array<CadDraftVersionSummary> = [];
+    const at = (revision: number | null) => entries.find((entry) => entry.revision === revision);
+    for (const [index, { features, author }] of this.#versions.entries()) {
+      const revision = index + 1;
+      if (revision < this.#historyStart) continue;
+      const contentId = JSON.stringify(features);
+      const last = entries.at(-1);
+      const undone = at(last?.undoTo ?? null);
+      const redone = at(last?.redoTo ?? null);
+      const pointers =
+        last === undefined
+          ? { undoTo: null, redoTo: null }
+          : contentId === last.contentId
+            ? { undoTo: last.undoTo, redoTo: last.redoTo }
+            : contentId === undone?.contentId
+              ? { undoTo: undone.undoTo, redoTo: last.revision }
+              : contentId === redone?.contentId
+                ? { undoTo: last.revision, redoTo: redone.redoTo }
+                : { undoTo: last.revision, redoTo: null };
+      entries.push({ revision, author, savedAt, contentId, ...pointers });
+    }
+    const isKept = (revision: number | null) =>
+      revision === this.#historyStart || (revision ?? 0) >= this.oldestKept;
+    return entries
+      .filter(({ revision }) => isKept(revision))
+      .map((entry) => ({
+        ...entry,
+        undoTo: isKept(entry.undoTo) ? entry.undoTo : null,
+        redoTo: isKept(entry.redoTo) ? entry.redoTo : null,
+      }))
+      .toReversed();
+  }
+
+  save(author: Author, features: Features) {
+    this.#versions.push({ author, features });
+    if (!this.late) this.deliver("draft", "history");
+  }
+
+  deliver(...parts: ReadonlyArray<"draft" | "history">) {
+    const { draft, history } = this.#read();
+    this.state = {
+      draft: parts.includes("draft") ? draft : this.state.draft,
+      history: parts.includes("history") ? history : this.state.history,
+    };
+    for (const listener of this.#listeners) listener();
+  }
+
+  get revision() {
+    return this.#versions.length;
+  }
+
+  /** The history starts over, and the revision does not. */
+  sync(features: Features) {
+    this.#versions.push({ author: "user", features });
+    this.#historyStart = this.#versions.length;
+  }
+
+  /** A fresh page: nothing is left but what the server saved. */
+  get features(): Features {
+    return this.#versions.at(-1)!.features;
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  };
+
+  readonly readVersion = async (revision: number) => this.#versions[revision - 1]?.features ?? null;
+
+  readonly updateDraft: UpdateDraft = async ({ revision, operations }) => {
+    await this.gate;
+    if (revision !== this.revision) {
+      return AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" })));
+    }
+    this.save("user", operations.reduce(applyOne, this.features));
+    return AsyncResult.success({ revision: this.revision });
+  };
+}
+
+const applyOne = (features: Features, operation: CadOperation): Features => {
+  if (operation._tag === "delete-feature") {
+    return features.filter(({ featureId }) => featureId !== operation.featureId);
+  }
+  const { feature } = operation;
+  if (operation._tag === "update-feature") {
+    return features.map((old) => (old.featureId === feature.featureId ? feature : old));
+  }
+  const after = features.findIndex(({ featureId }) => featureId === operation.afterFeatureId);
+  return features.toSpliced(after + 1, 0, feature);
+};
+
+/** The viewer's side: reports clicks and says where a point is on screen. */
+class StandInViewer implements CadEditViewer {
+  readonly #select = new Set<(pick: CadEditPick | null) => void>();
+  readonly #view = new Set<() => void>();
+  selected: ReadonlyArray<string> = [];
+  screen: { x: number; y: number } | null = { x: 300, y: 200 };
+
+  readonly select = (ids: ReadonlyArray<string>) => {
+    this.selected = ids;
+  };
+  readonly onSelect = (listener: (pick: CadEditPick | null) => void) => {
+    this.#select.add(listener);
+    return () => void this.#select.delete(listener);
+  };
+  readonly onViewChange = (listener: () => void) => {
+    this.#view.add(listener);
+    return () => void this.#view.delete(listener);
+  };
+  readonly project = () => this.screen;
+
+  clickFace(featureIds?: ReadonlyArray<string>) {
+    const pick = {
+      kind: "face",
+      id: "JUC",
+      point: [0, 0, 0],
+      ...(featureIds && { featureIds }),
+    } as const;
+    return act(() => this.#select.forEach((listener) => listener(pick)));
+  }
+  turnTo(screen: StandInViewer["screen"]) {
+    this.screen = screen;
+    for (const listener of this.#view) listener();
+  }
+}
+
+function Panel(props: {
+  server: StandInServer;
+  viewer: StandInViewer | null;
+  readOnly?: boolean;
+  thread?: string;
+}) {
+  const { server, viewer } = props;
+  const state = useSyncExternalStore(server.subscribe, () => server.state);
+  const [chat, setChat] = useState("");
+  return (
+    <>
+      <div className="relative h-125 w-190">
+        <button type="button" className="absolute inset-0">
+          Model
+        </button>
+        <CadEditLayer
+          {...state}
+          threadRef={{
+            environmentId: EnvironmentId.make("environment-1"),
+            threadId: ThreadId.make(props.thread ?? "thread-1"),
+          }}
+          readOnly={props.readOnly ?? false}
+          readVersion={server.readVersion}
+          toolbar
+          updateDraft={server.updateDraft}
+          viewer={viewer}
+          viewTools={null}
+        />
+      </div>
+      <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
+    </>
+  );
+}
+
+const expressionIn = (features: Features, featureId: string, parameterId: string) =>
+  JSON.stringify(features.find((feature) => feature.featureId === featureId)).match(
+    new RegExp(`"expression":"([^"]*)"[^{}]*"parameterId":"${parameterId}"`),
+  )?.[1];
+const change = (features: Features, featureId: string, key: string, expression: string) =>
+  features.map((feature) =>
+    feature.featureId === featureId ? setSize(feature, key, expression) : feature,
+  );
+
+const open = async (readOnly = false) => {
+  await page.viewport(900, 700);
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  const screen = await render(<Panel readOnly={readOnly} server={server} viewer={viewer} />);
+  return { server, viewer, screen, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
+};
+
+it("types a size on the clicked face, keeps its unit and marks the shape as old", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await expect.element(size).toHaveFocus();
+  // The number alone is selected, so typing replaces it and keeps the unit.
+  await userEvent.keyboard("9.5{Enter}");
+  await expect.element(size).toHaveValue("9.5 mm");
+  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9.5 mm");
+  await expect.element(panel.screen.getByText("Before: 8 mm")).toBeVisible();
+  await expect
+    .element(panel.screen.getByText("The model still shows the old shape. It updates after Apply."))
+    .toBeVisible();
+  expect(panel.viewer.selected).toEqual(["JUC"]);
+});
+
+it("leaves an expression alone until it is retyped, and never guesses a unit", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BOSS]);
+  const size = panel.screen.getByRole("textbox", { name: "Boss Depth" });
+  await expect.element(size).toHaveValue("#thk + 15 mm");
+  await userEvent.keyboard("{Enter}");
+  expect(panel.server.features).toEqual(bracket);
+
+  await userEvent.fill(size, "20");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("Add a unit, such as 6 mm or 0.25 in.");
+  await expect.element(size).toHaveValue("20");
+  expect(panel.server.features).toEqual(bracket);
+
+  await userEvent.fill(size, "#thk + #lip");
+  await expect.element(panel.screen.getByText(/#lip is not defined above/)).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(size).toHaveValue("#thk + 15 mm");
+});
+
+it("replaces a size the agent changed only after Enter confirms it", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const chat = panel.screen.getByRole("textbox", { name: "Chat" });
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  await userEvent.fill(size, "9 mm");
+  await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("This changed to 12 mm while you were typing. Press Enter to replace it.");
+  // Leaving the field is no answer to that, however often.
+  await chat.click();
+  await size.click();
+  await chat.click();
+  await expect.element(size).toHaveValue("9 mm");
+  expect(saved()).toBe("12 mm");
+  expect(panel.server.revision).toBe(2);
+  await size.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(saved).toBe("9 mm");
+});
+
+it("reports each size truthfully when its field closes during a save", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const hold = () => {
+    let letThrough = () => {};
+    panel.server.gate = new Promise((resolve) => {
+      letThrough = resolve;
+    });
+    return () => letThrough();
+  };
+
+  // A replacement confirmed after the warning is saved, so nothing is lost.
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.fill(size, "9 mm");
+  await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
+  await userEvent.keyboard("{Enter}");
+  const letReplacement = hold();
+  await userEvent.keyboard("{Enter}");
+  await panel.viewer.clickFace([BASE]);
+  letReplacement();
+  await expect.poll(saved).toBe("9 mm");
+  expect(lost()).toEqual([]);
+
+  // The old value typed back while a new one is being saved is a change too.
+  await panel.viewer.clickFace([BORE]);
+  await expect.element(size).toHaveValue("9 mm");
+  const letSize = hold();
+  await userEvent.fill(size, "10 mm");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.fill(size, "9 mm");
+  await panel.viewer.clickFace([BASE]);
+  letSize();
+  await expect.poll(saved).toBe("10 mm");
+  expect(lost()).toEqual([
+    "Bore Diameter was not saved. The field closed before you pressed Enter.",
+  ]);
+});
+
+it("keeps a refusal on screen when an earlier edit finishes after it", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  panel.server.late = true;
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => panel.server.revision).toBe(2);
+  panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm"));
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  const refusal = panel.screen.getByText(
+    "The draft just changed somewhere else. Check it, then try again.",
+  );
+  await expect.element(refusal).toBeVisible();
+  await act(() => panel.server.deliver("draft", "history"));
+  await expect.element(panel.screen.getByRole("button", { name: "Unsuppress Bore" })).toBeVisible();
+  await expect.element(refusal).toBeVisible();
+});
+
+it("does not restore a version from before a sync that just arrived", async () => {
+  await using panel = await open();
+  await act(() => panel.server.save("user", change(bracket, BASE, "depth", "14 mm")));
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(panel.screen.getByText("Base Depth = 14 mm", { exact: true })).toBeVisible();
+  // The synced draft is on screen before its new history is.
+  panel.server.late = true;
+  const synced = change(bracket, BASE, "depth", "99 mm");
+  panel.server.sync(synced);
+  await act(() => panel.server.deliver("draft"));
+  await panel.screen.getByRole("button", { name: "Restore" }).click();
+  await act(() => panel.server.deliver("history"));
+  await expect
+    .element(panel.screen.getByText("That version is from before the last sync."))
+    .toBeVisible();
+  expect(panel.server.features).toEqual(synced);
+});
+
+it("keeps what was typed when the draft changes while it is being saved", async () => {
+  await using panel = await open();
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await userEvent.fill(size, "9 mm");
+  await userEvent.keyboard("{Enter}");
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("The draft just changed somewhere else. Check it, then try again.");
+  await expect.element(size).toHaveValue("9 mm");
+  expect(expressionIn(panel.server.features, BASE, "depth")).toBe("14 mm");
+});
+
+it("undoes your edit and the agent's by name, also after a reload", async () => {
+  await page.viewport(900, 700);
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await act(() => {
+    server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm"));
+    server.save("agent", change(server.features, BASE, "depth", "14 mm"));
+  });
+  {
+    await using screen = await render(<Panel server={server} viewer={viewer} />);
+    await screen.getByRole("button", { name: "Undo: Base Depth = 14 mm" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }))
+      .toBeEnabled();
+    expect(expressionIn(server.features, BASE, "depth")).toBe("#thk");
+  }
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Redo: Base Depth = 14 mm" }))
+    .toBeEnabled();
+  await screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Undo", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
+  expect(server.features).toEqual(bracket);
+
+  // Two quick presses are two steps.
+  await screen
+    .getByRole("button", { name: "Model", exact: true })
+    .click({ position: { x: 700, y: 60 } });
+  await userEvent.keyboard(
+    "{Control>}{Shift>}z{/Shift}{/Control}{Control>}{Shift>}z{/Shift}{/Control}",
+  );
+  await expect.poll(() => expressionIn(server.features, BASE, "depth")).toBe("14 mm");
+  expect(expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("stops undo where the kept history ends, and still offers the synced version", async () => {
+  await using panel = await open();
+  panel.server.oldestKept = 4;
+  await act(() => {
+    for (const size of ["9 mm", "10 mm", "11 mm", "12 mm"]) {
+      panel.server.save("user", change(bracket, BORE, "holeDiameterV3", size));
+    }
+  });
+  const undo = panel.screen.getByRole("button", { name: /^Undo/ });
+  await expect.element(undo).toHaveTextContent("Undo: Bore Diameter = 12 mm");
+  await undo.click();
+  await expect.element(undo).toHaveAttribute("aria-disabled", "true");
+  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("11 mm");
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(panel.screen.getByText("Earlier edits")).toBeVisible();
+  await panel.screen.getByRole("button", { name: "Restore" }).last().click();
+  await expect.poll(() => panel.server.features).toEqual(bracket);
+});
+
+it("leaves undo in a text box to the text box", async () => {
+  await using panel = await open();
+  await act(() => panel.server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
+  await expect.element(panel.screen.getByRole("button", { name: /^Undo: Bore/ })).toBeEnabled();
+  const { features } = panel.server;
+  await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+  await userEvent.keyboard("a{Control>}z{/Control}");
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("7{Control>}z{/Control}{Escape}");
+  expect(panel.server.features).toBe(features);
+});
+
+it("undoes a size that was just saved while its field still has focus", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9{Enter}");
+  await expect.element(panel.screen.getByRole("button", { name: /^Undo: Bore/ })).toBeEnabled();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expect.poll(() => panel.server.features).toEqual(bracket);
+});
+
+it("says what was not saved when its field goes away", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
+  await using panel = await open();
+  await panel.viewer.clickFace([BASE]);
+  await userEvent.keyboard("{Control>}a{/Control}12{Enter}");
+  await panel.viewer.clickFace([BORE]);
+  await expect
+    .poll(lost)
+    .toEqual(["Base Depth was not saved. Add a unit, such as 6 mm or 0.25 in."]);
+
+  // The agent deletes the feature under a half-typed size.
+  await userEvent.keyboard("9");
+  await act(() =>
+    panel.server.save(
+      "agent",
+      bracket.filter(({ featureId }) => featureId !== BORE),
+    ),
+  );
+  await expect
+    .poll(() => lost().at(-1))
+    .toBe("Bore Diameter was not saved. The field closed before you pressed Enter.");
+
+  // The same, while an earlier size is still being saved.
+  await act(() => panel.server.save("user", bracket));
+  await panel.viewer.clickFace([BORE]);
+  panel.server.gate = new Promise(() => {});
+  await userEvent.keyboard("9{Enter}");
+  await userEvent.keyboard("{Control>}a{/Control}11 mm");
+  const before = lost().length;
+  await act(() =>
+    panel.server.save(
+      "agent",
+      bracket.filter(({ featureId }) => featureId !== BORE),
+    ),
+  );
+  await expect.poll(() => lost().length).toBe(before + 1);
+});
+
+it("says what was not saved when the server refuses it after its field is gone", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
+  await using panel = await open();
+  await panel.viewer.clickFace([BASE]);
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await userEvent.keyboard("{Control>}a{/Control}9 mm{Enter}");
+  await panel.viewer.clickFace([BOSS]);
+  await act(() =>
+    panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm")),
+  );
+  letThrough();
+  await expect
+    .poll(() => lost().at(-1))
+    .toBe(
+      "Base Depth was not saved. The draft just changed somewhere else. Check it, then try again.",
+    );
+});
+
+it("takes focus only for a click on the model", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel readOnly server={server} viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  const chat = screen.getByRole("textbox", { name: "Chat" });
+  await chat.click();
+  await userEvent.keyboard("make it ");
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await userEvent.keyboard("25 wide");
+  // The model reloads.
+  await screen.rerender(<Panel server={server} viewer={null} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await userEvent.keyboard(", then stop");
+  await expect.element(chat).toHaveValue("make it 25 wide, then stop");
+  expect(server.features).toEqual(bracket);
+});
+
+it("saves a second size typed while the first is still being saved", async () => {
+  await using panel = await open();
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await userEvent.fill(size, "9 mm");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.fill(size, "12 mm");
+  await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+  letThrough();
+  await expect
+    .poll(() => expressionIn(panel.server.features, BORE, "holeDiameterV3"))
+    .toBe("12 mm");
+  expect(panel.server.revision).toBe(3);
+  await expect.element(size).toHaveValue("12 mm");
+  await expect.element(panel.screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("builds on its own last save while the screen is still behind", async () => {
+  await using panel = await open();
+  panel.server.late = true;
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9{Enter}");
+  await expect.poll(() => panel.server.revision).toBe(2);
+  // Nothing has been delivered. Saving a size and then deleting is still two edits that both land.
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => panel.server.revision).toBe(3);
+  const bore = panel.server.features.find(({ featureId }) => featureId === BORE);
+  expect(bore?.suppressed).toBe(true);
+  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("undoes only once the version list has caught up, then keeps focus for the next undo", async () => {
+  await using panel = await open();
+  await act(() => {
+    panel.server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm"));
+    panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm"));
+  });
+  panel.server.late = true;
+  const undo = panel.screen.getByRole("button", { name: /^Undo/ });
+  await expect.element(undo).toHaveTextContent("Undo: Base Depth = 14 mm");
+  (undo.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => panel.server.revision).toBe(4);
+  await act(() => panel.server.deliver("draft"));
+  await userEvent.keyboard("{Enter}");
+  expect(panel.server.revision).toBe(4);
+  await act(() => panel.server.deliver("history"));
+  await expect.poll(() => panel.server.revision).toBe(5);
+  expect(panel.server.features).toEqual(bracket);
+  await expect.element(undo).toHaveFocus();
+});
+
+it("never undoes into another thread's version", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await act(() => {
+    first.save("user", bracket.slice(0, 3));
+    first.save("user", bracket.slice(0, 2));
+    second.save("user", bracket.slice(0, 9));
+    second.save("user", bracket.slice(0, 8));
+  });
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  await expect.element(screen.getByRole("button", { name: /^Undo: Delete/ })).toBeEnabled();
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  await screen.getByRole("button", { name: /^Undo: Delete/ }).click();
+  await expect.poll(() => second.features).toEqual(bracket.slice(0, 9));
+});
+
+it("lights nothing up in the next thread, and its own selection again when the model returns", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  expect(viewer.selected).toEqual(["JUC"]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  expect(viewer.selected).toEqual([]);
+
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  expect(viewer.selected).toEqual([BORE]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={null} />);
+  expect(viewer.selected).toEqual([]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  expect(viewer.selected).toEqual([BORE]);
+});
+
+it("restores an earlier version as a step of its own", async () => {
+  await using panel = await open();
+  await act(() => {
+    panel.server.save("agent", bracket.slice(0, -3));
+    panel.server.save("user", bracket.slice(0, -4));
+  });
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(panel.screen.getByText("Synced from Onshape")).toBeVisible();
+  await expect.element(panel.screen.getByText("3 changes")).toBeVisible();
+  await panel.screen.getByRole("button", { name: "Restore" }).last().click();
+  await expect.poll(() => panel.server.features).toEqual(bracket);
+  await expect.element(panel.screen.getByRole("button", { name: "Undo: 4 changes" })).toBeEnabled();
+});
+
+it("warns before deleting a feature others use, and deletes a free one at once", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: /^Boss\b(?! sketch)/ }).click();
+  await panel.screen.getByRole("button", { name: "Delete Boss" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByText(/rebuild: Bore point, Bore, Root fillet\./)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(panel.server.features).toEqual(bracket);
+
+  await panel.screen.getByRole("button", { name: /^Root fillet/ }).click();
+  await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await expect.poll(() => panel.server.features.length).toBe(bracket.length - 1);
+});
+
+it("says when nobody knows who made a face, and offers both makers of a merged one", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace();
+  await expect
+    .element(panel.screen.getByText("Not known which feature made this face"))
+    .toBeVisible();
+  await expect
+    .element(panel.screen.getByRole("textbox", { name: /Diameter|Depth/ }))
+    .not.toBeInTheDocument();
+
+  await panel.viewer.clickFace([BASE, BOSS]);
+  await expect.element(panel.screen.getByRole("textbox", { name: "Base Depth" })).toBeVisible();
+  await panel.screen.getByRole("button", { name: "Boss", exact: true }).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: "Boss Depth" })).toBeVisible();
+});
+
+it("moves a size with the model and hides it behind the camera without losing it", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await userEvent.fill(size, "9 mm");
+  const field = size.element();
+  const left = () => field.getBoundingClientRect().left;
+  const before = left();
+  panel.viewer.turnTo({ x: 360, y: 200 });
+  expect(left() - before).toBeCloseTo(60, 0);
+  panel.viewer.turnTo(null);
+  expect(getComputedStyle(field).visibility).toBe("hidden");
+  panel.viewer.turnTo({ x: 300, y: 200 });
+  await expect.element(size).toHaveValue("9 mm");
+});
+
+it("allows no edits while a batch is running", async () => {
+  await using panel = await open(true);
+  await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "9 mm")));
+  await panel.viewer.clickFace([BORE]);
+  await expect.element(panel.screen.getByText("9 mm", { exact: true })).toBeVisible();
+  await expect.element(panel.screen.getByRole("button", { name: "Delete Bore" })).toBeDisabled();
+  await expect
+    .element(panel.screen.getByRole("button", { name: /^Undo/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  expect(panel.screen.container.querySelector("input")).toBeNull();
+});
