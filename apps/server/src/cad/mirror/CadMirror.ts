@@ -197,25 +197,29 @@ const make = Effect.gen(function* () {
     });
     yield* nextDraft(input.opened);
 
-    const shape =
-      input.shapeKnownAt === microversionId
-        ? null
-        : {
-            geometry: yield* reads.geometry(microversionId),
-            faceFeatureIds: yield* reads.faceMakers(microversionId, features),
-          };
+    const keepsShape = input.shapeKnownAt === microversionId;
+    // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
+    const geometry =
+      keepsShape || features.length === 0 ? null : yield* reads.geometry(microversionId);
+    const faceFeatureIds =
+      geometry === null
+        ? new Map<string, never>()
+        : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
-      if (shape !== null)
+      if (geometry !== null) {
         yield* models.save({
           threadId,
           source: { _tag: "synced" },
           microversionId,
-          ...shape.geometry,
-          faceFeatureIds: shape.faceFeatureIds ?? new Map(),
+          ...geometry,
+          faceFeatureIds: faceFeatureIds ?? new Map(),
         });
+      } else if (!keepsShape) {
+        yield* models.dropSynced({ threadId });
+      }
       yield* copies.save(
         threadId,
         latest,
@@ -232,8 +236,9 @@ const make = Effect.gen(function* () {
           baseFeatures,
           workingFeatures,
           variableTables,
-          faceMakersKnown:
-            shape === null ? (latest?.faceMakersKnown ?? false) : shape.faceFeatureIds !== null,
+          faceMakersKnown: keepsShape
+            ? (latest?.faceMakersKnown ?? false)
+            : faceFeatureIds !== null,
         },
         { author: "user", history },
       );

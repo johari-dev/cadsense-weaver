@@ -116,15 +116,16 @@ export const make = (
     return yield* new OnshapeUnavailableError({ maybeSent: true });
   });
   type Query = Readonly<Record<string, string>>;
-  const get = (path: string, query?: Query, accept?: "model/gltf-binary" | "application/json") =>
-    answered({
-      route: "read",
-      method: "GET",
-      path,
-      accountId,
-      ...(query && { query }),
-      ...(accept && { accept }),
-    });
+  type Accept = "model/gltf-binary" | "application/json";
+  const getCall = (path: string, query?: Query, accept?: Accept): OnshapeCall => ({
+    route: "read",
+    method: "GET",
+    path,
+    accountId,
+    ...(query && { query }),
+    ...(accept && { accept }),
+  });
+  const get = (path: string, query?: Query) => answered(getCall(path, query));
   const unexpected = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape sent a response we do not understand.", { cause }).pipe(
       Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
@@ -191,14 +192,18 @@ export const make = (
     return element.name;
   });
 
-  const bytes = (path: string, accept: "model/gltf-binary" | "application/json", query: Query) =>
-    get(path, query, accept).pipe(
-      Effect.flatMap((response) =>
-        response.bytes === undefined
-          ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
-          : Effect.succeed(response.bytes),
-      ),
-    );
+  /**
+   * Null when Onshape has nothing to draw: it refuses the request or its answer is empty. The link is
+   * not to blame, because the features are read first. Other refusals, such as a timeout, say nothing
+   * about the model.
+   */
+  const bytes = Effect.fnUntraced(function* (path: string, accept: Accept, query: Query) {
+    const response = yield* bridge.call(getCall(path, query, accept));
+    const { status } = response;
+    if (status === 400 || status === 404 || response.bytes?.length === 0) return null;
+    if (response.bytes !== undefined) return response.bytes;
+    return yield* new OnshapeUnavailableError({ maybeSent: true });
+  });
 
   /** Faces and edges always share a level of detail. Otherwise the edges drift off the faces. */
   const shapesAt = (microversionId: OnshapeMicroversionId, detail: "FINE" | "MEDIUM") =>
@@ -240,14 +245,27 @@ export const make = (
       ),
     );
 
-  /** What `CadModels.save` draws. Also works for a branch: pass the branch's own microversion. */
+  /**
+   * What `CadModels.save` draws, or null when Onshape has nothing to draw. Also works for a branch:
+   * pass the branch's own microversion.
+   */
   const geometry = Effect.fn("PartStudioReads.geometry")(function* (
     microversionId: OnshapeMicroversionId,
   ) {
     const shapes = yield* shapesAt(microversionId, "FINE").pipe(
       Effect.catchTags({ OnshapeTooLargeError: () => shapesAt(microversionId, "MEDIUM") }),
     );
-    return { ...shapes, partColors: yield* partColors(microversionId) };
+    const { facesGlb, edgesJson } = shapes;
+    if (facesGlb === null) {
+      yield* Effect.logWarning("Onshape gave no model for a Part Studio.");
+      return null;
+    }
+    return {
+      facesGlb,
+      // Only the faces can say that there are no parts. With parts, missing edges are an error.
+      edgesJson: edgesJson ?? new Uint8Array(),
+      partColors: yield* partColors(microversionId),
+    };
   });
 
   /**

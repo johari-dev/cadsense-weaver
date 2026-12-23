@@ -93,6 +93,8 @@ const makeOnshape = () => {
     /** Runs once the answer is fixed, before the caller has it. */
     after: (_path: string): void => {},
     status: (_path: string): number => 200,
+    /** Faces and edges arrive as answers without content. */
+    emptyShapes: false,
     /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
     losesIds: false,
     fails: (_call: OnshapeCall): OnshapeError | null => null,
@@ -156,7 +158,7 @@ const makeOnshape = () => {
           status,
           headers: {},
           bytes: new TextEncoder().encode(
-            `${call.path} ${call.query?.["precomputedLevelOfDetail"]}`,
+            onshape.emptyShapes ? "" : `${call.path} ${call.query?.["precomputedLevelOfDetail"]}`,
           ),
         };
       return {
@@ -176,6 +178,7 @@ const makeOnshape = () => {
 
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
+  const drops: Array<ThreadId> = [];
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
     source: { _tag: "synced" } as const,
@@ -185,6 +188,7 @@ const makeModels = () => {
   });
   return {
     saves,
+    drops,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
@@ -192,6 +196,7 @@ const makeModels = () => {
           saves.push(input);
           return file(input.microversionId);
         }),
+      dropSynced: ({ threadId }) => Effect.sync(() => void drops.push(threadId)),
       dropBatch: () => Effect.void,
     }),
   };
@@ -503,6 +508,60 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(draft.variableTables[0]?.variables[0]?.value).toBe(version(2));
         expect(world.models.saves[0]?.microversionId).toBe(version(2));
         expect(reads).toBe(2);
+      }),
+    );
+
+    // Ways this can go wrong: an empty Part Studio cannot be opened at all; the link is blamed; the
+    // model of an earlier state stays on screen; a timeout is taken for "nothing to draw".
+    it.effect("opens a new Part Studio without asking for a model, and shows no old one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        world.onshape.edit([]);
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures).toEqual([]);
+        expect(world.models.saves).toHaveLength(1);
+        expect(world.models.drops).toEqual([threadId]);
+        const asked = world.onshape.calls.map(({ path }) => path).join();
+        expect(asked).not.toMatch(/gltf|tessellatededges|featurescript/);
+
+        yield* world.update(draft.revision, {
+          _tag: "add-feature",
+          feature: added("first"),
+          afterFeatureId: null,
+        });
+        expect(names((yield* world.draft).workingFeatures)).toEqual(["first"]);
+      }),
+    );
+
+    it.effect.each([
+      ["refused with 400", 400],
+      ["refused with 404", 404],
+      ["empty", 200],
+    ] as const)("opens a Part Studio that Onshape has no model of (%s)", ([, status]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? status : 200);
+        world.onshape.emptyShapes = true;
+        yield* world.import();
+        expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
+        expect(world.models.saves).toEqual([]);
+        expect(world.models.drops).toEqual([threadId]);
+      }),
+    );
+
+    it.effect("keeps the old copy, and does not blame the link, when the model times out", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        world.onshape.edit([...base, added("new")]);
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? 499 : 200);
+        const failure = yield* Effect.flip(world.sync());
+        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true }));
+        expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
+        expect(world.models.drops).toEqual([]);
       }),
     );
 

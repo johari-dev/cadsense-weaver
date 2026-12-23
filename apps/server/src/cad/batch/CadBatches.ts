@@ -159,7 +159,7 @@ const SavedBatch = Schema.Struct({
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
   creatingBranch: Schema.Boolean,
-  /** Branches replaced because main moved, as they were checked, and any made twice, as they were made. */
+  /** Branches replaced because main moved, as Weaver left them, and any made twice, as they were made. */
   retiredBranches: Schema.Array(
     Schema.Struct({ workspaceId: OnshapeWorkspaceId, microversionId: OnshapeMicroversionId }),
   ),
@@ -273,12 +273,14 @@ const hasStepsLeft = (saved: SavedBatch) =>
 
 /**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
- * kept as Weaver knows it, so that cleaning up leaves it alone if anything has changed there.
+ * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
+ * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, checked, retiredBranches } = saved;
+  const { batch, versionAfter, retiredBranches } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
-  const microversionId = checked?.microversionId ?? checkedAgainst;
+  // When Onshape did not name it, one that cannot match, because something was written since.
+  const microversionId = versionAfter ?? checkedAgainst;
   const { versionAfter: _version, lostAt: _time, ...rest } = saved;
   return {
     ...rest,
@@ -999,6 +1001,9 @@ const make = Effect.gen(function* () {
       const [spent, geometry] = yield* reads
         .geometry(microversionId)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
+      // An earlier branch's shape may still be there if dropping it failed.
+      if (geometry === null)
+        return yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
       // Last, because a refusal can stop every later read. Onshape allows few of these calls, and
       // without an answer the panel says it could not check. The wait takes no time from the shape.
       const holes = addedHoles(batch);
@@ -1181,7 +1186,9 @@ const make = Effect.gen(function* () {
       const { version } = yield* job.onshape
         .moveRollbackBar(branchId, read.now.features.length)
         .pipe(rejected("check"));
-      yield* job.record(job.saved.landedSteps, version, { _tag: "bar-moved" });
+      // Someone may have worked in another tab while nothing went on, and this version would hide it.
+      const isAsLeft = read.microversionId === job.saved.versionAfter;
+      yield* job.record(job.saved.landedSteps, isAsLeft ? version : null, { _tag: "bar-moved" });
     } else {
       yield* sendSteps(job, branchId, start);
     }
@@ -1217,7 +1224,7 @@ const make = Effect.gen(function* () {
     return !isBlocked && isAllInMain(job.saved, main.features);
   });
 
-  /** With `onlyUnchanged`, leaves branches someone has edited since their check. */
+  /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
   const removeBranches = Effect.fn("CadBatches.removeBranches")(function* (
     job: Job,
     { onlyUnchanged }: { readonly onlyUnchanged: boolean },

@@ -250,7 +250,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "ready-without-model",
       show: during({ _tag: "ready-to-merge", problems: [] }),
       phase: "empty",
-      says: "Weaver could not read the model with your changes. The check still counts.",
+      says: "There is no model of your changes to show. The check still counts.",
       next: "Merge 3 changes",
     },
     {

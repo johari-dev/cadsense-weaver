@@ -348,6 +348,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               details: { _tag: "none" },
             } as never);
           }),
+        dropSynced: () => Effect.void,
         dropBatch: ({ batchId }) =>
           Effect.suspend(() => {
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
@@ -522,7 +523,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     /** Which feature made each face of the saved shape, as far as it is known. */
     faceMakers: () => faceMakers,
-    breakModels: (how: "fail" | "die") => {
+    breakModels: (how: "fail" | "die" | false) => {
       modelsFail = how;
     },
     saves: () => saves,
@@ -2936,6 +2937,69 @@ scenario("M12 Discard finds an edited branch that the user was never shown", (wo
   }),
 );
 
+const workInAnotherTab = (onshape: World["onshape"]) =>
+  Effect.sync(() => onshape.branches().forEach(({ id }) => onshape.editElsewhere(id)));
+/** Merges after main has moved, so that the first branch is replaced. Returns the branches left. */
+const mergeAfterMainMoved = Effect.fn("mergeAfterMainMoved")(function* ({
+  onshape,
+  ...world
+}: World) {
+  const { branchWorkspaceId } = yield* world.settled;
+  onshape.edit(onshape.mainId, "fillet radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
+  yield* world.merge;
+  assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  yield* world.merge;
+  yield* world.landed;
+  yield* world.refreshed;
+  return { first: branchWorkspaceId!, left: onshape.branches().map(({ id }) => id) };
+});
+
+for (const [title, isTouched, isQuiet] of [
+  ["", false, false],
+  [", and someone had worked in another tab of the branch right before its check", true, false],
+  [", someone had worked there, and Onshape does not name versions", true, true],
+] as const) {
+  scenario(`M12 main moves before the merge${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(everyKind);
+      if (isQuiet) onshape.keepVersionsQuiet();
+      if (isTouched) {
+        onshape.interfere({
+          on: (call) =>
+            call.path.endsWith("/currentmicroversion") && onshape.calls.some(isDeleteFeature),
+          before: workInAnotherTab(onshape),
+        });
+      }
+      yield* world.apply;
+      const { first, left } = yield* mergeAfterMainMoved(world);
+      assert.deepEqual(left, isTouched ? [first] : []);
+    }),
+  );
+}
+
+for (const isTouched of [false, true]) {
+  scenario(
+    `M12 only the last move of the bar is refused${isTouched ? ", and someone works in another tab until the user goes on" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+        let moves = 0;
+        onshape.interfere({
+          on: (call) => isBarMove(call) && ++moves === 2,
+          fail: new OnshapeBlockedError({ reason: "limited" }),
+        });
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "failed");
+        if (isTouched) yield* workInAnotherTab(onshape);
+        yield* world.apply;
+        const { first, left } = yield* mergeAfterMainMoved(world);
+        assert.deepEqual(left, isTouched ? [first] : []);
+      }),
+  );
+}
+
 scenario("M12 R10 a new branch is edited before Weaver learns that it exists", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -4863,6 +4927,11 @@ for (const [title, prepare] of [
     "Onshape is limiting requests",
     ({ onshape }: World) => onshape.interfere({ on: isShapeRead, fail: limited }),
   ],
+  [
+    "Onshape has no model, as for a branch with only a sketch",
+    ({ onshape }: World) =>
+      onshape.interfere({ on: ({ path }) => path.endsWith("/gltf"), answer: { status: 404 } }),
+  ],
   ["the model cannot be saved", (world: World) => world.breakModels("fail")],
   ["saving and dropping the model crash", (world: World) => world.breakModels("die")],
 ] as const) {
@@ -4908,6 +4977,28 @@ scenario("shape: starting over on a newer main drops the old one before anything
     yield* world.merge;
     assert.strictEqual((yield* world.settled).state._tag, "conflicted");
     assert.isNull(world.shape(), first.batchId);
+  }),
+);
+
+scenario("shape: one that could not be dropped goes when the new branch has no model", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 6 mm", setValue("Boss", "depth", "6 mm"));
+    world.breakModels("die");
+    onshape.interfere({
+      on: isCreateBranch,
+      before: Effect.sync(() => {
+        assert.isNotNull(world.shape(), "dropping it had to fail for this to mean anything");
+        world.breakModels(false);
+      }),
+    });
+    onshape.interfere({ on: ({ path }) => path.endsWith("/gltf"), answer: { status: 404 } });
+    yield* world.merge;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.isNull(world.shape());
   }),
 );
 
