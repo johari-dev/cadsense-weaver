@@ -589,13 +589,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return { model, explode, highlights, faces, lines, occluded };
   }
 
-  /** Draws one frame. `ratio` is device pixels per CSS pixel. */
+  /** Draws one frame. The size is in device pixels, `ratio` of them per CSS pixel. */
   function draw(
     model: CadGpuModel,
     { camera, explode, section, highlights }: CadScene,
-    ratio: number,
+    { width, height, ratio }: { width: number; height: number; ratio: number },
   ) {
-    const { width, height } = canvas;
     if (targets?.width !== width || targets.height !== height) {
       targets?.free();
       targets = null;
@@ -750,6 +749,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
+    // Resizing clears the canvas, so it waits until nothing before the last pass can fail.
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     const finish = use("finish");

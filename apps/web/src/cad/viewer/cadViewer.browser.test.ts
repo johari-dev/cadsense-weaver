@@ -621,6 +621,24 @@ it("keeps the picture when the model that would replace it is released", async (
   expect(hueAt(viewer, 200, 150)).toBe("green");
 });
 
+it("goes back to everything the first model had when its replacement is released", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const measured = vi.fn<(measurement: CadMeasurement | null) => void>();
+  viewer.onMeasure(measured);
+  await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  viewer.setMeasuring(true);
+  viewer.suspend();
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  viewer.show("green", null).catch(() => {});
+  viewer.release("green");
+  viewer.resume();
+  // The section was never drawn before the other model was asked for.
+  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  await click(viewer, 200, 150);
+  await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(1));
+});
+
 it("carries on from the picture on screen, not from one never drawn", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
@@ -659,18 +677,31 @@ it("picks the edge in sight of a thin part, not the one hidden behind it", async
   }
 });
 
-it("does not pick edges through a section's cut face", async () => {
+it("picks only what a section leaves in sight", async () => {
   using opened = await openCubes();
   const { viewer, picks } = opened;
+  const pickAt = async (x: number, y: number) => {
+    picks.select.mockClear();
+    await click(viewer, x, y);
+    await vi.waitFor(() => expect(picks.select).toHaveBeenCalled());
+    return picks.select.mock.lastCall![0]?.id ?? null;
+  };
+  // Halfway through the first cube, whose far edges are then behind solid material.
   viewer.setSection({ normal: [0, -1, 0], offset: 0 });
-  // Over the corner where the first cube's far edges meet, seen through its cut face.
-  const { x, y } = viewer.project([0.005, 0.005, 0.005])!;
-  await click(viewer, x - 2, y + 2);
-  await vi.waitFor(() =>
-    expect(picks.select).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: "part", id: "near" }),
-    ),
-  );
+  const corner = viewer.project([0.005, 0.005, 0.005])!;
+  expect(await pickAt(corner.x - 2, corner.y + 2)).toBe("near");
+  // Just outside the cut face, where only that hidden edge is close.
+  expect(await pickAt(viewer.project([0.005, 0, 0])!.x + 2, 150)).toBeNull();
+  // Only 3 mm of the cube is left, so its far edge is barely behind the cut.
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.002 });
+  expect(await pickAt(viewer.project([0.005, 0.005, 0])!.x - 1, 150)).toBe("near");
+  // The top edge is cut away, right above the front face that remains.
+  viewer.setSection({ normal: [0, 0, 1], offset: 0.0046 });
+  expect(await pickAt(200, 123)).toBe(`near-face${FRONT}`);
+  // An edge that stays in sight can still be picked.
+  viewer.setSection({ normal: [0, 0, 1], offset: 0 });
+  const bottom = EDGES.findIndex(([a, b]) => a === 0 && b === 1);
+  expect(await pickAt(200, 179)).toBe(`near-edge${bottom}`);
 });
 
 it("keeps a painted face's own color under a highlight", async () => {
