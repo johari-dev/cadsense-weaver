@@ -1111,7 +1111,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         return world;
       });
       const unsureIn = (world: Effect.Success<typeof makeWorld>) =>
-        Effect.map(world.draft, ({ manifest }) => manifest?.unsureFeatureIds);
+        Effect.map(world.draft, ({ manifest }) => manifest?.unseenReferences);
+      const pick = ["parameters", "entities", "queries", "0"];
 
       it.effect("which is said after any number of syncs and a restart, until it starts over", () =>
         Effect.gen(function* () {
@@ -1120,18 +1121,18 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           // The version that changed it comes without ids too.
           world.onshape.edit(picked("theirs now"));
           yield* world.sync();
-          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          expect(yield* unsureIn(world)).toEqual({ Picked: [pick] });
           world.onshape.losesIds = false;
           yield* world.sync();
           const draft = yield* world.draft;
           expect(draft.baseFeatures.at(-1)).toEqual(picking("Picked", "theirs now"));
           expect(draft.operations).toHaveLength(1);
-          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          expect(yield* unsureIn(world)).toEqual({ Picked: [pick] });
           world.onshape.edit(picked("theirs now"));
           yield* world.sync();
-          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          expect(yield* unsureIn(world)).toEqual({ Picked: [pick] });
           const again = yield* world.restart;
-          expect((yield* again.readDraft({ threadId })).manifest?.unsureFeatureIds).toHaveLength(1);
+          expect((yield* again.readDraft({ threadId })).manifest?.unseenReferences).toBeDefined();
 
           const { revision } = yield* world.draft;
           yield* world.import(revision);
@@ -1151,6 +1152,48 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }),
       );
 
+      it.effect("and no longer after a discard, when the user sees what is there", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          world.onshape.losesIds = false;
+          world.onshape.edit(picked("theirs now"));
+          yield* world.sync();
+          expect(yield* unsureIn(world)).toBeDefined();
+          yield* world.sync((yield* world.draft).revision);
+          expect((yield* world.draft).operations).toEqual([]);
+          expect(yield* unsureIn(world)).toBeUndefined();
+        }),
+      );
+
+      it.effect("also when only the copy did not know what a milestone knew", () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const { onshape, mirror } = world;
+          onshape.edit(picked("theirs before"));
+          yield* world.import();
+          yield* world.update(1, update(picking("Picked", "mine")));
+          const { revision } = yield* world.draft;
+          const { milestoneId } = yield* mirror.saveMilestone(
+            { threadId, revision, name: "Mine" },
+            "user",
+          );
+          // Another workspace in between, so nothing can fill in what the next list leaves out.
+          const elsewhere = URL.replace(WORKSPACE, "b".repeat(24));
+          yield* mirror.importPartStudio({ threadId, url: elsewhere, discardRevision: revision });
+          onshape.edit(picked("theirs now"));
+          onshape.losesIds = true;
+          yield* world.import();
+          const now = yield* world.draft;
+          yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+          onshape.losesIds = false;
+          yield* world.sync();
+          const draft = yield* world.draft;
+          expect(draft.baseFeatures.at(-1)).toEqual(picking("Picked", "theirs now"));
+          expect(draft.operations).toHaveLength(1);
+          expect(yield* unsureIn(world)).toEqual({ Picked: [pick] });
+        }),
+      );
+
       it.effect("also after going back to a milestone from before", () =>
         Effect.gen(function* () {
           const world = yield* draftWithoutIds;
@@ -1163,10 +1206,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           world.onshape.edit(picked("theirs now"));
           yield* world.import(revision);
           const now = yield* world.draft;
-          expect(now.manifest?.unsureFeatureIds).toBeUndefined();
+          expect(now.manifest?.unseenReferences).toBeUndefined();
           yield* world.mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
           expect((yield* world.draft).operations).toHaveLength(1);
-          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          expect(yield* unsureIn(world)).toEqual({ Picked: [pick] });
         }),
       );
     });
@@ -2440,7 +2483,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const { operations, baseFeatures, workingFeatures } = draft;
       // What the panel compares and what this computer builds is what going back gives.
       expect(shown).toEqual({ baseFeatures, workingFeatures });
-      expect(rebuilt).toEqual({ draft: { ...draft, revision }, canRestore: true });
+      const { manifest } = now;
+      expect(rebuilt).toEqual({ draft: { ...draft, revision, manifest }, canRestore: true });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
     }),
   );

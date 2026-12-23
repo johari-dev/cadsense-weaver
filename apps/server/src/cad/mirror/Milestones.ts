@@ -24,7 +24,7 @@ const StoredMilestone = Schema.Struct({
   milestone: Schema.Struct(Struct.omit(CadMilestone.fields, ["canRestore"])),
   draft: CadMilestoneDraft,
   /** The copy's then. See the manifest. */
-  unsureFeatureIds: CadManifest.fields.unsureFeatureIds,
+  unseenReferences: CadManifest.fields.unseenReferences,
 });
 export type StoredMilestone = typeof StoredMilestone.Type;
 

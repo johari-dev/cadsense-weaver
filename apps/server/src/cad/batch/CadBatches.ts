@@ -142,7 +142,7 @@ const SavedBatch = Schema.Struct({
   /** The branch before the first step, which is main as it was at `checkedAgainst`. */
   start: Schema.NullOr(Features),
   /** The manifest's, when the user clicked Apply. */
-  unsureFeatureIds: CadManifest.fields.unsureFeatureIds,
+  unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
   statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
   /** This batch moved the branch's rollback bar, so a bar off the end is not main's doing. */
@@ -544,7 +544,7 @@ const findDoubts = (
     return { ...problem, status: "WARNING", parameterId: null, brokenBefore: false } as const;
   };
   const isMainUnread = lacksIds(start);
-  const unsure = new Set(saved.unsureFeatureIds);
+  const unseen = saved.unseenReferences ?? {};
   const written = appliedSteps(saved, start).flatMap((step) => {
     if (step._tag === "add") return [];
     const to = step._tag === "update" ? step.to : null;
@@ -554,7 +554,7 @@ const findDoubts = (
     const isIgnored = step._tag === "update" && answer !== undefined && mayBeIgnored(step, answer);
     const reasons = [
       ...(isIgnored ? ["Onshape may not have taken this change."] : []),
-      ...(mayUndo(base, main, to, { isMainUnread, isUnsure: unsure.has(featureId) })
+      ...(mayUndo(base, main, to, { isMainUnread, unseen })
         ? ["Someone may have changed what this was attached to, and merging would undo that."]
         : []),
     ];
@@ -1706,7 +1706,7 @@ const make = Effect.gen(function* () {
         baseFeatures: draft.baseFeatures,
         workingFeatures: draft.workingFeatures,
         start: null,
-        ...(manifest.unsureFeatureIds && { unsureFeatureIds: manifest.unsureFeatureIds }),
+        ...(manifest.unseenReferences && { unseenReferences: manifest.unseenReferences }),
         statuses: manifest.featureStatuses,
         movedRollbackBar: false,
         landedSteps: 0,

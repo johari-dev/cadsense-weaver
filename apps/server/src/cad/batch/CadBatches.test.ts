@@ -48,6 +48,8 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
+import { referencesWithoutIds } from "./featureDiff.ts";
+import { withIdsFrom } from "../mirror/featureList.ts";
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
@@ -522,10 +524,18 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     /** A sync to a newer version that has the ids, and keeps the draft made without those of `featureId`. */
     syncLate: (featureId: string) => {
-      const { workingFeatures } = draft;
+      const { baseFeatures: known, workingFeatures } = draft;
+      const unseenReferences = referencesWithoutIds(
+        known.filter((one) => one.featureId === featureId),
+      );
       const manifest = importMain(draft.revision + 1);
-      const unsureFeatureIds = [OnshapeFeatureId.make(featureId)];
-      draft = { ...draft, workingFeatures, manifest: { ...manifest, unsureFeatureIds } };
+      const baseFeatures = withIdsFrom(draft.baseFeatures, known);
+      draft = {
+        ...draft,
+        baseFeatures,
+        workingFeatures,
+        manifest: { ...manifest, unseenReferences },
+      };
     },
     /** As if the last sync had read a list without ids, and could fill in all but those of `only`. */
     forgetIds: (only?: string) => {
@@ -6352,6 +6362,29 @@ for (const act of ["points it elsewhere too", "deletes it"] as const)
       }),
     [...plate, projecting(["JLIVE"])],
   );
+
+scenario(
+  "DR N3 a sketch with a dead reference beside a live one that was known all along gives no warning",
+  (world) =>
+    Effect.gen(function* () {
+      const replaced =
+        (from: string, to: string): Change =>
+        (features) =>
+          features.map((one) =>
+            one.featureId === "Drawn"
+              ? decodeFeature(JSON.parse(JSON.stringify(one).replace(from, to)))
+              : one,
+          );
+      const { onshape } = world;
+      onshape.edit(onshape.mainId, "loses what one was on", replaced('["JGONE"]', "[]"));
+      world.sync();
+      world.change(replaced("JLIVE", "JMINE"));
+      world.syncLate("Drawn");
+      yield* world.apply;
+      assert.deepEqual(warningsOf((yield* world.settled).state), []);
+    }),
+  [...plate, projecting(["JGONE", "JLIVE"])],
+);
 
 scenario(
   "DR N4 a sync learned someone else's reference late, and the draft only renames the sketch",

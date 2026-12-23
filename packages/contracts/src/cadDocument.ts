@@ -81,10 +81,12 @@ export const CadManifest = Schema.Struct({
    */
   idsMissing: Schema.optionalKey(Schema.Literal(true)),
   /**
-   * Features with a reference whose ids were not known while the part moved on to another version. What
-   * the base shows there now may be someone else's change, which nobody told the draft's author.
+   * By feature, the path of each reference whose ids the draft was made without knowing. What the base
+   * shows there by now may be someone else's change, which nobody told the draft's author.
    */
-  unsureFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
+  unseenReferences: Schema.optionalKey(
+    Schema.Record(OnshapeFeatureId, Schema.Array(Schema.Array(Schema.String))),
+  ),
   syncedAt: IsoDateTime,
 });
 export type CadManifest = typeof CadManifest.Type;
