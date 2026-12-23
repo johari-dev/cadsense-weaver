@@ -190,6 +190,9 @@ function devCompressionPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(
         compression({
+          // Compressing a CAD model takes ten times as long as sending it to this computer.
+          filter: (request, response) =>
+            !request.url?.endsWith("/model.cadm") && compression.filter(request, response),
           brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
         }) as unknown as Connect.NextHandleFunction,
       );
