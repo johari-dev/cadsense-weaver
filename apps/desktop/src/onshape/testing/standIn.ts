@@ -65,7 +65,7 @@ export const start = async (options: {
     : {};
   const saveSessions = () => NodeFS.writeFileSync(options.sessionsFile, JSON.stringify(sessions));
   const seen: Array<SeenRequest> = [];
-  /** Answers for API paths, instead of the ordinary ones. */
+  /** Answers for API paths, instead of the ordinary ones. For what the page loads, only a delay. */
   const replies = new Map<string, Reply>();
   let answers = 0;
 
@@ -117,7 +117,10 @@ export const start = async (options: {
         response.writeHead(200, { "content-type": "text/html" });
         return response.end(NodeFS.readFileSync(EXPLORER_PAGE));
       }
-      if (url === "/api/openapi") return json(response, 200, EXPLORER_SPEC);
+      if (url === "/api/openapi") {
+        await replies.get(url)?.(request, response);
+        return json(response, 200, EXPLORER_SPEC);
+      }
       if (url === "/sign-in-as" && request.method === "POST") {
         let name = "";
         for await (const chunk of request) name += String(chunk);

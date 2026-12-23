@@ -1085,14 +1085,51 @@ const play = async () => {
 
       const switched = await (async () => {
         const { window } = await openSignIn();
+        // The app asks who is signed in once the page has settled, which is not what is counted here.
+        await sleep(1_000);
         const { landed, release, running, waiting } = await inLine();
+        const from = site.seen.length;
         await window.webContents.executeJavaScript(
           `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => {})`,
         );
         release();
-        return { running: await running, waiting: await waiting, landed };
+        const answers = { running: await running, waiting: await waiting };
+        const askedAfterEnd = site.seen
+          .slice(from)
+          .filter(({ url, signedIn }) => url.endsWith(SESSION_INFO) && !signedIn).length;
+        return { ...answers, landed, askedAfterEnd };
       })();
       await signIn("ada");
+
+      // This sign-in has no page for writes yet, and Onshape stops the app while one loads.
+      const stoppedWhileLoading = await (async () => {
+        const { landed } = receive();
+        const loaded = Promise.withResolvers<void>();
+        let loading = false;
+        site.replies.set("/api/openapi", () => {
+          loading = true;
+          return loaded.promise;
+        });
+        const waiting = write("waiting");
+        await until("the page", () => loading);
+        site.replies.set(EDGES, (_request, response) => site.json(response, 402, {}));
+        await read(EDGES);
+        loaded.resolve();
+        return { waiting: await waiting, landed };
+      })();
+      await lookAtOnshape();
+
+      // Both routes ask for the same list, each for its own kind of version.
+      const sameEndpoint = await (async () => {
+        site.replies.set(FEATURES, (_request, response) =>
+          site.json(response, 429, {}, { "retry-after": "1" }),
+        );
+        await read(FEATURES);
+        const { landed } = receive();
+        const outcome = await write("", { method: "GET", body: undefined });
+        await sleep(1_100);
+        return { outcome, landed };
+      })();
 
       const limited = await (async () => {
         const script = `${studio}/featurescript`;
@@ -1183,6 +1220,8 @@ const play = async () => {
       return {
         together,
         switched,
+        stoppedWhileLoading,
+        sameEndpoint,
         limited,
         tooLarge,
         stopped,

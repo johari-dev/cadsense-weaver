@@ -369,13 +369,15 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     });
 
     it("does not send a waiting write once the user or Onshape's answer to another call changed", () => {
-      const { switched, stopped } = withoutKeyring.applyTurns;
+      const { switched, stopped, stoppedWhileLoading } = withoutKeyring.applyTurns;
       expect(switched).toEqual({
         running: maybeSent,
         waiting: signedOut,
         landed: ["ada running"],
+        askedAfterEnd: 0,
       });
       const limited = { error: "OnshapeBlockedError", reason: "limited" };
+      expect(stoppedWhileLoading).toEqual({ waiting: limited, landed: [] });
       expect(stopped).toEqual({
         refusal: limited,
         running: done,
@@ -407,6 +409,13 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         add: { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 1 },
         discard: answeredFor("ada"),
         read: answeredFor("ada"),
+      });
+    });
+
+    it("holds back the same list on both routes when one is limited", () => {
+      expect(withoutKeyring.applyTurns.sameEndpoint).toEqual({
+        outcome: { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 1 },
+        landed: [],
       });
     });
 

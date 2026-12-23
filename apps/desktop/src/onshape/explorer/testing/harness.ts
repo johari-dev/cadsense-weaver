@@ -350,6 +350,12 @@ const scenarios = {
     apply("GET", `/partstudios/d/${DID}/v/${WID}/e/${EID}/features`),
   ),
   badIdRefused: refused(apply("DELETE", `/documents/d/${DID}/workspaces/${WID}%2Fx`)),
+  encodedIdRefused: refused(
+    apply("POST", `${STUDIO}/features`.replace("/d/d", "/d/%64"), { feature: {} }),
+  ),
+  encodedWorkspaceRefused: refused(
+    apply("POST", `${STUDIO}/features`.replace("/w/", "/%77/"), { feature: {} }),
+  ),
   oddIdsRefused: Effect.fnUntraced(function* ({ onshape, explorer }: Tools) {
     const ids = ["x/..;/..;/y", "x\\..\\y", "%2e%2e", "a b", "é"];
     const outcomes = yield* Effect.forEach(ids, (id) =>

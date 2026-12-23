@@ -92,6 +92,8 @@ describe("OnshapeExplorer", () => {
       seen.otherMethodRefused,
       seen.versionWorkspaceRefused,
       seen.badIdRefused,
+      seen.encodedIdRefused,
+      seen.encodedWorkspaceRefused,
       seen.climbingIdRefused,
       seen.climbingInsideIdRefused,
       seen.missingBodyRefused,

@@ -63,6 +63,8 @@ const matchTemplate = (template: string, path: string): MatchedOperation["parame
     }
     const value = decodeSegment(actual[index] ?? "");
     if (value === null || !PLACEHOLDERS[name]?.test(value)) return null;
+    // Only a feature's id needs encoding. Other spellings of a call could pass for another endpoint.
+    if (name !== "fid" && value !== actual[index]) return null;
     parameters[name] = value;
   }
   return parameters;
