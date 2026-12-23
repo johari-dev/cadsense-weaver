@@ -115,7 +115,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const events: Array<string> = [];
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
-  const goneGeometry = new Set<string>();
+  /** Geometry that nothing is left of, and whether main has lost it too. */
+  const goneGeometry = new Map<string, { readonly inMain: boolean }>();
   const storage = new Map<
     string,
     (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature
@@ -177,14 +178,18 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */
-  const resolved = (feature: OnshapeFeature, { isUnread } = { isUnread: false }) =>
+  const resolved = (feature: OnshapeFeature, { isUnread = false, inMain = false } = {}) =>
     decodeFeature(
       JSON.parse(JSON.stringify(feature), (_key, value: unknown) => {
         if (typeof value !== "object" || value === null || !("deterministicIds" in value)) {
           return value;
         }
         const pick = JSON.stringify(value);
-        const isGone = isUnread || [...goneGeometry].some((geometry) => pick.includes(geometry));
+        const isGone =
+          isUnread ||
+          [...goneGeometry].some(
+            ([geometry, gone]) => pick.includes(geometry) && (gone.inMain || !inMain),
+          );
         return isGone ? { ...value, deterministicIds: [] } : value;
       }),
     );
@@ -406,7 +411,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       if (isUnread) unreadLists -= 1;
       return ok({
         ...studio,
-        features: studio.features.map((feature) => resolved(feature, { isUnread })),
+        features: studio.features.map((feature) =>
+          resolved(feature, { isUnread, inMain: workspace.id === mainId }),
+        ),
         isComplete: true,
         featureStates: Object.fromEntries(
           states.map(([key, featureStatus]) => [key, { featureStatus, inactive: false }]),
@@ -529,8 +536,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       }
     },
     /** From now on nothing is left of this geometry. Features that also pick something else still say OK. */
-    removeGeometry: (geometry: string) => {
-      goneGeometry.add(geometry);
+    removeGeometry: (geometry: string, { inMain = false } = {}) => {
+      goneGeometry.set(geometry, { inMain });
       events.push(`Onshape: nothing is left of ${geometry}`);
     },
     restoreGeometry: (geometry: string) => {
@@ -546,6 +553,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     answerNextListUnread: () => void (unreadLists += 1),
     hideState: (id: string) => void hiddenStates.add(id),
     forceState: (name: string, status: OnshapeFeatureStatus) => void forcedStates.set(name, status),
+    /** Main as a sync reads it. */
+    readMain: () =>
+      workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),
     /** What a sync would save about main. */
     reportedStatuses: () =>
       Object.fromEntries(

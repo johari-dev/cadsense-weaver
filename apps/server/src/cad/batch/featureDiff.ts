@@ -171,12 +171,15 @@ const nodesOf = (feature: OnshapeFeature) => {
   return nodes;
 };
 
-const nodeAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) => {
-  const node = path.reduce<Json | undefined>((parent, key) => {
+const valueAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) =>
+  path.reduce<Json | undefined>((parent, key) => {
     if (Array.isArray(parent))
       return parent.find((one: Json, at: number) => keyOf(one, at) === key);
     return isJsonObject(parent) ? parent[key] : undefined;
   }, feature);
+
+const nodeAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) => {
+  const node = valueAt(feature, path);
   return isJsonObject(node) && Array.isArray(node.deterministicIds) ? node : undefined;
 };
 
@@ -593,39 +596,91 @@ export const holdsPlan = (input: {
 };
 
 interface Pick {
-  readonly isEmpty: boolean;
+  readonly node: JsonObject;
+  readonly path: ReadonlyArray<string>;
   readonly parameterId: string | null;
 }
 
-/** Each saved pick in a feature, with whether it finds any geometry. */
 const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
-  const visit = (value: Json | undefined, owner: string | null): ReadonlyArray<Pick> => {
-    if (Array.isArray(value)) return value.flatMap((item: Json) => visit(item, owner));
+  const visit = (
+    value: Json | undefined,
+    path: ReadonlyArray<string>,
+    owner: string | null,
+  ): ReadonlyArray<Pick> => {
+    if (Array.isArray(value)) {
+      return value.flatMap((item: Json, index) =>
+        visit(item, [...path, keyOf(item, index)], owner),
+      );
+    }
     if (!isJsonObject(value)) return [];
     const parameter = parameterId(value) ?? owner;
-    const { deterministicIds } = value;
     return [
-      ...(Array.isArray(deterministicIds)
-        ? [{ isEmpty: deterministicIds.length === 0, parameterId: parameter }]
+      ...(Array.isArray(value.deterministicIds)
+        ? [{ node: value, path, parameterId: parameter }]
         : []),
-      ...Object.values(value).flatMap((item) => visit(item, parameter)),
+      ...Object.entries(value).flatMap(([key, item]) => visit(item, [...path, key], parameter)),
     ];
   };
-  return visit(feature, null);
+  return visit(feature, [], null);
 };
 
+/** The input a pick belongs to, wherever it stands in its lists. */
+const inputOf = ({ path }: Pick) => path.filter((key) => !/^\d+$/.test(key)).join();
+
+/** What an edit did to a feature: as it is in main, as the draft knew it, and as it was sent. */
+export interface FeatureEdit {
+  readonly from: OnshapeFeature;
+  readonly base: OnshapeFeature;
+  readonly to: OnshapeFeature;
+}
+
 /**
- * The picks of a feature Onshape has just added that find no geometry, although it may report `OK`.
- * Only the answer to the add proves this. A feature list may leave out ids for no reason.
+ * The picks of a feature on the branch that find no geometry, although Onshape may report `OK`. For an
+ * edited feature, `edit` excuses each pick that found nothing in main either and that the draft left
+ * alone. The draft may have moved it within its input, and may still have the ids it once had. While a
+ * feature is suppressed its picks say nothing.
  */
-export const lostPicks = (added: OnshapeFeature) =>
-  // A suppressed feature is not built, so its picks say nothing.
-  added.suppressed === true ? [] : picksOf(added).filter(({ isEmpty }) => isEmpty);
+export const lostPicks = (feature: OnshapeFeature, edit: FeatureEdit | null) => {
+  if (feature.suppressed === true) return [];
+  const known = edit === null || edit.from.suppressed === true ? [] : picksOf(edit.from);
+  const lostBefore = known.filter(({ node }) => !hasIds(node));
+  // The second holds what main has gained since the sync, which the draft never saw.
+  const untouched = edit === null ? [] : [...picksOf(edit.base), ...picksOf(edit.from)];
+  return picksOf(feature).filter((pick) => {
+    if (hasIds(pick.node)) return false;
+    const sent = edit === null ? undefined : valueAt(edit.to, pick.path);
+    if (!isJsonObject(sent)) return true;
+    const input = inputOf(pick);
+    // Main still finds this very pick, so the excuse belongs to another one.
+    const isAliveInMain =
+      !hasQuery(sent) &&
+      hasIds(sent) &&
+      known.some(
+        (one) =>
+          inputOf(one) === input &&
+          !hasQuery(one.node) &&
+          sameFeatureJson(one.node.deterministicIds, sent.deterministicIds),
+      );
+    if (isAliveInMain) return true;
+    const wasLeftAlone =
+      hasQuery(sent) ||
+      untouched.some((one) => inputOf(one) === input && !isEdited(one.node, sent));
+    const at = lostBefore.findIndex(
+      (old) =>
+        inputOf(old) === input &&
+        (hasQuery(sent) ? old.node.queryString === sent.queryString : !hasQuery(old.node)),
+    );
+    if (!wasLeftAlone || at === -1) return true;
+    // Each excuses one, so a copy of it is a pick of the draft's own.
+    lostBefore.splice(at, 1);
+    return false;
+  });
+};
 
 /** True when a list has picks but no ids at all, so it says nothing about any of them. */
 export const lacksIds = (features: ReadonlyArray<OnshapeFeature>) => {
   const picks = features.flatMap(picksOf);
-  return picks.length > 0 && picks.every(({ isEmpty }) => isEmpty);
+  return picks.length > 0 && picks.every(({ node }) => !hasIds(node));
 };
 
 export const sameFeaturesButForIds = (
