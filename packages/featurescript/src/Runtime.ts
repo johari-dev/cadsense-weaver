@@ -255,6 +255,7 @@ export class FeatureScriptRuntime {
     let geometryBeforeLast = model.geometry;
     for (const [index, step] of steps.entries()) {
       geometryBeforeLast = model.geometry;
+      model.startPicks();
       const before = model.snapshot();
       const consoleStart = this.interpreter.console.length;
       const noticesStart = this.interpreter.notices.length;

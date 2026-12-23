@@ -61,6 +61,12 @@ export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: F
       fail: call.fail,
       unsupported: call.unsupported,
       locate: (id) => model.locate(id),
+      picked: (pick, found) => {
+        if (!model.picked(pick, found))
+          call.unsupported(
+            `The pick "${pick}" finds nothing in the local model, so what Onshape would make isn't known.`,
+          );
+      },
     },
     query,
   );

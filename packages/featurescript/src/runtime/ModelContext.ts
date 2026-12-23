@@ -150,6 +150,8 @@ export class ModelContext {
    * then stops the feature, where a custom feature's preview takes the likeliest answer.
    */
   exact = false;
+  /** Picks of the replayed feature now running that have found something (see `picked`). */
+  private readonly found = new Set<string>();
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
   /** Feature, subfeature and sketch ids by the order they first started, for `valuesSortedById`. */
@@ -259,10 +261,26 @@ export class ModelContext {
     if (at >= 0)
       this.state = { ...this.state, patternInstances: this.patternInstances.slice(0, at) };
   }
+  /** Starts another replayed feature, whose picks haven't found anything yet. */
+  startPicks() {
+    this.found.clear();
+  }
+  /**
+   * Whether a replayed feature's pick may be used as it is: it finds something, or it did when this
+   * feature (this repeat of it, in a pattern) first used it and the feature has since changed that.
+   */
+  picked(pick: string, found: boolean): boolean {
+    const key = [...this.patternInstances.map(({ id }) => id.join(".")), pick].join(" ");
+    if (found) this.found.add(key);
+    return this.found.has(key);
+  }
   /**
    * The feature an id means inside a pattern instance. Features run there under the instance's id,
    * so they name every other feature under it too; one the pattern doesn't repeat is the original,
    * or its repeat in a pattern around this one.
+   *
+   * Onshape files what an operation makes under the operation's own name too, so a replayed query
+   * may ask for `makeId("Plate") + "opExtrude"`: here that's the operation `Plate`.
    */
   locate(id: readonly string[]): readonly string[] {
     let found = id;
@@ -276,7 +294,10 @@ export class ModelContext {
       );
       found = [...(around?.id ?? []), ...found.slice(instance.length)];
     }
-    return found;
+    const [name, operation] = [found.at(-1), found.slice(0, -1)];
+    return this.exact && name !== undefined && this.operation(operation)?.builtin === name
+      ? operation
+      : found;
   }
 
   private find(token: number | null, id: FsValue): number | undefined {

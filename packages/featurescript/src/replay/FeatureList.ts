@@ -94,7 +94,9 @@ function onlyQueries(expression: Expression): boolean {
     case "Call":
       return (
         expression.callee.kind === "Identifier" &&
-        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector|normalize)$/.test(expression.callee.name) &&
+        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector|normalize)$/.test(
+          expression.callee.name,
+        ) &&
         expression.args.every(onlyQueries)
       );
     default:
@@ -248,14 +250,31 @@ function quantity(expression: string): string {
   return `(${parts.join("")})`;
 }
 
+/**
+ * The Part Studio's own geometry by its transient id, which is the same in every Part Studio.
+ * Onshape saves a sketch's ties to it as only that id. All other ids depend on the features before.
+ */
+const DEFAULT_GEOMETRY: Readonly<Record<string, string>> = {
+  IB: `qCreatedBy(makeId("Origin"), EntityType.VERTEX)`,
+  JCC: `qCreatedBy(makeId("Front"), EntityType.FACE)`,
+  JDC: `qCreatedBy(makeId("Top"), EntityType.FACE)`,
+  JEC: `qCreatedBy(makeId("Right"), EntityType.FACE)`,
+};
+
 const query = (json: QueryJson): string => {
   const given = json.queryString?.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
   if (given) return safeQuery(given);
   // A new feature may name just the sketch. Onshape fills in this query when it's sent there.
   if (kindOf(json) === "IndividualSketchRegionQuery" && json.featureId)
     return `qSketchRegion(id + ${literal(json.featureId)}, ${json.filterInnerLoops === true})`;
-  return unreplayable("A pick saved only as a transient id");
+  const defaults = (json.deterministicIds ?? []).map((id) => DEFAULT_GEOMETRY[id]);
+  return defaults.length > 0 && defaults.every((found) => found !== undefined)
+    ? `qUnion([${defaults.join(", ")}])`
+    : unreplayable("A pick saved only as a transient id");
 };
+/** A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`). */
+const picked = (parameterId: string, text: string, index: number) =>
+  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${parameterId} ${index + 1}`)}}) as Query)`;
 
 function parameterValue(
   parameter: ParameterJson,
@@ -277,8 +296,10 @@ function parameterValue(
     case "ParameterQueryList": {
       const given = reference(parameter.parameterId);
       return given === undefined
-        ? `qUnion([${(parameter.queries ?? []).map(query).join(", ")}])`
-        : safeQuery(given);
+        ? `qUnion([${(parameter.queries ?? [])
+            .map((pick, index) => picked(parameter.parameterId, query(pick), index))
+            .join(", ")}])`
+        : picked(parameter.parameterId, safeQuery(given), 0);
     }
     case "ParameterArray":
       return `[${(parameter.items ?? []).map((item) => definition(item.parameters)).join(", ")}]`;

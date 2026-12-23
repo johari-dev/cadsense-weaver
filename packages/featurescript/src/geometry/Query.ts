@@ -35,6 +35,11 @@ export interface QueryEnv {
   readonly unsupported: (message: string) => never;
   /** The feature an id means where the query is asked (see `ModelContext.locate`). */
   readonly locate: (id: readonly string[]) => readonly string[];
+  /**
+   * Told whether a replayed feature's pick, by its input, found anything. One that never did stops
+   * the feature: built without it, the feature would be another one than Onshape's.
+   */
+  readonly picked?: (pick: string, found: boolean) => void;
 }
 
 /** Field of a query map, untagged. */
@@ -181,6 +186,12 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const ofType = (entities: readonly Entity[]) =>
     entityType ? entities.filter((entity) => entity.type === entityType) : [...entities];
 
+  const pick = map.getField("replayedPick");
+  if (typeof pick === "string") {
+    const found = evaluateQuery(env, map.set("replayedPick", undefined));
+    env.picked?.(pick, found.length > 0);
+    return found;
+  }
   if (map.getField("savedPick") === true) return evaluatePick(env, map);
 
   switch (type) {
