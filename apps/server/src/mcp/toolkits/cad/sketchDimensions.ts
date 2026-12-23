@@ -1,10 +1,9 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
-import * as Equal from "effect/Equal";
 import type * as Schema from "effect/Schema";
 
 import type { CadProblem } from "./check.ts";
 import { lengthOf } from "./expression.ts";
-import { inputsOf, isObject, type JsonObject, withoutNoise } from "./feature.ts";
+import { inputsOf, isObject, type JsonObject } from "./feature.ts";
 
 type Json = Schema.Json;
 type Point = readonly [x: number, y: number];
@@ -16,7 +15,7 @@ type Curve =
 const objects = (value: Json | undefined): ReadonlyArray<JsonObject> =>
   Array.isArray(value) ? value.filter(isObject) : [];
 const textOf = (parameter: JsonObject | undefined) =>
-  typeof parameter?.value === "string" ? parameter.value : undefined;
+  typeof parameter?.value === "string" && parameter.value !== "" ? parameter.value : undefined;
 
 /** What a sketch draws, in meters from its origin, by the names constraints use. */
 interface Drawing {
@@ -239,6 +238,15 @@ const backwardsIn = (
   return objects(sketch.constraints).every(holds) ? found : null;
 };
 
+const sizeAndSide = ({ parameters }: JsonObject) => {
+  const inputs = inputsOf(parameters);
+  return JSON.stringify([
+    inputs.get("direction")?.value,
+    inputs.get("alignment")?.value,
+    inputs.get("length")?.expression,
+  ]);
+};
+
 const describe = (direction: Backwards["direction"], meters: number) =>
   `${Number((Math.abs(meters) * 1000).toFixed(3))} mm ${
     direction === "HORIZONTAL"
@@ -263,13 +271,16 @@ export const backwardsDimensions = (
   const position = new Map<string, number>(
     features.map(({ featureId }, index) => [featureId, index]),
   );
-  /** Also when its sketch was deleted and added again under another id. */
+  /**
+   * Also when its sketch was deleted and added again. Onshape saves references in another form and
+   * ids may be new, so a dimension of the same size and direction counts as the same one.
+   */
   const isOld = (sketchId: string, dimension: JsonObject) =>
     draft.baseFeatures.some(({ featureId, constraints }) =>
       objects(constraints).some(
         (old) =>
           (featureId === sketchId && old.entityId === dimension.entityId) ||
-          Equal.equals(withoutNoise(old), withoutNoise(dimension)),
+          sizeAndSide(old) === sizeAndSide(dimension),
       ),
     );
   /** Drawings of earlier sketches where every constraint holds, and null for the others. */

@@ -1510,13 +1510,32 @@ live("leaves a dimension alone that Onshape solved before its hole moved past th
 
 live("leaves a dimension alone that Onshape solved, when its sketch is added again", () =>
   Effect.gen(function* () {
-    const turned = dimension("x", originPoint, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "20 mm");
-    const agent = yield* connect([drawing("before", { a: [20, 20] }, [turned])]);
+    const turned = (id: string, hole: string) =>
+      dimension(id, originPoint, `${hole}.center`, "HORIZONTAL", "ANTI_ALIGNED", "20 mm");
+    const sent = turned("x", "a");
+    // Onshape saves the reference without its query, and adds fields of its own.
+    const stored = {
+      ...sent,
+      index: 4,
+      helpParameters: [],
+      hasOffsetData1: false,
+      parameters: [
+        {
+          btType: "BTMParameterQueryList-148",
+          parameterId: "externalFirst",
+          queries: [
+            { btType: "BTMIndividualQuery-138", queryString: "", deterministicIds: ["IB"] },
+          ],
+        },
+        ...sent.parameters.slice(1),
+      ],
+    };
+    const agent = yield* connect([drawing("before", { a: [20, 20] }, [stored])]);
     const { problems } = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [
         { action: "delete", featureId: "before" },
-        add(drawing("again", { a: [20, 20] }, [turned])),
+        add(drawing("again", { b: [20, 20] }, [turned("y", "b")])),
       ],
     });
     expect(problems).toEqual([]);
