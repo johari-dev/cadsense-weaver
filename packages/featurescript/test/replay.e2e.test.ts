@@ -1835,7 +1835,10 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const wires = replay([
       block[0]!,
       feature("Comp_1", "compositeCurve", [
-        written("edges", 'qCreatedBy(makeId("Block_1"), EntityType.EDGE)'),
+        written(
+          "edges",
+          'qBodyType(qCreatedBy(makeId("Block_1"), EntityType.EDGE), BodyType.WIRE)',
+        ),
       ]),
       feature("Delete_1", "deleteBodies", [
         picks("entities", made("DUMMY", "BODY", "Comp_1/opExtractWires/opExtractWires")),
@@ -1920,7 +1923,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(lofted.last.status, why(lofted)).toBe("OK");
     expect(lofted.volumes[0]).toBeCloseTo(8000, 6);
     expect(why(profiles(low, high, 'qSketchRegion(makeId("Gone_1"))'))).toMatch(
-      /"sheetProfilesArray\/3\/sheetProfileEntities 1" finds nothing/,
+      /"sheetProfilesArray\/3\/sheetProfileEntities 1, SKETCH_REGION of Gone_1" finds nothing/,
     );
     // Deleting a body uses its pick up: what it found is gone by the time std looks again.
     const deleted = replay([
