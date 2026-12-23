@@ -8,6 +8,7 @@ import {
   CadBatch,
   CadBatchId,
   CadDraft,
+  CadDraftVersion,
   CadDraftVersionSummary,
   CadOperation,
 } from "./cadBatch.ts";
@@ -21,8 +22,8 @@ export const CAD_WS_METHODS = {
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
-  listDraftVersions: "cad.listDraftVersions",
-  restoreDraftVersion: "cad.restoreDraftVersion",
+  readHistory: "cad.readHistory",
+  readDraftVersion: "cad.readDraftVersion",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   apply: "cad.apply",
   merge: "cad.merge",
@@ -136,14 +137,11 @@ export const CadUpdateDraftInput = Schema.Struct({
 });
 export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
 
-/** Saves an older version's features as a new version, so restoring can itself be undone. */
-export const CadRestoreDraftVersionInput = Schema.Struct({
+export const CadReadDraftVersionInput = Schema.Struct({
   ...CadThreadInput.fields,
-  /** The current draft, as for any other edit. */
   revision: NonNegativeInt,
-  restoreRevision: NonNegativeInt,
 });
-export type CadRestoreDraftVersionInput = typeof CadRestoreDraftVersionInput.Type;
+export type CadReadDraftVersionInput = typeof CadReadDraftVersionInput.Type;
 
 export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
 export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
@@ -214,16 +212,17 @@ const CadUpdateDraftRpc = Rpc.make(CAD_WS_METHODS.updateDraft, {
   error: localError,
 });
 
-/** Recent versions, newest first, starting with the current one. */
-const CadListDraftVersionsRpc = Rpc.make(CAD_WS_METHODS.listDraftVersions, {
+/** Newest first, starting with the current version. */
+const CadReadHistoryRpc = Rpc.make(CAD_WS_METHODS.readHistory, {
   payload: CadThreadInput,
   success: Schema.Array(CadDraftVersionSummary),
   error: localError,
 });
 
-const CadRestoreDraftVersionRpc = Rpc.make(CAD_WS_METHODS.restoreDraftVersion, {
-  payload: CadRestoreDraftVersionInput,
-  success: CadUpdateDraftResult,
+/** To restore a version, send `updateDraft` the operations that lead back to it. */
+const CadReadDraftVersionRpc = Rpc.make(CAD_WS_METHODS.readDraftVersion, {
+  payload: CadReadDraftVersionInput,
+  success: CadDraftVersion,
   error: localError,
 });
 
@@ -241,8 +240,8 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadSyncRpc,
   CadReadDraftRpc,
   CadUpdateDraftRpc,
-  CadListDraftVersionsRpc,
-  CadRestoreDraftVersionRpc,
+  CadReadHistoryRpc,
+  CadReadDraftVersionRpc,
   CadSubscribeLocalCopyRpc,
 );
 

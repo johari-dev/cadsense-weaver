@@ -47,8 +47,8 @@ export const CadDraft = Schema.Struct({
 });
 export type CadDraft = typeof CadDraft.Type;
 
-/** `user` for edits made in the app, `agent` for agent tools and direct edits to the working files. */
-export const CadDraftAuthor = Schema.Literals(["user", "agent"]);
+/** `files` is a direct save of the working files, which either a person or an agent may have made. */
+export const CadDraftAuthor = Schema.Literals(["user", "agent", "files"]);
 export type CadDraftAuthor = typeof CadDraftAuthor.Type;
 
 /** A saved version without its features, for listing. */
@@ -60,8 +60,8 @@ export const CadDraftVersionSummary = Schema.Struct({
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 
 /**
- * The draft as one edit left it. Versions belong to the base they were edited from: restored onto a
- * newer base, they would undo what others changed in Onshape since. Import and sync drop them.
+ * The draft as one edit left it. Import and sync start the history over: a version from an older base
+ * would undo what others changed in Onshape since.
  */
 export const CadDraftVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
