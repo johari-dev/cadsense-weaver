@@ -13,6 +13,7 @@ import {
   type CadLocalError,
   CadRequestError,
   type CadThreadInput,
+  OnshapeBlockedError,
   type OnshapeError,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -48,15 +49,15 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import {
+  countMoves,
   diffFeatures,
   findMismatch,
   findUnstored,
   holdsPlan,
-  insertionIndex,
   lacksIds,
   lostPicks,
+  planBar,
   needsNodeIds,
-  orderAfter,
   planSteps,
   sameFeaturesButForIds,
   toSend,
@@ -88,6 +89,15 @@ export class CadBatches extends Context.Service<
 const SHAPE_TIMEOUT = Duration.minutes(2);
 
 const FACE_MAKERS_TIMEOUT = "30 seconds";
+
+/**
+ * Onshape allows about 90 moves of the rollback bar. Up to this many are made the way that is known to
+ * work there. More would run out, so they are made in one pass, which nobody has seen on real Onshape.
+ */
+const PROVEN_BAR_MOVES = 40;
+
+/** What to tell the user when they have run out. When Onshape really allows more again is not known. */
+const BAR_MOVES_RETURN_AFTER_SECONDS = 60 * 60;
 
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
@@ -576,29 +586,39 @@ const make = Effect.gen(function* () {
     start: Features,
   ) {
     const { steps } = stepsOf(job.saved, start);
+    const working = job.saved.workingFeatures;
+    const moveBar = Effect.fnUntraced(function* (to: number) {
+      if (!job.saved.movedRollbackBar) yield* job.set({ ...job.saved, movedRollbackBar: true });
+      return yield* job.onshape.moveRollbackBar(branchId, to);
+    });
+    const proven = planBar({ start, working, steps, way: "there-and-back" });
+    const isProven = countMoves(proven) <= PROVEN_BAR_MOVES;
+    const moves = isProven ? proven : planBar({ start, working, steps, way: "one-pass" });
+
     for (const [index, step] of steps.entries()) {
       const { saved } = job;
       const { featureIds } = saved.batch;
       yield* job.setState({ _tag: "applying", appliedOperations: step.operationIndex });
 
       const sent = rejected("operation", step.operationIndex);
+      const { before: planned, after } = moves[index]!;
+      // Nothing has been sent yet, so this is the time to find out that it cannot be finished. Only the
+      // answer to a move tells how many are left, so one is made even to where the bar already is.
+      const isFirstOfMany = index === 0 && !isProven;
+      const before = planned ?? (isFirstOfMany ? start.length : null);
+      if (before !== null) {
+        const left = yield* moveBar(before).pipe(sent);
+        const needed = countMoves(moves) - (planned === null ? 0 : 1);
+        if (isFirstOfMany && left !== null && left < needed) {
+          return yield* new OnshapeBlockedError({
+            reason: "limited",
+            retryAfterSeconds: BAR_MOVES_RETURN_AFTER_SECONDS,
+          });
+        }
+      }
 
       if (step._tag === "add") {
         const placeholder = step.feature.featureId;
-        const working = saved.workingFeatures;
-        const current = orderAfter({
-          start: start,
-          working,
-          steps,
-          count: index,
-          featureIds,
-        });
-        const at = insertionIndex({ working, current, featureIds, placeholder });
-        const inMiddle = at < current.length;
-        if (inMiddle) {
-          yield* job.set({ ...job.saved, movedRollbackBar: true });
-          yield* job.onshape.moveRollbackBar(branchId, at).pipe(sent);
-        }
         const added = yield* job.onshape
           .addFeature(branchId, toSend(step.feature, featureIds))
           .pipe(sent);
@@ -621,9 +641,6 @@ const make = Effect.gen(function* () {
           const problems = [lostPickProblem(added, step.operationIndex, lost.parameterId)];
           return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
         }
-        if (inMiddle) {
-          yield* job.onshape.moveRollbackBar(branchId, current.length + 1).pipe(sent);
-        }
       } else if (step._tag === "update") {
         const answer = yield* job.onshape
           .updateFeature(branchId, toSend(step.to, featureIds))
@@ -644,6 +661,7 @@ const make = Effect.gen(function* () {
         );
         yield* job.set({ ...job.saved, landedSteps: index + 1 });
       }
+      if (after !== null) yield* moveBar(after).pipe(sent);
     }
   });
 

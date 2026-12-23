@@ -310,7 +310,7 @@ export const planSteps = (input: {
 };
 
 /** Where a new feature goes: before the next draft feature that already exists, or at the end. */
-export const insertionIndex = (input: {
+const insertionIndex = (input: {
   readonly working: ReadonlyArray<OnshapeFeature>;
   readonly current: ReadonlyArray<OnshapeFeatureId>;
   readonly featureIds: FeatureIds;
@@ -342,6 +342,66 @@ export const orderAfter = (input: {
     },
     input.start.map(({ featureId }) => featureId),
   );
+
+/** Where the rollback bar goes around one step: a place in the list, or null to leave it. */
+interface BarMoves {
+  readonly before: number | null;
+  readonly after: number | null;
+}
+
+/**
+ * Where to put the bar for each step, starting and finishing at the end. A new feature goes in at the
+ * bar. `there-and-back` returns to the end after each one, which is two moves. `one-pass` only moves
+ * down the list: neighbors share a move, and an edit waits until the bar is below its feature.
+ */
+export const planBar = (input: {
+  readonly start: ReadonlyArray<OnshapeFeature>;
+  readonly working: ReadonlyArray<OnshapeFeature>;
+  readonly steps: ReadonlyArray<BatchStep>;
+  readonly way: "there-and-back" | "one-pass";
+}): ReadonlyArray<BarMoves> => {
+  const { working, steps } = input;
+  let current: ReadonlyArray<OnshapeFeatureId> = input.start.map(({ featureId }) => featureId);
+  let bar = current.length;
+  const placeOf = (step: BatchStep & { readonly _tag: "add" }) =>
+    insertionIndex({ working, current, featureIds: {}, placeholder: step.feature.featureId });
+  /** Where the next new feature goes, or the end. An edit can be made there if it is further up. */
+  const nextStop = (index: number) => {
+    const next = steps.slice(index).find((step) => step._tag === "add");
+    return next === undefined ? current.length : placeOf(next);
+  };
+
+  return steps.map((step, index): BarMoves => {
+    let wanted = bar;
+    if (step._tag === "delete") wanted = current.length;
+    else if (step._tag === "add") wanted = placeOf(step);
+    else {
+      const edited = current.indexOf(step.to.featureId);
+      const stop = nextStop(index);
+      // Someone may have moved features in main, so the next place can also be above the edit.
+      if (edited >= bar || (input.way === "one-pass" && index === 0)) {
+        wanted = stop > edited ? stop : current.length;
+      }
+    }
+    const before = wanted === bar ? null : wanted;
+    bar = wanted;
+
+    if (step._tag === "add") {
+      current = current.toSpliced(bar, 0, step.feature.featureId);
+      bar += 1;
+    } else if (step._tag === "delete") {
+      current = current.filter((id) => id !== step.featureId);
+      bar = current.length;
+    }
+    const returns = input.way === "there-and-back" || index === steps.length - 1;
+    const after = returns && bar !== current.length ? current.length : null;
+    if (after !== null) bar = after;
+    return { before, after };
+  });
+};
+
+export const countMoves = (moves: ReadonlyArray<BarMoves>) =>
+  moves.flatMap(({ before, after }) => [before, after]).filter((move) => move !== null).length;
 
 const isConstraint = ({ btType }: JsonObject) => btType === "BTMSketchConstraint-2";
 
