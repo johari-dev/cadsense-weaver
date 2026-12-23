@@ -284,12 +284,16 @@ live("starts a new part where there is none, and never in the place of another",
     yield* agent.refusal("cad_start", { discardRevision: built.revision });
     expect(yield* mirror.readDraft({ threadId: mine })).toEqual(built);
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
 
-    // A Part Studio without a single edit is somebody's all the same.
-    const other = yield* connect(bracket.features);
-    const imported = yield* other.copies.mirror.readDraft({ threadId: mine });
-    expect(yield* other.refusal("cad_start")).toContain("already has a part");
-    expect(yield* other.copies.mirror.readDraft({ threadId: mine })).toEqual(imported);
+live("does not start a part in the place of a Part Studio nobody has edited", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { mirror } = agent.copies;
+    const imported = yield* mirror.readDraft({ threadId: mine });
+    expect(yield* agent.refusal("cad_start")).toContain("already has a part");
+    expect(yield* mirror.readDraft({ threadId: mine })).toEqual(imported);
   }),
 );
 
