@@ -38,6 +38,8 @@ export interface Interference {
   readonly after?: Effect.Effect<void>;
   /** `request` never arrives, `answer` is lost after the call took effect. */
   readonly lose?: "request" | "answer";
+  /** Takes effect twice and gives the second answer, as when a browser sends it again. */
+  readonly twice?: true;
   /** Answers this without doing anything. */
   readonly answer?: Partial<OnshapeResponse> & { readonly status: number };
   readonly fail?: OnshapeError;
@@ -406,9 +408,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         return yield* new OnshapeUnavailableError({ maybeSent: true });
       }
       const answered = interference?.answer;
+      if (interference?.twice) perform(request);
       const response = answered ? { headers: {}, ...answered } : perform(request);
       if (interference?.lose === "answer") log("connection lost (it took effect)");
-      else log(String(response.status));
+      else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
       if (interference?.after) yield* interference.after;
       if (interference?.lose === "answer") {
         return yield* new OnshapeUnavailableError({ maybeSent: true });

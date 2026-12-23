@@ -21,5 +21,8 @@ it("tells a lost server from a broken download", async () => {
   expect(await reasonFor(url, 101)).toBe("broken");
   expect(await reasonFor(new URL("/no-such-file.cadm", location.href).href, 100)).toBe("broken");
   URL.revokeObjectURL(url);
-  expect(await reasonFor(url, 100)).toBe("lost");
+  // Never worked, because a worker can still fetch a URL for a moment after it is revoked.
+  expect(await reasonFor(`blob:${location.origin}/00000000-0000-0000-0000-000000000000`, 100)).toBe(
+    "lost",
+  );
 });
