@@ -241,6 +241,11 @@ export const CadBatch = Schema.Struct({
   checkedBranch: Schema.NullOr(OnshapeMicroversionId),
   /** Temporary branches replaced because main moved. Apply waits until discard has removed them. */
   replacedBranchIds: Schema.Array(OnshapeWorkspaceId),
+  /**
+   * An earlier merge got no answer, and main has changed since, so main may hold some of these changes
+   * already. Absent once that is settled. A merge that is still open says so by its state.
+   */
+  mayBeInMain: Schema.optionalKey(Schema.Literal(true)),
   /** Onshape's id for each added feature sent so far, by placeholder. */
   featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
   createdAt: IsoDateTime,

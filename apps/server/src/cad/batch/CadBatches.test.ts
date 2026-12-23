@@ -19,6 +19,7 @@ import {
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeSignedOutError,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionMismatchError,
   type OnshapeWorkspaceId,
@@ -2539,6 +2540,235 @@ scenario("R6 Discard says so when part of a lost merge may be in main", (world) 
   }),
 );
 
+scenario("R6 a batch keeps saying that main may hold part of a lost merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    assert.notProperty(yield* world.settled, "mayBeInMain");
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+
+    // The check cannot tell what became of it.
+    const checked = yield* world.merge;
+    assert.strictEqual(checked.state._tag, "ready-to-merge");
+    assert.isTrue(checked.mayBeInMain);
+    yield* world.restart;
+    assert.isTrue((yield* world.read)!.mayBeInMain);
+    // Main has moved, so this goes to a new branch and finds their edit.
+    yield* world.merge;
+    const again = yield* world.settled;
+    assert.strictEqual(again.state._tag, "conflicted");
+    assert.isTrue(again.mayBeInMain);
+  }),
+);
+
+const isMainVersionRead =
+  ({ mainId }: World["onshape"]) =>
+  (call: OnshapeCall) =>
+    call.path.includes(mainId) && call.path.endsWith("/currentmicroversion");
+
+scenario("R6 a lost merge lands while the user confirms the next one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    yield* world.settled;
+    // Main is unchanged, so there is no doubt yet.
+    assert.notProperty(yield* world.merge, "mayBeInMain");
+    let reads = 0;
+    onshape.interfere({
+      on: (call) => isMainVersionRead(onshape)(call) && ++reads === 2,
+      before: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm")),
+      ),
+    });
+    yield* world.merge;
+    assert.isTrue((yield* world.settled).mayBeInMain);
+    assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+  }),
+);
+
+scenario("R6 a batch from before learns of the doubt with the click on Merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 5 mm", setValue("Boss", "depth", "5 mm"));
+    yield* world.merge;
+    yield* world.merge;
+    yield* world.settled;
+    // As an older version saved it.
+    const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+    delete saved.batch.mayBeInMain;
+    NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+    yield* world.restart;
+    assert.notProperty(yield* world.read, "mayBeInMain");
+    const merges = onshape.calls.filter(isMerge).length;
+    const told = yield* world.merge;
+    assert.strictEqual(told.state._tag, "ready-to-merge");
+    assert.isTrue(told.mayBeInMain);
+    assert.strictEqual(onshape.calls.filter(isMerge).length, merges, "merged without saying so");
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+  }),
+);
+
+for (const [title, interference] of [
+  ["refused", { answer: { status: 409, body: { message: "Not now" } } }],
+  ["not sent, because the user was signed out", { fail: new OnshapeSignedOutError() }],
+] as const) {
+  scenario(`R6 a merge that was ${title} leaves no doubt`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, ...interference });
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "failed");
+      onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+      onshape.interfere({ on: isDeleteBranch, answer: { status: 403, body: { message: "No" } } });
+      yield* world.discard;
+      const { state, ...batch } = yield* world.settled;
+      assert.strictEqual(state._tag, "failed");
+      assert.notProperty(batch, "mayBeInMain");
+      assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: false });
+    }),
+  );
+}
+
+const alreadyMerged = { answer: { status: 409, body: { message: "Already merged" } } };
+const overTheLimit = { fail: new OnshapeBlockedError({ reason: "limited" }) };
+const signedOut = { fail: new OnshapeSignedOutError() };
+for (const [title, second, canReadMain] of [
+  ["is refused", alreadyMerged, true],
+  ["is refused, and main cannot be read right then", alreadyMerged, false],
+  ["is over the limit", overTheLimit, true],
+  ["is over the limit, and main cannot be read right then", overTheLimit, false],
+  ["finds the user signed out", signedOut, false],
+] as const) {
+  scenario(`R4 R6 M6 a merge arrives twice, and the second one ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, twice: true, ...second });
+      if (!canReadMain) {
+        onshape.interfere({
+          on: (call) => isMainVersionRead(onshape)(call) && onshape.calls.some(isMerge),
+          fail: new OnshapeUnavailableError({ maybeSent: true }),
+        });
+      }
+      yield* world.merge;
+      // Main holds the whole batch, so nothing may say that the merge did not go through.
+      assert.deepEqual((yield* world.settled).state, { _tag: "interrupted", during: "merging" });
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+    }),
+  );
+}
+
+scenario("R4 R6 a merge is refused right after someone else changed main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      ...alreadyMerged,
+      before: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm")),
+      ),
+    });
+    yield* world.merge;
+    assert.deepEqual((yield* world.settled).state, { _tag: "interrupted", during: "merging" });
+    yield* world.merge;
+    const checked = yield* world.settled;
+    assert.strictEqual(checked.state._tag, "ready-to-merge");
+    assert.isTrue(checked.mayBeInMain);
+  }),
+);
+
+scenario("R6 main has changed since a lost merge, and its list cannot be read", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 5 mm", setValue("Boss", "depth", "5 mm"));
+    onshape.interfere({
+      on: (call) => call.path.includes(onshape.mainId) && call.path.endsWith("/features"),
+      fail: new OnshapeUnavailableError({ maybeSent: true }),
+    });
+    yield* Effect.exit(world.merge);
+    assert.isTrue((yield* world.read)!.mayBeInMain);
+  }),
+);
+
+scenario("R6 a lost merge stays open when the next one is refused", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 5 mm", setValue("Boss", "depth", "5 mm"));
+    yield* world.merge;
+    yield* world.merge;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, answer: { status: 409, body: { message: "Not now" } } });
+    yield* world.merge;
+    const refused = yield* world.settled;
+    assert.strictEqual(refused.state._tag, "failed");
+    assert.isTrue(refused.mayBeInMain);
+    assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: true });
+  }),
+);
+
+for (const [title, act] of [
+  ["never arrived, and main is unchanged", () => undefined],
+  [
+    "landed after all",
+    ({ onshape }: World) => {
+      const [branch] = onshape.branches();
+      onshape.edit(onshape.mainId, "(the lost merge lands now)", () => branch!.studio.features);
+    },
+  ],
+] as const) {
+  scenario(`R6 a lost merge that ${title} leaves no doubt`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      act(world);
+      yield* world.merge;
+      assert.notProperty(yield* world.settled, "mayBeInMain");
+    }),
+  );
+}
+
 for (const [title, theirBoss, recheck] of [
   ["conflicts", "9 mm", "conflicted"],
   ["passes", "5 mm", "ready-to-merge"],
@@ -2718,6 +2948,7 @@ scenario("U1 R10 a landed merge is found while a replacement branch is unconfirm
     yield* world.settled;
     yield* world.merge;
     onshape.edit(onshape.mainId, "fillet radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
+    assert.isTrue((yield* world.merge).mayBeInMain, "said before anything else happens");
     onshape.interfere({ on: isCreateBranch, lose: "answer" });
     yield* world.merge;
     yield* world.settled;
