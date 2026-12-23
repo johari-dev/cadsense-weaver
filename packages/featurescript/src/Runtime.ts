@@ -6,6 +6,8 @@ import type { Entity, GeometryState } from "./geometry/Model.ts";
 import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
+import { PartStudio } from "./replay/PartStudio.ts";
+import { featureListModule } from "./replay/FeatureList.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -130,6 +132,11 @@ export interface FeatureStep {
   readonly id?: string;
 }
 
+const modelOf = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
+
+/** Where a Part Studio's std enums are looked up. */
+const SCOPE = `FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n`;
+
 /** Several features run in order in one context, like a Part Studio's feature list. */
 export interface PartStudioRun {
   readonly features: readonly FeatureRun[];
@@ -229,14 +236,8 @@ export class FeatureScriptRuntime {
       readonly skipFaults?: boolean;
     } = {},
   ): PartStudioRun {
-    const context = this.callStd("context.fs", "newContext");
-    const model = (untag(context) as FsBuiltin<ModelContext>).native;
-    model.exact = steps.some((step) => step.id !== undefined);
-    if (model.oc)
-      this.callStd("defaultFeatures.fs", "addDefaultFeatures", [
-        context,
-        this.stdValue("units.fs", "meter"),
-      ]);
+    const context = this.newContext(steps.some((step) => step.id !== undefined));
+    const model = modelOf(context);
     if (options.base) {
       if (!model.oc)
         throw new Error(
@@ -255,71 +256,9 @@ export class FeatureScriptRuntime {
     let geometryBeforeLast = model.geometry;
     for (const [index, step] of steps.entries()) {
       geometryBeforeLast = model.geometry;
-      const before = model.snapshot();
-      const consoleStart = this.interpreter.console.length;
-      const noticesStart = this.interpreter.notices.length;
-      const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
-      let fault: RunFault | null = null;
-      try {
-        const feature = this.interpreter.topLevelValue(step.module, step.feature);
-        this.interpreter.callFunction(
-          feature,
-          step.id === undefined
-            ? [context, id, step.definition ?? FsMap.empty]
-            : [context, this.callStd("context.fs", "newId")],
-        );
-      } catch (error) {
-        if (error instanceof FsFault)
-          fault = { reason: error.reason, message: error.message, stack: error.fsStack };
-        else if (error instanceof FsThrow)
-          fault = {
-            reason: "internal",
-            message: `Uncaught: ${formatValue(error.value)}`,
-            stack: error.stack,
-          };
-        else throw error;
-      }
-      const status = model.status(id);
-      const statusType = untag(status.getField("statusType"));
-      const statusEnum = untag(status.getField("statusEnum"));
-      const message = untag(status.getField("statusMsg"));
-      const faulty = untag(status.getField("faultyParameters"));
-      results.push({
-        status: fault
-          ? "ERROR"
-          : statusType === "INFO" || statusType === "WARNING" || statusType === "ERROR"
-            ? statusType
-            : "OK",
-        statusEnum: typeof statusEnum === "string" ? statusEnum : null,
-        message: typeof message === "string" ? message : null,
-        faultyParameters: Array.isArray(faulty)
-          ? faulty.map(untag).filter((name) => typeof name === "string")
-          : [],
-        errorEntities: featureDisplay(model, id).errorEntities,
-        undrawnErrorEntities: featureDisplay(model, id).undrawnErrorEntities,
-        manipulators: featureDisplay(model, id).manipulators,
-        variables: model.variables(),
-        console: this.interpreter.console.slice(consoleStart),
-        fault,
-        exceptions: this.interpreter.notices
-          .slice(noticesStart)
-          // A rethrown error (`catch (error) { ...; throw error; }`) is the same value caught
-          // again; keep it once, where it was first thrown.
-          .filter(
-            (notice, i, notices) =>
-              typeof notice.value !== "object" ||
-              notices.findIndex((other) => other.value === notice.value) === i,
-          )
-          .map((notice) => ({
-            message: thrownMessage(notice.value),
-            stack: notice.stack,
-          })),
-      });
-      if (fault) {
-        // A fault skips std's own rollback; undo what the feature got done the same way.
-        model.undoFeature(before);
-        if (!options.skipFaults) break;
-      }
+      const result = this.runStep(context, step, index);
+      results.push(result);
+      if (result.fault && !options.skipFaults) break;
       options.after?.(context, index);
     }
     return {
@@ -328,5 +267,110 @@ export class FeatureScriptRuntime {
       geometryBeforeLast: model.oc ? geometryBeforeLast : null,
       oc: model.oc,
     };
+  }
+
+  /** A context holding the default features; `exact` when it replays a Part Studio. */
+  private newContext(exact: boolean): FsValue {
+    const context = this.callStd("context.fs", "newContext");
+    const model = modelOf(context);
+    model.exact = exact;
+    if (model.oc)
+      this.callStd("defaultFeatures.fs", "addDefaultFeatures", [
+        context,
+        this.stdValue("units.fs", "meter"),
+      ]);
+    return context;
+  }
+
+  /** Runs one step in `context`. Whatever a step that faults got done is undone. */
+  private runStep(context: FsValue, step: FeatureStep, index: number): FeatureRun {
+    const model = modelOf(context);
+    model.startPicks();
+    const before = model.snapshot();
+    const consoleStart = this.interpreter.console.length;
+    const noticesStart = this.interpreter.notices.length;
+    const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
+    let fault: RunFault | null = null;
+    try {
+      const feature = this.interpreter.topLevelValue(step.module, step.feature);
+      this.interpreter.callFunction(
+        feature,
+        step.id === undefined
+          ? [context, id, step.definition ?? FsMap.empty]
+          : [context, this.callStd("context.fs", "newId")],
+      );
+    } catch (error) {
+      if (error instanceof FsFault)
+        fault = { reason: error.reason, message: error.message, stack: error.fsStack };
+      else if (error instanceof FsThrow)
+        fault = {
+          reason: "internal",
+          message: `Uncaught: ${formatValue(error.value)}`,
+          stack: error.stack,
+        };
+      else throw error;
+    }
+    // A fault skips std's own rollback; undo what the feature got done the same way.
+    if (fault) model.undoFeature(before);
+    const status = model.status(id);
+    const statusType = untag(status.getField("statusType"));
+    const statusEnum = untag(status.getField("statusEnum"));
+    const message = untag(status.getField("statusMsg"));
+    const faulty = untag(status.getField("faultyParameters"));
+    return {
+      status: fault
+        ? "ERROR"
+        : statusType === "INFO" || statusType === "WARNING" || statusType === "ERROR"
+          ? statusType
+          : "OK",
+      statusEnum: typeof statusEnum === "string" ? statusEnum : null,
+      message: typeof message === "string" ? message : null,
+      faultyParameters: Array.isArray(faulty)
+        ? faulty.map(untag).filter((name) => typeof name === "string")
+        : [],
+      errorEntities: featureDisplay(model, id).errorEntities,
+      undrawnErrorEntities: featureDisplay(model, id).undrawnErrorEntities,
+      manipulators: featureDisplay(model, id).manipulators,
+      variables: model.variables(),
+      console: this.interpreter.console.slice(consoleStart),
+      fault,
+      exceptions: this.interpreter.notices
+        .slice(noticesStart)
+        // A rethrown error (`catch (error) { ...; throw error; }`) is the same value caught
+        // again; keep it once, where it was first thrown.
+        .filter(
+          (notice, i, notices) =>
+            typeof notice.value !== "object" ||
+            notices.findIndex((other) => other.value === notice.value) === i,
+        )
+        .map((notice) => ({
+          message: thrownMessage(notice.value),
+          stack: notice.stack,
+        })),
+    };
+  }
+
+  /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
+  partStudio(): PartStudio {
+    const start = this.newContext(true);
+    return new PartStudio({
+      start,
+      load: (list, references) => {
+        // The last rebuild's own, and nothing a caller loaded.
+        this.loader.unload((path) => path.startsWith("studio/"));
+        const scope = this.load("studio/scope.fs", SCOPE);
+        const { source, features } = featureListModule(
+          list,
+          (name) => this.loader.lookup(scope, name).some((found) => found.kind === "enum"),
+          references,
+        );
+        return { module: this.load("studio/features.fs", source), features };
+      },
+      run: (context, step, index) => {
+        this.interpreter.console.length = 0;
+        this.interpreter.notices.length = 0;
+        return this.runStep(context, step, index);
+      },
+    });
   }
 }

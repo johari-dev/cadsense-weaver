@@ -155,17 +155,26 @@ const TONES = {
   error: "text-destructive-foreground",
 } as const;
 
+/** An earlier merge may have landed. Shown whatever state the batch came back in. */
+const MayBeInMain = () => (
+  <T>
+    Weaver could not confirm what became of an earlier merge. Some of these changes may already be
+    in your main workspace.
+  </T>
+);
+
 function Card(props: {
+  readonly batch: CadBatch;
   readonly tone?: keyof typeof TONES;
-  readonly title: string;
   readonly children: ReactNode;
   readonly buttons?: ReactNode;
 }) {
-  const { tone = "neutral" } = props;
+  const { batch, tone = "neutral" } = props;
+  const title = useBatchTitle()(batch);
   const Icon = tone === "neutral" ? null : tone === "success" ? CheckIcon : TriangleAlertIcon;
   return (
     <section
-      aria-label={props.title}
+      aria-label={title}
       className={cn(
         CAD_SURFACE_CLASS,
         "flex max-h-[min(26rem,100%)] w-full flex-col gap-2 p-3 @2xl:w-75",
@@ -173,9 +182,15 @@ function Card(props: {
     >
       <h3 className={cn("flex items-start gap-1.5 text-sm font-semibold", TONES[tone])}>
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0" /> : null}
-        <span className="min-w-0 wrap-anywhere">{props.title}</span>
+        <span className="min-w-0 wrap-anywhere">{title}</span>
       </h3>
       <div className="flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain text-muted-foreground">
+        {/* A discarded batch says so in its own words. */}
+        {batch.mayBeInMain && batch.state._tag !== "discarded" ? (
+          <p className="text-warning-foreground">
+            <MayBeInMain />
+          </p>
+        ) : null}
         {props.children}
       </div>
       {props.buttons ? (
@@ -451,7 +466,7 @@ function ReadyToMerge(
   return (
     <Card
       tone="success"
-      title={useBatchTitle()(batch)}
+      batch={batch}
       buttons={
         <>
           <MergeButton {...props} canMerge={finished} />
@@ -524,6 +539,11 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
         variant="default"
         onConfirm={() => void actions.merge(asked)}
       >
+        {batch.mayBeInMain ? (
+          <p className="text-sm text-warning-foreground">
+            <MayBeInMain />
+          </p>
+        ) : null}
         <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
         {hasNewerChanges(batch, draft) ? (
           <p className="text-sm text-warning-foreground">
@@ -641,7 +661,6 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
   const { batch, actions, failure } = props;
   const gt = useGT();
   const messages = useMessages();
-  const title = useFailureTitle()(failure);
   const back = <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />;
   switch (failure._tag) {
     case "rebuild-failed": {
@@ -649,7 +668,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       return (
         <Card
           tone="error"
-          title={title}
+          batch={batch}
           buttons={
             <>
               <AskAgent
@@ -677,7 +696,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       return (
         <Card
           tone="error"
-          title={title}
+          batch={batch}
           buttons={
             failure.step === "discard" ? (
               <DiscardButton batch={batch} actions={actions} label={gt`Try again`} />
@@ -711,7 +730,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       return (
         <Card
           tone="error"
-          title={title}
+          batch={batch}
           buttons={
             <>
               {/* A refused "Back to draft" brings its own button. */}
@@ -740,7 +759,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       return (
         <Card
           tone="error"
-          title={title}
+          batch={batch}
           buttons={
             <>
               {/* The others stay as they are however often they are tried. */}
@@ -769,13 +788,12 @@ export function CadBatchCard(props: BatchCardProps) {
   const { batch, draft, actions, notices } = props;
   const { state } = batch;
   const gt = useGT();
-  const title = useBatchTitle()(batch);
   switch (state._tag) {
     case "draft":
     case "applying":
     case "checking":
       return (
-        <Card title={title}>
+        <Card batch={batch}>
           <p>
             <MainUntouched /> <T>You can discard these changes when this finishes.</T>
           </p>
@@ -789,7 +807,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card
           tone="warning"
-          title={title}
+          batch={batch}
           buttons={
             <>
               <AskAgent
@@ -824,7 +842,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return <ReadyToMerge {...props} problems={state.problems} />;
     case "merging":
       return (
-        <Card title={title}>
+        <Card batch={batch}>
           <p>
             <T>This cannot be cancelled.</T>
           </p>
@@ -836,7 +854,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card
           tone="warning"
-          title={title}
+          batch={batch}
           buttons={
             <>
               <CheckMergeButton batch={batch} actions={actions} />
@@ -859,7 +877,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card
           tone={isMixedMerge(batch) ? "warning" : "success"}
-          title={title}
+          batch={batch}
           buttons={<AfterMergeButtons {...props} />}
         >
           <p>
@@ -885,7 +903,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card
           tone="error"
-          title={title}
+          batch={batch}
           buttons={
             <>
               {/* A fix made in a draft from before the merge could not be applied. */}
@@ -918,7 +936,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return state.during === "merging" ? (
         <Card
           tone="warning"
-          title={title}
+          batch={batch}
           buttons={
             <>
               <CheckMergeButton batch={batch} actions={actions} />
@@ -938,7 +956,7 @@ export function CadBatchCard(props: BatchCardProps) {
       ) : (
         <Card
           tone="warning"
-          title={title}
+          batch={batch}
           buttons={
             <>
               <ResumeButton {...props} label={gt`Check and continue`} />
@@ -957,7 +975,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card
           tone="warning"
-          title={title}
+          batch={batch}
           buttons={
             <>
               {draft === null ? null : (

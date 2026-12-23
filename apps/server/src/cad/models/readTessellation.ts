@@ -81,18 +81,32 @@ const JSON_CHUNK = 0x4e4f534a;
 const BINARY_CHUNK = 0x004e4942;
 const TRIANGLES = 4;
 
-/** Reads a binary glTF that has a node for each face, named by Onshape's id, under one for its body. */
+/**
+ * Reads a binary glTF that has a node for each face, named by Onshape's id, under one for its body.
+ * A Part Studio without parts gives no bodies. Its file may leave out the scene and the binary chunk,
+ * but any geometry in it means that there are parts.
+ */
 export function readFaces(path: string): Array<TessellatedBody> {
   const file = NodeFS.readFileSync(path);
-  if (file.length < 28 || file.readUInt32LE(0) !== GLB) throw unreadable("file type");
+  if (file.length < 20 || file.readUInt32LE(0) !== GLB) throw unreadable("file type");
   if (file.readUInt32LE(8) !== file.length) throw unreadable("length");
-  const binary = 28 + file.readUInt32LE(12);
-  if (binary > file.length || file.readUInt32LE(16) !== JSON_CHUNK) throw unreadable("layout");
-  const binaryLength = file.readUInt32LE(binary - 8);
-  if (binary + binaryLength > file.length || file.readUInt32LE(binary - 4) !== BINARY_CHUNK) {
+  const jsonEnd = 20 + file.readUInt32LE(12);
+  if (jsonEnd > file.length || file.readUInt32LE(16) !== JSON_CHUNK) throw unreadable("layout");
+  const binary = jsonEnd + 8;
+  const hasBinary = jsonEnd < file.length;
+  if (hasBinary && binary > file.length) throw unreadable("layout");
+  const binaryLength = hasBinary ? file.readUInt32LE(jsonEnd) : 0;
+  if (
+    hasBinary &&
+    (binary + binaryLength > file.length || file.readUInt32LE(jsonEnd + 4) !== BINARY_CHUNK)
+  ) {
     throw unreadable("layout");
   }
-  const gltf = JSON.parse(file.toString("utf8", 20, binary - 8)) as Gltf;
+  const gltf = JSON.parse(file.toString("utf8", 20, jsonEnd)) as Gltf;
+  const hasGeometry =
+    [gltf.meshes, gltf.accessors, gltf.bufferViews].some((list) => list?.length) ||
+    gltf.nodes?.some(({ mesh }) => mesh !== undefined);
+  if (!hasGeometry) return [];
 
   const wholeNumber = (value: number, what: string) => {
     if (!Number.isInteger(value) || value < 0) throw unreadable(what);
@@ -201,6 +215,8 @@ export function readFaces(path: string): Array<TessellatedBody> {
   };
   const scene = present(gltf.scenes?.[gltf.scene ?? 0], "scene");
   for (const root of scene.nodes ?? []) visit(nodeAt(root));
+  // There is geometry, but no body leads to it, so this is not a Part Studio without parts.
+  if (bodies.length === 0) throw unreadable("scene");
   return bodies;
 }
 

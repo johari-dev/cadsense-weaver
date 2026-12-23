@@ -16,6 +16,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { isInsideComposerFloatingLayer } from "~/components/chat/composerEventScope";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -530,54 +531,78 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
 });
 
-it("returns focus to the pop-out composer when one of its menus closes", async () => {
-  const thread = threadWithHistory("menu-focus-popout", 1);
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+/** Holds back every frame of this page until `release` or disposed, as a busy computer does. */
+function holdFrames() {
+  const held: Array<FrameRequestCallback> = [];
+  const request = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((callback) => -held.push(callback));
+  const release = () => {
+    request.mockRestore();
+    for (const callback of held.splice(0)) callback(0);
+  };
+  return { release, [Symbol.dispose]: release };
+}
 
-  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
-  const popoutWindow = threadPopoutWindow(threadRef)!;
-  const popout = popoutWindow.document;
-  const trigger = await vi.waitFor(() => {
-    const button = popout.querySelector<HTMLButtonElement>('button[aria-label="GPT-5.4"]');
-    expect(button).not.toBeNull();
-    return button!;
-  });
-  // The main window keeps focus on its own field while the user works in the pop-out.
-  const mainInput = document.body.appendChild(document.createElement("input"));
-  using _mainInput = { [Symbol.dispose]: () => mainInput.remove() };
-  mainInput.focus();
-
-  await act(async () => {
-    trigger.focus();
-    trigger.click();
-  });
-  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
-  const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
-  await act(async () => {
-    popout.activeElement?.dispatchEvent(
-      new PopoutKeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+// An opened menu takes focus on the next frame, and Escape can come before that frame.
+it.each(["after", "before"] as const)(
+  "returns focus to the pop-out composer when one of its menus closes %s taking focus",
+  async (closes) => {
+    const thread = threadWithHistory(`menu-focus-popout-${closes}`, 1);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    using _environment = installFakeEnvironment([thread]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
     );
-  });
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
-  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
-  await vi.waitFor(() =>
-    expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
-  );
-});
+    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    const popoutWindow = threadPopoutWindow(threadRef)!;
+    const popout = popoutWindow.document;
+    const trigger = await vi.waitFor(() => {
+      const button = popout.querySelector<HTMLButtonElement>('button[aria-label="GPT-5.4"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    // The main window keeps focus on its own field while the user works in the pop-out.
+    const mainInput = document.body.appendChild(document.createElement("input"));
+    using _mainInput = { [Symbol.dispose]: () => mainInput.remove() };
+    mainInput.focus();
+
+    using frames = closes === "before" ? holdFrames() : undefined;
+    await act(async () => {
+      trigger.focus();
+      trigger.click();
+    });
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    if (closes === "before") expect(popout.activeElement).toBe(trigger);
+    else
+      await vi.waitFor(() =>
+        expect(isInsideComposerFloatingLayer(popout.activeElement)).toBe(true),
+      );
+    const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+    await act(async () => {
+      popout.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    frames?.release();
+
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+    await vi.waitFor(() =>
+      expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
+    );
+  },
+);
 
 it("copies the Markdown selected in a thread pop-out", async () => {
   const thread = threadWithHistory("copy-popout", 1);

@@ -251,11 +251,17 @@ export class ModuleLoader {
 
   unloadUserModules(): void {
     this.sources = new Map();
-    for (const [path, module] of this.modules) if (!module.isStd) this.modules.delete(path);
+    this.unload(() => true);
+  }
+
+  /** Forgets the user modules whose paths `gone` picks, with the operators they define. */
+  unload(gone: (path: string) => boolean): void {
+    const goes = (module: ModuleInstance) => !module.isStd && gone(module.path);
+    for (const [path, module] of this.modules) if (goes(module)) this.modules.delete(path);
     for (const [operator, list] of this.operators)
       this.operators.set(
         operator,
-        list.filter((entry) => entry.module.isStd),
+        list.filter((entry) => !goes(entry.module)),
       );
   }
 

@@ -8,6 +8,25 @@ import {
   type ParameterJson,
 } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  line,
+  regionsOf,
+  written,
+  TOP,
+  curve,
+  from,
+  hex,
+  made,
+  packed,
+  picks,
+  region,
+  type Saved,
+} from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
 /**
@@ -24,66 +43,18 @@ import { solidVolumes } from "./partStudio.ts";
  * feature that stopped leaves things behind for the next; a part of a ring is
  * patterned the other way round; a pattern's repeat, a start offset or a clockwise arc lands where the
  * original, the sketch plane or the other half of the circle is.
+ *
+ * With features an agent wrote: a function in a size is refused, reads another way, or lets other
+ * words through; a pick by direction finds edges the other way too; a region pick naming just its
+ * sketch takes in a nested region it should leave out, or leaves out one it should take; an id is
+ * read as the Part Studio's own geometry when it's something else; a pick filed under an
+ * operation's own name finds nothing, or finds another operation's; a pick that finds nothing
+ * leaves the feature to be built on the others; a pick the feature itself used up counts as one that
+ * found nothing; a sketch only its alignments spoil is reported as Onshape failing.
  */
-
-// ------------------------------------------------------------------ writing saved picks
-
-type Saved = string | number | boolean | readonly Saved[] | { readonly [key: string]: Saved };
-const hex = (n: number) => n.toString(16);
-const text = (value: string) => `S${hex(value.length)}$${value}`;
-/** A value in Onshape's saved form, written in full (without repeats). */
-function save(value: Saved, key = ""): string {
-  if (key === "entityType") return `Ba$EntityType${text(String(value))}`;
-  if (key === "operationId") {
-    const parts = String(value).split("/");
-    return `B2$IdA1S${parts.map((part) => hex(part.length)).join(".")}$${parts.join("")}`;
-  }
-  if (typeof value === "string") return text(value);
-  if (typeof value === "number") return `D${value}`;
-  if (typeof value === "boolean") return value ? "T" : "F";
-  if (Array.isArray(value))
-    return `A${hex(value.length)}${value.map((item: Saved) => save(item)).join("")}`;
-  const entries = Object.entries(value);
-  const map = `M${hex(entries.length)}${entries.map(([k, item]) => text(k) + save(item, k)).join("")}`;
-  return "queryType" in value ? `B5$Query${map}` : map;
-}
-const made = (queryType: string, entityType: string, operationId: string, more = {}) => ({
-  ...more,
-  entityType,
-  historyType: "CREATION",
-  operationId,
-  queryType,
-});
-const curve = (sketch: string, id: string) =>
-  made("SKETCH_ENTITY", "EDGE", `${sketch}/wireOp`, { sketchEntityId: id });
-const from = (...originals: Saved[]) => ({
-  disambiguationData: [{ disambiguationType: "ORIGINAL_DEPENDENCY", originals }],
-});
-/** The region on the left (1) or right (-1) of a sketch curve. */
-const region = (sketch: string, id: string, side: 1 | -1) =>
-  made("IMPRINT", "FACE", `${sketch}/imprint`, {
-    disambiguationData: [
-      {
-        disambiguationType: "TOPOLOGY",
-        entities: [
-          [made("IMPRINT", "EDGE", `${sketch}/imprint`, { derivedFrom: curve(sketch, id) }), side],
-        ],
-      },
-    ],
-  });
-const TOP = made("DUMMY", "FACE", "Top/planeOp");
-const packed = (saved: Saved) => `qCompressed(1.0,"%${save(saved)}",id)`;
 
 // ------------------------------------------------------------------ writing features
 
-const picks = (parameterId: string, ...saved: Saved[]): ParameterJson => ({
-  btType: "BTMParameterQueryList-148",
-  parameterId,
-  queries: saved.map((pick) => ({
-    btType: "BTMIndividualQuery-138",
-    queryString: `query=${packed(pick)};`,
-  })),
-});
 const wholeSketch = (sketch: string): ParameterJson => ({
   btType: "BTMParameterQueryList-148",
   parameterId: "entities",
@@ -93,37 +64,6 @@ const wholeSketch = (sketch: string): ParameterJson => ({
       queryString: `query = qSketchRegion(id + "${sketch}", true);`,
     },
   ],
-});
-const choice = (parameterId: string, enumName: string, value: string): ParameterJson => ({
-  btType: "BTMParameterEnum-145",
-  parameterId,
-  enumName,
-  value,
-});
-const flag = (parameterId: string, value: boolean): ParameterJson => ({
-  btType: "BTMParameterBoolean-144",
-  parameterId,
-  value,
-});
-const amount = (parameterId: string, expression: string): ParameterJson => ({
-  btType: "BTMParameterQuantity-147",
-  parameterId,
-  expression,
-});
-const feature = (
-  featureId: string,
-  featureType: string,
-  parameters: readonly ParameterJson[],
-  more: Partial<FeatureJson> = {},
-): FeatureJson => ({
-  btType: "BTMFeature-134",
-  featureId,
-  featureType,
-  name: featureId,
-  namespace: "",
-  suppressed: false,
-  parameters,
-  ...more,
 });
 const sketch = (
   id: string,
@@ -136,37 +76,6 @@ const sketch = (
     entities,
     constraints,
   });
-/** A line between two points and a circle, in millimeters. */
-const line = (id: string, [x1, y1]: [number, number], [x2, y2]: [number, number]) => {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  return {
-    btType: "BTMSketchCurveSegment-155",
-    entityId: id,
-    isConstruction: false,
-    startParam: 0,
-    endParam: length / 1000,
-    geometry: {
-      btType: "BTCurveGeometryLine-117",
-      pntX: x1 / 1000,
-      pntY: y1 / 1000,
-      dirX: (x2 - x1) / length,
-      dirY: (y2 - y1) / length,
-    },
-  };
-};
-const circle = (id: string, [x, y]: [number, number], radius: number) => ({
-  btType: "BTMSketchCurve-4",
-  entityId: id,
-  isConstruction: false,
-  geometry: {
-    btType: "BTCurveGeometryCircle-115",
-    radius: radius / 1000,
-    xCenter: x / 1000,
-    yCenter: y / 1000,
-    xDir: 1,
-    yDir: 0,
-  },
-});
 const extrude = (
   id: string,
   entities: ParameterJson,
@@ -184,6 +93,17 @@ const extrude = (
     flag("defaultScope", false),
     picks("booleanScope", ...scope),
   ]);
+
+/** A feature with some of its inputs changed or added. */
+const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
+  ...one,
+  parameters: [
+    ...one.parameters.filter(
+      (old) => !changes.some((change) => change.parameterId === old.parameterId),
+    ),
+    ...changes,
+  ],
+});
 
 // ------------------------------------------------------------------ the part
 
@@ -1359,15 +1279,6 @@ export const third = function(context is Context, id is Id) { println(getVariabl
   });
 
   it("stops where what Onshape does isn't known, instead of doing something like it", () => {
-    const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
-      ...one,
-      parameters: [
-        ...one.parameters.filter(
-          (old) => !changes.some((change) => change.parameterId === old.parameterId),
-        ),
-        ...changes,
-      ],
-    });
     const arc = (
       id: string,
       x: number,
@@ -1642,5 +1553,645 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       ]),
     ]);
     expect(why(turned)).toMatch(/this straight edge isn't known locally/);
+  });
+
+  // ---------------------------------------------------------------- features an agent wrote
+
+  const byId = (parameterId: string, ...deterministicIds: string[]): ParameterJson => ({
+    btType: "BTMParameterQueryList-148",
+    parameterId,
+    queries: [{ btType: "BTMIndividualQuery-138", deterministicIds }],
+  });
+  const rounded = (id: string, radius: string, ...queries: string[]) =>
+    feature(id, "fillet", [
+      choice("filletType", "FilletType", "EDGE"),
+      written("entities", ...queries),
+      flag("tangentPropagation", false),
+      choice("blendControlType", "BlendControlType", "RADIUS"),
+      choice("crossSection", "FilletCrossSection", "CIRCULAR"),
+      amount("radius", radius),
+    ]);
+  /** A 40 x 20 x 10 block, and what rounding one of its edges takes off per mm of edge. */
+  const block = [
+    rectangle("Block_1", TOP, [0, 0], [40, 20]),
+    extrude("Block_2", regionsOf("Block_1"), "10 mm", "NEW"),
+  ];
+  const off = (radius: number) => (1 - Math.PI / 4) * radius ** 2;
+
+  it("reads functions in sizes, and no other words", () => {
+    const deep = (depth: string) =>
+      replay([block[0]!, extrude("Block_2", regionsOf("Block_1"), depth, "NEW")]);
+    for (const [depth, millimeters] of [
+      ["20 mm * sin(30 deg)", 10],
+      ["max(4 mm, 6 mm) + sqrt(4) mm", 8],
+      ["floor(7.9) * 1 mm", 7],
+      ["2 mm*(1+cos(60 deg))", 3],
+    ] as const) {
+      const result = deep(depth);
+      expect(result.last.status, why(result)).toBe("OK");
+      expect(result.volumes[0]).toBeCloseTo(800 * millimeters, 6);
+    }
+    for (const depth of [
+      "sin",
+      "3 sin(30 deg) mm",
+      "print(3) mm",
+      "evLength(3) mm",
+      "1, 5 mm",
+      "round(7.4 mm, 1 mm)",
+      "max(1, 2, 3) mm",
+    ]) {
+      const result = deep(depth);
+      expect(result.last.fault, depth).not.toBeNull();
+      expect(result.volumes).toHaveLength(0);
+    }
+  });
+
+  it("picks edges by their direction", () => {
+    const edges = (direction: string) =>
+      `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), ${direction})`;
+    for (const [pick, length] of [
+      [edges("vector(0, 0, -1)"), 4 * 10],
+      // The top one on the left.
+      [`qFarthestAlong(${edges("vector(0, 1, 0)")}, normalize(vector(-1, 0, 2)))`, 20],
+    ] as const) {
+      const result = replay([...block, rounded("Round_1", "3 mm", pick)]);
+      expect(result.last.status, why(result)).toBe("OK");
+      expect(result.volumes[0]).toBeCloseTo(8000 - length * off(3), 6);
+    }
+  });
+
+  it("takes every region of a sketch named by a region pick, or only those not inside another", () => {
+    const nested = sketch("Rings_1", TOP, [
+      circle("outer", [0, 0], 20),
+      circle("middle", [0, 0], 10),
+      circle("inner", [0, 0], 5),
+      circle("apart", [40, 0], 3),
+    ]);
+    const volumes = (filterInnerLoops?: boolean) => {
+      const result = replay([
+        nested,
+        extrude("Rings_2", regionsOf("Rings_1", filterInnerLoops), "1 mm", "NEW"),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes.toSorted((a, b) => a - b).map((volume) => volume / Math.PI);
+    };
+    for (const all of [volumes(), volumes(false)]) {
+      expect(all).toHaveLength(2);
+      expect(all[0]).toBeCloseTo(9, 6);
+      expect(all[1]).toBeCloseTo(400, 6);
+    }
+    const outer = volumes(true);
+    expect(outer).toHaveLength(2);
+    expect(outer[0]).toBeCloseTo(9, 6);
+    expect(outer[1]).toBeCloseTo(300, 6);
+  });
+
+  it("knows the ids of the origin and the three planes, and of nothing else", () => {
+    const on = (id: string) =>
+      replay([
+        feature("On_1", "newSketch", [byId("sketchPlane", id)], {
+          btType: "BTMSketch-151",
+          entities: [circle("dot", [10, 0], 2)],
+          // Holds the circle over the origin, which moves it there.
+          constraints: [
+            {
+              entityId: "tie",
+              constraintType: "COINCIDENT",
+              parameters: [
+                {
+                  btType: "BTMParameterString-149",
+                  parameterId: "localFirst",
+                  value: "dot.center",
+                },
+                byId("externalSecond", "IB"),
+              ],
+            },
+          ],
+        }),
+        extrude("On_2", regionsOf("On_1"), "5 mm", "NEW"),
+      ]);
+    for (const [id, axis] of [
+      ["JDC", [0, 0, 1]],
+      ["JCC", [0, -1, 0]],
+      ["JEC", [1, 0, 0]],
+    ] as const) {
+      const result = on(id);
+      expect(result.last.status, why(result)).toBe("OK");
+      const { oc, geometry } = result.run;
+      const solid = [...geometry!.entities.values()].find(({ bodyType }) => bodyType === "SOLID")!;
+      const mass = new oc!.GProp_GProps();
+      oc!.BRepGProp.VolumeProperties(solid.shape, mass, false, false, false);
+      const middle = mass.CentreOfMass();
+      [middle.X(), middle.Y(), middle.Z()].forEach((at, i) =>
+        expect(at * 1000).toBeCloseTo(axis[i]! * 2.5, 6),
+      );
+    }
+    expect(on("JHC").run.features[0]!.fault?.message).toMatch(/only as a transient id/);
+  });
+
+  it("finds what an operation made under the operation's own name", () => {
+    const pocket = (plane: string) => {
+      const result = replay([
+        ...block,
+        feature("Pocket_1", "newSketch", [written("sketchPlane", plane)], {
+          btType: "BTMSketch-151",
+          entities: [circle("bore", [10, 10], 2)],
+          constraints: [],
+        }),
+        extrude("Pocket_2", regionsOf("Pocket_1"), "4 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+      ]);
+      return result;
+    };
+    const top = (id: string) => `qCapEntity(${id}, CapType.END, EntityType.FACE)`;
+    for (const id of ['makeId("Block_2")', 'makeId("Block_2") + "opExtrude"']) {
+      const result = pocket(top(id));
+      expect(result.last.status, why(result)).toBe("OK");
+      expect(result.volumes[0]).toBeCloseTo(8000 - 16 * Math.PI, 6);
+    }
+    expect(why(pocket(top('makeId("Block_2") + "opRevolve"')))).toMatch(
+      /Use the feature's id alone/,
+    );
+
+    // One that runs under its own name has it twice.
+    const wires = replay([
+      block[0]!,
+      feature("Comp_1", "compositeCurve", [
+        written(
+          "edges",
+          'qBodyType(qCreatedBy(makeId("Block_1"), EntityType.EDGE), BodyType.WIRE)',
+        ),
+      ]),
+      feature("Delete_1", "deleteBodies", [
+        picks("entities", made("DUMMY", "BODY", "Comp_1/opExtractWires/opExtractWires")),
+      ]),
+    ]);
+    expect(wires.last.status, why(wires)).toBe("OK");
+
+    // Once its feature ran a boolean too, whose edges are whose isn't known.
+    const cut = [
+      ...block,
+      sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
+      set(
+        extrude("Cut_2", regionsOf("Cut_1"), "15 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    const rims = (pick: string) => rounded("Round_1", "0.5 mm", pick);
+    const both = replay([
+      ...cut,
+      rims('qGeometry(qCreatedBy(makeId("Cut_2"), EntityType.EDGE), GeometryType.CIRCLE)'),
+    ]);
+    expect(both.last.status, why(both)).toBe("OK");
+    expect(both.faces).toBe(9);
+    for (const part of ['"opExtrude"', '"boolean"', '"boolean" + "opBoolean"'])
+      expect(
+        why(replay([...cut, rims(`qCreatedBy(makeId("Cut_2") + ${part}, EntityType.EDGE)`)])),
+      ).toMatch(/Use the feature's id alone/);
+  });
+
+  it("takes a feature's ends for its ends only where that's certain", () => {
+    const boss = (z: string, depth: string) => [
+      feature("Boss_1", "newSketch", [written("sketchPlane", z)], {
+        btType: "BTMSketch-151",
+        entities: [
+          line("s1", [40, 5], [50, 5]),
+          line("s2", [50, 5], [50, 15]),
+          line("s3", [50, 15], [40, 15]),
+          line("s4", [40, 15], [40, 5]),
+        ],
+        constraints: [],
+      }),
+      extrude("Boss_2", regionsOf("Boss_1"), depth, "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    const plane = 'qCreatedBy(makeId("Top"), EntityType.FACE)';
+    const except = (id: string, type = "EDGE") =>
+      `qNonCapEntity(makeId("${id}"), EntityType.${type})`;
+    const uncertain = /What Onshape counts as the ends of \w+ isn't certain/;
+    const sketched = (pick: string) => [
+      feature("On_1", "newSketch", [written("sketchPlane", pick)], {
+        btType: "BTMSketch-151",
+        entities: [circle("dot", [45, 10], 1)],
+        constraints: [],
+      }),
+      extrude("On_2", regionsOf("On_1"), "1 mm", "NEW"),
+    ];
+    const end = (id: string, which = "END", type = "FACE") =>
+      `qCapEntity(makeId("${id}"), CapType.${which}, EntityType.${type})`;
+    // The top of a boss that stands lower than the block is its own. Level with it, it's both's.
+    const lower = replay([...block, ...boss(plane, "5 mm"), ...sketched(end("Boss_2"))]);
+    expect(lower.last.status, why(lower)).toBe("OK");
+    expect(lower.volumes[1]).toBeCloseTo(Math.PI, 6);
+    expect(why(replay([...block, ...boss(plane, "10 mm"), ...sketched(end("Boss_2"))]))).toMatch(
+      uncertain,
+    );
+    // The edges of an added part's ends may be its boolean's.
+    for (const pick of [except("Boss_2"), end("Boss_2", "END", "EDGE")])
+      expect(
+        why(replay([...block, ...boss(plane, "5 mm"), rounded("R_1", "0.5 mm", pick)])),
+      ).toMatch(uncertain);
+    // A new part's are its own.
+    const upright = replay([...block, rounded("R_1", "1 mm", except("Block_2"))]);
+    expect(upright.last.status, why(upright)).toBe("OK");
+    expect(upright.volumes[0]).toBeCloseTo(8000 - 4 * 10 * off(1), 6);
+
+    // A cut's, a loft's, and no feature's at all.
+    const pocket = [
+      ...block,
+      sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
+      set(
+        extrude("Cut_2", regionsOf("Cut_1"), "4 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    for (const pick of [end("Cut_2", "END", "EDGE"), except("Cut_2"), except("Cut_2", "FACE")])
+      expect(why(replay([...pocket, rounded("R_1", "0.5 mm", pick)]))).toMatch(uncertain);
+    expect(
+      why(
+        replay([
+          block[0]!,
+          feature("High_1", "cPlane", [
+            choice("cplaneType", "CPlaneType", "OFFSET"),
+            byId("entities", "JDC"),
+            amount("offset", "10 mm"),
+          ]),
+          rectangle("High_2", made("DUMMY", "FACE", "High_1/planeOp"), [0, 0], [40, 20]),
+          feature("Loft_1", "loft", [
+            choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+            choice("operationType", "NewBodyOperationType", "NEW"),
+            {
+              btType: "BTMParameterArray-2025",
+              parameterId: "sheetProfilesArray",
+              items: ["Block_1", "High_2"].map((id) => ({
+                parameters: [written("sheetProfileEntities", `qSketchRegion(makeId("${id}"))`)],
+              })),
+            },
+          ]),
+          rounded("R_1", "0.5 mm", except("Loft_1")),
+        ]),
+      ),
+    ).toMatch(uncertain);
+    const gone = `qSubtraction(qCreatedBy(makeId("Block_2"), EntityType.EDGE), ${end("Gone_1", "END", "EDGE")})`;
+    expect(why(replay([...block, rounded("R_1", "0.5 mm", gone)]))).toMatch(
+      /CAP_ENTITY of Gone_1" finds nothing/,
+    );
+    // Nor may a dot hide which operation is meant.
+    expect(
+      why(
+        replay([
+          ...pocket,
+          rounded("R_1", "0.5 mm", 'qCreatedBy(makeId("Cut_2.boolean"), EntityType.EDGE)'),
+        ]),
+      ),
+    ).toMatch(/id with a dot/);
+  });
+
+  it("stops at a pick that finds nothing, instead of building on the others", () => {
+    const upright =
+      'qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(0, 0, 1))';
+    const gone = 'qCreatedBy(makeId("Gone_1"), EntityType.EDGE)';
+    const result = replay([...block, rounded("Round_1", "3 mm", upright, gone)]);
+    expect(result.last.fault?.message).toMatch(/"entities 2, CREATED_BY of Gone_1" finds nothing/);
+    expect(result.volumes[0]).toBeCloseTo(8000, 6);
+    // Nor may one part of a pick go missing, wherever it is.
+    for (const pick of [`qUnion([${upright}, ${gone}])`, `qSubtraction(${upright}, ${gone})`]) {
+      const part = replay([...block, rounded("Round_1", "3 mm", pick)]);
+      expect(part.last.fault?.message).toMatch(
+        /"entities 1(, part 2)?, CREATED_BY of Gone_1" finds nothing/,
+      );
+    }
+    const none = `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 1, 1))`;
+    const parallel = replay([
+      ...block,
+      rounded("Round_1", "3 mm", `qUnion([${upright}, ${none}])`),
+    ]);
+    expect(parallel.last.fault?.message).toMatch(/"entities 1, part 2" finds nothing/);
+    // One that was found doesn't stand for another like it further in.
+    const along = (axis: string) =>
+      `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(${axis}))`;
+    const inner = `qUnion([${along("0, 0, 1")}, ${along("1, 1, 1")}])`;
+    expect(
+      why(
+        replay([
+          ...block,
+          rounded(
+            "Round_1",
+            "1 mm",
+            `qUnion([${along("1, 0, 0")}, ${along("0, 1, 0")}, ${inner}])`,
+          ),
+        ]),
+      ),
+    ).toMatch(/"entities 1, part 3, part 2" finds nothing/);
+    // What a pick leaves out may leave nothing of some members.
+    const either = replay([
+      ...block,
+      rounded(
+        "Round_1",
+        "1 mm",
+        `qSymmetricDifference(${along("0, 0, 1")}, qFarthestAlong(${along("0, 0, 1")}, vector(1, 1, 0)))`,
+      ),
+    ]);
+    expect(either.last.status, why(either)).toBe("OK");
+    expect(either.volumes[0]).toBeCloseTo(8000 - 3 * 10 * off(1), 6);
+    // But not of a member that had nothing to begin with.
+    const from = `qSubtraction(${along("1, 1, 1")}, ${upright})`;
+    const cut = `qIntersection([${along("0, 0, 1")}, ${along("0, 1, 0")}])`;
+    for (const member of [from, cut])
+      expect(
+        why(replay([...block, rounded("Round_1", "1 mm", `qUnion([${upright}, ${member}])`)])),
+      ).toMatch(/"entities 1, part 2" finds nothing/);
+    // Holes and copies are named by id too.
+    const holes = replay([
+      ...block,
+      rounded("Round_1", "1 mm", `qSubtraction(${upright}, qOpHoleFace(makeId("Gone_1")))`),
+    ]);
+    expect(why(holes)).toMatch(/OP_HOLE_FACE of Gone_1" finds nothing/);
+    // So does one in a list input, whose other items found theirs.
+    const profiles = (...queries: string[]) =>
+      replay([
+        block[0]!,
+        feature("High_1", "cPlane", [
+          choice("cplaneType", "CPlaneType", "OFFSET"),
+          byId("entities", "JDC"),
+          amount("offset", "10 mm"),
+        ]),
+        sketch("High_2", made("DUMMY", "FACE", "High_1/planeOp"), [
+          line("s1", [0, 0], [40, 0]),
+          line("s2", [40, 0], [40, 20]),
+          line("s3", [40, 20], [0, 20]),
+          line("s4", [0, 20], [0, 0]),
+        ]),
+        feature("Loft_1", "loft", [
+          choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+          choice("operationType", "NewBodyOperationType", "NEW"),
+          {
+            btType: "BTMParameterArray-2025",
+            parameterId: "sheetProfilesArray",
+            items: queries.map((query) => ({
+              parameters: [written("sheetProfileEntities", query)],
+            })),
+          },
+        ]),
+      ]);
+    const [low, high] = ['qSketchRegion(makeId("Block_1"))', 'qSketchRegion(makeId("High_2"))'];
+    const lofted = profiles(low, high);
+    expect(lofted.last.status, why(lofted)).toBe("OK");
+    expect(lofted.volumes[0]).toBeCloseTo(8000, 6);
+    expect(why(profiles(low, high, 'qSketchRegion(makeId("Gone_1"))'))).toMatch(
+      /"sheetProfilesArray\/3\/sheetProfileEntities 1, SKETCH_REGION of Gone_1" finds nothing/,
+    );
+    // Deleting a body uses its pick up: what it found is gone by the time std looks again.
+    const deleted = replay([
+      ...block,
+      feature("Delete_1", "deleteBodies", [
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+      ]),
+    ]);
+    expect(deleted.last.status, why(deleted)).toBe("OK");
+    expect(deleted.volumes).toHaveLength(0);
+  });
+
+  it("stops at a sketch that only solves without its alignments, and says so", () => {
+    const string = (parameterId: string, value: string): ParameterJson => ({
+      btType: "BTMParameterString-149",
+      parameterId,
+      value,
+    });
+    const strip = (alignment: string, width = "8 mm") =>
+      replay([
+        sketch(
+          "Strip_1",
+          TOP,
+          // The two long sides are drawn opposite ways round.
+          [line("s1", [0, 0], [30, 0]), line("s2", [30, 10], [0, 10])],
+          [
+            {
+              entityId: "width",
+              constraintType: "DISTANCE",
+              parameters: [
+                string("localFirst", "s1"),
+                string("localSecond", "s2"),
+                choice("direction", "DimensionDirection", "MINIMUM"),
+                amount("length", width),
+                choice("alignment", "DimensionAlignment", alignment),
+              ],
+            },
+            ...["s1", "s2"].map((id) => ({
+              entityId: `${id}.level`,
+              constraintType: "HORIZONTAL",
+              parameters: [string("localFirst", id)],
+            })),
+            ...["start", "end"].map((end) => ({
+              entityId: `s1.${end}.held`,
+              constraintType: "FIX",
+              parameters: [string("localFirst", `s1.${end}`)],
+            })),
+            {
+              entityId: "held",
+              constraintType: "VERTICAL",
+              parameters: [string("localFirst", "s1.start"), string("localSecond", "s2.end")],
+            },
+            {
+              entityId: "across",
+              constraintType: "VERTICAL",
+              parameters: [string("localFirst", "s1.end"), string("localSecond", "s2.start")],
+            },
+          ],
+        ),
+      ]);
+    expect(why(strip("ANTI_ALIGNED"))).toBe("");
+    expect(why(strip("ALIGNED"))).toMatch(/only solves without a constraint's alignment/);
+  });
+
+  it("stops at a feature's edges once faces were edited, and at an end that is both", () => {
+    const moved = [
+      ...block,
+      feature("Move_1", "moveFace", [
+        choice("moveFaceType", "MoveFaceType", "OFFSET"),
+        written(
+          "moveFaces",
+          'qContainsPoint(qNonCapEntity(makeId("Block_2"), EntityType.FACE), vector(40, 10, 5) * millimeter)',
+        ),
+        flag("limitOffset", false),
+        amount("offsetDistance", "3 mm"),
+        flag("oppositeDirection", false),
+        flag("reFillet", false),
+      ]),
+    ];
+    for (const pick of [
+      'qCapEntity(makeId("Block_2"), CapType.END, EntityType.EDGE)',
+      'qNonCapEntity(makeId("Block_2"), EntityType.EDGE)',
+      'qCreatedBy(makeId("Block_2"), EntityType.EDGE)',
+      'qCreatedBy(makeId("Move_1"), EntityType.EDGE)',
+    ])
+      expect(why(replay([...moved, rounded("Round_1", "1 mm", pick)]))).toMatch(
+        /Which edges are still \w+'s isn't certain/,
+      );
+    // A shell's walls outside the block take its rim's edges over.
+    const shelled = [
+      ...block,
+      feature("Shell_1", "shell", [
+        written("entities", 'qCapEntity(makeId("Block_2"), CapType.END, EntityType.FACE)'),
+        amount("thickness", "1 mm"),
+        flag("oppositeDirection", true),
+        flag("isHollow", false),
+      ]),
+    ];
+    const outside = replay(shelled);
+    expect(outside.last.status, why(outside)).toBe("OK");
+    expect(outside.volumes[0]).toBeCloseTo(42 * 22 * 11 - 8000, 6);
+    expect(
+      why(
+        replay([
+          ...shelled,
+          rounded(
+            "Round_1",
+            "0.3 mm",
+            'qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 0, 0))',
+          ),
+        ]),
+      ),
+    ).toMatch(/Which edges are still Block_2's isn't certain/);
+    // An id that covers an edit and more: a pattern of a boss and a moved face.
+    const repeated = [
+      ...block,
+      rectangle("Boss_1", TOP, [5, 5], [10, 15]),
+      extrude("Boss_2", regionsOf("Boss_1"), "15 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+      set(
+        moved.at(-1)!,
+        written(
+          "moveFaces",
+          'qFarthestAlong(qParallelPlanes(qCreatedBy(makeId("Block_2"), EntityType.FACE), vector(1, 0, 0), true), vector(1, 0, 0))',
+        ),
+      ),
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["Boss_2", "Move_1"],
+        },
+        picks("directionOne", curve("Block_1", "s1")),
+        amount("distance", "8 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        flag("fullFeaturePattern", true),
+      ]),
+    ];
+    const row = replay(repeated);
+    expect(row.last.status, why(row)).toBe("OK");
+    expect(
+      why(
+        replay([
+          ...repeated,
+          rounded(
+            "Round_1",
+            "0.5 mm",
+            'qParallelEdges(qCreatedBy(makeId("Row_1"), EntityType.EDGE), vector(0, 0, 1))',
+          ),
+        ]),
+      ),
+    ).toMatch(/Which edges are still Row_1's isn't certain/);
+    // The origin has no edges to lose, and most sketches are tied to it.
+    const tied = replay([
+      ...moved,
+      feature("On_1", "newSketch", [byId("sketchPlane", "JDC")], {
+        btType: "BTMSketch-151",
+        entities: [circle("dot", [60, 10], 2)],
+        constraints: [
+          {
+            entityId: "tie",
+            constraintType: "COINCIDENT",
+            parameters: [
+              { btType: "BTMParameterString-149", parameterId: "localFirst", value: "dot.center" },
+              written("externalSecond", 'qCreatedBy(makeId("Origin"), EntityType.VERTEX)'),
+            ],
+          },
+        ],
+      }),
+    ]);
+    expect(tied.last.status, why(tied)).toBe("OK");
+    // Its faces are, with their edges.
+    const top = replay([
+      ...moved,
+      rounded(
+        "Round_1",
+        "1 mm",
+        'qParallelEdges(qAdjacent(qNonCapEntity(makeId("Block_2"), EntityType.FACE), AdjacencyType.EDGE, EntityType.EDGE), vector(0, 0, 1))',
+      ),
+    ]);
+    expect(top.last.status, why(top)).toBe("OK");
+    expect(top.volumes[0]).toBeCloseTo(43 * 20 * 10 - 4 * 10 * off(1), 6);
+
+    // A quarter of a cylinder: the edge on its axis is on both ends.
+    const quarter = (cap: string) =>
+      why(
+        replay([
+          sketch("Ax_1", made("DUMMY", "FACE", "Front/planeOp"), [line("axis", [0, -5], [0, 25])]),
+          rectangle("Rev_1", made("DUMMY", "FACE", "Front/planeOp"), [0, 0], [20, 10]),
+          feature("Rev_2", "revolve", [
+            choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+            choice("operationType", "NewBodyOperationType", "NEW"),
+            regionsOf("Rev_1"),
+            written("axis", 'sketchEntityQuery(makeId("Ax_1"), EntityType.EDGE, "axis")'),
+            flag("fullRevolve", false),
+            choice("endBound", "RevolveBoundingType", "BLIND"),
+            amount("angle", "90 deg"),
+          ]),
+          rounded(
+            "Round_1",
+            "1 mm",
+            `qParallelEdges(qCapEntity(makeId("Rev_2"), CapType.${cap}, EntityType.EDGE), vector(0, 0, 1))`,
+          ),
+        ]),
+      );
+    for (const cap of ["START", "END"])
+      expect(quarter(cap)).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
+
+    // Half a ring whose two ends a block between them joins into one face.
+    const FRONT = made("DUMMY", "FACE", "Front/planeOp");
+    const ring = [
+      sketch("Ax_1", FRONT, [line("axis", [0, -5], [0, 25])]),
+      rectangle("Rev_1", FRONT, [5, 0], [20, 10]),
+      feature("Rev_2", "revolve", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        regionsOf("Rev_1"),
+        written("axis", 'sketchEntityQuery(makeId("Ax_1"), EntityType.EDGE, "axis")'),
+        flag("fullRevolve", false),
+        choice("endBound", "RevolveBoundingType", "BLIND"),
+        amount("angle", "180 deg"),
+      ]),
+      rectangle("Key_1", TOP, [-8, 0], [8, 10]),
+      extrude("Key_2", regionsOf("Key_1"), "6 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Rev_2/opRevolve", sides("Rev_1")),
+      ]),
+    ];
+    const joined = replay(ring);
+    expect(joined.last.status, why(joined)).toBe("OK");
+    for (const cap of ["START", "END"])
+      expect(
+        why(
+          replay([
+            ...ring,
+            rounded(
+              "Round_1",
+              "1 mm",
+              `qParallelEdges(qCapEntity(makeId("Rev_2"), CapType.${cap}, EntityType.EDGE), vector(0, 0, 1))`,
+            ),
+          ]),
+        ),
+      ).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
   });
 });

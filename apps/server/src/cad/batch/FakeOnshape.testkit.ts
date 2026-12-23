@@ -1,6 +1,7 @@
 import {
   type OnshapeCall,
   type OnshapeError,
+  OnshapeBlockedError,
   OnshapeFeature,
   OnshapeFeatureId,
   type OnshapeFeatureStatus,
@@ -38,7 +39,8 @@ export interface Interference {
   readonly after?: Effect.Effect<void>;
   /** `request` never arrives, `answer` is lost after the call took effect. */
   readonly lose?: "request" | "answer";
-  /** Takes effect twice and gives the second answer, as when a browser sends it again. */
+  /** Arrives twice and gives the second answer, as when a browser sends it again. With `answer` or
+   * `fail`, only the first takes effect. */
   readonly twice?: true;
   /** Answers this without doing anything. */
   readonly answer?: Partial<OnshapeResponse> & { readonly status: number };
@@ -94,6 +96,7 @@ export const isListRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.endsWith("/features");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) => call.route === "read";
+export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/rollback");
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isAdd = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/features");
@@ -115,12 +118,17 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const events: Array<string> = [];
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
-  const goneGeometry = new Set<string>();
+  /** Geometry that nothing is left of, and whether main has lost it too. */
+  const goneGeometry = new Map<string, { readonly inMain: boolean }>();
   const storage = new Map<
     string,
     (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature
   >();
   let unreadLists = 0;
+  let barMovesLeft = Number.POSITIVE_INFINITY;
+  let barStaysBeforeNew = false;
+  let namesVersions = true;
+  const quietVersion = { sourceMicroversion: null };
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
 
@@ -177,14 +185,18 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */
-  const resolved = (feature: OnshapeFeature, { isUnread } = { isUnread: false }) =>
+  const resolved = (feature: OnshapeFeature, { isUnread = false, inMain = false } = {}) =>
     decodeFeature(
       JSON.parse(JSON.stringify(feature), (_key, value: unknown) => {
         if (typeof value !== "object" || value === null || !("deterministicIds" in value)) {
           return value;
         }
         const pick = JSON.stringify(value);
-        const isGone = isUnread || [...goneGeometry].some((geometry) => pick.includes(geometry));
+        const isGone =
+          isUnread ||
+          [...goneGeometry].some(
+            ([geometry, gone]) => pick.includes(geometry) && (gone.inMain || !inMain),
+          );
         return isGone ? { ...value, deterministicIds: [] } : value;
       }),
     );
@@ -361,15 +373,22 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       const added = storage.get(usual.name)?.(usual, studio.features) ?? usual;
       const next = {
         features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
-        rollbackIndex: studio.rollbackIndex + 1,
+        rollbackIndex: studio.rollbackIndex + (barStaysBeforeNew ? 0 : 1),
       };
-      save(workspace, next);
+      const { microversion } = save(workspace, next);
       const featureStatus = statusesOf(next).get(added.featureId);
-      return ok({ feature: resolved(added), featureState: { featureStatus, inactive: false } });
+      return ok({
+        feature: resolved(added),
+        featureState: { featureStatus, inactive: false },
+        ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
+      });
     }
     if (isUpdate(call)) {
       const { features } = decodeUpdateCall(body);
       const update = features[0]!;
+      const place = studio.features.findIndex(({ featureId }) => featureId === update.featureId);
+      // Nobody has seen what real Onshape does here, so Weaver must never try.
+      if (place >= studio.rollbackIndex) return refuse(400, "The feature is below the bar.");
       const variables = new Set(studio.features.map((feature) => valueOf(feature, "name")));
       const unknown = [...text(update.parameters).matchAll(/"expression":"[^"]*#(\w+)/g)].find(
         ([, name]) => !variables.has(name),
@@ -382,23 +401,29 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           feature.featureId === update.featureId ? updated : feature,
         ),
       };
-      save(workspace, next);
-      return ok({ features: [resolved(updated)] });
+      const { microversion } = save(workspace, next);
+      return ok({
+        features: [resolved(updated)],
+        ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
+      });
     }
     if (call.path.endsWith("/features/rollback")) {
       const { rollbackIndex } = decodeRollbackCall(body);
-      save(workspace, { ...studio, rollbackIndex });
-      return ok({});
+      const { microversion } = save(workspace, { ...studio, rollbackIndex });
+      barMovesLeft -= 1;
+      const { headers, ...answer } = ok(namesVersions ? { sourceMicroversion: microversion } : {});
+      if (barMovesLeft === Number.POSITIVE_INFINITY) return { ...answer, headers };
+      return { ...answer, headers: { ...headers, "x-rate-limit-remaining": String(barMovesLeft) } };
     }
     if (isDeleteFeature(call)) {
       const featureId = decodeURIComponent(call.path.split("/featureid/")[1]!);
       const index = studio.features.findIndex((feature) => feature.featureId === featureId);
       if (index === -1) return refuse(404, "Not found.");
-      save(workspace, {
+      const { microversion } = save(workspace, {
         features: studio.features.toSpliced(index, 1),
         rollbackIndex: Math.min(studio.rollbackIndex, studio.features.length - 1),
       });
-      return ok({});
+      return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
     if (call.path.endsWith("/features")) {
       const states = [...statusesOf(studio)].filter(([key]) => !hiddenStates.has(key));
@@ -406,7 +431,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       if (isUnread) unreadLists -= 1;
       return ok({
         ...studio,
-        features: studio.features.map((feature) => resolved(feature, { isUnread })),
+        features: studio.features.map((feature) =>
+          resolved(feature, { isUnread, inMain: workspace.id === mainId }),
+        ),
         isComplete: true,
         featureStates: Object.fromEntries(
           states.map(([key, featureStatus]) => [key, { featureStatus, inactive: false }]),
@@ -443,6 +470,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       const [interference] = at === -1 ? [] : interferences.splice(at, 1);
       const log = (result: string) => events.push(`Weaver: ${describe(request)} -> ${result}`);
       if (interference?.before) yield* interference.before;
+      if (isBarMove(request) && barMovesLeft === 0) {
+        log("refused, no moves left");
+        return yield* new OnshapeBlockedError({ reason: "limited" });
+      }
+      if (interference?.twice) perform(request);
       if (interference?.fail) {
         log(`refused, ${interference.fail._tag}`);
         return yield* interference.fail;
@@ -452,7 +484,6 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         return yield* new OnshapeUnavailableError({ maybeSent: true });
       }
       const answered = interference?.answer;
-      if (interference?.twice) perform(request);
       const response = answered ? { headers: {}, ...answered } : perform(request);
       if (interference?.lose === "answer") log("connection lost (it took effect)");
       else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
@@ -475,12 +506,20 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     events.push(`Someone else: ${what}`);
   };
 
+  /** Someone else working in another tab. Only the version shows it here. */
+  const editElsewhere = (workspaceId: OnshapeWorkspaceId) => {
+    const workspace = workspaces.get(workspaceId)!;
+    save(workspace, workspace.studio);
+    events.push("Someone else: works in another tab");
+  };
+
   return {
     mainId,
     call,
     calls,
     events,
     edit,
+    editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
@@ -529,8 +568,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       }
     },
     /** From now on nothing is left of this geometry. Features that also pick something else still say OK. */
-    removeGeometry: (geometry: string) => {
-      goneGeometry.add(geometry);
+    removeGeometry: (geometry: string, { inMain = false } = {}) => {
+      goneGeometry.set(geometry, { inMain });
       events.push(`Onshape: nothing is left of ${geometry}`);
     },
     restoreGeometry: (geometry: string) => {
@@ -544,8 +583,22 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     ) => void storage.set(name, change),
     /** The next list comes back with no ids at all, as one recorded list did for an unchanged model. */
     answerNextListUnread: () => void (unreadLists += 1),
+    /** How often the bar can still be moved before Onshape refuses. */
+    allowBarMoves: (count: number) => void (barMovesLeft = count),
+    /** Its answers to writes no longer say which version came of them. */
+    keepVersionsQuiet: () => void (namesVersions = false),
+    /** A request that got stuck on its way arrives after all. */
+    arriveLate: (request: OnshapeCall) => {
+      perform(request);
+      events.push(`Onshape: gets a request that was thought lost (${describe(request)})`);
+    },
+    /** The other way Onshape might treat a feature added at the bar. */
+    leaveBarBeforeNew: () => void (barStaysBeforeNew = true),
     hideState: (id: string) => void hiddenStates.add(id),
     forceState: (name: string, status: OnshapeFeatureStatus) => void forcedStates.set(name, status),
+    /** Main as a sync reads it. */
+    readMain: () =>
+      workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),
     /** What a sync would save about main. */
     reportedStatuses: () =>
       Object.fromEntries(

@@ -1,4 +1,5 @@
 import {
+  copyOf,
   chainHistory,
   historyOf,
   imagesOf,
@@ -8,6 +9,7 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  commonOf,
   planeFacing,
   curveKind,
   seamEdges,
@@ -965,9 +967,11 @@ function coarseTriangles(
   oc: Oc,
   face: Shape,
 ): { area: number; corners: (readonly [number, number])[] }[] | null {
-  const topoFace = oc.TopoDS.Face(face);
+  // Not on the face itself: a finer mesh it already has, from being drawn, would be used instead.
+  const bare = copyOf(oc, face).shape;
+  const topoFace = oc.TopoDS.Face(bare);
   // Meshing first, as the preview does: a face without a mesh has no triangulation handle at all.
-  const mesher = new oc.BRepMesh_IncrementalMesh(face, 0.1, true, 0.5, false);
+  const mesher = new oc.BRepMesh_IncrementalMesh(bare, 0.1, true, 0.5, false);
   mesher.delete();
   const triangulation = oc.BRep_Tool.Triangulation(topoFace, new oc.TopLoc_Location(), 0);
   // A face the mesher can't handle (one turned inside out) has no triangulation at all.
@@ -1073,8 +1077,7 @@ export const piecesOf =
   (oc: Oc, targets: readonly { readonly id: string; readonly shape: Shape }[]) =>
   (result: Shape): readonly string[] | undefined => {
     if (targets.length === 1) return [targets[0]!.id];
-    const common = (one: Shape, other: Shape) =>
-      new oc.BRepAlgoAPI_Common(one, other, new oc.Message_ProgressRange()).Shape();
+    const common = (one: Shape, other: Shape) => commonOf(oc, one, other).Shape();
     const owners = (holds: (solid: Shape) => boolean) => {
       const found = targets.filter(({ shape }) => holds(shape)).map(({ id }) => id);
       return found.length ? found : undefined;

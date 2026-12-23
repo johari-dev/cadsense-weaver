@@ -1,5 +1,7 @@
 import { emptyGeometry, type GeometryState } from "../geometry/Model.ts";
-import type { Oc } from "../geometry/occt.ts";
+import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
+import type { SketchPlane } from "../geometry/Sketch.ts";
+import type { NamedOperations } from "../geometry/Query.ts";
 import { FsMap, FsTagged, keyOf, untag, type FsValue } from "./Value.ts";
 
 /** The part of a context that `@abortFeature` rolls back. Immutable, so a snapshot is a reference. */
@@ -17,6 +19,8 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** Each solved sketch's plane, and the shapes of what it drew. */
+  readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
 }
 
 /** One instance of a feature pattern, while the pattern runs its features again under `id`. */
@@ -85,6 +89,23 @@ export function creatorOf(
   return undefined;
 }
 
+/** Operations that make points and planes, which no other operation changes. */
+const APART = new Set(["opPoint", "opPlane", "opMateConnector"]);
+/**
+ * Operations that rebuild a solid from its changed faces. The faces go on, but the edges and
+ * vertices around them come back as new ones the operation made.
+ */
+const EDITS_FACES = new Set([
+  "opDeleteFace",
+  "opDraft",
+  "opFullRoundFillet",
+  "opModifyFillet",
+  "opMoveFace",
+  "opOffsetFace",
+  "opReplaceFace",
+  "opShell",
+]);
+
 const sameId = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((part, i) => part === b[i]);
 
@@ -129,6 +150,7 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    sketches: [],
   };
   /** The geometry kernel, or null when the runtime was created without one. */
   readonly oc: Oc | null;
@@ -150,6 +172,8 @@ export class ModelContext {
    * then stops the feature, where a custom feature's preview takes the likeliest answer.
    */
   exact = false;
+  /** Picks of the replayed feature now running that have found something (see `picked`). */
+  private readonly found = new Set<string>();
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
   /** Feature, subfeature and sketch ids by the order they first started, for `valuesSortedById`. */
@@ -158,6 +182,22 @@ export class ModelContext {
   constructor(version: FsValue, oc: Oc | null) {
     this.version = version;
     this.oc = oc;
+  }
+
+  /**
+   * A context that goes on from here on its own, between features: nothing that runs in either one
+   * shows in the other. The geometry is shared, which is safe because no state of it ever changes.
+   */
+  fork(): ModelContext {
+    const fork = new ModelContext(this.version, this.oc);
+    fork.state = this.state;
+    fork.exact = this.exact;
+    fork.lastActiveId = this.lastActiveId;
+    fork.nextToken = this.nextToken;
+    fork.instancesRun.push(...this.instancesRun);
+    for (const [id, status] of this.statuses) fork.statuses.set(id, status);
+    for (const [id, order] of this.started) fork.started.set(id, order);
+    return fork;
   }
 
   get geometry(): GeometryState {
@@ -259,6 +299,27 @@ export class ModelContext {
     if (at >= 0)
       this.state = { ...this.state, patternInstances: this.patternInstances.slice(0, at) };
   }
+  /** Records what a just-solved sketch drew, and on which plane. */
+  addSketch(plane: SketchPlane, drawn: ShapeSet<true>) {
+    this.state = { ...this.state, sketches: [...this.state.sketches, { plane, drawn }] };
+  }
+  /** The plane of the sketch that drew exactly `shape`; not of a copy, or once it has moved. */
+  sketchPlane(shape: Shape): SketchPlane | undefined {
+    return this.state.sketches.findLast(({ drawn }) => drawn.has(shape))?.plane;
+  }
+  /** Starts another replayed feature, whose picks haven't found anything yet. */
+  startPicks() {
+    this.found.clear();
+  }
+  /**
+   * Whether a replayed feature's pick may be used as it is: it finds something, or it did when this
+   * feature (this repeat of it, in a pattern) first used it and the feature has since changed that.
+   */
+  picked(pick: string, found: boolean): boolean {
+    const key = [...this.patternInstances.map(({ id }) => id.join(".")), pick].join(" ");
+    if (found) this.found.add(key);
+    return this.found.has(key);
+  }
   /**
    * The feature an id means inside a pattern instance. Features run there under the instance's id,
    * so they name every other feature under it too; one the pattern doesn't repeat is the original,
@@ -277,6 +338,40 @@ export class ModelContext {
       found = [...(around?.id ?? []), ...found.slice(instance.length)];
     }
     return found;
+  }
+  /**
+   * The operations an id in a replayed feature's pick names. Onshape files what an operation makes
+   * under its id plus its own name: `makeId("Plate") + "opExtrude"` is the operation `Plate` here.
+   */
+  named(id: readonly string[]): NamedOperations {
+    const under = (one: readonly string[], prefix: readonly string[]) =>
+      sameId(one.slice(0, prefix.length), prefix);
+    const shorter = id.slice(0, -1);
+    const own = this.operation(shorter)?.builtin === id.at(-1);
+    const named = own ? shorter : id;
+    // A feature a pattern runs again is under the instance's id.
+    const instance = this.instancesRun.filter((one) => under(id, one) && one.length < id.length);
+    const depth = Math.max(0, ...instance.map((one) => one.length)) + 1;
+    const ofFeature = [...this.state.operations.values()].filter((other) =>
+      under(other.id, id.slice(0, depth)),
+    );
+    const covered = ofFeature.filter((other) =>
+      own ? sameId(other.id, named) : under(other.id, named),
+    );
+    // The origin, a plane or a mate connector isn't part of any solid.
+    const apart = covered.every(({ builtin }) => APART.has(builtin));
+    const all = [...this.state.operations.values()];
+    const since = covered.length ? all.slice(all.indexOf(covered[0]!)) : [];
+    return {
+      id: named,
+      partly: covered.length < ofFeature.length,
+      losesEdges: !apart && since.some(({ builtin }) => EDITS_FACES.has(builtin)),
+      builtins: covered.map(({ builtin, definition }) => {
+        const fields = untag(definition);
+        if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;
+        return untag(fields.getField("operationType")) === "UNION" ? "union" : "cut";
+      }),
+    };
   }
 
   private find(token: number | null, id: FsValue): number | undefined {
@@ -326,6 +421,8 @@ export class ModelContext {
    * changed. Rolled back with the feature that ran it.
    */
   recordOperation(id: FsValue, before: GeometryState, builtin: string, definition: FsValue) {
+    // One that changed nothing gets a state of its own: what ran up to `before` doesn't include it.
+    if (this.state.geometry === before) this.geometry = { ...before };
     const after = this.state.geometry;
     const operation = untag(id);
     const modifiedBy = new Map<string, FsValue>();

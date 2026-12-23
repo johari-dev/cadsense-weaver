@@ -31,7 +31,7 @@ const Revision = NonNegativeInt.annotate({ description: "From your last cad_read
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`.",
+    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. Your context can be shortened at any time, and requirements get lost. So keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before you plan or change anything.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(
@@ -107,7 +107,7 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, and features that use a deleted one. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
+    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, and sketch dimensions that point the wrong way. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
   success: Schema.Struct({
     revision: NonNegativeInt,
     changes: Lines,

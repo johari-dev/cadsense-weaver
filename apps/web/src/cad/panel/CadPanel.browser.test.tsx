@@ -250,7 +250,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "ready-without-model",
       show: during({ _tag: "ready-to-merge", problems: [] }),
       phase: "empty",
-      says: "Weaver could not read the model with your changes. The check still counts.",
+      says: "There is no model of your changes to show. The check still counts.",
       next: "Merge 3 changes",
     },
     {
@@ -761,6 +761,49 @@ it("asks before a sync drops a version that another save may have replaced", asy
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/their version may have replaced yours/);
   await cancelWithEnter();
+  expect(cad.calls).toEqual([]);
+});
+
+it("keeps saying that main may hold an earlier merge, in every state until it is settled", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const unsettled = { mayBeInMain: true } as const;
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }, unsettled));
+  await using _app = await openPanel(WIDE);
+  const warning = /could not confirm what became of an earlier merge/;
+  const states: ReadonlyArray<CadBatchState> = [
+    { _tag: "applying", appliedOperations: 1 },
+    { _tag: "checking" },
+    { _tag: "conflicted", conflicts: [] },
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
+    { _tag: "failed", failure: { _tag: "stopped", reason: "branch-changed" } },
+    { _tag: "interrupted", during: "applying" },
+    { _tag: "ready-to-merge", problems: [] },
+  ];
+  for (const state of states) {
+    await act(() => cad.set({ batch: batchOf(state, unsettled) }));
+    await expect.element(page.getByText(warning)).toBeVisible();
+  }
+  await page.getByRole("region", { name: "Ready to merge" }).screenshot({
+    path: "__screenshots__/cad-panel/ready-maybe-in-main.png",
+  });
+  // Merging again is the moment it matters most.
+  await button("Merge 3 changes").click();
+  await expect.element(page.getByRole("alertdialog")).toMatchTextContent(warning);
+  await cancelWithEnter();
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
+  // A discarded batch has its own words for it.
+  await act(() =>
+    cad.set({
+      batch: batchOf({ _tag: "discarded", mayBeInMain: true }, { ...cleared, ...unsettled }),
+    }),
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
+    .toBeVisible();
+  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
   expect(cad.calls).toEqual([]);
 });
 

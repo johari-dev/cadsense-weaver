@@ -7,8 +7,14 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadMilestone,
+  type CadMilestoneDraft,
+  CadMilestoneId,
   type CadReadDraftVersionInput,
+  type CadReadMilestoneInput,
   CadRequestError,
+  type CadRestoreMilestoneInput,
+  type CadSaveMilestoneInput,
   type CadSyncInput,
   type CadThreadInput,
   type CadUpdateDraftInput,
@@ -19,6 +25,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,6 +42,7 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import {
   applyOperations,
+  contentIdOf,
   diffFeatures,
   regainIds,
   sameJson,
@@ -42,6 +50,7 @@ import {
   workingListProblem,
 } from "./featureList.ts";
 import * as LocalCopies from "./LocalCopies.ts";
+import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
@@ -68,6 +77,20 @@ export class CadMirror extends Context.Service<
       input: CadReadDraftVersionInput,
     ) => Effect.Effect<CadDraftVersion, CadLocalError>;
     readonly status: (input: CadThreadInput) => Stream.Stream<CadLocalCopyStatus, CadLocalError>;
+    readonly saveMilestone: (
+      input: CadSaveMilestoneInput,
+      author: CadDraftAuthor,
+    ) => Effect.Effect<CadMilestone, CadLocalError>;
+    readonly readMilestone: (
+      input: CadReadMilestoneInput,
+    ) => Effect.Effect<CadMilestoneDraft, CadLocalError>;
+    /** For the user alone. Keeps the present as a milestone first. */
+    readonly restoreMilestone: (
+      input: CadRestoreMilestoneInput,
+    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
+    readonly milestones: (
+      input: CadThreadInput,
+    ) => Stream.Stream<ReadonlyArray<CadMilestone>, CadLocalError>;
   }
 >()("t3/cad/mirror/CadMirror") {}
 
@@ -106,6 +129,8 @@ const make = Effect.gen(function* () {
   const models = yield* CadModels.CadModels;
   const fs = yield* FileSystem.FileSystem;
   const copies = yield* LocalCopies.make;
+  const kept = yield* Milestones.make;
+  const random = yield* SecureRandom.SecureRandom;
   /** Held while a copy is opened and saved, never while Onshape is read. */
   const copyLock = yield* KeyedLock.make<ThreadId>();
   /** Held for a whole import or sync, so an older read of main cannot land after a newer one. */
@@ -194,19 +219,27 @@ const make = Effect.gen(function* () {
     });
     yield* nextDraft(input.opened);
 
-    const geometry = yield* reads.geometry(microversionId);
-    const faceFeatureIds = yield* reads.faceMakers(microversionId, features);
+    // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
+    const geometry = features.length === 0 ? null : yield* reads.geometry(microversionId);
+    const faceFeatureIds =
+      geometry === null
+        ? new Map<string, never>()
+        : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
-      yield* models.save({
-        threadId,
-        source: { _tag: "synced" },
-        microversionId,
-        ...geometry,
-        faceFeatureIds: faceFeatureIds ?? new Map(),
-      });
+      if (geometry === null) {
+        yield* models.dropSynced({ threadId });
+      } else {
+        yield* models.save({
+          threadId,
+          source: { _tag: "synced" },
+          microversionId,
+          ...geometry,
+          faceFeatureIds: faceFeatureIds ?? new Map(),
+        });
+      }
       yield* copies.save(
         threadId,
         latest,
@@ -398,7 +431,128 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const milestonesFailed = (cause: unknown) =>
+    Effect.logError("The CAD milestones could not be read or saved.", { cause }).pipe(
+      Effect.andThen(Effect.fail(refuse("storage-failed"))),
+    );
+  const baseOf = ({ manifest, baseFeatures }: LocalCopies.OpenCopy) => ({
+    source: manifest.source,
+    baseFeatures,
+  });
+
+  /** Keeps the draft in `copy`. The caller holds the thread's lock, and announces it. */
+  const keep = Effect.fn("CadMirror.keep")(function* (
+    threadId: ThreadId,
+    { revision, manifest, baseFeatures, workingFeatures }: LocalCopies.OpenCopy,
+    name: string | null,
+    author: CadDraftAuthor,
+  ) {
+    const milestone = {
+      milestoneId: CadMilestoneId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+      name,
+      author,
+      savedAt: DateTime.formatIso(yield* DateTime.now),
+      draftRevision: revision,
+      source: manifest.source,
+      partStudio: manifest.name,
+      featureCount: workingFeatures.length,
+    };
+    yield* kept
+      .add(copies.milestonesDirectory(threadId), {
+        milestone,
+        draft: { baseFeatures, workingFeatures },
+      })
+      .pipe(Effect.catch(milestonesFailed));
+    return { ...milestone, canRestore: true } satisfies CadMilestone;
+  });
+
+  const findMilestone = Effect.fn("CadMirror.findMilestone")(function* ({
+    threadId,
+    milestoneId,
+  }: CadReadMilestoneInput) {
+    const folder = copies.milestonesDirectory(threadId);
+    const found = yield* kept.read(folder, milestoneId).pipe(Effect.catch(milestonesFailed));
+    return found ?? (yield* refuse("unknown-milestone"));
+  });
+
+  const saveMilestone: CadMirror["Service"]["saveMilestone"] = Effect.fn("CadMirror.saveMilestone")(
+    function* ({ threadId, revision, name }, author) {
+      const milestone = yield* Effect.gen(function* () {
+        const copy = yield* openExisting(threadId);
+        yield* requireRevision(copy, revision);
+        return yield* keep(threadId, copy, name, author);
+      }).pipe((save) => copyLock.withLock(threadId, save), Effect.ensuring(announce(threadId)));
+      return milestone;
+    },
+  );
+
+  const readMilestone: CadMirror["Service"]["readMilestone"] = Effect.fn("CadMirror.readMilestone")(
+    function* (input) {
+      return (yield* copyLock.withLock(input.threadId, findMilestone(input))).draft;
+    },
+  );
+
+  const restoreMilestone: CadMirror["Service"]["restoreMilestone"] = Effect.fn(
+    "CadMirror.restoreMilestone",
+  )(function* ({ threadId, milestoneId, revision }) {
+    const saved = yield* Effect.gen(function* () {
+      const copy = yield* openExisting(threadId);
+      yield* requireRevision(copy, revision);
+      const found = yield* findMilestone({ threadId, milestoneId });
+      if (!Milestones.isOfBase(found, baseOf(copy)))
+        return yield* refuse("milestone-of-older-base");
+      const all = yield* kept
+        .list(copies.milestonesDirectory(threadId), baseOf(copy))
+        .pipe(Effect.catch(milestonesFailed));
+      const present = contentIdOf(copy.baseFeatures, copy.workingFeatures);
+      const isKept = all.some((one) => one.contentId === present);
+      if (!isKept) yield* keep(threadId, copy, null, "user");
+      return yield* copies.save(
+        threadId,
+        copy,
+        { ...copy, workingFeatures: Milestones.draftOn(found, baseOf(copy)) },
+        { author: "user", history: "continue" },
+      );
+    }).pipe(
+      (restore) => copyLock.withLock(threadId, restore),
+      // Also when the draft could not be saved, because the present may have been kept by then.
+      Effect.ensuring(announce(threadId)),
+    );
+    return { revision: saved };
+  });
+
+  const readMilestones = Effect.fn("CadMirror.readMilestones")(function* (threadId: ThreadId) {
+    const all = yield* Effect.gen(function* () {
+      // Milestones outlive a damaged copy.
+      const copy = yield* open(threadId).pipe(Effect.orElseSucceed(() => null));
+      return yield* kept
+        .list(copies.milestonesDirectory(threadId), copy && baseOf(copy))
+        .pipe(Effect.catch(milestonesFailed));
+    }).pipe((read) => copyLock.withLock(threadId, read));
+    return all.map(({ milestone }) => milestone);
+  });
+
+  const milestones: CadMirror["Service"]["milestones"] = ({ threadId }) =>
+    Stream.unwrap(
+      Effect.map(PubSub.subscribe(changes), (announced) =>
+        Stream.make(threadId).pipe(
+          Stream.concat(
+            Stream.fromSubscription(announced).pipe(
+              Stream.filter((one) => one === threadId),
+              Stream.debounce("50 millis"),
+            ),
+          ),
+          Stream.mapEffect(readMilestones),
+          Stream.changesWith<ReadonlyArray<CadMilestone>>(sameJson),
+        ),
+      ),
+    );
+
   return CadMirror.of({
+    saveMilestone,
+    readMilestone,
+    restoreMilestone,
+    milestones,
     importPartStudio,
     sync,
     readDraft,
