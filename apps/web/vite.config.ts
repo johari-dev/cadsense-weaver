@@ -154,7 +154,7 @@ const browserTestProject = {
 
 // The pages of a project share one browser. While CAD tests run on CI, every page in it can stop
 // drawing for up to 2 seconds, and most waits in the other tests allow 1 second. So the CAD tests
-// run last, in a browser of their own.
+// run last, in a browser of their own. Any test that draws 3D belongs under src/cad for that reason.
 const CAD_BROWSER_TESTS = "src/cad/**/*.browser.test.{ts,tsx}";
 const browserTestProjects = [
   {

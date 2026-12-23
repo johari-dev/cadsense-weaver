@@ -74,6 +74,9 @@ function createTestRouter(path: string): AnyRouter {
 /**
  * Renders `ui` for one test. Acquire it with `await using` so the tree unmounts and the
  * container and router go away when the test ends, pass or fail.
+ *
+ * A test that draws 3D goes under src/cad. Those run in a browser of their own, because on CI they
+ * can stop every other page in their browser from drawing (see vite.config.ts).
  */
 export async function render(
   ui: ReactNode,
