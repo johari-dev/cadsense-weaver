@@ -1,4 +1,4 @@
-import { NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { CadMilestoneName, NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
@@ -124,4 +124,22 @@ const CadCheckTool = Tool.make("cad_check", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
-export const CadToolkit = Toolkit.make(CadReadTool, CadEditTool, CadCheckTool);
+const CadMilestoneTool = Tool.make("cad_milestone", {
+  ...shared,
+  description:
+    "Keep the draft as it is now under a name, for the user to look at, compare and go back to. Older versions of a draft are dropped after 50 edits; milestones never are. Save one when a stage of the design is done and checked, and before you change much of it. Not after every edit. Only the user can go back to one: tell them its name.",
+  parameters: Schema.Struct({
+    revision: Revision,
+    name: CadMilestoneName.annotate({
+      description: "What the design has now, in a few words, such as `Frame with motor mounts`.",
+    }),
+  }),
+  success: Schema.Struct({ saved: Schema.String, features: NonNegativeInt }),
+})
+  .annotate(Tool.Title, "Save a CAD milestone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+export const CadToolkit = Toolkit.make(CadReadTool, CadEditTool, CadCheckTool, CadMilestoneTool);

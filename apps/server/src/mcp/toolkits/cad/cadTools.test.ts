@@ -16,6 +16,8 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
@@ -265,9 +267,10 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
     expect(listed.result.tools.map(({ name }) => name).sort()).toEqual([
       "cad_check",
       "cad_edit",
+      "cad_milestone",
       "cad_read",
     ]);
-    for (const tool of listed.result.tools.filter(({ name }) => name !== "cad_read"))
+    for (const tool of listed.result.tools.filter(({ name }) => /edit|check/.test(name)))
       expect(tool.description).toMatch(/only the user can apply/i);
     const asked = agent.copies.calls.length;
     yield* agent.call("cad_edit", {
@@ -333,6 +336,33 @@ live("says which changes this computer could not rebuild", () =>
       expect.stringMatching(/leave the feature as it is and tell the user\.$/),
       'Not rebuilt, so not checked: "Someone\'s feature" (added).',
     ]);
+  }),
+);
+
+live("an agent keeps a milestone of what it saw, and cannot go back to one", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { mirror } = agent.copies;
+    const milestones = mirror
+      .milestones({ threadId: mine })
+      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+    expect(yield* agent.call("cad_milestone", { revision: 1, name: "Bracket" })).toEqual({
+      saved: "Bracket",
+      features: 14,
+    });
+    expect(yield* milestones).toMatchObject([
+      { name: "Bracket", author: "agent", draftRevision: 1, canRestore: true },
+    ]);
+
+    // The user edits meanwhile, so what the agent wants to keep is not what it saw.
+    yield* agent.editAsUser([
+      { _tag: "delete-feature", featureId: OnshapeFeatureId.make(ids.bore) },
+    ]);
+    expect(
+      yield* agent.refusal("cad_milestone", { revision: 1, name: "Without looking" }),
+    ).toContain("Use cad_read again");
+    yield* agent.refusal("cad_milestone", { revision: 2, name: "  " });
+    expect(yield* milestones).toHaveLength(1);
   }),
 );
 

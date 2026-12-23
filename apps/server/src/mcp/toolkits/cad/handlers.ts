@@ -240,4 +240,13 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       };
     }),
   ),
+  cad_milestone: McpToolAccess.actsAsCaller(({ revision, name }) =>
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      const { featureCount } = yield* mirror
+        .saveMilestone({ threadId: yield* threadId, revision, name }, "agent")
+        .pipe(Effect.mapError(toFailure));
+      return { saved: name, features: featureCount };
+    }),
+  ),
 });
