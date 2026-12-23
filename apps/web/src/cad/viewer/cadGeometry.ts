@@ -189,8 +189,17 @@ export function pickModel(
   // Grown by the edge reach, so an edge can be picked from just outside its part.
   const candidates = partsAlong(ray, near, far, reach);
   const surface = firstSurface(candidates, near, far);
-  // Meeting the inside of a cut part means the ray came in through its cut face.
-  const onCut = view.section !== null && near > 0 && surface?.back === true;
+  /**
+   * The part whose solid a ray is inside at a depth: the first of its surfaces ahead is met from
+   * inside. Asked of each part alone, because parts often touch, and then their surfaces tie.
+   */
+  const solidAt = (along: Ray, from: number) =>
+    partsAlong(along, from, Infinity, 0).find(
+      ({ index, origin, direction }) =>
+        hitMesh(geometry, parts[index]!.mesh, origin, direction, from, Infinity)?.back,
+    )?.index;
+  // Where the ray meets the section inside a part, it meets that part's cut face.
+  const cutPart = near > 0 ? solidAt(ray, near) : undefined;
 
   /** Whether a spot on an edge is in the picture, not cut away or behind something. */
   const inSight = (spot: Vec3) => {
@@ -206,11 +215,9 @@ export function pickModel(
     const end = distance - slack;
     if (firstSurface(partsAlong(toEdge, start, end, 0), start, end)) return false;
     if (start === 0 || start >= end) return true;
-    // Between the cut and the edge there is only air, or only the solid the cut face covers. Looking
-    // back at the eye from solid, the first surface is met from inside.
+    // Nothing is between the cut and the edge, unless it is the solid that the cut face covers.
     const back = add([0, 0, 0], toEdge.direction, -1);
-    const toEye: Ray = { origin: add(spot, back, slack), direction: back };
-    return firstSurface(partsAlong(toEye, 0, end, 0), 0, end)?.back !== true;
+    return solidAt({ origin: add(spot, back, slack), direction: back }, 0) === undefined;
   };
 
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
@@ -231,7 +238,7 @@ export function pickModel(
 
   if (view.mode === "geometry") {
     // An edge of the surface under the pointer can be a little behind the point under it.
-    const front = onCut ? near : (surface?.depth ?? far);
+    const front = cutPart === undefined ? (surface?.depth ?? far) : near;
     const limit = Math.min(far, front * (1 + 4 * reach));
     const found = candidates
       .flatMap(({ index, origin, direction }) => {
@@ -254,7 +261,7 @@ export function pickModel(
   }
   if (!surface) return null;
   // A cut face has no id.
-  if (onCut) return answer({ kind: "part", part: surface.part, index: 0 }, near);
+  if (cutPart !== undefined) return answer({ kind: "part", part: cutPart, index: 0 }, near);
   if (view.mode === "part")
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
   const { faces } = meshes[parts[surface.part]!.mesh]!;

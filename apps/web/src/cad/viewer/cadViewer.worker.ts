@@ -53,8 +53,8 @@ interface Shown extends CadScene {
 }
 /** What was asked for. The next frame draws it. */
 let shown: Shown | null = null;
-/** What `show` replaced, to go back to if what it asked for is never drawn. */
-let replaced: Shown | null = null;
+/** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
+let replaced: { scene: Shown; goal: CadCamera | null } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas: { model: CadGpuModel; camera: CadCamera; size: typeof size } | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
@@ -165,10 +165,11 @@ function onFrame(now: number) {
 function abandonShow(cause: unknown) {
   if (showing) fail(showing.call)(cause);
   showing = null;
-  goal = null;
+  goal = replaced?.goal ?? null;
+  movedAt = null;
   fitFrom = null;
   nextView = null;
-  shown = replaced;
+  shown = replaced?.scene ?? null;
   replaced = null;
   hoverPending = true;
   requestFrame();
@@ -246,15 +247,16 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   const neverDrawn = showing !== null && !showing.drawn;
   if (!neverDrawn) {
     clearHover();
-    replaced = shown;
+    replaced = shown && { scene: shown, goal };
   }
   // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
-  const last = neverDrawn && !showing?.keeps ? replaced : shown;
+  const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
   const kept = asked === "current" ? last : null;
   const camera = asked === "current" ? null : asked;
   showing = { call, drawn: false, keeps: kept !== null };
   if (!kept || kept !== shown) {
-    goal = null;
+    goal = kept ? (replaced?.goal ?? null) : null;
+    movedAt = null;
     nextView = null;
     fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
   }
@@ -369,7 +371,7 @@ function receive(message: CadViewerMessage) {
       if (!model) return;
       models.delete(message.modelId);
       renderer?.forget(model);
-      if (replaced?.model === model) replaced = null;
+      if (replaced?.scene.model === model) replaced = null;
       if (onCanvas?.model === model) {
         onCanvas = null;
         renderer?.clear();
