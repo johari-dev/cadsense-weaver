@@ -67,9 +67,13 @@ export class CadMirror extends Context.Service<
     readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
     /**
      * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
-     * an import. Never contacts Onshape.
+     * an import. An agent replaces nothing: it is refused in a thread that has a part, whatever its
+     * state. Never contacts Onshape.
      */
-    readonly startPart: (input: CadStartPartInput) => Effect.Effect<void, CadLocalError>;
+    readonly startPart: (
+      input: CadStartPartInput,
+      author: CadDraftAuthor,
+    ) => Effect.Effect<void, CadLocalError>;
     /**
      * Makes an empty Part Studio the place a part goes to that was never merged. Only
      * `CadBatches.setTarget` may call it, because it knows whether a batch still needs the old place.
@@ -385,15 +389,16 @@ const make = Effect.gen(function* () {
     }).pipe((run) => whileSyncing(threadId, run));
   });
 
-  const startPart: CadMirror["Service"]["startPart"] = Effect.fn("CadMirror.startPart")(function* ({
-    threadId,
-    discardRevision,
-  }) {
+  const startPart: CadMirror["Service"]["startPart"] = Effect.fn("CadMirror.startPart")(function* (
+    { threadId, discardRevision },
+    author,
+  ) {
     yield* Effect.gen(function* () {
-      const copy = yield* openToReplace(threadId, discardRevision);
+      const agrees = author === "user" ? discardRevision : undefined;
+      const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
-        yield* requireRevision(copy, discardRevision);
-        if (discardRevision === undefined && hasEdits(copy))
+        yield* requireRevision(copy, agrees);
+        if (author !== "user" || (agrees === undefined && hasEdits(copy)))
           return yield* refuse("draft-has-edits");
       }
       yield* models.dropSynced({ threadId });
@@ -407,7 +412,7 @@ const make = Effect.gen(function* () {
           variableTables: [],
           faceMakersKnown: true,
         },
-        { author: "user", history: "start over" },
+        { author, history: "start over" },
       );
     }).pipe(
       // A client that disconnects halfway would leave the old part without its model.

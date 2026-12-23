@@ -1442,6 +1442,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Começou uma peça CAD nova",
+        "declined": "Recusou começar uma peça CAD nova",
+        "failed": "Não foi possível começar uma peça CAD nova",
+        "inProgress": "Começando uma peça CAD nova",
+        "other": "Começando uma peça CAD nova",
+        "stopped": "Parou de começar uma peça CAD nova"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",
@@ -4250,7 +4264,7 @@
   "59943ef3d2b22064": "Carregando o modelo. Esta é a sua última visualização dele.",
   "015b26723fc334ee": "Não foi possível mostrar o modelo. Seu rascunho está seguro.",
   "313b9aa9cfe041c0": "Não há modelo das suas alterações para mostrar. A verificação continua valendo.",
-  "92c2f146fb2ec4cc": "Nada construído ainda. Diga ao agente o que fazer. O modelo aparece aqui assim que houver algo para ver.",
+  "d31ce7ab812b2cf8": "Nada construído ainda. Diga ao agente o que fazer. O modelo aparece aqui assim que houver algo para ver. Para abrir um Part Studio em vez disso, comece uma nova thread.",
   "fe5edd4e8448009a": "Ainda não há modelo para mostrar.",
   "670722dfb01d3282": "Com alterações",
   "2641e96ead74fb75": "Sincronizado",

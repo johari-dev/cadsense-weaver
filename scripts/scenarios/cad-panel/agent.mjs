@@ -1,6 +1,8 @@
 // A Codex app-server that needs no model. It speaks the real protocol to the app and calls the app's
 // own MCP server over HTTP, with the address and token the app gave it. writeFakeCli installs it.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 if (process.argv.includes("--version")) {
@@ -11,6 +13,7 @@ if (process.argv.includes("--version")) {
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const servers = new Map();
+const folders = new Map();
 const thread = (id, cwd) => ({
   thread: {
     id,
@@ -122,6 +125,8 @@ const runTurn = async (threadId, turnId, prompt) => {
   try {
     // "Set #width to 100 mm": what a model does with the CAD tools for such a request.
     const size = /set #(\w+) to ([\d.]+ mm)/i.exec(prompt);
+    // "Build bracket.json as a new part": features that are in the project's folder, all in one edit.
+    const part = /build (\S+\.json)( as a new part)?/i.exec(prompt);
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
@@ -142,6 +147,21 @@ const runTurn = async (threadId, turnId, prompt) => {
       await say(
         problems.length === 0
           ? `I set #${name} to ${value} in the draft. Click Apply to rebuild it in Onshape.`
+          : `The check found: ${JSON.stringify(problems)}`,
+      );
+    } else if (part) {
+      const [, file, isNew] = part;
+      const features = JSON.parse(
+        await NodeFSP.readFile(NodePath.join(folders.get(threadId), file), "utf8"),
+      );
+      if (isNew) await use("cad_start", {});
+      const { revision } = await use("cad_read", {});
+      const edits = features.map((feature) => ({ action: "add", feature }));
+      await use("cad_edit", { revision, edits });
+      const { problems, rebuilt } = await use("cad_check", {});
+      await say(
+        problems.length === 0
+          ? `The bracket is built on this computer. ${rebuilt[0]}`
           : `The check found: ${JSON.stringify(problems)}`,
       );
     } else if (long) {
@@ -190,10 +210,12 @@ const answers = {
   "thread/start": ({ cwd, config }) => {
     const id = NodeCrypto.randomUUID();
     servers.set(id, config?.["mcp_servers.t3-code"]);
+    folders.set(id, cwd ?? process.cwd());
     return thread(id, cwd ?? process.cwd());
   },
   "thread/resume": ({ threadId, cwd, config }) => {
     if (config?.["mcp_servers.t3-code"]) servers.set(threadId, config["mcp_servers.t3-code"]);
+    folders.set(threadId, cwd ?? process.cwd());
     return thread(threadId, cwd ?? process.cwd());
   },
   "thread/name/set": () => ({}),

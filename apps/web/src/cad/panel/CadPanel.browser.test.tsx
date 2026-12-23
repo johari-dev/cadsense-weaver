@@ -641,15 +641,13 @@ const newPart = (revision: number, operations = CHANGES) => {
 const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
 
-it("starts a part only where that is offered, signed in or not", async () => {
+it("starts a part signed in or not", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad({ session: { _tag: "signed-out" } });
   await using _app = await openPanel(WIDE);
   await expect.element(button("Sign in to Onshape")).toBeVisible();
-  await expect.element(button("New part")).not.toBeInTheDocument();
-
-  Object.assign(cadPanelSlots, { canStartPart: true });
+  await expect.element(button("New part")).toBeVisible();
   await act(() => cad.set({ session: signedIn }));
   await expect.element(button("Open")).toBeVisible();
   await expect.element(button("New part")).toBeVisible();

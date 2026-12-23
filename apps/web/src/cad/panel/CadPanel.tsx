@@ -306,7 +306,6 @@ function NewPart({
   readonly actions: CadActions;
   readonly syncing: boolean;
 }) {
-  if (!cadPanelSlots.canStartPart) return null;
   return (
     <>
       <div className="flex w-full items-center gap-2 text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
@@ -856,7 +855,7 @@ function ModelNote(props: {
           ) : props.isUnbuilt ? (
             <T>
               Nothing built yet. Tell the agent what to make. The model appears here once there is
-              something to see.
+              something to see. To open a Part Studio instead, start a new thread.
             </T>
           ) : (
             <T>There is no model to show yet.</T>

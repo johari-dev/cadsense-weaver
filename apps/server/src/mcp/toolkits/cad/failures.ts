@@ -9,7 +9,9 @@ export const toFailure = (error: CadLocalError) => {
     return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
   switch (error.reason) {
     case "no-local-copy":
-      return invalid("This thread has no Part Studio. Only the user can import one.");
+      return invalid(
+        "This thread has no Part Studio. Only the user can import one. If they asked you to make a new part, start it with cad_start.",
+      );
     case "draft-changed":
       return invalid(
         "The draft changed since that revision. Nothing was saved. Use cad_read again.",

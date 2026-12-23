@@ -1,13 +1,19 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- a TLS server and its certificate, outside the app
 /**
- * A local Onshape for the CAD panel run: one bracket whose shape follows its sizes. The document, its
- * branches and merges are the batch tests' stand-in, behind the desktop tests' TLS site.
+ * A local Onshape for the CAD panel run: one bracket whose shape follows its sizes, and two documents
+ * with an empty Part Studio. The documents, their branches and merges are the batch tests' stand-in,
+ * behind the desktop tests' TLS site.
  */
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
-import { type OnshapeCall, OnshapeFeature, OnshapeWorkspaceId } from "@t3tools/contracts";
+import {
+  type OnshapeCall,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -19,7 +25,11 @@ import recordedFeatures from "../../../apps/web/src/cad/edit/fixtures/bracket-fe
 import bracket from "./bracket.json" with { type: "json" };
 
 const { DID, EID, WID } = Site;
-export const PART_STUDIO_LINK = `https://cad.onshape.com/documents/${DID}/w/${WID}/e/${EID}`;
+const linkTo = (documentId: string) =>
+  `https://cad.onshape.com/documents/${documentId}/w/${WID}/e/${EID}`;
+export const PART_STUDIO_LINK = linkTo(DID);
+const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
+export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
 export const FEATURES = {
   width: "FXgBGO8gfl9rvYX_0",
   thickness: "F5AxEyxIiaK465S_0",
@@ -32,6 +42,24 @@ export const LIMIT_SECONDS = 2;
 const decodeFeatures = Schema.decodeSync(Schema.Array(OnshapeFeature));
 type Features = ReadonlyArray<OnshapeFeature>;
 type Point = readonly [x: number, y: number, z: number];
+
+/**
+ * The same bracket, sent as a new part, has ids that Onshape made. Its features have the names they had,
+ * which is how this finds the recorded id of each. Null for any other part.
+ */
+const recordedIds = (features: Features) => {
+  const recorded = new Map(
+    decodeFeatures(recordedFeatures).map((one) => [one.name, one.featureId]),
+  );
+  const ids = new Map(features.map((one) => [one.featureId, recorded.get(one.name)]));
+  const known = new Set(ids.values());
+  return Object.values(FEATURES).every((id) => known.has(OnshapeFeatureId.make(id))) ? ids : null;
+};
+
+const asRecorded = (part: Features) => {
+  const ids = recordedIds(part);
+  return part.map((one) => ({ ...one, featureId: ids?.get(one.featureId) ?? one.featureId }));
+};
 
 /** Which input holds each size. */
 const PARAMETERS = {
@@ -64,7 +92,8 @@ const newHoles = (features: Features) =>
   });
 
 /** The recorded bracket is 80 mm wide and 12 mm thick, with an 8 mm bore. This moves its points to match. */
-const shapeOf = (features: Features, sealsHoles: boolean) => {
+const shapeOf = (part: Features, sealsHoles: boolean) => {
+  const features = asRecorded(part);
   const wider = (sizeOf(features, "width") - 80) / 2000;
   const thicker = (sizeOf(features, "thickness") - 12) / 1000;
   const bore = sizeOf(features, "bore") / 8;
@@ -148,10 +177,15 @@ const shapeOf = (features: Features, sealsHoles: boolean) => {
 
 const faceMakers = (features: Features) => {
   const facesOf = new Map<string, Array<string>>();
+  const sent = new Map([...(recordedIds(features) ?? [])].map(([id, recorded]) => [recorded, id]));
   for (const { id, madeBy } of bracket.faces) {
-    for (const maker of madeBy) facesOf.set(maker, [...(facesOf.get(maker) ?? []), id]);
+    for (const recorded of madeBy) {
+      const maker = sent.get(OnshapeFeatureId.make(recorded)) ?? recorded;
+      facesOf.set(maker, [...(facesOf.get(maker) ?? []), id]);
+    }
   }
-  for (const { featureId } of newHoles(features)) facesOf.set(featureId, [`NEW${featureId}`]);
+  for (const { featureId } of newHoles(asRecorded(features)))
+    facesOf.set(featureId, [`NEW${featureId}`]);
   return {
     result: {
       value: [...facesOf].map(([featureId, ids]) => ({
@@ -181,12 +215,19 @@ export const makeCertificate = (folder: string) => {
 };
 
 export const start = async (options: { readonly folder: string; readonly port: number }) => {
-  const fake = Fake.makeFakeOnshape(decodeFeatures(recordedFeatures));
+  const documents = {
+    [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
+    [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
+    [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
+  };
+  const { fake } = documents[DID]!;
   /** Every state that ever was, since the app reads the model at a fixed one. */
   const states = new Map<string, Features>();
   const remember = () => {
-    for (const { microversion, studio } of [fake.main(), ...fake.branches()]) {
-      states.set(microversion, studio.features);
+    for (const [documentId, { fake }] of Object.entries(documents)) {
+      for (const { microversion, studio } of [fake.main(), ...fake.branches()]) {
+        states.set(`${documentId} ${microversion}`, studio.features);
+      }
     }
   };
   remember();
@@ -194,6 +235,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
   let sealsHoles = false;
   let refusesScripts = false;
   let cutNextWrite: (() => void) | undefined;
+  let asked = 0;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
 
@@ -206,9 +248,12 @@ export const start = async (options: { readonly folder: string; readonly port: n
     signInAs: () => person,
     api: async (path, request, response) => {
       const headers = { "set-cookie": site.cookiesFor(request) };
+      asked += 1;
       const body = await bodyOf(request);
+      const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
+      const { name, fake } = documents[documentId]!;
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
-      const features = pinned === undefined ? undefined : states.get(pinned);
+      const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
@@ -216,7 +261,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
       if (features !== undefined && !path.endsWith("/features")) {
         reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
         if (path.endsWith("/elements")) {
-          return answer([{ id: EID, name: "Bracket", elementType: "PARTSTUDIO" }]);
+          return answer([{ id: EID, name, elementType: "PARTSTUDIO" }]);
         }
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");
@@ -239,7 +284,8 @@ export const start = async (options: { readonly folder: string; readonly port: n
         }
       }
       if (path.endsWith("/variables")) {
-        const variables = (["width", "thickness"] as const).map((name) => ({
+        const isBracket = documentId === DID;
+        const variables = (isBracket ? (["width", "thickness"] as const) : []).map((name) => ({
           name: name === "width" ? "width" : "thk",
           type: "LENGTH",
           description: "",
@@ -291,7 +337,13 @@ export const start = async (options: { readonly folder: string; readonly port: n
   return {
     site,
     fake,
+    /** The two documents that start with an empty Part Studio. */
+    empty: { first: documents[EMPTY.first]!.fake, second: documents[EMPTY.second]!.fake },
     reads,
+    /** How many calls the app has made, to any document. */
+    asked: () => asked,
+    /** What was asked of each document and what others did in it, oldest first. */
+    logs: Object.values(documents).map(({ name, fake }) => ({ name, events: fake.events })),
     /** Who signs in on Onshape's page from now on. Nobody does until this is set. */
     sitDown: (user: Site.User | undefined) => void (person = user),
     /**

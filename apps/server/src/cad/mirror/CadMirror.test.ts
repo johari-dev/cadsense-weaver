@@ -370,7 +370,10 @@ const makeWorld = Effect.gen(function* () {
         ...(discardRevision !== undefined && { discardRevision }),
       }),
     startPart: (discardRevision?: number) =>
-      mirror.startPart({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
+      mirror.startPart(
+        { threadId, ...(discardRevision !== undefined && { discardRevision }) },
+        "user",
+      ),
     setTarget: (revision: number, url = URL) => mirror.setTarget({ threadId, revision, url }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
@@ -495,6 +498,28 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* Deferred.succeed(goOn, undefined);
         yield* Fiber.join(leaving);
         expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("is started by an agent only where there is none, damaged ones included", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const draft = yield* world.draft;
+        const start = (discardRevision?: number) =>
+          world.mirror.startPart(
+            { threadId, ...(discardRevision !== undefined && { discardRevision }) },
+            "agent",
+          );
+        expect(yield* Effect.flip(start())).toEqual(requestError("draft-has-edits"));
+        expect(yield* Effect.flip(start(draft.revision))).toEqual(requestError("draft-has-edits"));
+        expect(yield* world.draft).toEqual(draft);
+        const file = world.path.join(world.directory, "..", "local-copy.json");
+        yield* world.fs.writeFileString(file, "{");
+        const restarted = yield* world.restart;
+        const again = restarted.startPart({ threadId, discardRevision: draft.revision }, "agent");
+        expect(yield* Effect.flip(again)).toEqual(requestError("storage-failed"));
+        expect(yield* world.fs.readFileString(file)).toBe("{");
       }),
     );
 

@@ -259,7 +259,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
         };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
-    startPart: copies.mirror.startPart({ threadId: mine }),
+    startPart: copies.mirror.startPart({ threadId: mine }, "user"),
   };
 });
 

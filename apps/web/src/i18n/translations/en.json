@@ -1421,6 +1421,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a new CAD part",
+        "declined": "Declined to start a new CAD part",
+        "failed": "Failed to start a new CAD part",
+        "inProgress": "Starting a new CAD part",
+        "other": "Starting a new CAD part",
+        "stopped": "Stopped starting a new CAD part"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",
@@ -4193,7 +4207,7 @@
   "59943ef3d2b22064": "Loading the model. This is your last view of it.",
   "015b26723fc334ee": "The model could not be shown. Your draft is safe.",
   "313b9aa9cfe041c0": "There is no model of your changes to show. The check still counts.",
-  "92c2f146fb2ec4cc": "Nothing built yet. Tell the agent what to make. The model appears here once there is something to see.",
+  "d31ce7ab812b2cf8": "Nothing built yet. Tell the agent what to make. The model appears here once there is something to see. To open a Part Studio instead, start a new thread.",
   "fe5edd4e8448009a": "There is no model to show yet.",
   "670722dfb01d3282": "With changes",
   "2641e96ead74fb75": "Synced",

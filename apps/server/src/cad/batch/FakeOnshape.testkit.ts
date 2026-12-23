@@ -204,7 +204,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     );
 
   const statusesOf = (studio: Studio) => {
-    const earlier = new Set<string>();
+    // Every Part Studio starts with these.
+    const earlier = new Set<string>(["Origin", "Top", "Front", "Right"]);
     const variables = new Set<string>();
     return new Map(
       studio.features.map((feature): [string, OnshapeFeatureStatus] => {

@@ -1427,6 +1427,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Nouvelle pièce CAO créée",
+        "declined": "Refus de créer une nouvelle pièce CAO",
+        "failed": "Impossible de créer une nouvelle pièce CAO",
+        "inProgress": "Création d'une nouvelle pièce CAO",
+        "other": "Création d'une nouvelle pièce CAO",
+        "stopped": "Arrêt de la création d'une nouvelle pièce CAO"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",
@@ -4251,7 +4265,7 @@
   "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",
   "015b26723fc334ee": "Impossible d'afficher le modèle. Votre brouillon est intact.",
   "313b9aa9cfe041c0": "Il n'y a aucun modèle de vos modifications à afficher. La vérification reste valable.",
-  "92c2f146fb2ec4cc": "Rien n'est encore construit. Dites à l'agent quoi créer. Le modèle apparaît ici dès qu'il y a quelque chose à voir.",
+  "d31ce7ab812b2cf8": "Rien n'est encore construit. Dites à l'agent quoi créer. Le modèle apparaît ici dès qu'il y a quelque chose à voir. Pour ouvrir plutôt un Part Studio, commencez un nouveau fil.",
   "fe5edd4e8448009a": "Il n'y a pas encore de modèle à afficher.",
   "670722dfb01d3282": "Avec modifications",
   "2641e96ead74fb75": "Synchronisé",
