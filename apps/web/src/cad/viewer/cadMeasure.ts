@@ -66,7 +66,7 @@ export function measure(
 }
 
 /** The circle every point lies on, if there is one. Few points fit a circle by chance, so they do not count. */
-export function fitCircle(points: ReadonlyArray<Vec3>): { center: Vec3; radius: number } | null {
+function fitCircle(points: ReadonlyArray<Vec3>): { center: Vec3; radius: number } | null {
   if (points.length < 5) return null;
   const a = points[0]!;
   const u = subtract(points[Math.floor(points.length / 3)]!, a);

@@ -1,5 +1,5 @@
 import type { CadColor, CadModelHeader, CadPart } from "@t3tools/contracts";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
 import { createCadViewer } from "./cadViewer";
@@ -134,28 +134,27 @@ const PIXELS_PER_METER = 300 / 0.05;
 /** Software rendering, which tests use, can take a second to bring the camera to rest. */
 const SLOW = { timeout: 5_000 };
 
-const opened: Array<() => void> = [];
-afterEach(() => {
-  for (const close of opened.splice(0)) close();
-});
-
 function open() {
   const viewer = createCadViewer();
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0 auto auto 0;width:400px;height:300px";
   host.append(viewer.canvas);
   document.body.append(host);
-  opened.push(() => {
-    viewer.dispose();
-    host.remove();
-  });
   const picks = {
     hover: vi.fn<(pick: CadPick | null) => void>(),
     select: vi.fn<(pick: CadPick | null) => void>(),
   };
   viewer.onHover(picks.hover);
   viewer.onSelect(picks.select);
-  return { viewer, host, picks };
+  return {
+    viewer,
+    host,
+    picks,
+    [Symbol.dispose]: () => {
+      viewer.dispose();
+      host.remove();
+    },
+  };
 }
 
 async function openCubes(parts = THREE_CUBES) {
@@ -184,7 +183,7 @@ function hueAt({ canvas }: CadViewer, x: number, y: number) {
   const data = pixels(canvas, canvas.width, canvas.height);
   const ratio = canvas.width / 400;
   const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
-  const rgb = [...data.slice(at, at + 3)];
+  const rgb = data.slice(at, at + 3);
   const strongest = Math.max(...rgb);
   return strongest < 60 ? null : (["red", "green", "blue"] as const)[rgb.indexOf(strongest)];
 }
@@ -192,17 +191,19 @@ const click = (viewer: CadViewer, x: number, y: number) =>
   userEvent.click(viewer.canvas, { position: { x, y } });
 
 it("draws each instance in its own color, and painted faces in theirs", async () => {
-  const { viewer } = await openCubes([
+  using opened = await openCubes([
     { ...THREE_CUBES[0]!, paint: [{ face: FRONT!, color: BLUE }] },
     THREE_CUBES[1]!,
   ]);
+  const { viewer } = opened;
   expect(hueAt(viewer, 200, 150)).toBe("blue");
   expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green");
   expect(hueAt(viewer, 60, 40)).toBeNull();
 });
 
 it("picks the part, face or edge under the pointer by its Onshape id", async () => {
-  const { viewer, picks } = await openCubes();
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
   await click(viewer, 210, 145);
   await vi.waitFor(() =>
     expect(picks.select).toHaveBeenLastCalledWith(
@@ -236,7 +237,8 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
 });
 
 it("reports what the pointer enters and leaves", async () => {
-  const { viewer, picks } = await openCubes();
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
   await userEvent.hover(viewer.canvas, { position: { x: 200, y: 150 } });
   await vi.waitFor(() =>
     expect(picks.hover).toHaveBeenLastCalledWith(
@@ -248,7 +250,8 @@ it("reports what the pointer enters and leaves", async () => {
 });
 
 it("highlights selected ids, ignores unknown ones, and leaves highlights out of a capture", async () => {
-  const { viewer } = await openCubes();
+  using opened = await openCubes();
+  const { viewer } = opened;
   viewer.select(["near", "consumed-by-a-later-feature"]);
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
   const { image, camera } = (await viewer.capture())!;
@@ -264,7 +267,8 @@ it("highlights selected ids, ignores unknown ones, and leaves highlights out of 
 });
 
 it("hides what a section cuts away from the picture and from picking", async () => {
-  const { viewer, picks } = await openCubes();
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
   viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
   await click(viewer, 210, 145);
@@ -290,7 +294,8 @@ it("hides what a section cuts away from the picture and from picking", async () 
 });
 
 it("moves parts apart and still reports points of the assembled model", async () => {
-  const { viewer, picks } = await openCubes(THREE_CUBES.slice(0, 2));
+  using opened = await openCubes(THREE_CUBES.slice(0, 2));
+  const { viewer, picks } = opened;
   expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green");
   viewer.setExplode(0.3);
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBeNull());
@@ -305,7 +310,8 @@ it("moves parts apart and still reports points of the assembled model", async ()
 });
 
 it("measures one pick, and the distance between two", async () => {
-  const { viewer } = await openCubes();
+  using opened = await openCubes();
+  const { viewer } = opened;
   const measured = vi.fn<(measurement: CadMeasurement | null) => void>();
   viewer.onMeasure(measured);
   viewer.setMeasuring(true);
@@ -333,7 +339,8 @@ it("measures one pick, and the distance between two", async () => {
 });
 
 it("orbits by dragging and comes back to a captured camera", async () => {
-  const { viewer } = await openCubes();
+  using opened = await openCubes();
+  const { viewer } = opened;
   const settled = vi.fn<() => void>();
   viewer.onCameraSettled(settled);
   const before = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
@@ -358,7 +365,8 @@ it("orbits by dragging and comes back to a captured camera", async () => {
 });
 
 it("goes to standard views that fit the whole model", async () => {
-  const { viewer, picks } = await openCubes();
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
   const settled = vi.fn<() => void>();
   viewer.onCameraSettled(settled);
   for (const [view, side] of [
@@ -385,7 +393,8 @@ it("goes to standard views that fit the whole model", async () => {
 });
 
 it("shows the model asked for last, exactly when show resolves", async () => {
-  const { viewer } = await openCubes();
+  using opened = await openCubes();
+  const { viewer } = opened;
   await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
   expect(hueAt(viewer, 200, 150)).toBe("red");
   const captured = viewer.capture();
@@ -413,7 +422,8 @@ it("shows the model asked for last, exactly when show resolves", async () => {
 });
 
 it("keeps still while suspended and catches up when resumed", async () => {
-  const { viewer } = await openCubes();
+  using opened = await openCubes();
+  const { viewer } = opened;
   viewer.suspend();
   viewer.select(["near"]);
   // Captures still work, and prove the worker has seen the selection.
@@ -428,7 +438,8 @@ it("keeps still while suspended and catches up when resumed", async () => {
 });
 
 it("waits for the canvas to have a size before it reports a picture", async () => {
-  const { viewer, host } = open();
+  using opened = open();
+  const { viewer, host } = opened;
   host.style.display = "none";
   await viewer.load("cubes", cubes(THREE_CUBES));
   const shown = vi.fn<() => void>();
@@ -441,7 +452,8 @@ it("waits for the canvas to have a size before it reports a picture", async () =
 });
 
 it("says why a call failed instead of leaving it open", async () => {
-  const { viewer } = open();
+  using opened = open();
+  const { viewer } = opened;
   const file = cubes(THREE_CUBES);
   for (const bytes of [
     new ArrayBuffer(4),
