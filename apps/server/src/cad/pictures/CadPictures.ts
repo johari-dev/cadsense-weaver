@@ -202,62 +202,60 @@ const make = Effect.gen(function* () {
     });
   }, Effect.scoped);
 
-  const draw: CadPictures["Service"]["draw"] = Effect.fn("CadPictures.draw")(
-    function* (modelId, request) {
-      if (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
-        return yield* new CadPictureError({ reason: "page-missing" });
-      const executable = yield* previewBrowser.executable;
-      // Decided when its turn comes: a picture ahead of this one may find out that the card fails.
-      const drawing = Effect.flatMap(Clock.currentTimeMillis, (since) => {
-        const inSoftware = attempt(executable, modelId, request, SOFTWARE, since);
-        return graphicsCard === undefined || !useGraphicsCard
-          ? inSoftware
-          : attempt(executable, modelId, request, graphicsCard, since).pipe(
-              Effect.timeoutOrElse({
-                duration: GRAPHICS_CARD_TIMEOUT,
-                orElse: () => {
-                  // At once, because software may now run out of time as well.
-                  useGraphicsCard = false;
-                  return Effect.fail(
-                    new CadPictureError({ reason: "graphics", detail: "timed out" }),
-                  );
-                },
-              }),
-              Effect.catchIf(
-                (error) =>
-                  error._tag === "HtmlRenderBrowserError" ||
-                  (isCadPictureError(error) && error.reason === "graphics"),
-                (cause) =>
-                  Effect.logWarning("Drawing a CAD picture in software instead.", { cause }).pipe(
-                    Effect.andThen(inSoftware),
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        // A model too large for the card says nothing about the next one.
-                        if (!cause.message.includes("out-of-memory")) useGraphicsCard = false;
-                      }),
-                    ),
-                  ),
-              ),
-            );
-      });
-      return yield* Effect.acquireUseRelease(
-        turns.take(1).pipe(
-          Effect.timeoutOrElse({
-            duration: TURN_TIMEOUT,
-            orElse: () => Effect.fail(new CadPictureError({ reason: "busy" })),
-          }),
-        ),
-        () =>
-          drawing.pipe(
+  const draw: CadPictures["Service"]["draw"] = Effect.fn("CadPictures.draw")(function* (
+    modelId,
+    request,
+  ) {
+    if (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
+      return yield* new CadPictureError({ reason: "page-missing" });
+    const executable = yield* previewBrowser.executable;
+    // Decided when its turn comes: a picture ahead of this one may find out that the card fails.
+    const drawing = Effect.flatMap(Clock.currentTimeMillis, (since) => {
+      const inSoftware = attempt(executable, modelId, request, SOFTWARE, since);
+      return graphicsCard === undefined || !useGraphicsCard
+        ? inSoftware
+        : attempt(executable, modelId, request, graphicsCard, since).pipe(
             Effect.timeoutOrElse({
-              duration: DRAW_TIMEOUT_MS,
-              orElse: () => Effect.fail(new CadPictureError({ reason: "too-slow" })),
+              duration: GRAPHICS_CARD_TIMEOUT,
+              orElse: () => {
+                // At once, because software may now run out of time as well.
+                useGraphicsCard = false;
+                return Effect.fail(
+                  new CadPictureError({ reason: "graphics", detail: "timed out" }),
+                );
+              },
             }),
-          ),
-        () => turns.release(1),
-      );
-    },
-  );
+            Effect.catchIf(
+              (error) =>
+                error._tag === "HtmlRenderBrowserError" ||
+                (isCadPictureError(error) && error.reason === "graphics"),
+              (cause) =>
+                Effect.logWarning("Drawing a CAD picture in software instead.", { cause }).pipe(
+                  Effect.andThen(inSoftware),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      // A model too large for the card says nothing about the next one.
+                      if (!cause.message.includes("out-of-memory")) useGraphicsCard = false;
+                    }),
+                  ),
+                ),
+            ),
+          );
+    });
+    // Not `acquireUseRelease`, which would let nobody interrupt the wait.
+    yield* turns.takeScoped(1).pipe(
+      Effect.timeoutOrElse({
+        duration: TURN_TIMEOUT,
+        orElse: () => Effect.fail(new CadPictureError({ reason: "busy" })),
+      }),
+    );
+    return yield* drawing.pipe(
+      Effect.timeoutOrElse({
+        duration: DRAW_TIMEOUT_MS,
+        orElse: () => Effect.fail(new CadPictureError({ reason: "too-slow" })),
+      }),
+    );
+  }, Effect.scoped);
   const hasPage = (directory: string) =>
     fs.exists(path.join(directory, PAGE)).pipe(Effect.orElseSucceed(() => false));
 

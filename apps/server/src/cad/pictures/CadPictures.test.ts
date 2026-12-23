@@ -409,7 +409,8 @@ const stuckBrowser = Effect.fn("stuckBrowser")(function* (platform: NodeJS.Platf
     ),
   );
   const pictures = yield* CadPictures.CadPictures.pipe(Effect.provide(context));
-  return { launches, draw: pictures.draw(MODEL, REQUEST).pipe(Effect.flip, Effect.forkChild) };
+  const drawing = pictures.draw(MODEL, REQUEST);
+  return { launches, drawing, draw: drawing.pipe(Effect.flip, Effect.forkChild) };
 });
 const layerStuck = ServerConfig.layerTest(process.cwd(), { prefix: "cad-pictures-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -427,6 +428,22 @@ it.effect("gives up on a stuck browser, and tells whoever waits behind it to try
     yield* TestClock.adjust("15 seconds");
     expect(yield* Fiber.join(first)).toMatchObject({ reason: "too-slow" });
     // Its turn is over, so the next one starts.
+    yield* draw;
+    yield* Queue.take(launches);
+  }).pipe(Effect.scoped, Effect.provide(layerStuck)),
+);
+
+it.effect("lets a caller leave the queue at once, and nobody after it wait longer", () =>
+  Effect.gen(function* () {
+    const { launches, drawing, draw } = yield* stuckBrowser("linux");
+    const first = yield* draw;
+    yield* Queue.take(launches);
+    const second = yield* drawing.pipe(Effect.timeoutOption("5 seconds"), Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("5 seconds");
+    expect(second.pollUnsafe()).toBeDefined();
+    yield* TestClock.adjust("30 seconds");
+    expect(yield* Fiber.join(first)).toMatchObject({ reason: "too-slow" });
     yield* draw;
     yield* Queue.take(launches);
   }).pipe(Effect.scoped, Effect.provide(layerStuck)),

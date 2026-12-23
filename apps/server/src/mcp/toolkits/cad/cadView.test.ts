@@ -10,10 +10,12 @@ import {
   type CadPictureResult,
   CadRequestError,
   EnvironmentId,
+  OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeWorkspaceId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -471,17 +473,24 @@ live("does not claim to show every change when parts are left out", () =>
   }),
 );
 
-live("never draws the branch of another Part Studio", () =>
+live("never draws the branch of another Part Studio, workspace or document", () =>
   Effect.gen(function* () {
     const { look, edit, draft, world } = yield* connect();
     yield* edit(remove(plateIds.loft));
     const checked = checkedBatch(yield* draft);
-    const source = { ...checked.plan.source, elementId: OnshapeElementId.make("9".repeat(24)) };
-    world.batch = { ...checked, plan: { ...checked.plan, source } };
     world.branch = CHECKED;
-    const view = yield* look();
-    expect(view.modelId).toBe("thread-mine synced");
-    expect(view.caption).not.toContain("temporary branch");
+    const id = "9".repeat(24);
+    for (const other of [
+      { elementId: OnshapeElementId.make(id) },
+      { workspaceId: OnshapeWorkspaceId.make(id) },
+      { documentId: OnshapeDocumentId.make(id) },
+    ]) {
+      const source = { ...checked.plan.source, ...other };
+      world.batch = { ...checked, plan: { ...checked.plan, source } };
+      const view = yield* look();
+      expect(view.modelId, Object.keys(other).join()).toBe("thread-mine synced");
+      expect(view.caption).not.toContain("temporary branch");
+    }
   }),
 );
 
