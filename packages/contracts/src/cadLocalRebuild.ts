@@ -6,7 +6,10 @@ import { OnshapeFeatureId } from "./cadDocument.ts";
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
 export const CadLocalFeature = Schema.Struct({
   featureId: OnshapeFeatureId,
-  /** `NOT_BUILT` from the feature where the rebuild stopped, unless that one ran and failed. A suppressed feature is `OK`. */
+  /**
+   * `NOT_BUILT` for the feature where the rebuild stopped and all after it. With the reason `failed`,
+   * that one is an `ERROR` instead. A suppressed feature before the stop is `OK`.
+   */
   status: Schema.Literals(["OK", "INFO", "WARNING", "ERROR", "NOT_BUILT"]),
   /** Readable, null when there is nothing to say. */
   message: Schema.NullOr(Schema.String),
@@ -66,16 +69,30 @@ export const CadLocalResult = Schema.Struct({
   hasModel: Schema.Boolean,
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, hasModel }) => {
+    // What is built is the start of the list, so the first feature that is not ends it.
+    const firstNotBuilt = features.findIndex(({ status }) => status === "NOT_BUILT");
+    const end = firstNotBuilt === -1 ? features.length : firstNotBuilt;
+    if (features.slice(end).some(({ status }) => status !== "NOT_BUILT")) {
+      return "A feature is built after one that is not.";
+    }
+    if (hasModel && features.slice(0, end).every(({ status }) => status === "ERROR")) {
+      return "Nothing was built, so there is no shape.";
+    }
     if (stop === null) {
       return (
-        (leftOut.length === 0 && features.every(({ status }) => status !== "NOT_BUILT")) ||
+        (end === features.length && leftOut.length === 0) ||
         "Something is missing from the shape, so there must be a stop."
       );
     }
-    if (stop.featureId !== null && !features.some((one) => one.featureId === stop.featureId)) {
-      return "The stop names a feature the draft does not have.";
-    }
-    return stop.reason !== "differs-from-onshape" || !hasModel || "This shape cannot be trusted.";
+    if (stop.reason === "differs-from-onshape" && hasModel) return "This shape cannot be trusted.";
+    if (stop.featureId === null) return true;
+    const last = features[end - 1];
+    return (
+      (stop.reason === "failed"
+        ? last?.status === "ERROR" && last.featureId === stop.featureId
+        : features[end]?.featureId === stop.featureId) ||
+      "The stop is not where the built features end."
+    );
   }),
 );
 export type CadLocalResult = typeof CadLocalResult.Type;

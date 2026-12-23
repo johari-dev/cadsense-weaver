@@ -142,11 +142,30 @@ describe("CAD contracts", () => {
     const accepts = (result: object) =>
       Exit.isSuccess(Schema.decodeUnknownExit(CadLocalResult)(result));
 
-    for (const result of [complete, stopped, distrusted]) expect(accepts(result)).toBe(true);
+    const failed = {
+      ...stopped,
+      features: [built("A", "ERROR"), built("B"), built("C", "ERROR"), built("D", "NOT_BUILT")],
+      stop: { ...stop, featureId: "C", reason: "failed" },
+    };
+    const crashed = { ...stopped, stop: { ...stop, featureId: null, reason: "crashed" } };
+    const empty = { ...complete, features: [], hasModel: false };
+
+    for (const result of [complete, stopped, distrusted, failed, crashed, empty])
+      expect(accepts(result)).toBe(true);
     expect(accepts({ ...stopped, stop: null, leftOut: [] })).toBe(false);
     expect(accepts({ ...complete, leftOut: [added] })).toBe(false);
     expect(accepts({ ...stopped, stop: { ...stop, featureId: "C" } })).toBe(false);
     expect(accepts({ ...distrusted, hasModel: true })).toBe(false);
+    // What is built is the start of the list, and ends at the stop.
+    const [a, b] = [built("A"), built("B")];
+    expect(accepts({ ...stopped, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
+    expect(accepts({ ...crashed, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
+    expect(accepts({ ...stopped, features: [a, b] })).toBe(false);
+    expect(accepts({ ...stopped, features: [a, built("B", "NOT_BUILT"), built("C")] })).toBe(false);
+    expect(accepts({ ...stopped, features: [a, built("B", "ERROR")] })).toBe(false);
+    expect(accepts({ ...stopped, stop: { ...stop, reason: "failed" } })).toBe(false);
+    expect(accepts({ ...empty, hasModel: true })).toBe(false);
+    expect(accepts({ ...stopped, features: [built("B", "NOT_BUILT")] })).toBe(false);
   });
 
   it("only accepts paths below the API root", () => {
