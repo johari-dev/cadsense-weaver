@@ -55,6 +55,7 @@ import {
 } from "./faceEdit.ts";
 import { edgeConvexity } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
+import { offsetChamfers } from "./offsetChamfer.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdEnum } from "./std.ts";
 import { requireValid } from "./validity.ts";
@@ -1413,12 +1414,31 @@ export const OPERATION_BUILTINS = {
     if (edges.length === 0) return call.fail("Nothing to chamfer.");
     rejectUnpropagated(call, oc, model, definition, edges);
     for (const [body, bodyEdges] of byBody(model, edges)) {
+      const alone = bodyEdges.map((edge) => edge.shape);
+      // In a replay, loops whose faces meet at a changing angle, when the method is asked for:
+      // without one, two recorded hole mouths came out otherwise. Previews keep OpenCascade's own.
+      const byOffset =
+        model.exact &&
+        across === null &&
+        untag(definition.getField("chamferMethod")) !== undefined &&
+        alone.every(
+          (edge) => oc.BRep_Tool.IsClosed(edge) && !meetsSquare(oc, body.shape, edge, width),
+        );
+      if (byOffset) {
+        const made =
+          offsetChamfers(oc, body.shape, alone, width) ??
+          call.unsupported(
+            "Chamfering this loop, whose faces meet at a changing angle, can't be done locally at this width.",
+          );
+        modifyBody(oc, model, body, made.shape, made.history, id);
+        continue;
+      }
       const result = blended(
         call,
         oc,
         model,
         body.shape,
-        bodyEdges.map((edge) => edge.shape),
+        alone,
         "CHAMFER_FAILED",
         (shape, along) => {
           const chamfer = new oc.BRepFilletAPI_MakeChamfer(shape);

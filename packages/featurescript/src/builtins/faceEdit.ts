@@ -1090,8 +1090,8 @@ export const piecesOf =
           return new oc.gp_Pnt(x, y, z);
         };
         const line = new oc.BRepBuilderAPI_MakeEdge(at(under), at(2 * under)).Edge();
-        // OpenCascade's distance from a point inside a solid is mostly the one to its faces, not 0,
-        // so this asks how much of the line a solid has.
+        // This near its faces, OpenCascade doesn't notice a point is inside a solid (`insideOther`);
+        // how much of the line a solid has does tell.
         const holds = (solid: Shape) => {
           const length = new oc.GProp_GProps();
           oc.BRepGProp.LinearProperties(common(line, solid), length, false, false);

@@ -347,17 +347,21 @@ function around(env: QueryEnv, query: FsMap): { before: QueryEnv; after: QueryEn
       );
 }
 
+/** One entity a pick refers to, or the pieces of one edge (see `isOneEdge`): never empty. */
+type Whole = readonly [Entity, ...Entity[]];
+
 /**
  * The entity a pick refers to inside another (what it derives from, or touches): as it was before
  * the pick's operation, or if that operation made it too, as it was after.
  */
-function inner(env: QueryEnv, query: FsMap, item: FsValue): Entity {
+function inner(env: QueryEnv, query: FsMap, item: FsValue): Whole {
   const { before, after } = around(env, query);
   const held = mapOf(env, item);
   const same = parts(env, held).join(".") === parts(env, query).join(".");
-  const [found, ...others] = evaluateQuery(same ? after : before, held);
-  return found && !others.length
-    ? found
+  // A pick stops at several, unless they're pieces of one edge.
+  const [found, ...pieces] = evaluateQuery(same ? after : before, held);
+  return found
+    ? [found, ...pieces]
     : env.unsupported(
         `A saved pick (${describe(env, query)}) refers to something that isn't there.`,
       );
@@ -367,15 +371,17 @@ function inner(env: QueryEnv, query: FsMap, item: FsValue): Entity {
 type Around = ReturnType<typeof around>;
 
 /** Whether entity `id`, as an operation left it, is `earlier` or what the operation made of it. */
-const cameFrom = ({ before, after }: Around, id: string, earlier: Entity) =>
-  id === earlier.id || parentsOf(after.state, id, before.state).includes(earlier.id);
+const cameFrom = ({ before, after }: Around, id: string, earlier: Whole) => {
+  const parents = parentsOf(after.state, id, before.state);
+  return earlier.some((piece) => id === piece.id || parents.includes(piece.id));
+};
 
 /** Whether `entity` holds, bounds or meets, along an edge or at a vertex, what became of `earlier`. */
-function touches(step: Around, entity: Entity, earlier: Entity): boolean {
+function touches(step: Around, entity: Entity, earlier: Whole): boolean {
   const { oc, state } = step.after;
   const others = [...state.entities.values()].filter(
     (other) =>
-      other.type === earlier.type && other.id !== entity.id && cameFrom(step, other.id, earlier),
+      other.type === earlier[0].type && other.id !== entity.id && cameFrom(step, other.id, earlier),
   );
   if (entity.type === "BODY") return others.some((other) => other.body === entity.id);
   const kind = entity.type === "FACE" ? "EDGE" : "VERTEX";
@@ -410,7 +416,10 @@ function touchingAll(env: QueryEnv, query: FsMap, ids: readonly string[]): strin
 function copied(env: QueryEnv, query: FsMap): string[] {
   const step = around(env, query);
   const { after } = step;
-  const seed = inner(env, query, query.getField("derivedFrom"));
+  const seed =
+    text(query, "queryType") === "SPLIT"
+      ? splitFrom(env, query, step)
+      : inner(env, query, query.getField("derivedFrom"));
   const name = query.getField("instanceName");
   const instance = [...parts(env, query), String(untag(name))].join(".");
   const isCopy = (id: string) =>
@@ -418,7 +427,7 @@ function copied(env: QueryEnv, query: FsMap): string[] {
       (origin) =>
         origin.kind === "COPY" &&
         origin.operation.join(".") === instance &&
-        origin.from.includes(seed.id),
+        seed.some((piece) => origin.from.includes(piece.id)),
     );
   const found = ordered(
     after.state,
@@ -431,6 +440,48 @@ function copied(env: QueryEnv, query: FsMap): string[] {
     query,
     found.map((entity) => entity.id),
   );
+}
+
+/** Entities as the edges Onshape has: pieces that run on into each other together, others alone. */
+function wholes(env: QueryEnv, entities: readonly Entity[]): Whole[] {
+  const groups = entities.map((entity): Whole => [entity]);
+  for (let i = 0; i < groups.length; i++)
+    for (let j = i + 1; j < groups.length; j++)
+      if (isOneEdge(env, [...groups[i]!, ...groups[j]!])) {
+        groups[i] = [...groups[i]!, ...groups[j]!];
+        groups.splice(j, 1);
+        j = i;
+      }
+  return groups;
+}
+
+/**
+ * What a `SPLIT` pick's operation cut into pieces. That can itself be one of the pieces an earlier
+ * operation left, told apart only by `ORDER`, a number Onshape doesn't explain. Then it's the one
+ * this operation did cut, if it cut no other.
+ */
+function splitFrom(env: QueryEnv, query: FsMap, step: Around): Whole {
+  const item = query.getField("derivedFrom");
+  const held = mapOf(env, item);
+  const said = list(held.getField("disambiguationData"));
+  const rest = said.filter((data) => text(mapOf(env, data), "disambiguationType") !== "ORDER");
+  if (text(held, "queryType") !== "SPLIT" || rest.length === said.length)
+    return inner(env, query, item);
+  checkFields(env, held);
+  const { state } = step.before;
+  const since = stateAfter(state, parts(env, held));
+  const pieces = madeAs(step.before, held.set("disambiguationData", rest)).flatMap((id) =>
+    becameOf(state, id, since),
+  );
+  const [cut, ...others] = wholes(step.before, pieces).filter((piece) => {
+    const left = ordered(step.after.state, (entity) => cameFrom(step, entity.id, piece));
+    return wholes(step.after, left).length > 1;
+  });
+  return cut && !others.length
+    ? cut
+    : env.unsupported(
+        `A saved pick (${describe(env, held)}) told apart only by its ORDER can't be resolved with certainty.`,
+      );
 }
 
 /** `INTERSECT`: the edge an operation made where two faces met. */
@@ -449,8 +500,7 @@ function between(env: QueryEnv, query: FsMap): string[] {
       .get(id)!
       .find((origin) => origin.kind === "INTERSECT" && origin.operation.join(".") === operation)!
       .from as [string, string];
-    const meets = (one: Entity, other: Entity) =>
-      cameFrom(step, a, one) && cameFrom(step, b, other);
+    const meets = (one: Whole, other: Whole) => cameFrom(step, a, one) && cameFrom(step, b, other);
     return meets(p, q) || meets(q, p);
   });
   return touchingAll(env, query, made);
@@ -478,7 +528,7 @@ function merged(env: QueryEnv, query: FsMap): string[] {
         parents.every((parent) => cameFrom(step, entity.id, parent)) &&
         // Something else merged in too would make it another entity than the one named.
         parentsOf(after.state, entity.id, before.state).every((id) =>
-          parents.some((parent) => parent.id === id),
+          parents.some((parent) => parent.some((piece) => piece.id === id)),
         ),
     ).map((entity) => entity.id),
   );
@@ -491,18 +541,20 @@ function blendEdge(env: QueryEnv, query: FsMap): string[] {
   const operation = parts(env, query).join(".");
   const edges = list(query.getField("blendedFrom"))
     .map((item) => inner(env, query, item))
-    .filter((entity) => entity.type === "EDGE");
+    .filter(([entity]) => entity.type === "EDGE");
   const [into, ...others] = list(query.getField("blendedInto")).map((item) =>
     inner(env, query, item),
   );
   const [edge] = edges;
-  if (!edge || edges.length > 1 || into?.type !== "FACE" || others.length)
+  if (!edge || edges.length > 1 || into?.[0].type !== "FACE" || others.length)
     return env.unsupported(
       `A saved pick (${describe(env, query)}) of anything but one edge's blend meeting one face is not supported locally yet.`,
     );
   const blends = new Set(
     madeBy(after.state, operation, "BLEND", "FACE").filter((id) =>
-      after.state.origins.get(id)!.some((origin) => origin.from.includes(edge.id)),
+      after.state.origins
+        .get(id)!
+        .some((origin) => edge.some((piece) => origin.from.includes(piece.id))),
     ),
   );
   const made = madeBy(after.state, operation, "INTERSECT", "EDGE").filter((id) => {
