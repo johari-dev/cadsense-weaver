@@ -26,16 +26,6 @@ vec3 placed() {
   return vec3(dot(row0, p), dot(row1, p), dot(row2, p)) + explodeAndSize.xyz * explode;
 }`;
 
-/** Drops what a section hides. Compiled in only while there is one, because it makes drawing slower. */
-const CUT = /* glsl */ `
-in vec3 world;
-uniform vec4 plane;
-void cut() {
-#ifdef SECTION
-  if (dot(world, plane.xyz) > plane.w) discard;
-#endif
-}`;
-
 /** Hides the steps between 8-bit colors, which show in dark gradients, with noise too faint to see. */
 const DITHER = /* glsl */ `
 float speckle() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
@@ -143,59 +133,45 @@ void main() {
   state = max(faceState, partState);
   gl_Position = viewProjection * vec4(world, 1.0);
 }`,
-      `${HEAD}${CUT}${DITHER}${lighting(look)}${highlight(look)}
+      `${HEAD}${DITHER}${lighting(look)}${highlight(look)}
+in vec3 world;
 in vec3 facing;
 in vec4 base;
 in float state;
 uniform vec3 eye;
-/** 1 while drawing cut faces: the inside of a part, moved to the cut that the line of sight came in through. */
-uniform float cutFace;
 out vec4 result;
 void main() {
-  cut();
   Material material = highlighted(surface(toLinear(base.rgb)), state);
-  vec3 at = world, n = normalize(facing), v = normalize(eye - world);
+  vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
-#ifdef SECTION
-  float reach = (plane.w - dot(eye, plane.xyz)) / dot(world - eye, plane.xyz);
-  if (cutFace > 0.5 && !gl_FrontFacing && reach > 0.0 && reach < 1.0) {
-    at = eye + (world - eye) * reach;
-    n = plane.xyz;
-    material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
-  }
-#endif
-  result = dithered(lit(material, at, n, v), base.a);
+  result = dithered(lit(material, world, n, v), base.a);
 }`,
     ],
     depth: [
       `${HEAD}${PART}
-out vec3 world;
 out float height;
 void main() {
-  world = placed();
-  gl_Position = viewProjection * vec4(world, 1.0);
+  gl_Position = viewProjection * vec4(placed(), 1.0);
   height = gl_Position.z * 0.5 + 0.5;
 }`,
-      `${HEAD}${CUT}
+      `${HEAD}
 in float height;
 out vec4 result;
-void main() { cut(); result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
+void main() { result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
     ],
     edges: [
       `${HEAD}${PART}
 /** Pixels per meter at a depth of one, and the size in pixels at which lines reach full strength. */
 uniform vec2 scale;
-out vec3 world;
 out float strength;
 void main() {
-  world = placed();
-  gl_Position = viewProjection * vec4(world, 1.0);
+  gl_Position = viewProjection * vec4(placed(), 1.0);
   strength = clamp(explodeAndSize.w * scale.x / gl_Position.w / scale.y, ${float(look.edges.faintest)}, 1.0);
 }`,
-      `${HEAD}${CUT}
+      `${HEAD}
 in float strength;
 out vec4 result;
-void main() { cut(); result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
+void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
     ],
     lines: [
       `${HEAD}
@@ -205,7 +181,6 @@ uniform mat4 viewProjection;
 uniform vec3 eye;
 uniform vec2 viewport;
 uniform float width;
-out vec3 world;
 void main() {
   // The six corners of a box around the segment, half a width longer at each end to fill the joints.
   float end = float(gl_VertexID == 1 || gl_VertexID == 3 || gl_VertexID == 4);
@@ -220,30 +195,14 @@ void main() {
   if (b.w < least && a.w > least) b = mix(b, a, (least - b.w) / (a.w - b.w));
   vec2 along = (b.xy / b.w - a.xy / a.w) * viewport;
   along = length(along) > 1e-6 ? normalize(along) : vec2(1.0, 0.0);
-  world = mix(from, to, end);
   vec4 p = mix(a, b, end);
   p.xy += (vec2(-along.y, along.x) * side + along * (end * 2.0 - 1.0)) * width / viewport * p.w;
   gl_Position = p;
 }`,
-      `${HEAD}${CUT}
+      `${HEAD}
 uniform vec3 color;
 out vec4 result;
-void main() { cut(); result = vec4(color, 1.0); }`,
-    ],
-    /** Only the depth of a section's plane, as far as the model reaches. */
-    cut: [
-      `${HEAD}
-uniform mat4 viewProjection;
-uniform vec3 center;
-uniform vec3 across;
-uniform vec3 along;
-void main() {
-  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
-  gl_Position = viewProjection * vec4(center + across * corner.x + along * corner.y, 1.0);
-}`,
-      `${HEAD}
-out vec4 result;
-void main() { result = vec4(0.0); }`,
+void main() { result = vec4(color, 1.0); }`,
     ],
     floor: [
       `${HEAD}
