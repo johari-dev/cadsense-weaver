@@ -334,7 +334,7 @@ it("says what is shown instead only while that is on screen", async () => {
   await main.click();
   await expect.element(instead).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-main-beside-branch.png" });
-  // A part that has never been in Onshape has nothing of its own to fall back on.
+  // A part that has never been in Onshape has nothing else to show.
   const started = { ...draft, manifest: null };
   await act(() => app.cad.set({ draft: started, batch: null, ...rebuilt(untrusted(3)) }));
   await expect.element(app.panel).toMatchTextContent(/So there is no shape to show\./);
@@ -470,6 +470,23 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   // A branch with a new check is what the user waits for, and still comes first.
   await act(() => app.cad.set({ batch: { ...ready, checkedBranch: MOVED } }));
   await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+});
+
+it("does not say that there is no shape while the user measures on one", async () => {
+  // Started here, so there is no other shape.
+  const started = (revision: number) => ({ ...draftOf(CHANGES, revision), manifest: null });
+  await using app = await openPanel({ draft: started(3), ...rebuilt(rebuiltHere(3)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await button("Measure").click();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: "Area" });
+  await expect.element(measured, SLOW).toBeInTheDocument();
+  await act(() => app.cad.set({ draft: started(4), ...rebuilt(untrusted(4)) }));
+  await expect.element(app.panel).toMatchTextContent(/This part does not come out here/);
+  await expect.element(label).toMatchTextContent(/^On this computer/);
+  await expect.element(measured).toBeInTheDocument();
+  await expect.element(app.panel).not.toMatchTextContent(/So there is no shape/);
 });
 
 it("goes on to the next shape when one could not be read while measuring", async () => {

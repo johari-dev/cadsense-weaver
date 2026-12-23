@@ -387,13 +387,14 @@ function useLocalNews(
         ? gt`Your changes that are not shown: ${{ names: listed }} and ${{ count: more }} more.`
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
   // By the shape on screen, which can be an older one of this computer's while a tool holds it.
-  const instead = hasModel
-    ? null
-    : copy.onshape === null || shapes.length === 0
-      ? gt`So there is no shape to show.`
-      : shown === "synced"
-        ? gt`So you see the part as it is in Onshape, without your changes.`
-        : null;
+  const instead =
+    hasModel || shown === "local"
+      ? null
+      : copy.onshape === null || shapes.length === 0
+        ? gt`So there is no shape to show.`
+        : shown === "synced"
+          ? gt`So you see the part as it is in Onshape, without your changes.`
+          : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
   const count = missingFeatures(result).length;
   return {
