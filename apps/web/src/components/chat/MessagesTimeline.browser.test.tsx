@@ -431,7 +431,8 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    // The smooth scroll over the long reply takes about 900 ms on any machine.
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2), 5_000);
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {

@@ -40,6 +40,14 @@ export {
 } from "./preview/Preview.ts";
 export { dialogInputs, type DialogInput } from "./preview/Inputs.ts";
 export { toGlb } from "./geometry/Glb.ts";
+export { entitiesByBody, type Entity, type GeometryState } from "./geometry/Model.ts";
+export { tessellate, type BodyMesh, type TessellateOptions } from "./geometry/Tessellate.ts";
+export {
+  sketchReferences,
+  type FeatureListJson,
+  type SketchReferences,
+} from "./replay/FeatureList.ts";
+export type { PartStudio, Rebuild, RebuildOptions, RebuiltFeature } from "./replay/PartStudio.ts";
 export type { View } from "./preview/Render.ts";
 export { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 export { ModuleLoadError, type ModuleInstance } from "./runtime/Modules.ts";

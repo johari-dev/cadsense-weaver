@@ -1,5 +1,6 @@
 import { emptyGeometry, type GeometryState } from "../geometry/Model.ts";
-import type { Oc } from "../geometry/occt.ts";
+import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
+import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
 import { FsMap, FsTagged, keyOf, untag, type FsValue } from "./Value.ts";
 
@@ -18,6 +19,8 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** Each solved sketch's plane, and the shapes of what it drew. */
+  readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
 }
 
 /** One instance of a feature pattern, while the pattern runs its features again under `id`. */
@@ -147,6 +150,7 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    sketches: [],
   };
   /** The geometry kernel, or null when the runtime was created without one. */
   readonly oc: Oc | null;
@@ -178,6 +182,22 @@ export class ModelContext {
   constructor(version: FsValue, oc: Oc | null) {
     this.version = version;
     this.oc = oc;
+  }
+
+  /**
+   * A context that goes on from here on its own, between features: nothing that runs in either one
+   * shows in the other. The geometry is shared, which is safe because no state of it ever changes.
+   */
+  fork(): ModelContext {
+    const fork = new ModelContext(this.version, this.oc);
+    fork.state = this.state;
+    fork.exact = this.exact;
+    fork.lastActiveId = this.lastActiveId;
+    fork.nextToken = this.nextToken;
+    fork.instancesRun.push(...this.instancesRun);
+    for (const [id, status] of this.statuses) fork.statuses.set(id, status);
+    for (const [id, order] of this.started) fork.started.set(id, order);
+    return fork;
   }
 
   get geometry(): GeometryState {
@@ -278,6 +298,14 @@ export class ModelContext {
     const at = this.patternInstances.findIndex((instance) => sameId(instance.id, id));
     if (at >= 0)
       this.state = { ...this.state, patternInstances: this.patternInstances.slice(0, at) };
+  }
+  /** Records what a just-solved sketch drew, and on which plane. */
+  addSketch(plane: SketchPlane, drawn: ShapeSet<true>) {
+    this.state = { ...this.state, sketches: [...this.state.sketches, { plane, drawn }] };
+  }
+  /** The plane of the sketch that drew exactly `shape`; not of a copy, or once it has moved. */
+  sketchPlane(shape: Shape): SketchPlane | undefined {
+    return this.state.sketches.findLast(({ drawn }) => drawn.has(shape))?.plane;
   }
   /** Starts another replayed feature, whose picks haven't found anything yet. */
   startPicks() {
@@ -393,6 +421,8 @@ export class ModelContext {
    * changed. Rolled back with the feature that ran it.
    */
   recordOperation(id: FsValue, before: GeometryState, builtin: string, definition: FsValue) {
+    // One that changed nothing gets a state of its own: what ran up to `before` doesn't include it.
+    if (this.state.geometry === before) this.geometry = { ...before };
     const after = this.state.geometry;
     const operation = untag(id);
     const modifiedBy = new Map<string, FsValue>();

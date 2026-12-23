@@ -8,6 +8,25 @@ import {
   type ParameterJson,
 } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  line,
+  regionsOf,
+  written,
+  TOP,
+  curve,
+  from,
+  hex,
+  made,
+  packed,
+  picks,
+  region,
+  type Saved,
+} from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
 /**
@@ -30,68 +49,13 @@ import { solidVolumes } from "./partStudio.ts";
  * sketch takes in a nested region it should leave out, or leaves out one it should take; an id is
  * read as the Part Studio's own geometry when it's something else; a pick filed under an
  * operation's own name finds nothing, or finds another operation's; a pick that finds nothing
- * leaves the feature to be built on the others; a pick the feature itself used up counts as one that
+ * leaves the feature to be built on the others; a face counts as made by a cut that only split it, or
+ * by a boss that only stands on it; a pick the feature itself used up counts as one that
  * found nothing; a sketch only its alignments spoil is reported as Onshape failing.
  */
 
-// ------------------------------------------------------------------ writing saved picks
-
-type Saved = string | number | boolean | readonly Saved[] | { readonly [key: string]: Saved };
-const hex = (n: number) => n.toString(16);
-const text = (value: string) => `S${hex(value.length)}$${value}`;
-/** A value in Onshape's saved form, written in full (without repeats). */
-function save(value: Saved, key = ""): string {
-  if (key === "entityType") return `Ba$EntityType${text(String(value))}`;
-  if (key === "operationId") {
-    const parts = String(value).split("/");
-    return `B2$IdA1S${parts.map((part) => hex(part.length)).join(".")}$${parts.join("")}`;
-  }
-  if (typeof value === "string") return text(value);
-  if (typeof value === "number") return `D${value}`;
-  if (typeof value === "boolean") return value ? "T" : "F";
-  if (Array.isArray(value))
-    return `A${hex(value.length)}${value.map((item: Saved) => save(item)).join("")}`;
-  const entries = Object.entries(value);
-  const map = `M${hex(entries.length)}${entries.map(([k, item]) => text(k) + save(item, k)).join("")}`;
-  return "queryType" in value ? `B5$Query${map}` : map;
-}
-const made = (queryType: string, entityType: string, operationId: string, more = {}) => ({
-  ...more,
-  entityType,
-  historyType: "CREATION",
-  operationId,
-  queryType,
-});
-const curve = (sketch: string, id: string) =>
-  made("SKETCH_ENTITY", "EDGE", `${sketch}/wireOp`, { sketchEntityId: id });
-const from = (...originals: Saved[]) => ({
-  disambiguationData: [{ disambiguationType: "ORIGINAL_DEPENDENCY", originals }],
-});
-/** The region on the left (1) or right (-1) of a sketch curve. */
-const region = (sketch: string, id: string, side: 1 | -1) =>
-  made("IMPRINT", "FACE", `${sketch}/imprint`, {
-    disambiguationData: [
-      {
-        disambiguationType: "TOPOLOGY",
-        entities: [
-          [made("IMPRINT", "EDGE", `${sketch}/imprint`, { derivedFrom: curve(sketch, id) }), side],
-        ],
-      },
-    ],
-  });
-const TOP = made("DUMMY", "FACE", "Top/planeOp");
-const packed = (saved: Saved) => `qCompressed(1.0,"%${save(saved)}",id)`;
-
 // ------------------------------------------------------------------ writing features
 
-const picks = (parameterId: string, ...saved: Saved[]): ParameterJson => ({
-  btType: "BTMParameterQueryList-148",
-  parameterId,
-  queries: saved.map((pick) => ({
-    btType: "BTMIndividualQuery-138",
-    queryString: `query=${packed(pick)};`,
-  })),
-});
 const wholeSketch = (sketch: string): ParameterJson => ({
   btType: "BTMParameterQueryList-148",
   parameterId: "entities",
@@ -101,37 +65,6 @@ const wholeSketch = (sketch: string): ParameterJson => ({
       queryString: `query = qSketchRegion(id + "${sketch}", true);`,
     },
   ],
-});
-const choice = (parameterId: string, enumName: string, value: string): ParameterJson => ({
-  btType: "BTMParameterEnum-145",
-  parameterId,
-  enumName,
-  value,
-});
-const flag = (parameterId: string, value: boolean): ParameterJson => ({
-  btType: "BTMParameterBoolean-144",
-  parameterId,
-  value,
-});
-const amount = (parameterId: string, expression: string): ParameterJson => ({
-  btType: "BTMParameterQuantity-147",
-  parameterId,
-  expression,
-});
-const feature = (
-  featureId: string,
-  featureType: string,
-  parameters: readonly ParameterJson[],
-  more: Partial<FeatureJson> = {},
-): FeatureJson => ({
-  btType: "BTMFeature-134",
-  featureId,
-  featureType,
-  name: featureId,
-  namespace: "",
-  suppressed: false,
-  parameters,
-  ...more,
 });
 const sketch = (
   id: string,
@@ -144,42 +77,11 @@ const sketch = (
     entities,
     constraints,
   });
-/** A line between two points and a circle, in millimeters. */
-const line = (id: string, [x1, y1]: [number, number], [x2, y2]: [number, number]) => {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  return {
-    btType: "BTMSketchCurveSegment-155",
-    entityId: id,
-    isConstruction: false,
-    startParam: 0,
-    endParam: length / 1000,
-    geometry: {
-      btType: "BTCurveGeometryLine-117",
-      pntX: x1 / 1000,
-      pntY: y1 / 1000,
-      dirX: (x2 - x1) / length,
-      dirY: (y2 - y1) / length,
-    },
-  };
-};
-const circle = (id: string, [x, y]: [number, number], radius: number) => ({
-  btType: "BTMSketchCurve-4",
-  entityId: id,
-  isConstruction: false,
-  geometry: {
-    btType: "BTCurveGeometryCircle-115",
-    radius: radius / 1000,
-    xCenter: x / 1000,
-    yCenter: y / 1000,
-    xDir: 1,
-    yDir: 0,
-  },
-});
 const extrude = (
   id: string,
   entities: ParameterJson,
   depth: string,
-  operation: "NEW" | "ADD" | "REMOVE",
+  operation: "NEW" | "ADD" | "REMOVE" | "INTERSECT",
   scope: readonly Saved[] = [],
 ) =>
   feature(id, "extrude", [
@@ -1656,26 +1558,6 @@ export const third = function(context is Context, id is Id) { println(getVariabl
 
   // ---------------------------------------------------------------- features an agent wrote
 
-  const written = (parameterId: string, ...queries: string[]): ParameterJson => ({
-    btType: "BTMParameterQueryList-148",
-    parameterId,
-    queries: queries.map((queryString) => ({
-      btType: "BTMIndividualQuery-138",
-      queryString: `query=${queryString};`,
-    })),
-  });
-  /** A region pick that names just its sketch. */
-  const regionsOf = (featureId: string, filterInnerLoops?: boolean): ParameterJson => ({
-    btType: "BTMParameterQueryList-148",
-    parameterId: "entities",
-    queries: [
-      {
-        btType: "BTMIndividualSketchRegionQuery-140",
-        featureId,
-        ...(filterInnerLoops === undefined ? {} : { filterInnerLoops }),
-      },
-    ],
-  });
   const byId = (parameterId: string, ...deterministicIds: string[]): ParameterJson => ({
     btType: "BTMParameterQueryList-148",
     parameterId,
@@ -1961,15 +1843,16 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...block, rounded("R_1", "0.5 mm", gone)]))).toMatch(
       /CAP_ENTITY of Gone_1" finds nothing/,
     );
-    // Nor may a dot hide which operation is meant.
-    expect(
-      why(
-        replay([
-          ...pocket,
-          rounded("R_1", "0.5 mm", 'qCreatedBy(makeId("Cut_2.boolean"), EntityType.EDGE)'),
-        ]),
-      ),
-    ).toMatch(/id with a dot/);
+    // Nor may a dot hide which operation is meant, or an empty id take everything.
+    for (const id of ["Cut_2.boolean", ""])
+      expect(
+        why(
+          replay([
+            ...pocket,
+            rounded("R_1", "0.5 mm", `qCreatedBy(makeId("${id}"), EntityType.EDGE)`),
+          ]),
+        ),
+      ).toMatch(/empty id, or one with a dot/);
   });
 
   it("stops at a pick that finds nothing, instead of building on the others", () => {
@@ -2312,5 +2195,218 @@ export const third = function(context is Context, id is Id) { println(getVariabl
           ]),
         ),
       ).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
+  });
+
+  it("counts as a feature's own what Onshape does, once a cut split it or a boss stands on it", () => {
+    // As recorded in Onshape: a block, a slot across it, and a block flush with its end.
+    const slotted = [
+      rectangle("A_1", TOP, [0, 0], [40, 20]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "NEW"),
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "6 mm"),
+      ]),
+      rectangle("Slot_1", made("DUMMY", "FACE", "Up_1/planeOp"), [10, -1], [15, 21]),
+      set(
+        extrude("Slot_2", regionsOf("Slot_1"), "20 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "A_2/opExtrude", sides("A_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    const flush = [
+      rectangle("B_1", TOP, [40, 0], [60, 20]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "A_2/opExtrude", sides("A_1")),
+      ]),
+    ];
+    const boss = [
+      sketch(
+        "Boss_1",
+        made("CAP_FACE", "FACE", "Block_2/opExtrude", { ...sides("Block_1"), isStart: false }),
+        [circle("boss", [10, 10], 5)],
+      ),
+      extrude("Boss_2", regionsOf("Boss_1"), "3 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    const facesBy = (features: readonly FeatureJson[], id: string) => {
+      const result = replay(features);
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === id),
+      ).length;
+    };
+    // Two walls and a floor. The top's two pieces, and the sides, are still the block's.
+    expect(facesBy(slotted, "Slot_2")).toBe(3);
+    expect(facesBy(slotted, "A_2")).toBe(7);
+    // Its own end, and the four faces that run on into the block's.
+    expect(facesBy([...slotted, ...flush], "B_2")).toBe(5);
+    // A boss sketched on the block's bottom plane and drawn through it: its bottom lies in the
+    // block's, whichever of the two comes first.
+    const pin = (id: string) => sketch(id, TOP, [circle("boss", [10, 10], 5)]);
+    const through = [
+      ...block,
+      pin("Boss_1"),
+      extrude("Boss_2", regionsOf("Boss_1"), "13 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    expect(facesBy(through, "Boss_2")).toBe(2);
+    expect(facesBy(through, "Block_2")).toBe(6);
+    const pinFirst = [
+      pin("Boss_1"),
+      extrude("Boss_2", regionsOf("Boss_1"), "13 mm", "NEW"),
+      block[0]!,
+      extrude("Block_2", regionsOf("Block_1"), "10 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Boss_2/opExtrude", from(curve("Boss_1", "boss"))),
+      ]),
+    ];
+    expect(facesBy(pinFirst, "Boss_2")).toBe(2);
+    expect(facesBy(pinFirst, "Block_2")).toBe(6);
+    // Its side and its top, not the face it stands on.
+    expect(facesBy([...block, ...boss], "Boss_2")).toBe(2);
+    expect(facesBy([...block, ...boss], "Block_2")).toBe(6);
+
+    // Whether the block's edges the slot split are the slot's too isn't recorded.
+    expect(
+      why(
+        replay([
+          ...slotted,
+          rounded("Round_1", "0.5 mm", 'qCreatedBy(makeId("Slot_2"), EntityType.EDGE)'),
+        ]),
+      ),
+    ).toMatch(/what Slot_2 split/);
+  });
+
+  it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {
+    const body = (id: string, sketchId: string) =>
+      made("SWEPT_BODY", "BODY", `${id}/opExtrude`, sides(sketchId));
+    const cap = (id: string, sketchId: string) =>
+      made("CAP_FACE", "FACE", `${id}/opExtrude`, { ...sides(sketchId), isStart: false });
+    const facesOf = (result: ReturnType<typeof replay>, id: string) => {
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === id),
+      ).length;
+    };
+
+    // Turned right over, about an edge.
+    const turned = [
+      ...block,
+      feature("Turn_1", "transform", [
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        choice("transformType", "TransformType", "ROTATION"),
+        written("transformAxis", 'sketchEntityQuery(makeId("Block_1"), EntityType.EDGE, "s1")'),
+        amount("angle", "180 deg"),
+        flag("oppositeDirection", false),
+        flag("makeCopy", false),
+      ]),
+    ];
+    expect(facesOf(replay(turned), "Block_2")).toBe(6);
+    expect(facesOf(replay(turned), "Turn_1")).toBe(0);
+    const onTop = replay([
+      ...turned,
+      sketch("On_1", cap("Block_2", "Block_1"), [circle("dot", [10, 10], 2)]),
+      extrude("On_2", regionsOf("On_1"), "5 mm", "NEW"),
+    ]);
+    expect(onTop.last.status, why(onTop)).toBe("OK");
+
+    // What two blocks share: the second one's sides are its own.
+    const shared = [
+      ...block,
+      rectangle("Both_1", TOP, [5, -5], [15, 25]),
+      extrude("Both_2", regionsOf("Both_1"), "8 mm", "INTERSECT", [body("Block_2", "Block_1")]),
+    ];
+    const wall = made("SWEPT_FACE", "FACE", "Both_2/opExtrude", from(curve("Both_1", "s2")));
+    const onWall = replay([...shared, sketch("On_1", wall, [circle("dot", [0, 4], 1)])]);
+    expect(onWall.run.features.at(-2)!.status).toBe("OK");
+    expect(onWall.last.status, why(onWall)).toBe("OK");
+
+    // An arm covers 100 mm2 of a top that grows by 100 mm2 where the next block joins it.
+    const spliced = replay([
+      rectangle("B_1", TOP, [40, 0], [50, 20]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "NEW"),
+      rectangle("Arm_1", cap("B_2", "B_1"), [30, 5], [50, 15]),
+      extrude("Arm_2", regionsOf("Arm_1"), "5 mm", "ADD", [body("B_2", "B_1")]),
+      rectangle("A_1", TOP, [0, 0], [40, 20]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "ADD", [body("B_2", "B_1")]),
+    ]);
+    // Its own end and the four faces that run on into the other block.
+    expect(facesOf(spliced, "B_2")).toBe(5);
+    expect(facesOf(spliced, "A_2")).toBe(5);
+
+    // Whether a rib across a face counts as the maker of its two halves isn't recorded.
+    const rib = [
+      ...block,
+      rectangle("Rib_1", cap("Block_2", "Block_1"), [10, 0], [15, 20]),
+      extrude("Rib_2", regionsOf("Rib_1"), "5 mm", "ADD", [body("Block_2", "Block_1")]),
+    ];
+    expect(facesOf(replay(rib), "Block_2")).toBe(7);
+    const adjacent = `qAdjacent(qCreatedBy(makeId("Rib_2"), EntityType.FACE), AdjacencyType.EDGE, EntityType.EDGE)`;
+    expect(why(replay([...rib, rounded("Round_1", "0.5 mm", adjacent)]))).toMatch(
+      /what Rib_2 split/,
+    );
+    // Nor is it once that block cuts another part.
+    const level = (id: string) =>
+      `qParallelPlanes(qCreatedBy(makeId("${id}"), EntityType.FACE), vector(0, 0, 1), true)`;
+    const mold = [
+      ...rib,
+      rectangle("Mold_1", TOP, [-10, -10], [50, 30]),
+      extrude("Mold_2", regionsOf("Mold_1"), "30 mm", "NEW"),
+      feature("Cut_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Mold_2"), EntityType.BODY)'),
+      ]),
+    ];
+    expect(replay(mold).last.status, why(replay(mold))).toBe("OK");
+    const inMold = feature("On_1", "deleteFace", [written("deleteFaces", level("Rib_2"))]);
+    expect(why(replay([...mold, inMold]))).toMatch(/what Rib_2 split/);
+
+    // A second cut that widens a pocket: the floor and two sides run on from the first one's.
+    const pocket = (id: string, [x1, x2]: readonly [number, number]) => [
+      rectangle(`${id}_1`, cap("Block_2", "Block_1"), [x1, 5], [x2, 15]),
+      set(
+        extrude(`${id}_2`, regionsOf(`${id}_1`), "4 mm", "REMOVE", [body("Block_2", "Block_1")]),
+        flag("oppositeDirection", true),
+      ),
+    ];
+    const plane = (id: string) =>
+      feature("On_1", "deleteFace", [written("deleteFaces", level(id))]);
+    const widened = replay([...block, ...pocket("Old_1", [5, 15]), ...pocket("Wide_1", [15, 25])]);
+    expect(widened.last.status, why(widened)).toBe("OK");
+    expect(widened.volumes[0]).toBeCloseTo(40 * 20 * 10 - 20 * 10 * 4, 6);
+    const ofWide = [...block, ...pocket("Old_1", [5, 15]), ...pocket("Wide_1", [15, 25])];
+    expect(why(replay([...ofWide, plane("Wide_1_2")]))).toMatch(/what Wide_1_2 split, ran on from/);
+    // Two pockets apart from each other are each their own.
+    const apart = [...block, ...pocket("Old_1", [5, 10]), ...pocket("Wide_1", [15, 25])];
+    expect(facesOf(replay(apart), "Wide_1_2")).toBe(5);
+    expect(why(replay([...apart, plane("Wide_1_2")]))).not.toMatch(/isn't known/);
+
+    // A bar right through a block splits its own sides and edges, which are its own either way.
+    const barred = replay([
+      ...block,
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "3 mm"),
+      ]),
+      rectangle("Bar_1", made("DUMMY", "FACE", "Up_1/planeOp"), [15, -10], [25, 30]),
+      extrude("Bar_2", regionsOf("Bar_1"), "3 mm", "ADD", [body("Block_2", "Block_1")]),
+      rounded(
+        "Round_1",
+        "0.5 mm",
+        'qParallelEdges(qCreatedBy(makeId("Bar_2"), EntityType.EDGE), vector(0, 0, 1))',
+      ),
+    ]);
+    expect(barred.last.status, why(barred)).toBe("OK");
   });
 });

@@ -4046,7 +4046,7 @@
     },
     ")."
   ],
-  "79d3770d870b4324": "Someone added features to it in Onshape, and Weaver never adds a new part to someone else's work. Your part is safe here.",
+  "726c6f21572a3e44": "It has features by now, and Weaver only adds a new part to an empty Part Studio. Your part is safe here.",
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
   "9f22ff07f313d901": "The same things changed in Onshape since you last synced.",
@@ -4121,6 +4121,63 @@
   "2641e96ead74fb75": "Synced",
   "92d7e58218ba8458": "On the temporary branch",
   "d4e5d648a4dd8fae": "As last synced",
+  "5ce0a9e744bc0d05": "Shapes",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Main",
+  "2924c027ab8ca81d": "Main, from Onshape",
+  "b33170f529f000d0": "This computer",
+  "22f257d19888e1d5": "Now",
+  "37b39a68244cb4ed": "Now, from this computer",
+  "289cfba8e660964f": "Without your latest changes",
+  "3d08eca2d7d43f67": "Incomplete",
+  "419f0d628cf40808": "Branch",
+  "cd57cd90108802af": "Branch, from Onshape",
+  "2d185cc11c991d67": "Show shapes",
+  "970d874e015d16d4": "Hide shapes",
+  "e3ab2e2511c53475": "Sending",
+  "851798a4c85015c2": "Checking",
+  "47ec6adb824e5a49": "Not known",
+  "d9fb5f81e4193e31": "Not sent",
+  "ef196b88665d0acc": "Building the shape with your changes",
+  "5522011431d59715": "Nothing solid to show",
+  "44c7316361d0f52c": "Your draft has no solid part, so there is no shape with your changes.",
+  "e3322339261f2414": [
+    "Your changes that are not shown: ",
+    ["names"],
+    " and ",
+    ["count"],
+    " more."
+  ],
+  "b9cbc6a994f1468b": ["Your changes that are not shown: ", ["names"], "."],
+  "edd8f3260c329af3": "Onshape may still build what is missing here.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " feature cannot be shown here"],
+        "other": [["count"], " features cannot be shown here"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "This computer cannot show your changes",
+  "5d9e5761a8da788b": "Without your changes",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " feature not shown"],
+        "other": [["count"], " features not shown"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "On the temporary branch",
+  "2e1718311bb9aea9": "Not checked by Onshape",
+  "0774304ed5b088ed": "As last synced",
+  "e217dbc4deaaabfe": "Shapes",
+  "367a5ea266971759": "On this computer",
+  "6b44e6302dbc5271": "From Onshape",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
   "93907bfdcd618aba": "Replace your draft with what is in Onshape?",
@@ -4178,6 +4235,8 @@
   "64cd0c5464f738b3": "This edit does not fit the draft's features.",
   "eaa20492b128fa4a": "The draft moves a feature, which Weaver cannot apply. Move it back, or delete it and add a new one.",
   "149db350506fe249": "That version of the draft is no longer available.",
+  "e48f7f3b20f1b2ea": "This milestone could not be found.",
+  "a8bd69dacb882f2d": "The Part Studio was synced or opened again since this milestone. Going back to it would undo what changed in Onshape.",
   "e4d15e29411c364f": "The Part Studio kept changing while Weaver read it. Try again.",
   "706830d48c877577": "Weaver could not read or save the local copy on this computer.",
   "7117c16984e3a231": "This model is not ready to view.",
@@ -7428,6 +7487,7 @@
     ". Press Enter to save it anyway."
   ],
   "63613a091a55e2c2": ["Faces: ", ["faces"], ", edges: ", ["edges"]],
+  "897fe02ebc799aa1": "On this computer, not checked by Onshape",
   "86396432ecc049a1": ["CAD selection, ", ["label"]],
   "57faa420cdd886d2": [["count"], " more left out"],
   "e82fc266117d7a3c": "Draw around part of the model.",
@@ -7435,6 +7495,7 @@
   "6062abc8cfbbfce1": "Looking inside",
   "31b63608686316e5": "This area could not be read. Draw it again.",
   "238f1adf78fffe0b": "Nothing in here. Draw around part of the model.",
+  "a00fc679fdb5331f": "This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.",
   "2119d95acf97a4ee": "If the chat box asks you a question, answer that first. Otherwise try again.",
   "f4cf3266f32f703b": "Ask about this",
   "50379224b3ec6447": "Ask about the circled area",
@@ -7442,6 +7503,10 @@
   "5f35021e1c9329ed": "What should change here?",
   "73d3bd417103914d": "Circle an area to ask about",
   "2c6d90db4a0cd599": "Edge",
+  "c2412deb990b9f1f": "The shape on screen may be from before your latest changes.",
+  "0f566e6ac5f4978e": "This computer cannot show this change. Onshape has not checked it yet.",
+  "61de1d716de36d86": "This computer cannot show this feature.",
+  "4fe6c79e85ce94cb": "This feature did not build on this computer.",
   "fb467e9bb0361669": ["The new feature was not saved. ", ["reason"]],
   "fa13284ae5a66891": "Circled area",
   "6bcf2e97107cda93": "Edge",

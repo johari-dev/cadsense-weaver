@@ -8,12 +8,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { CAD_WS_METHODS, CadNotAvailableError, CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readPreparedConnection } from "../../state/session";
-import type { CadModelSlotProps } from "../panel/slots";
+import type { CadModelSlotProps, CadPictureSlotProps } from "../panel/slots";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError, downloadModel } from "./downloadModel";
@@ -81,8 +81,7 @@ export function CadModelView(props: CadModelSlotProps) {
   const opened = useRef<OpenCadModel>(null);
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
-  const batchId = props.source._tag === "batch" ? props.source.batchId : null;
-  const request = JSON.stringify([environmentId, threadId, batchId, revision]);
+  const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   const requested = useRef(request);
   const [reported, setReported] = useState<{ readonly request: string; state: CadModelState }>();
   // What was reported for another request is about another model, even in the render that asks for
@@ -103,19 +102,53 @@ export function CadModelView(props: CadModelSlotProps) {
       model.close();
     };
   }, [environmentId, threadId]);
+  const show = useEffectEvent(() => opened.current?.show(props.source, revision));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs after the effect above, which may have opened another thread
   useLayoutEffect(() => {
-    const source =
-      batchId === null ? ({ _tag: "synced" } as const) : ({ _tag: "batch", batchId } as const);
     requested.current = request;
-    opened.current?.show(source, revision);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect above opened another thread or closed this one
-  }, [request, environmentId, threadId, batchId, revision]);
+    show();
+  }, [request]);
 
   return (
     <div className="relative size-full overflow-hidden">
       <div ref={host} className="absolute inset-0 overflow-hidden" />
       {props.children(state.phase, state.phase === "live" ? state.viewer : null)}
     </div>
+  );
+}
+
+/**
+ * A small copy of a model's last view, filling its parent. Until there is one of exactly this model,
+ * the one before it stays and is faint. Give it a key per thread.
+ */
+export function CadModelPicture(props: CadPictureSlotProps) {
+  const { revision } = props;
+  const { environmentId, threadId } = props.threadRef;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const request = JSON.stringify([environmentId, threadId, props.source, revision]);
+  /** What the canvas has a picture of, null when that is no longer the model it was asked for. */
+  const [drawn, setDrawn] = useState<string | null>(null);
+  const draw = useEffectEvent((tile: ImageBitmap | null) => {
+    setDrawn(tile === null ? null : request);
+    if (tile === null || canvas.current === null) return;
+    canvas.current.width = tile.width;
+    canvas.current.height = tile.height;
+    canvas.current.getContext("2d")?.drawImage(tile, 0, 0);
+    tile.close();
+  });
+  const watch = useEffectEvent(() =>
+    cadModels.watchTile({ environmentId, threadId }, props.source, revision, draw),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- pictures are kept outside React, and the request names the model
+  useEffect(() => watch(), [request]);
+  return (
+    <canvas
+      ref={canvas}
+      width={1}
+      height={1}
+      aria-hidden
+      data-older={drawn === request ? undefined : ""}
+      className="size-full data-older:opacity-35"
+    />
   );
 }

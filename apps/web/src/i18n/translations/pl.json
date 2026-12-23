@@ -4333,7 +4333,7 @@
     },
     ")."
   ],
-  "79d3770d870b4324": "Ktoś dodał w nim operacje w Onshape, a Weaver nigdy nie dodaje nowej części do cudzej pracy. Twoja część jest tu bezpieczna.",
+  "726c6f21572a3e44": "Zawiera już operacje, a Weaver dodaje nową część tylko do pustego Part Studio. Twoja część jest tu bezpieczna.",
   "6be0ba08a9c11595": "Wszystkie zmiany są na tymczasowej gałęzi, a ponowna próba zacznie od tego miejsca.",
   "ebdad1f4c4b54fc9": "Te zmiany można odrzucić po zakończeniu.",
   "9f22ff07f313d901": "Od ostatniej synchronizacji te same rzeczy zmieniły się w Onshape.",
@@ -4410,6 +4410,67 @@
   "2641e96ead74fb75": "Zsynchronizowany",
   "92d7e58218ba8458": "Na tymczasowej gałęzi",
   "d4e5d648a4dd8fae": "Stan z ostatniej synchronizacji",
+  "5ce0a9e744bc0d05": "Kształty",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Główny",
+  "2924c027ab8ca81d": "Główny, z Onshape",
+  "b33170f529f000d0": "Ten komputer",
+  "22f257d19888e1d5": "Teraz",
+  "37b39a68244cb4ed": "Teraz, z tego komputera",
+  "289cfba8e660964f": "Bez Twoich ostatnich zmian",
+  "3d08eca2d7d43f67": "Niepełny",
+  "419f0d628cf40808": "Gałąź",
+  "cd57cd90108802af": "Gałąź, z Onshape",
+  "2d185cc11c991d67": "Pokaż kształty",
+  "970d874e015d16d4": "Ukryj kształty",
+  "e3ab2e2511c53475": "Wysyłanie",
+  "851798a4c85015c2": "Sprawdzanie",
+  "47ec6adb824e5a49": "Nie wiadomo",
+  "d9fb5f81e4193e31": "Nie wysłano",
+  "ef196b88665d0acc": "Tworzenie kształtu z Twoimi zmianami",
+  "5522011431d59715": "Brak bryły do pokazania",
+  "44c7316361d0f52c": "Szkic nie zawiera żadnej bryły, więc nie ma kształtu z Twoimi zmianami.",
+  "e3322339261f2414": [
+    "Twoje zmiany, których nie widać: ",
+    ["names"],
+    " i jeszcze ",
+    ["count"],
+    "."
+  ],
+  "b9cbc6a994f1468b": ["Twoje zmiany, których nie widać: ", ["names"], "."],
+  "edd8f3260c329af3": "Onshape może mimo to utworzyć to, czego tu brakuje.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " operacji nie można tu pokazać"],
+        "many": [["count"], " operacji nie można tu pokazać"],
+        "one": [["count"], " operacji nie można tu pokazać"],
+        "other": [["count"], " operacji nie można tu pokazać"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "Ten komputer nie może pokazać Twoich zmian",
+  "5d9e5761a8da788b": "Bez Twoich zmian",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " operacje niepokazane"],
+        "many": [["count"], " operacji niepokazanych"],
+        "one": [["count"], " operacja niepokazana"],
+        "other": [["count"], " operacji niepokazanej"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "Na tymczasowej gałęzi",
+  "2e1718311bb9aea9": "Niesprawdzone przez Onshape",
+  "0774304ed5b088ed": "Stan z ostatniej synchronizacji",
+  "e217dbc4deaaabfe": "Kształty",
+  "367a5ea266971759": "Na tym komputerze",
+  "6b44e6302dbc5271": "Z Onshape",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
   "93907bfdcd618aba": "Zastąpić wersję roboczą tym, co jest w Onshape?",
@@ -4469,6 +4530,8 @@
   "64cd0c5464f738b3": "Ta zmiana nie pasuje do operacji w wersji roboczej.",
   "eaa20492b128fa4a": "Wersja robocza przenosi operację, a tego Weaver nie może zastosować. Przenieś ją z powrotem albo usuń i dodaj nową.",
   "149db350506fe249": "Ta wersja robocza nie jest już dostępna.",
+  "e48f7f3b20f1b2ea": "Nie znaleziono tego kamienia milowego.",
+  "a8bd69dacb882f2d": "Od czasu tego kamienia milowego Part Studio zostało zsynchronizowane lub otwarte ponownie. Powrót do niego cofnąłby zmiany wprowadzone w Onshape.",
   "e4d15e29411c364f": "Part Studio ciągle się zmieniało, gdy Weaver je odczytywał. Spróbuj ponownie.",
   "706830d48c877577": "Weaver nie mógł odczytać lub zapisać kopii lokalnej na tym komputerze.",
   "7117c16984e3a231": "Tego modelu nie można jeszcze wyświetlić.",
@@ -7921,6 +7984,7 @@
     ". Naciśnij Enter, aby mimo to zapisać."
   ],
   "63613a091a55e2c2": ["Ściany: ", ["faces"], ", krawędzie: ", ["edges"]],
+  "897fe02ebc799aa1": "Na tym komputerze, niesprawdzone przez Onshape",
   "86396432ecc049a1": ["Zaznaczenie CAD, ", ["label"]],
   "57faa420cdd886d2": ["Pominięto jeszcze ", ["count"]],
   "e82fc266117d7a3c": "Narysuj obrys wokół części modelu.",
@@ -7928,6 +7992,7 @@
   "6062abc8cfbbfce1": "Sprawdzanie obszaru",
   "31b63608686316e5": "Nie udało się odczytać tego obszaru. Narysuj go ponownie.",
   "238f1adf78fffe0b": "Nic tu nie ma. Narysuj obrys wokół części modelu.",
+  "a00fc679fdb5331f": "To narzędzie wymaga kształtu z Onshape. Aby go użyć, wybierz „Główny” w rzędzie kształtów.",
   "2119d95acf97a4ee": "Jeśli w polu czatu jest pytanie, najpierw na nie odpowiedz. W przeciwnym razie spróbuj ponownie.",
   "f4cf3266f32f703b": "Zapytaj o to",
   "50379224b3ec6447": "Zapytaj o zakreślony obszar",
@@ -7935,6 +8000,10 @@
   "5f35021e1c9329ed": "Co tu zmienić?",
   "73d3bd417103914d": "Zakreśl obszar, o który chcesz zapytać",
   "2c6d90db4a0cd599": "Krawędź",
+  "c2412deb990b9f1f": "Widoczny kształt może pochodzić sprzed Twoich ostatnich zmian.",
+  "0f566e6ac5f4978e": "Ten komputer nie może pokazać tej zmiany. Onshape jeszcze jej nie sprawdził.",
+  "61de1d716de36d86": "Ten komputer nie może pokazać tej operacji.",
+  "4fe6c79e85ce94cb": "Tej operacji nie udało się utworzyć na tym komputerze.",
   "fb467e9bb0361669": ["Nowa operacja nie została zapisana. ", ["reason"]],
   "fa13284ae5a66891": "Zakreślony obszar",
   "6bcf2e97107cda93": "Krawędź",

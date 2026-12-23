@@ -34,6 +34,14 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       );
     case "unknown-version":
       return resolve(msg("That version of the draft is no longer available."));
+    case "unknown-milestone":
+      return resolve(msg("This milestone could not be found."));
+    case "milestone-of-older-base":
+      return resolve(
+        msg(
+          "The Part Studio was synced or opened again since this milestone. Going back to it would undo what changed in Onshape.",
+        ),
+      );
     case "main-keeps-changing":
       return resolve(msg("The Part Studio kept changing while Weaver read it. Try again."));
     case "storage-failed":

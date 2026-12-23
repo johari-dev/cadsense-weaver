@@ -19,6 +19,8 @@ import {
   type GeometryState,
 } from "./Model.ts";
 import {
+  commonOf,
+  runOn,
   curveKind,
   planeFacing,
   shapeKind,
@@ -152,7 +154,7 @@ export function insideOther(oc: Oc, a: Shape, b: Shape, apart: number): Vec3 | n
       return new oc.gp_Pnt(x, y, z);
     };
     const line = new oc.BRepBuilderAPI_MakeEdge(off(length), off(2 * length)).Edge();
-    const common = new oc.BRepAlgoAPI_Common(line, solid, new oc.Message_ProgressRange());
+    const common = commonOf(oc, line, solid);
     const within = new oc.GProp_GProps();
     oc.BRepGProp.LinearProperties(common.Shape(), within, false, false);
     if (within.Mass() > length / 2) return p;
@@ -269,13 +271,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const found = matches(env, map);
   const type = text(map.getField("queryType"));
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
-    // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here.
-    if (
-      idOf(map.getField("featureId") ?? map.getField("operationId")).some((part) =>
-        part.includes("."),
-      )
-    )
-      return env.unsupported("A pick by an id with a dot in it isn't read locally.");
+    // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here, and an
+    // empty id would match everything.
+    const parts = idOf(map.getField("featureId") ?? map.getField("operationId"));
+    if (parts.length === 0 || parts.some((part) => part === "" || part.includes(".")))
+      return env.unsupported("A pick by an empty id, or one with a dot in it, isn't read locally.");
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
     const id = joined(idOf(map.getField("featureId") ?? map.getField("operationId")));
@@ -355,12 +355,19 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "CREATED_BY": {
       const made = madeBy("featureId");
+      const wanted = (entity: Entity) => entityType === null || entity.type === entityType;
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
-      return all(
-        (entity) =>
-          [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some(made) &&
-          (entityType === null || entity.type === entityType),
-      );
+      const its = ({ createdBy, alsoCreatedBy = [] }: Entity) =>
+        [createdBy, ...alsoCreatedBy].some(made);
+      const maybe = ({ maybeCreatedBy = [] }: Entity) => maybeCreatedBy.some(made);
+      if (env.pick === undefined)
+        // Outside a replay, the likeliest answer.
+        return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
+      if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
+        return env.unsupported(
+          `Whether Onshape counts what ${joined(locatedId("featureId"))} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
+        );
+      return all((entity) => wanted(entity) && its(entity));
     }
     case "SKETCH_REGION": {
       const id = joined(locatedId("featureId"));
@@ -2333,7 +2340,7 @@ function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Enti
       regions.slice(1).map((region) => region.shape),
     ),
   );
-  fuse.Build(new oc.Message_ProgressRange());
+  runOn(oc, fuse);
   const unified = new oc.ShapeUpgrade_UnifySameDomain(fuse.Shape(), true, true, false);
   unified.Build();
   const boundary = new oc.TopoDS_Compound();

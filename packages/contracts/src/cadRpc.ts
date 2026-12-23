@@ -15,6 +15,12 @@ import {
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
 import { CadLocalRebuild } from "./cadLocalRebuild.ts";
+import {
+  CadMilestone,
+  CadMilestoneDraft,
+  CadMilestoneId,
+  CadMilestoneName,
+} from "./cadMilestone.ts";
 import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
@@ -28,6 +34,10 @@ export const CAD_WS_METHODS = {
   updateDraft: "cad.updateDraft",
   readHistory: "cad.readHistory",
   readDraftVersion: "cad.readDraftVersion",
+  saveMilestone: "cad.saveMilestone",
+  readMilestone: "cad.readMilestone",
+  restoreMilestone: "cad.restoreMilestone",
+  subscribeMilestones: "cad.subscribeMilestones",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   subscribeLocalRebuild: "cad.subscribeLocalRebuild",
   apply: "cad.apply",
@@ -60,6 +70,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "unknown-feature",
     "invalid-edit",
     "unknown-version",
+    "unknown-milestone",
+    "milestone-of-older-base",
     "main-keeps-changing",
     "storage-failed",
     "no-model",
@@ -92,6 +104,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The edit does not fit the draft's feature list.";
       case "unknown-version":
         return "This version of the draft is no longer available.";
+      case "unknown-milestone":
+        return "This milestone could not be found.";
+      case "milestone-of-older-base":
+        return "The Part Studio was synced or imported since this milestone. Going back to it would undo what changed in Onshape.";
       case "main-keeps-changing":
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
@@ -196,6 +212,27 @@ export const CadReadDraftVersionInput = Schema.Struct({
   revision: NonNegativeInt,
 });
 export type CadReadDraftVersionInput = typeof CadReadDraftVersionInput.Type;
+
+export const CadSaveMilestoneInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The draft the user was looking at. Another one fails with `draft-changed`. */
+  revision: NonNegativeInt,
+  name: CadMilestoneName,
+});
+export type CadSaveMilestoneInput = typeof CadSaveMilestoneInput.Type;
+
+export const CadReadMilestoneInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  milestoneId: CadMilestoneId,
+});
+export type CadReadMilestoneInput = typeof CadReadMilestoneInput.Type;
+
+export const CadRestoreMilestoneInput = Schema.Struct({
+  ...CadReadMilestoneInput.fields,
+  /** The draft the user was looking at. Another one fails with `draft-changed`. */
+  revision: NonNegativeInt,
+});
+export type CadRestoreMilestoneInput = typeof CadRestoreMilestoneInput.Type;
 
 export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
 export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
@@ -321,6 +358,38 @@ const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
   stream: true,
 });
 
+const CadSaveMilestoneRpc = Rpc.make(CAD_WS_METHODS.saveMilestone, {
+  payload: CadSaveMilestoneInput,
+  success: CadMilestone,
+  error: localError,
+});
+
+/** To compare it with the draft, or with another one. */
+const CadReadMilestoneRpc = Rpc.make(CAD_WS_METHODS.readMilestone, {
+  payload: CadReadMilestoneInput,
+  success: CadMilestoneDraft,
+  error: localError,
+});
+
+/**
+ * Makes the draft what it was at a milestone. The present is kept as a milestone first, unless there is
+ * one of it already, so nothing is lost. If either fails, the draft stays as it is. Undo leads
+ * back, or redo when the milestone was the version just before.
+ */
+const CadRestoreMilestoneRpc = Rpc.make(CAD_WS_METHODS.restoreMilestone, {
+  payload: CadRestoreMilestoneInput,
+  success: CadUpdateDraftResult,
+  error: localError,
+});
+
+/** All of the thread's milestones, oldest first, then again after every change. */
+const CadSubscribeMilestonesRpc = Rpc.make(CAD_WS_METHODS.subscribeMilestones, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadMilestone),
+  error: localError,
+  stream: true,
+});
+
 /** Import, sync and the draft. Served by `apps/server/src/cad/mirror`. */
 export const CadMirrorRpcGroup = RpcGroup.make(
   CadImportPartStudioRpc,
@@ -330,6 +399,10 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadUpdateDraftRpc,
   CadReadHistoryRpc,
   CadReadDraftVersionRpc,
+  CadSaveMilestoneRpc,
+  CadReadMilestoneRpc,
+  CadRestoreMilestoneRpc,
+  CadSubscribeMilestonesRpc,
   CadSubscribeLocalCopyRpc,
 );
 

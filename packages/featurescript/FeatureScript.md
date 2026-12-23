@@ -54,6 +54,13 @@ the wrong one. Resolved so far: default and construction planes, sketch regions,
 sides, caps, edges and corners, boolean copies, merges, split pieces and new edges, the faces and
 edges fillets and chamfers leave, and pattern copies.
 
+A list that's edited over and over goes through one studio, `runtime.partStudio()`: its `rebuild`
+keeps every feature before the first changed one from the last time (`replay/PartStudio.ts`). That
+only works because no operation changes a shape it was given, so run booleans through `runOn`,
+`commonOf` or `sectionOf` (`geometry/occt.ts`). A process that rebuilds for hours has to be replaced
+now and then: OpenCascade's memory (`runtime.memoryBytes()`) grows by about 1 MB per feature run and
+isn't given back.
+
 While replaying (`ModelContext.exact`), what isn't known to match Onshape stops the feature, where a
 custom feature's preview takes the likeliest answer: a round edge's axis whose direction no recorded
 rule covers (`axisSense.ts`; it decides which way a pattern turns), a solid's straight edge as an axis
@@ -357,8 +364,11 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   of anything but a body `opExtrude` made (whose dependency is its profile, so std's drafted
   extrude runs).
 - `qCreatedBy` follows std's split and merge rules: a split piece is also created by the split and
-  its original's creator, and a merged entity by every merged entity's creator and the merge. A
-  merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
+  its original's creator, and a merged entity by every merged entity's creator and the merge. A cut
+  isn't the creator of a face it splits, as recorded in Onshape. For its edges, and for what other
+  booleans split, that isn't recorded, so a replayed pick of them by the feature's id stops, unless
+  the feature made them anyway. So does a pick of what was merged into a face that then cut another
+  part. A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
   which follow them through operations and patterns.
 - Bezier faces can't arrive locally (STEP converts them to B-splines); a kernel-level test covers
   them.

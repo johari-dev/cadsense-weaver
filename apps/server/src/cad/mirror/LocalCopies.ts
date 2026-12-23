@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
-import { canonicalFeatures, regainIds, sameJson, workingListProblem } from "./featureList.ts";
+import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
 /**
  * `local-copy.json`, the copy itself, replaced in one step. The files people and agents see are
@@ -177,6 +177,7 @@ export const make = Effect.gen(function* () {
       repair: path.join(root, "repaired-working.json"),
       displaced: path.join(root, "displaced-working.json"),
       versions: path.join(root, "versions"),
+      milestones: path.join(root, "milestones"),
       baseFeatures: path.join(files, "base", "features.json"),
       variables: path.join(files, "base", "variables.json"),
       working,
@@ -290,7 +291,7 @@ export const make = Effect.gen(function* () {
     const { baseFeatures } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
     const next = { ...wanted, workingFeatures };
-    const contentId = digest(canonicalFeatures(baseFeatures, workingFeatures));
+    const contentId = contentIdOf(baseFeatures, workingFeatures);
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
     // Written even when it exists: an equal version may have been saved while ids were missing.
@@ -483,5 +484,7 @@ export const make = Effect.gen(function* () {
     save,
     touch,
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
+    /** Beside the copy, not in it, so that replacing a copy leaves the milestones alone. */
+    milestonesDirectory: (threadId: ThreadId) => pathsOf(threadId).milestones,
   };
 });

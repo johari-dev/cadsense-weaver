@@ -2,10 +2,12 @@
 /**
  * A server with nothing in it but the Onshape bridge. The desktop app's test starts it the way the app
  * starts the real server, then asks for calls over HTTP: POST a call,
- * or GET the sessions seen so far.
+ * or GET the sessions seen so far. It picks its own port and prints it, since one that was free when the
+ * test looked may be taken by now.
  */
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -50,7 +52,7 @@ runtime.runFork(
   ),
 );
 
-NodeHttp.createServer(async (request, response) => {
+const server = NodeHttp.createServer(async (request, response) => {
   if (request.method === "GET") return response.end(JSON.stringify(sessions));
   const chunks: Array<Buffer> = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -64,6 +66,8 @@ NodeHttp.createServer(async (request, response) => {
   }
   const { _tag, ...details } = result.failure;
   response.end(JSON.stringify({ error: _tag, ...details }));
-}).listen(bootstrap.port, "127.0.0.1", () => {
+}).listen(0, "127.0.0.1", () => {
+  const { port } = server.address() as NodeNet.AddressInfo;
+  NodeFS.writeSync(1, `port ${port}\n`);
   NodeFS.writeSync(5, `${JSON.stringify({ version: 1, type: "serverReady" })}\n`);
 });

@@ -214,7 +214,10 @@ export const CadBatchState = Schema.Union([
   Schema.TaggedStruct("checking", {}),
   /** Stopped before touching main. */
   Schema.TaggedStruct("conflicted", { conflicts: Schema.Array(CadConflict) }),
-  /** `problems` holds only warnings and features that were broken before. */
+  /**
+   * `problems` holds only warnings and features that were broken before. A warning can also be Weaver's
+   * own: a reference it cannot judge, such as a change that Onshape may not have taken.
+   */
   Schema.TaggedStruct("ready-to-merge", { problems: Schema.Array(CadFeatureProblem) }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),

@@ -284,8 +284,10 @@ function ProblemReason({
   return (
     <>
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
-      {/* On main it may as well be what someone else saved. */}
-      {problem.operationIndex === null && !merged ? (
+      {/* On main it may as well be what someone else saved. Weaver's own warnings say what they know. */}
+      {problem.operationIndex === null &&
+      !merged &&
+      (problem.status !== "WARNING" || problem.reason === null) ? (
         <T>Another change in the draft caused it.</T>
       ) : null}
     </>
@@ -733,8 +735,8 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
         <Card tone="error" batch={batch} buttons={back}>
           <p>
             <T>
-              Someone added features to it in Onshape, and Weaver never adds a new part to someone
-              else's work. Your part is safe here.
+              It has features by now, and Weaver only adds a new part to an empty Part Studio. Your
+              part is safe here.
             </T>
           </p>
           {props.notices}
