@@ -711,7 +711,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                 Onshape gave no reason (code <Var>{failure.status}</Var>).
               </T>
             )}{" "}
-            {batch.mayBeInMain ? null : <MainUntouched />}
+            <MainUntouched />
           </p>
           <OnNewerMain batch={batch} />
           {failure.operationIndex === null ? null : (
@@ -746,7 +746,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             {cadFailureText(failure.error, messages)}{" "}
             {failure.during === "checking" && !hasNewerChanges(batch, props.draft) ? (
               <T>Every change is on the temporary branch, and trying again goes on from there.</T>
-            ) : batch.mayBeInMain ? null : (
+            ) : (
               <MainUntouched />
             )}
           </p>

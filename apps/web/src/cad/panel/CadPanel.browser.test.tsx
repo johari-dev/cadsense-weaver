@@ -784,13 +784,6 @@ it("keeps saying that main may hold an earlier merge, in every state until it is
     await act(() => cad.set({ batch: batchOf(state, unsettled) }));
     await expect.element(page.getByText(warning)).toBeVisible();
   }
-  // A refused merge may be the very one that landed.
-  const rejected = { _tag: "rejected", step: "merge", operationIndex: null, status: 409 } as const;
-  const refused = { _tag: "failed", failure: { ...rejected, message: "Not now" } } as const;
-  await act(() => cad.set({ batch: batchOf(refused, unsettled) }));
-  await expect.element(page.getByText(warning)).toBeVisible();
-  await expect.element(page.getByText(/does not change your main/)).not.toBeInTheDocument();
-  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }, unsettled) }));
   await page.getByRole("region", { name: "Ready to merge" }).screenshot({
     path: "__screenshots__/cad-panel/ready-maybe-in-main.png",
   });

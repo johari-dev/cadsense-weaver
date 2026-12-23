@@ -19,6 +19,7 @@ import {
   OnshapeFeatureId,
   OnshapeFeatureStatus,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeWorkspaceId,
   type ThreadId,
@@ -1244,20 +1245,26 @@ const make = Effect.gen(function* () {
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
         }),
-        Effect.tapError(
+        Effect.catch(
           Effect.fnUntraced(function* (error) {
             const { state, checkedAgainst } = job.saved.batch;
-            if (state._tag !== "merging" || error._tag === "CadRequestError") return;
-            if (error._tag !== "BatchStopped" && mayHaveLanded(error)) return;
+            if (state._tag !== "merging" || error._tag === "CadRequestError") return yield* error;
+            if (error._tag !== "BatchStopped" && mayHaveLanded(error)) return yield* error;
             // Refused. A browser may have sent it twice, though, and this may be the answer to the
-            // second. Only an unchanged main holds no merge.
+            // second. Only an unchanged main holds no merge. Otherwise nobody knows, as when the answer
+            // is lost.
             const mayBeTheSecond =
-              error._tag === "BatchStopped" || error._tag === "OnshapeBlockedError";
+              error._tag === "BatchStopped" ||
+              error._tag === "OnshapeBlockedError" ||
+              error._tag === "OnshapeSignedOutError";
             const now = mayBeTheSecond
               ? yield* job.onshape.microversion(job.mainId).pipe(Effect.orElseSucceed(() => null))
               : checkedAgainst;
-            if (now === checkedAgainst) yield* job.set({ ...job.saved, mergeSentAt });
-            else if (now !== null) yield* rememberDoubt(job);
+            if (now !== checkedAgainst) {
+              return yield* new OnshapeUnavailableError({ maybeSent: true });
+            }
+            yield* job.set({ ...job.saved, mergeSentAt });
+            return yield* error;
           }),
         ),
       ),

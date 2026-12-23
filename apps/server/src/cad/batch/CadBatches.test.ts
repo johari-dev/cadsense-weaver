@@ -2649,13 +2649,15 @@ for (const [title, interference] of [
 
 const alreadyMerged = { answer: { status: 409, body: { message: "Already merged" } } };
 const overTheLimit = { fail: new OnshapeBlockedError({ reason: "limited" }) };
+const signedOut = { fail: new OnshapeSignedOutError() };
 for (const [title, second, canReadMain] of [
   ["is refused", alreadyMerged, true],
   ["is refused, and main cannot be read right then", alreadyMerged, false],
   ["is over the limit", overTheLimit, true],
   ["is over the limit, and main cannot be read right then", overTheLimit, false],
+  ["finds the user signed out", signedOut, false],
 ] as const) {
-  scenario(`R6 M6 a merge arrives twice, and the second one ${title}`, (world) =>
+  scenario(`R4 R6 M6 a merge arrives twice, and the second one ${title}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(setValue("Fillet", "radius", "4 mm"));
@@ -2669,17 +2671,36 @@ for (const [title, second, canReadMain] of [
         });
       }
       yield* world.merge;
-      const failed = yield* world.settled;
-      assert.strictEqual(failed.state._tag, "failed");
-      assert.strictEqual(failed.mayBeInMain, canReadMain ? true : undefined);
-      // Main holds the whole batch, so Discard has nothing to throw away.
-      yield* world.discard;
-      const { state, ...batch } = (yield* world.read)!;
-      assert.strictEqual(state._tag, "merged");
-      assert.notProperty(batch, "mayBeInMain");
+      // Main holds the whole batch, so nothing may say that the merge did not go through.
+      assert.deepEqual((yield* world.settled).state, { _tag: "interrupted", during: "merging" });
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
     }),
   );
 }
+
+scenario("R4 R6 a merge is refused right after someone else changed main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      ...alreadyMerged,
+      before: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm")),
+      ),
+    });
+    yield* world.merge;
+    assert.deepEqual((yield* world.settled).state, { _tag: "interrupted", during: "merging" });
+    yield* world.merge;
+    const checked = yield* world.settled;
+    assert.strictEqual(checked.state._tag, "ready-to-merge");
+    assert.isTrue(checked.mayBeInMain);
+  }),
+);
 
 scenario("R6 main has changed since a lost merge, and its list cannot be read", (world) =>
   Effect.gen(function* () {
