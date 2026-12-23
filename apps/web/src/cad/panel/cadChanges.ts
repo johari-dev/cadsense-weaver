@@ -3,6 +3,8 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { sizesOf } from "../edit/cadFeatures";
+
 const Parameter = Schema.StructWithRest(
   Schema.Struct({
     parameterId: Schema.optionalKey(Schema.String),
@@ -42,9 +44,9 @@ const otherSettings = (feature: OnshapeFeature) => {
 export function lengthUnit(features: ReadonlyArray<OnshapeFeature>): "in" | "mm" {
   let inches = 0;
   let metric = 0;
-  for (const expression of features.flatMap((feature) => [...expressionsOf(feature).values()])) {
-    if (/\d\s*(?:in|inch|inches|ft|foot|feet)\b/.test(expression)) inches += 1;
-    else if (/\d\s*(?:mm|cm|m|millimeters?|centimeters?|meters?)\b/.test(expression)) metric += 1;
+  for (const { expression } of features.flatMap((feature) => sizesOf(feature).sizes)) {
+    if (/\d\.?\s*\*?\s*(?:in|inch|inches|ft|foot|feet)\b/.test(expression)) inches += 1;
+    else if (/\d\.?\s*\*?\s*(?:mm|cm|m|(?:milli|centi)?meters?)\b/.test(expression)) metric += 1;
   }
   return inches > metric ? "in" : "mm";
 }

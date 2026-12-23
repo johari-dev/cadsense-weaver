@@ -23,7 +23,7 @@ import {
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import blockUrl from "../store/fixtures/block.cadm?url";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
@@ -87,9 +87,17 @@ async function openBlock(width: number) {
     shown,
     panel,
     clickModel: () => canvas.click(),
-    view: async (name: string) => {
+    /** Clicks a spot of the block, given in meters from its middle. */
+    clickAt: (point: Vec3) => canvas.click({ position: shown.viewer!.project(point)! }),
+    lookFromTop: async () => {
       await button("Views").click();
-      await page.getByRole("menuitem", { name }).click();
+      await page.getByRole("menuitem", { name: "Top" }).click();
+      await vi.waitFor(async () => {
+        const viewer = shown.viewer!;
+        expect(viewer.camera()?.elevation).toBeCloseTo(Math.PI / 2, 3);
+        // Null while the camera still moves, when a click would land beside what it aims at.
+        expect(await viewer.capture()).not.toBeNull();
+      }, SLOW);
     },
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
@@ -100,21 +108,15 @@ it.each([
   ["wide", 760],
 ] as const)("turns, fits and measures the model, %s", async (label, width) => {
   await using app = await openBlock(width);
-  await app.view("Top");
-  await vi.waitFor(
-    () => expect(app.shown.viewer?.camera()?.elevation).toBeCloseTo(Math.PI / 2, 1),
-    SLOW,
-  );
+  await app.lookFromTop();
   await button("Measure").click();
-  await expect.element(page.getByText(/Click one or two faces, edges or parts/)).toBeVisible();
+  await expect.element(page.getByText(/Click one or two faces or edges/)).toBeVisible();
   await app.clickModel();
   const measured = page.getByRole("status").filter({ hasText: "Area" });
   await expect.element(measured, SLOW).toMatchTextContent(/7\.44 in²/);
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-measure-${label}.png` });
   // The click measured, so it did not open the face's sizes for editing too.
-  await expect
-    .element(page.getByRole("textbox", { name: /diameter|depth/i }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByText(/Not known which feature made this/)).not.toBeInTheDocument();
 
   await button("Measure").click();
   await expect.element(measured).not.toBeInTheDocument();
@@ -128,16 +130,23 @@ it("shows sizes in the unit the Part Studio uses", async () => {
   const inches = draftOf([], 2);
   const metric = JSON.parse(JSON.stringify(inches.workingFeatures).replaceAll(' in"', ' mm"'));
   await act(() => app.cad.set({ draft: { ...inches, workingFeatures: metric } }));
-  await app.view("Top");
+  await app.lookFromTop();
   await button("Measure").click();
-  await vi.waitFor(
-    () => expect(app.shown.viewer?.camera()?.elevation).toBeCloseTo(Math.PI / 2, 1),
-    SLOW,
-  );
   await app.clickModel();
   await expect
     .element(page.getByRole("status").filter({ hasText: "Area" }), SLOW)
     .toMatchTextContent(/4,800 mm²/);
+});
+
+it("measures an edge, then the distance to a second one", async () => {
+  await using app = await openBlock(760);
+  await app.lookFromTop();
+  await button("Measure").click();
+  await app.clickAt([-0.04, 0, 0.015]);
+  await expect.element(page.getByText("Length 2.362 in"), SLOW).toBeInTheDocument();
+  await app.clickAt([0.04, 0, 0.015]);
+  await expect.element(page.getByText("Distance 3.15 in"), SLOW).toBeInTheDocument();
+  await expect.element(page.getByText("Length 2.362 in")).not.toBeInTheDocument();
 });
 
 it("leaves the toolbar clickable under a note about pending changes", async () => {
@@ -169,4 +178,11 @@ it("puts the model together, and stops measuring, while the toolbar is away", as
     .element(page.getByRole("status").filter({ hasText: "Area" }))
     .not.toBeInTheDocument();
   await vi.waitFor(async () => expect(await isWhole()).toBe(true), SLOW);
+
+  await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
+  await vi.waitFor(async () => expect(await isWhole()).toBe(false), SLOW);
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(page.getByRole("status").filter({ hasText: "Area" }))
+    .not.toBeInTheDocument();
 });

@@ -1,6 +1,6 @@
 import { T, useGT, useMessages, msg } from "gt-react";
 import { MaximizeIcon, Rotate3dIcon, RulerIcon, UngroupIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
@@ -15,7 +15,7 @@ import { CAD_SURFACE_CLASS } from "./surface";
 const VIEWS = [
   ["isometric", msg("Isometric")],
   ["front", msg("Front")],
-  ["back", msg("Back")],
+  ["back", msg({ context: "view of the model from behind" })`Back`],
   ["left", msg("Left")],
   ["right", msg("Right")],
   ["top", msg("Top")],
@@ -35,6 +35,7 @@ export function CadViewTools(props: {
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
+  const apart = exploded > 0 ? gt`Pull parts apart, on` : gt`Pull parts apart`;
   return (
     <>
       <SharedTooltipTrigger
@@ -63,7 +64,7 @@ export function CadViewTools(props: {
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt`Pull parts apart`}
+                  aria-label={apart}
                   data-pressed={exploded > 0 ? "" : undefined}
                 />
               }
@@ -142,6 +143,7 @@ const UNITS = {
 export function CadMeasure(props: {
   readonly viewer: CadViewer;
   readonly unit: keyof typeof UNITS;
+  readonly apart: boolean;
 }) {
   const { viewer, unit } = props;
   const [measurement, setMeasurement] = useState<CadMeasurement | null>(null);
@@ -154,51 +156,71 @@ export function CadMeasure(props: {
       viewer.setMeasuring(false);
     };
   }, [viewer]);
-  if (measurement === null) return null;
-  const { picks, distance } = measurement;
+  const values = useMeasuredValues(measurement, unit);
+  return (
+    <>
+      {/* In the page before it has anything to say, or screen readers miss the first result. */}
+      <p role="status" className="sr-only">
+        {values.map(([label, value]) => `${label} ${value}`).join(", ")}
+      </p>
+      {measurement === null ? null : props.apart ? (
+        // The viewer says where a spot was before the parts were pulled apart, so do not point at it.
+        <div className="absolute inset-x-2.5 bottom-24 flex justify-center">
+          <MeasuredValues values={values} />
+        </div>
+      ) : (
+        <BesideMeasurement viewer={viewer} measurement={measurement}>
+          <MeasuredValues values={values} />
+        </BesideMeasurement>
+      )}
+    </>
+  );
+}
+
+function BesideMeasurement(props: {
+  readonly viewer: CadViewer;
+  readonly measurement: CadMeasurement;
+  readonly children: ReactNode;
+}) {
+  const { picks, distance } = props.measurement;
   const pick = {
     ...picks[0],
     point: distance === null ? picks[0].point : MIDDLE(distance.from, distance.to),
   };
   return (
-    <ModelAnchor viewer={viewer} pick={pick}>
-      <MeasuredValues measurement={measurement} unit={unit} />
+    <ModelAnchor viewer={props.viewer} pick={pick} passive>
+      {props.children}
     </ModelAnchor>
   );
 }
 
-function MeasuredValues({
-  measurement,
-  unit,
-}: {
-  readonly measurement: CadMeasurement;
-  readonly unit: keyof typeof UNITS;
-}) {
+function useMeasuredValues(measurement: CadMeasurement | null, unit: keyof typeof UNITS) {
   const gt = useGT();
   const { meters, digits } = UNITS[unit];
   const format = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: digits });
+  if (measurement === null) return [];
   const length = (value: number) => `${format.format(value / meters)} ${unit}`;
   const { distance, centerDistance, radius, area } = measurement;
-  const values = [
+  const values: ReadonlyArray<readonly [label: string, value: string | null]> = [
     [gt`Distance`, distance && length(distance.value)],
     [gt`Between centers`, centerDistance === null ? null : length(centerDistance)],
     [gt`Radius`, radius === null ? null : length(radius)],
     [gt`Length`, measurement.length === null ? null : length(measurement.length)],
     [gt`Area`, area === null ? null : `${format.format(area / meters ** 2)} ${unit}²`],
-  ] as const;
-  return (
-    <dl
-      role="status"
-      className={cn(CAD_SURFACE_CLASS, "grid grid-cols-[auto_auto] gap-x-2 px-2 py-1 tabular-nums")}
-    >
-      {values.map(([label, value]) =>
-        value === null ? null : (
-          <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="text-end">{value}</dd>
-          </div>
-        ),
-      )}
-    </dl>
-  );
+  ];
+  return values.flatMap(([label, value]) => (value === null ? [] : [[label, value] as const]));
 }
+
+const MeasuredValues = (props: { readonly values: ReturnType<typeof useMeasuredValues> }) => (
+  <div
+    aria-hidden
+    className={cn(CAD_SURFACE_CLASS, "grid grid-cols-[auto_auto] gap-x-2 px-2 py-1 tabular-nums")}
+  >
+    {props.values.map(([label, value]) => (
+      <div key={label} className="contents">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="text-end">{value}</span>
+      </div>
+    ))}
+  </div>
+);

@@ -397,7 +397,7 @@ function OpenedPartStudio(props: {
       )}
       {viewer === null ? null : <CadExplode viewer={viewer} amount={toolbar ? exploded : 0} />}
       {viewer !== null && draft !== null && toolbar && measuring ? (
-        <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} />
+        <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} apart={exploded > 0} />
       ) : null}
       <BatchAnnouncement batch={batch} />
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
@@ -432,7 +432,7 @@ function OpenedPartStudio(props: {
           )}
           {toolbar && measuring && viewer !== null ? (
             <p role="status" className={cn(NOTE_CLASS, "mb-11")}>
-              <T>Click one or two faces, edges or parts. Curves are approximate.</T>
+              <T>Click one or two faces or edges. Curves are approximate.</T>
             </p>
           ) : null}
           {props.onCompare === null &&
