@@ -360,10 +360,21 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+function localShapeLines({ localShape }: CadContextRecord): ReadonlyArray<string> {
+  if (localShape === undefined) return [];
+  const { draftRevision, isOlder, missing } = localShape;
+  return [
+    `shape: rebuilt on the user's computer from draft revision ${draftRevision}, not checked by Onshape`,
+    ...(isOlder ? ["The draft had later edits that this shape does not show."] : []),
+    ...(missing > 0 ? [`not in this shape: ${missing} of the draft's features`] : []),
+  ];
+}
+
 function cadSelectionLines(record: CadContextRecord): ReadonlyArray<string> {
   const { elementId, microversionId } = record.source;
   return [
     `model: element ${elementId}, microversion ${microversionId}`,
+    ...localShapeLines(record),
     ...record.features.map(({ featureId, name }) => `feature: ${name} (${featureId})`),
     ...(record.faceIds.length > 0 ? [`faces: ${record.faceIds.join(", ")}`] : []),
     ...(record.edgeIds.length > 0 ? [`edges: ${record.edgeIds.join(", ")}`] : []),

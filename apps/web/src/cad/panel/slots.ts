@@ -3,6 +3,7 @@ import type {
   CadBatch,
   CadDraft,
   CadDraftVersionSummary,
+  CadLocalResult,
   CadModelSource,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
@@ -14,7 +15,7 @@ import type { ComponentType, ReactNode } from "react";
 import { CadEditLayer } from "../edit/CadEditLayer";
 import { isElectron } from "../../env";
 import { openOnshapeSignIn } from "../../state/onshape";
-import { CadModelView } from "../store/CadModelView";
+import { CadModelPicture, CadModelView } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 
 /**
@@ -40,8 +41,8 @@ export interface CadEditSlotProps {
   readonly draft: CadDraft;
   /** The thread's latest batch, null when there is none. */
   readonly batch: CadBatch | null;
-  /** The model on screen is the one that batch rebuilt, not the synced one. */
-  readonly showsBatch: boolean;
+  /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
+  readonly shows: "synced" | "batch" | CadLocalResult;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** An earlier version's features, null if they could not be read. */
@@ -58,10 +59,14 @@ export interface CadEditSlotProps {
   readonly measuring: boolean;
   /** Call this when the user picks an editing tool. */
   readonly onStopMeasuring: () => void;
+  /** Whether something is in use that would be lost if the panel showed another model now. */
+  readonly onHoldModel: (isHeld: boolean) => void;
   readonly updateDraft: (
     input: CadUpdateDraftInput,
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
 }
+
+export type CadPictureSlotProps = Omit<CadModelSlotProps, "visible" | "children">;
 
 /** The parts of the panel that live outside this folder. Their folders fill them in below. */
 export interface CadPanelSlots {
@@ -70,6 +75,8 @@ export interface CadPanelSlots {
    * when the panel goes to another thread whose status it already has.
    */
   readonly Model: ComponentType<CadModelSlotProps>;
+  /** A small picture of the last view of a model, filling its parent. Faint while it is an older one. */
+  readonly Picture: ComponentType<CadPictureSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */
   readonly EditLayer: ComponentType<CadEditSlotProps>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
@@ -78,6 +85,7 @@ export interface CadPanelSlots {
 
 export const cadPanelSlots: CadPanelSlots = {
   Model: CadModelView,
+  Picture: CadModelPicture,
   EditLayer: CadEditLayer,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

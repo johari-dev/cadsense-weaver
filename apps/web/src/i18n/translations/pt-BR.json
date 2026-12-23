@@ -4176,6 +4176,57 @@
   "2641e96ead74fb75": "Sincronizado",
   "92d7e58218ba8458": "Na ramificação temporária",
   "d4e5d648a4dd8fae": "Como na última sincronização",
+  "5ce0a9e744bc0d05": "Formas",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Principal",
+  "2924c027ab8ca81d": "Principal, do Onshape",
+  "b33170f529f000d0": "Este computador",
+  "22f257d19888e1d5": "Agora",
+  "37b39a68244cb4ed": "Agora, deste computador",
+  "289cfba8e660964f": "Sem suas alterações mais recentes",
+  "3d08eca2d7d43f67": "Incompleto",
+  "419f0d628cf40808": "Ramificação",
+  "cd57cd90108802af": "Ramificação, do Onshape",
+  "2d185cc11c991d67": "Mostrar formas",
+  "970d874e015d16d4": "Ocultar formas",
+  "e3ab2e2511c53475": "Enviando",
+  "851798a4c85015c2": "Verificando",
+  "47ec6adb824e5a49": "Não se sabe",
+  "d9fb5f81e4193e31": "Não enviado",
+  "ef196b88665d0acc": "Gerando a forma com suas alterações",
+  "5522011431d59715": "Nenhum sólido para mostrar",
+  "44c7316361d0f52c": "Seu rascunho não tem nenhuma peça sólida, então não há uma forma com suas alterações.",
+  "e3322339261f2414": ["Suas alterações que não aparecem: ", ["names"], " e mais ", ["count"], "."],
+  "b9cbc6a994f1468b": ["Suas alterações que não aparecem: ", ["names"], "."],
+  "edd8f3260c329af3": "O Onshape talvez ainda consiga gerar o que falta aqui.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recurso não pode ser mostrado aqui"],
+        "other": [["count"], " recursos não podem ser mostrados aqui"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "Este computador não consegue mostrar suas alterações",
+  "5d9e5761a8da788b": "Sem suas alterações",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recurso não mostrado"],
+        "other": [["count"], " recursos não mostrados"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "Na ramificação temporária",
+  "2e1718311bb9aea9": "Não verificado pelo Onshape",
+  "0774304ed5b088ed": "Como na última sincronização",
+  "e217dbc4deaaabfe": "Formas",
+  "367a5ea266971759": "Neste computador",
+  "6b44e6302dbc5271": "Do Onshape",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
   "93907bfdcd618aba": "Substituir seu rascunho pelo que está no Onshape?",
@@ -7518,6 +7569,7 @@
     ". Pressione Enter para salvar mesmo assim."
   ],
   "63613a091a55e2c2": ["Faces: ", ["faces"], ", arestas: ", ["edges"]],
+  "897fe02ebc799aa1": "Neste computador, não verificado pelo Onshape",
   "86396432ecc049a1": ["Seleção de CAD, ", ["label"]],
   "57faa420cdd886d2": ["Mais ", ["count"], " não incluídos"],
   "e82fc266117d7a3c": "Desenhe em volta de uma parte do modelo.",
@@ -7525,6 +7577,7 @@
   "6062abc8cfbbfce1": "Procurando dentro",
   "31b63608686316e5": "Não foi possível ler esta área. Desenhe de novo.",
   "238f1adf78fffe0b": "Não há nada aqui. Desenhe em volta de uma parte do modelo.",
+  "a00fc679fdb5331f": "Esta ferramenta precisa de uma forma do Onshape. Escolha Principal na fileira de formas para usá-la.",
   "2119d95acf97a4ee": "Se a caixa de chat tiver uma pergunta, responda a ela primeiro. Caso contrário, tente novamente.",
   "f4cf3266f32f703b": "Perguntar sobre isto",
   "50379224b3ec6447": "Perguntar sobre a área circulada",
@@ -7532,6 +7585,10 @@
   "5f35021e1c9329ed": "O que deve mudar aqui?",
   "73d3bd417103914d": "Circular uma área para perguntar",
   "2c6d90db4a0cd599": "Aresta",
+  "c2412deb990b9f1f": "A forma na tela pode ser anterior às suas alterações mais recentes.",
+  "0f566e6ac5f4978e": "Este computador não consegue mostrar esta alteração. O Onshape ainda não a verificou.",
+  "61de1d716de36d86": "Este computador não consegue mostrar este recurso.",
+  "4fe6c79e85ce94cb": "Este recurso não pôde ser gerado neste computador.",
   "fb467e9bb0361669": ["O novo recurso não foi salvo. ", ["reason"]],
   "fa13284ae5a66891": "Área circulada",
   "6bcf2e97107cda93": "Aresta",
