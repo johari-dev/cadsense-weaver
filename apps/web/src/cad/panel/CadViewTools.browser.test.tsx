@@ -4,6 +4,7 @@ import {
   CAD_WS_METHODS,
   CadBatchId,
   type CadModelFile,
+  CadRequestError,
   type CadReadModelInput,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
@@ -41,6 +42,8 @@ const SLOW = { timeout: 10_000 };
 const REACH = { timeout: 5_000 };
 const thread = threadWithHistory("thread-tools", 1);
 const button = (name: string | RegExp) => page.getByRole("button", { name });
+/** The server has no rebuilt model for this batch. */
+const NO_MODEL = "batch-without-model";
 const plateDepth = page.getByRole("textbox", { name: "Plate Depth" });
 
 installFakeSocket();
@@ -68,13 +71,15 @@ async function openBlock(width: number, revision = 1) {
   stack.defer(() => URL.revokeObjectURL(relativeUrl));
   stack.use(
     answerRpc(CAD_WS_METHODS.readModel, ({ source }: CadReadModelInput) =>
-      Effect.succeed({
-        modelId: source._tag,
-        source,
-        microversionId: SYNCED,
-        relativeUrl,
-        byteLength: block.size,
-      } satisfies CadModelFile),
+      source._tag === "batch" && source.batchId === NO_MODEL
+        ? Effect.fail(new CadRequestError({ reason: "no-model" }))
+        : Effect.succeed({
+            modelId: source._tag,
+            source,
+            microversionId: SYNCED,
+            relativeUrl,
+            byteLength: block.size,
+          } satisfies CadModelFile),
     ),
   );
   const shown: { viewer: CadViewer | null } = { viewer: null };
@@ -279,6 +284,14 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
   measured.mockRestore();
   await expect.element(warning).not.toBeInTheDocument();
   await expect.element(button("Merge 3 changes")).toBeVisible();
+
+  await act(() => app.cad.set(ready(NO_MODEL)));
+  await expect
+    .element(
+      page.getByText("Weaver could not check where the new holes landed. Look before merging."),
+      SLOW,
+    )
+    .toBeVisible();
 });
 
 it("stops measuring while the toolbar is away", async () => {
