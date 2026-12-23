@@ -131,6 +131,12 @@ describe("sizes", () => {
     expect(typed(bore, "1,500")).toEqual({ problem: "comma" });
     expect(typed(bore, "1,500 mm")).toEqual({ problem: "comma" });
     expect(typed(bore, "1e3/2")).toEqual({ expression: "(1e3/2) mm" });
+    expect(typed(bore, "-(3/8)")).toEqual({ expression: "(-(3/8)) mm" });
+    expect(typed(bore, "10*-(2)")).toEqual({ expression: "(10*-(2)) mm" });
+    expect(typed(bore, "2^3")).toEqual({ expression: "(2^3) mm" });
+    // A pattern that tries every way to split the digits would never finish this.
+    const long = `${"100+".repeat(500)}100 mm x`;
+    expect(typed(bore, long)).toEqual({ expression: long });
     // Unfinished text is left for Onshape to refuse, not made to look finished.
     expect(typed(bore, "3/")).toEqual({ expression: "3/" });
     expect(typed(bore, "(3/8")).toEqual({ expression: "(3/8" });

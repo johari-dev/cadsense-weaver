@@ -324,10 +324,11 @@ export const setSize = (
   };
 };
 
-const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
+/** Written so that a run of digits can match in only one way, or a long sum would hang the page. */
+const NUMBER = String.raw`(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?`;
 const UNIT = String.raw`(?:mm|cm|m|in|ft|yd|mil|deg|rad|(?:milli|centi)?meter|inch|foot|yard|degree|radian)`;
 const ARITHMETIC = new RegExp(
-  String.raw`^[\s(]*[-+]?${NUMBER}[\s)]*(?:[-+*/][\s(]*[-+]?${NUMBER}[\s)]*)*$`,
+  String.raw`^[-+\s(]*${NUMBER}[\s)]*(?:[-+*/^][-+\s(]*${NUMBER}[\s)]*)*$`,
   "i",
 );
 const BEFORE_UNIT = new RegExp(String.raw`^(.*?)\s*\*?\s*(${UNIT})$`, "i");

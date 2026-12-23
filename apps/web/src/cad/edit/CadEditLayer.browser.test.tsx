@@ -286,6 +286,47 @@ it("replaces a size the agent changed only after Enter confirms it", async () =>
   await expect.poll(saved).toBe("9 mm");
 });
 
+it("reports each size truthfully when its field closes during a save", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const hold = () => {
+    let letThrough = () => {};
+    panel.server.gate = new Promise((resolve) => {
+      letThrough = resolve;
+    });
+    return () => letThrough();
+  };
+
+  // A replacement confirmed after the warning is saved, so nothing is lost.
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.fill(size, "9 mm");
+  await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
+  await userEvent.keyboard("{Enter}");
+  const letReplacement = hold();
+  await userEvent.keyboard("{Enter}");
+  await panel.viewer.clickFace([BASE]);
+  letReplacement();
+  await expect.poll(saved).toBe("9 mm");
+  expect(lost()).toEqual([]);
+
+  // The old value typed back while a new one is being saved is a change too.
+  await panel.viewer.clickFace([BORE]);
+  await expect.element(size).toHaveValue("9 mm");
+  const letSize = hold();
+  await userEvent.fill(size, "10 mm");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.fill(size, "9 mm");
+  await panel.viewer.clickFace([BASE]);
+  letSize();
+  await expect.poll(saved).toBe("10 mm");
+  expect(lost()).toEqual([
+    "Bore Diameter was not saved. The field closed before you pressed Enter.",
+  ]);
+});
+
 it("keeps a refusal on screen when an earlier edit finishes after it", async () => {
   await using panel = await open();
   await panel.viewer.clickFace([BORE]);

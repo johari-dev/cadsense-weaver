@@ -48,7 +48,10 @@ export function CadSizeField(props: {
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
   const close = useEffectEvent(() => {
     if (problem !== null) lose(problem);
-    else if (typed !== null && typed.text.trim() !== typed.seen.trim()) {
+    else if (
+      typed !== null &&
+      (queued.current !== null || typed.text.trim() !== typed.seen.trim())
+    ) {
       const next = typedExpression(typed.text, size);
       // A value on its way to the draft reports for itself.
       const isQueued = "expression" in next && queued.current?.expression === next.expression;
@@ -88,6 +91,7 @@ export function CadSizeField(props: {
       return;
     }
     warned.current = false;
+    setProblem(null);
     const expected = queued.current?.expression ?? size.expression;
     const mine = { expression };
     queued.current = mine;
