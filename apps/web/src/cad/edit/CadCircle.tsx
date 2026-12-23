@@ -110,9 +110,17 @@ export function CadCircle(props: {
         onPointerUp={() => void finish()}
       >
         <svg aria-hidden="true" className="pointer-events-none size-full">
+          {/* The dark line under the white one keeps it visible on light parts and in a light theme. */}
           <path
-            className="fill-white/8 stroke-white"
+            className="fill-white/8 stroke-black/80"
             d={pathOf(outline)}
+            strokeLinejoin="round"
+            strokeWidth={4}
+          />
+          <path
+            className="stroke-white"
+            d={pathOf(outline)}
+            fill="none"
             strokeLinejoin="round"
             strokeWidth={2}
           />

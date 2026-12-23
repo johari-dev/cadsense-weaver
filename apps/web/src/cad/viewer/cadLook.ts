@@ -5,10 +5,8 @@ import type { Vec3 } from "./cadViewerTypes";
  * color, a light or a material. Colors are sRGB hex.
  */
 export interface CadLook {
-  readonly background: string;
-  /** A disc of light under the model that fades into the background. Null draws no floor. */
+  /** Where the model's soft shadow falls. The rest of the background is transparent. Null draws none. */
   readonly floor: {
-    readonly color: string;
     /** In model diagonals. */
     readonly radius: number;
     /** How dark the contact shadow gets, from 0 to 1. */
@@ -34,9 +32,12 @@ export interface CadLook {
     readonly fullAtSize: number;
     readonly faintest: number;
   };
+  /** Beside the silhouette of dark parts, which a dark panel would swallow. Width is in CSS pixels. */
+  readonly rim: { readonly color: string; readonly opacity: number; readonly width: number };
   readonly hover: CadHighlight;
   readonly selection: CadHighlight;
-  readonly measure: { readonly color: string; readonly width: number };
+  /** The casing keeps the line visible on light parts and in a light theme. */
+  readonly measure: { readonly color: string; readonly width: number; readonly casing: string };
 }
 
 interface CadLight {
@@ -58,10 +59,9 @@ interface CadHighlight {
   readonly edgeWidth: number;
 }
 
-/** Studio: real part colors on black, under a large soft light from above. */
+/** Studio: real part colors on the panel itself, under a large soft light from above. */
 export const CAD_LOOK: CadLook = {
-  background: "#050506",
-  floor: { color: "#3a3e47", radius: 1.05, contactShadow: 0.92 },
+  floor: { radius: 1.05, contactShadow: 0.2 },
   shadow: 0.9,
   lights: [
     { direction: [2.2, -3, 5], color: "#fff6ea", power: 1.7, size: 0.02 },
@@ -91,7 +91,8 @@ export const CAD_LOOK: CadLook = {
     }`,
   occlusion: { radius: 0.03, strength: 1 },
   edges: { color: "#05070a", opacity: 0.8, fullAtSize: 65, faintest: 0.12 },
+  rim: { color: "#a3a9b4", opacity: 0.45, width: 1 },
   hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
   selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
-  measure: { color: "#ffffff", width: 1.5 },
+  measure: { color: "#ffffff", width: 1.5, casing: "#05070a" },
 };
