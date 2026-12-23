@@ -9,7 +9,8 @@ import { partStudio, solidVolumes, type Step } from "./partStudio.ts";
  * other too; parts that only touch are joined, or share a face afterwards; a part the tool doesn't
  * reach changes; a part comes out as another one, or with its attributes; a part the tool takes away
  * whole stays; the faces the tool left are found in only one of the parts; what the targets' order
- * is changes the result.
+ * is changes the result; two parts that both hold the whole tool come out as one; a face two parts
+ * share is lost, or counts as made by the cut, where only one of them changed or both did.
  */
 
 const studio = await partStudio();
@@ -155,5 +156,67 @@ describe("cutting several parts at once", () => {
     expect(volumes).toHaveLength(2);
     expect(parts["block"]).toEqual([1, expect.closeTo(6000 - Math.PI * 10, 2), 7, 1]);
     expect(parts["pin"]).toEqual([1, expect.closeTo(PIN * 14 - Math.PI * 14, 2), 4, 1]);
+  });
+
+  it("keeps the tool's own shape once for each part it lies in", () => {
+    const { parts, volumes } = run(
+      ["first", "second"],
+      block("first", [0, 0, 0], [20, 10, 10]),
+      block("second", [5, 0, 0], [25, 10, 10]),
+      block("tool", [8, 2, 2], [12, 6, 6]),
+      cut(["first", "second"], "SUBTRACT_COMPLEMENT"),
+    );
+    expect(volumes).toHaveLength(2);
+    expect(parts["first"]!.slice(0, 3)).toEqual([1, 64, 6]);
+    expect(parts["second"]!.slice(0, 3)).toEqual([1, 64, 6]);
+  });
+
+  it("keeps a face two halves share through a cut on one of them, and on both", () => {
+    // Two halves of one block, whose cut faces are the same shape.
+    const halves = `${block("whole", [0, 0, 0], [20, 10, 10])}
+      opSplitPart(context, id + "split", { "targets" : qCreatedBy(id + "whole", EntityType.BODY), "tool" : plane(vector(10, 0, 0) * millimeter, vector(1, 0, 0)) });
+      const between = evaluateQuery(context, qIntersection([qParallelPlanes(qAllModifiableSolidBodies()->qOwnedByBody(EntityType.FACE), vector(1, 0, 0), true), qContainsPoint(qEverything(EntityType.FACE), vector(10, 5, 1) * millimeter)]));`;
+    const after = (tool: string) => {
+      const { volumes, run: result } = run(
+        ["whole"],
+        halves,
+        tool,
+        `opBoolean(context, id + "cut", { "tools" : qCreatedBy(id + "tool", EntityType.BODY), "targets" : qSubtraction(qAllModifiableSolidBodies(), qCreatedBy(id + "tool", EntityType.BODY)), "operationType" : BooleanOperationType.SUBTRACTION });
+         println("still " ~ size(between) ~ " " ~ size(evaluateQuery(context, qUnion(between))) ~ " " ~ size(evaluateQuery(context, qCreatedBy(id + "cut", EntityType.FACE))) ~ " 0");`,
+      );
+      const still = result.features.at(-1)!.console.find((text) => text.startsWith("still"));
+      return { volumes, still: still?.trim() };
+    };
+    // Off the end of the first half, which is far from the face they share.
+    expect(after(block("tool", [-1, -1, -1], [2, 11, 11]))).toEqual({
+      volumes: [800, 1000].map((volume) => expect.closeTo(volume, 6)),
+      still: "still 2 2 0 0",
+    });
+    // A notch across it, which changes it on both sides.
+    expect(after(block("tool", [5, 4, 8], [15, 11, 11]))).toEqual({
+      volumes: [940, 940].map((volume) => expect.closeTo(volume, 6)),
+      still: "still 2 2 0 0",
+    });
+  });
+
+  it("leaves a thickened part it doesn't reach as it was", () => {
+    const { parts, run: result } = run(
+      ["thick", "other"],
+      block("block", [0, 0, 0], [10, 10, 10]),
+      `fillet(context, id + "round", { "entities" : qContainsPoint(qCreatedBy(id + "block", EntityType.EDGE), vector(10, 5, 10) * millimeter), "radius" : 4 * millimeter });
+       opExtractSurface(context, id + "sheet", { "faces" : qUnion([qCreatedBy(id + "round", EntityType.FACE), qContainsPoint(qCreatedBy(id + "block", EntityType.FACE), vector(3, 5, 10) * millimeter)]) });
+       opDeleteBodies(context, id + "drop", { "entities" : qCreatedBy(id + "block", EntityType.BODY) });
+       thicken(context, id + "thick", { "entities" : qCreatedBy(id + "sheet", EntityType.BODY), "thickness1" : 1 * millimeter, "thickness2" : 0 * millimeter });
+       setAttribute(context, { "entities" : qCreatedBy(id + "thick", EntityType.BODY), "name" : "thick", "attribute" : 1 });
+       const faces = evaluateQuery(context, qCreatedBy(id + "thick", EntityType.FACE));`,
+      block("other", [100, 0, 0], [110, 10, 10]),
+      block("tool", [102, 2, -1], [104, 4, 11]),
+      cut(["thick", "other"]),
+      `println("faces " ~ size(faces) ~ " " ~ size(evaluateQuery(context, qUnion(faces))) ~ " " ~ size(evaluateQuery(context, qCreatedBy(id + "cut", EntityType.BODY))) ~ " 0");`,
+    );
+    expect(parts["thick"]).toEqual([1, expect.closeTo(60 + (Math.PI / 4) * 9 * 10, 2), 8, 1]);
+    expect(parts["other"]).toEqual([1, 960, 10, 1]);
+    const faces = result.features.at(-1)!.console.find((text) => text.startsWith("faces"));
+    expect(faces?.trim()).toBe("faces 8 8 0 0");
   });
 });

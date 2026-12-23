@@ -365,18 +365,20 @@ interface Replacement {
    * identity), or the earliest in `keepIds` that contributes at all (union keeps the first tool's).
    */
   readonly keepIdBy?: "most" | "earliest";
-  /**
-   * For a cut: which of `keepIds` a result is a piece of. Without it that's worked out from the faces
-   * they share, which can't tell a target the cut removed from the neighbour it stood on.
-   */
-  readonly pieceOf?: (result: Shape) => readonly string[];
   /** Result body shapes; a moved mate connector brings its moved frame. */
   readonly results: readonly {
     readonly shape: Shape;
+    /**
+     * For a cut: which of `keepIds` it's a piece of. Without it that's worked out from the faces
+     * they share, which can't tell a target the cut removed from the neighbour it stood on.
+     */
+    readonly from?: string;
     readonly bodyType: BodyType;
     readonly frame?: Frame;
   }[];
   readonly history: History;
+  /** What became of one body's shapes, where that isn't in `history` (parts cut one by one). */
+  readonly historyFor?: (body: string) => History | undefined;
   /** Id components of the operation, for anything it creates. */
   readonly createdBy: readonly string[];
   readonly annotate?: Annotate;
@@ -397,6 +399,8 @@ export function replaceBodies(
   replacement: Replacement,
 ): { state: GeometryState; ids: string[] } {
   const consumed = new Set(replacement.consumed);
+  const historyFor = (entity: Entity) =>
+    replacement.historyFor?.(entity.body) ?? replacement.history;
   // In creation order, so when entities merge into one shape the oldest keeps its id, however
   // earlier operations happened to reinsert them. A cut's targets come before its tools: a tool's
   // face lying against a target's doesn't take that one over.
@@ -437,7 +441,7 @@ export function replaceBodies(
   const images: Shape[] = [];
   for (const entity of old) {
     if (!replacement.keepIds.includes(entity.body)) continue;
-    for (const image of [entity.shape, ...replacement.history.modified(entity.shape)]) {
+    for (const image of [entity.shape, ...historyFor(entity).modified(entity.shape)]) {
       if (!inAnyResult.has(image)) continue;
       const bodies = imageBodies.get(image);
       if (bodies) bodies.add(entity.body);
@@ -462,10 +466,7 @@ export function replaceBodies(
   // pieces continue in every piece).
   const ownedElsewhere = (body: string, index: number) =>
     ownSources.some((set, other) => other !== index && set.has(body));
-  const pieces = replacement.results.map(({ shape }) => {
-    const found = replacement.pieceOf?.(shape);
-    return found && new Set(found);
-  });
+  const pieces = replacement.results.map(({ from }) => from && new Set([from]));
   /** Whether a body that could go on in this result isn't in it, only against it. */
   const onlyTouches = (body: string, index: number) => {
     const piece = pieces[index];
@@ -515,8 +516,9 @@ export function replaceBodies(
     old
       .filter(
         (entity) =>
-          replacement.history.modified(entity.shape).filter((shape) => inAnyResult.has(shape))
-            .length > 1,
+          historyFor(entity)
+            .modified(entity.shape)
+            .filter((shape) => inAnyResult.has(shape)).length > 1,
       )
       .map((entity) => entity.id),
   );
@@ -562,13 +564,15 @@ export function replaceBodies(
       if (present.has(shape)) continues.set(shape, [...(continues.get(shape) ?? []), entity]);
     };
     for (const entity of old) {
-      for (const shape of replacement.history.generated(entity.shape)) cameFrom(shape, entity);
+      // Parts cut one by one have nothing to do with each other.
+      const piece = pieces[index];
+      if (piece && kept(entity.body) && !piece.has(entity.body)) continue;
+      const history = historyFor(entity);
+      for (const shape of history.generated(entity.shape)) cameFrom(shape, entity);
       // A shape still in the result wasn't deleted, whatever the history says: OpenCascade's
       // fillet and chamfer report every edge and face they don't touch as deleted.
-      if (replacement.history.deleted(entity.shape) && !present.has(entity.shape)) continue;
-      const allModified = replacement.history
-        .modified(entity.shape)
-        .filter((shape) => inAnyResult.has(shape));
+      if (history.deleted(entity.shape) && !present.has(entity.shape)) continue;
+      const allModified = history.modified(entity.shape).filter((shape) => inAnyResult.has(shape));
       const modified = allModified.filter((shape) => present.has(shape));
       for (const shape of modified.length ? modified : [entity.shape]) {
         cameFrom(shape, entity);
