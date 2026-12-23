@@ -1,0 +1,210 @@
+{
+  "97080d71fa024cce": "Cadsense Weaver failed to start",
+  "2a333b09a5fe739d": "This data folder is in use",
+  "e65bbe9fcd576a10": "OK",
+  "dbec43cfd0600758": "Allow Cadsense Weaver in System Settings › Privacy & Security, then restart Cadsense Weaver.",
+  "2a1bb6d6e945a5e9": "Копировать подробности",
+  "36376190a4b2e0fa": "Выйти",
+  "8ac85f6f6b935f15": "Сервер ничего не вывел.",
+  "8dfa88276f3b6917": "This version of Cadsense Weaver does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
+  "db7fa515dbc1dc6f": [
+    "Another Cadsense Weaver process is using the data folder ",
+    [
+      "folder"
+    ],
+    ". Quit it, then open Cadsense Weaver again."
+  ],
+  "2c3813a1e4de4360": [
+    "Another Cadsense Weaver process (PID ",
+    [
+      "pid"
+    ],
+    ") is using the data folder ",
+    [
+      "folder"
+    ],
+    ". Quit it, then open Cadsense Weaver again."
+  ],
+  "4b99117c06a10209": [
+    "Версия ",
+    [
+      "version"
+    ],
+    ". Логи: ",
+    [
+      "logDir"
+    ]
+  ],
+  "51e41cb31311954e": [
+    "Version ",
+    [
+      "version"
+    ],
+    ". Cadsense Weaver tries again in the background. Logs: ",
+    [
+      "logDir"
+    ]
+  ],
+  "1382cef46795c718": "Cadsense Weaver could not start",
+  "8930286b4c6e67d8": "Этот сертификат выдан недоверенным центром.",
+  "fafa28a9a0c86ad8": "Этот сертификат выдан не для этого адреса.",
+  "534feb3050ddeb82": "Срок действия этого сертификата истёк или ещё не начался.",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру и микрофон"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " хочет использовать микрофон"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру"
+  ],
+  "9fe084119fee1062": "macOS blocked Cadsense Weaver from using your camera and microphone",
+  "8b8515195e6c9e57": "macOS blocked Cadsense Weaver from using your microphone",
+  "3048044f03b57ab3": "macOS blocked Cadsense Weaver from using your camera",
+  "c345d00924a92be1": "Открыть",
+  "744985ab3a0d1e4e": "Отмена",
+  "7fbe6d61df6b59b8": [
+    "Открыть эту ссылку ",
+    [
+      "protocol"
+    ],
+    "?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Страница в браузере хочет открыть другое приложение:\n\n",
+    [
+      "url"
+    ]
+  ],
+  "c4e4ae0b8fe1b147": "Доверять и запомнить",
+  "1c99bdb4ea717497": [
+    "У ",
+    [
+      "host"
+    ],
+    " недоверенный сертификат"
+  ],
+  "cf80c5ce72c27154": [
+    "Кому выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Кем выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Действителен: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Отпечаток: ",
+    [
+      "fingerprint"
+    ]
+  ],
+  "adb80c5e0028772a": "Доверяйте, только если знаете, что этот сертификат принадлежит сайту. Очистка cookie этого профиля браузера сбросит доверие.",
+  "08b5d738539b7463": [
+    "Не удалось доверять сертификату для ",
+    [
+      "host"
+    ]
+  ],
+  "b88d4421e09f0820": "Cadsense Weaver could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
+  "68efd8afc5acda41": "Разрешить",
+  "b99b41c2bbd45a69": "Блокировать",
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " запрашивает ваше местоположение"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " хочет видеть текст и изображения, скопированные в буфер обмена"
+  ],
+  "3dc72d36f773ee32": "Уйти",
+  "21da1557b49dac2b": "Остаться",
+  "91e43e48467582a4": "Покинуть эту страницу?",
+  "024cc23f99870bbd": "Внесённые изменения могут не сохраниться.",
+  "2605288cfd106cc8": [
+    "Предпросмотр · ",
+    [
+      "title"
+    ]
+  ],
+  "5fc83e63e028cfed": "Предпросмотр в браузере",
+  "461d2709ee66419a": [
+    "О приложении ",
+    [
+      "appName"
+    ]
+  ],
+  "87111169e6f002e4": "Настройки...",
+  "4a68edd86ac8138e": "Службы",
+  "ea5807311cde5ccb": [
+    "Скрыть ",
+    [
+      "appName"
+    ]
+  ],
+  "ed6261c81e85b1be": "Скрыть остальные",
+  "683ee862a8f20cb3": "Показать все",
+  "3b81d07d6c446645": [
+    "Выйти из ",
+    [
+      "appName"
+    ]
+  ],
+  "0d91c5bf1f88e860": "Файл",
+  "3d4f5cfdfbc1ee83": "Закрыть инструменты разработчика",
+  "2fc9e196cf9b50a6": "Закрыть окно",
+  "e0475c1e40e72822": "Выход",
+  "f0a4283faf8a9b3e": "Завершить",
+  "77e5b4caff8b68af": "Правка",
+  "cb7c384358c99ef5": "Отменить",
+  "8b7c108f4c450ea9": "Повторить",
+  "6b66a40eb1b6de36": "Вырезать",
+  "f1c4123bdda8f587": "Копировать",
+  "0b59c01867047580": "Вставить",
+  "875c75f97723efa8": "Вставить как текст",
+  "2d865f0f73e3358d": "Удалить",
+  "063d52948fe3de2b": "Выбрать все",
+  "4590a513415c6cef": "Вид",
+  "cc423ba542c74378": "Перезагрузить",
+  "f3ff0e3448460f67": "Принудительная перезагрузка",
+  "27887a295c8c4ffa": "Инструменты разработчика",
+  "3f9808d216329e7f": "Фактический размер",
+  "02adc8412a6aa3bf": "Увеличить",
+  "5cba23e34a00dd4f": "Уменьшить",
+  "f2a4757041c347dd": "Полноэкранный режим",
+  "9729883c44cfa502": "Окно",
+  "8a377dbaf8e3aa33": "Свернуть",
+  "e70c04e71faf3b55": "Масштаб",
+  "212f81a832f97856": "Все окна на передний план",
+  "45e4a6de6b15817b": "Нет вариантов",
+  "65f3b974446a77d7": "Копировать ссылку",
+  "699e785bd8e7ccee": "Копировать адрес электронной почты",
+  "7b82ecc522028dbb": "Копировать изображение",
+  "4188ef53a7b02ef1": "Изображения"
+}

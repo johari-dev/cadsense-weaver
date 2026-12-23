@@ -1,0 +1,190 @@
+import * as Schema from "effect/Schema";
+
+import { AssistantCitation } from "./assistantCitations.ts";
+import {
+  EnvironmentId,
+  ForwardCompatibleArray,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
+
+/** Image and file records reference `ChatAttachment` ids, never bytes. */
+
+export const COMPOSER_CONTEXT_KINDS = [
+  "image",
+  "file",
+  "mention",
+  "skill",
+  "thread",
+  "response",
+] as const;
+export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
+
+const CONTEXT_ID_MAX_CHARS = 128;
+const CONTEXT_ID_PATTERN = /^[a-z0-9_-]+$/i;
+const CONTEXT_KIND_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
+const KNOWN_KIND_PATTERN = new RegExp(`^(?!(?:${COMPOSER_CONTEXT_KINDS.join("|")})$)`);
+
+export const COMPOSER_CONTEXT_LABEL_MAX_CHARS = 200;
+
+export const ComposerContextId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
+  Schema.isPattern(CONTEXT_ID_PATTERN),
+).pipe(Schema.brand("ComposerContextId"));
+export type ComposerContextId = typeof ComposerContextId.Type;
+
+export const ComposerContextReferenceId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
+  Schema.isPattern(CONTEXT_ID_PATTERN),
+).pipe(Schema.brand("ComposerContextReferenceId"));
+export type ComposerContextReferenceId = typeof ComposerContextReferenceId.Type;
+
+export const ComposerContextKind = TrimmedNonEmptyString.check(
+  Schema.isPattern(CONTEXT_KIND_PATTERN),
+);
+export type ComposerContextKind = typeof ComposerContextKind.Type;
+
+// Duplicates the private ChatAttachmentId rules to avoid an orchestration.ts import cycle.
+const ContextAttachmentId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
+  Schema.isPattern(CONTEXT_ID_PATTERN),
+);
+const ContextLabel = Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_LABEL_MAX_CHARS));
+
+const recordBase = {
+  version: Schema.Literal(1),
+  contextId: ComposerContextId,
+  label: ContextLabel,
+} as const;
+
+const attachmentBinding = {
+  attachmentId: ContextAttachmentId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  sizeBytes: NonNegativeInt,
+} as const;
+
+export const ImageContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("image"),
+  ...attachmentBinding,
+});
+export type ImageContextRecord = typeof ImageContextRecord.Type;
+
+export const FileContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("file"),
+  ...attachmentBinding,
+});
+export type FileContextRecord = typeof FileContextRecord.Type;
+
+export const MentionContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("mention"),
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(2_048)),
+});
+export type MentionContextRecord = typeof MentionContextRecord.Type;
+
+export const SkillContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("skill"),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+});
+export type SkillContextRecord = typeof SkillContextRecord.Type;
+
+export const ThreadContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("thread"),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: ContextLabel,
+});
+export type ThreadContextRecord = typeof ThreadContextRecord.Type;
+
+/**
+ * An earlier assistant response the user is replying to. Only its identity and opening travel:
+ * the agent rereads the rest by item id, so a reply costs the same however long the response is.
+ */
+export const ResponseContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("response"),
+  /** Where the response is and how it starts, as the reader saw it. */
+  citation: AssistantCitation,
+  itemId: TurnItemId,
+  /** The subagents whose results that response reported on. */
+  subagents: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        title: ContextLabel,
+        /** Set when the subagent's thread lives on a linked environment. */
+        environmentId: Schema.optional(EnvironmentId),
+      }),
+    ).check(Schema.isMaxLength(20)),
+  ),
+});
+export type ResponseContextRecord = typeof ResponseContextRecord.Type;
+
+const isJson = Schema.is(Schema.Json);
+
+/** Excludes known discriminators so malformed known records fail their own schema. */
+export const UnknownContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: ComposerContextKind.check(Schema.isPattern(KNOWN_KIND_PATTERN)),
+  payload: Schema.Unknown.check(
+    Schema.makeFilter((payload) => {
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(payload);
+      } catch {
+        return false;
+      }
+      return encoded !== undefined && encoded.length <= 64_000 && isJson(payload);
+    }),
+  ),
+});
+export type UnknownContextRecord = typeof UnknownContextRecord.Type;
+
+export const KnownComposerContextRecord = Schema.Union([
+  ImageContextRecord,
+  FileContextRecord,
+  MentionContextRecord,
+  SkillContextRecord,
+  ThreadContextRecord,
+  ResponseContextRecord,
+]);
+export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
+
+export const ComposerContextRecord = Schema.Union([
+  ...KnownComposerContextRecord.members,
+  UnknownContextRecord,
+]);
+export type ComposerContextRecord = typeof ComposerContextRecord.Type;
+
+export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
+const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
+
+/** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
+export const OrchestrationMessageContext = Schema.Struct({
+  version: Schema.Literal(1),
+  records: Schema.Array(Schema.Unknown)
+    .check(
+      Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
+      Schema.makeFilter((records) => {
+        try {
+          return JSON.stringify(records).length <= COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS;
+        } catch {
+          return false;
+        }
+      }),
+    )
+    .pipe(Schema.decodeTo(ForwardCompatibleArray(ComposerContextRecord)))
+    .check(
+      Schema.makeFilter(
+        (records) => new Set(records.map((record) => record.contextId)).size === records.length,
+      ),
+    ),
+});
+export type OrchestrationMessageContext = typeof OrchestrationMessageContext.Type;

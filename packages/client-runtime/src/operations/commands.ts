@@ -1,0 +1,1029 @@
+import { msg } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
+import {
+  CommandId,
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
+  type ChatAttachment,
+  MessageId,
+  type ModelSelection,
+  type NodeId,
+  type OrchestrationV2Command,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2GetThreadProjectionInput,
+  type PlanId,
+  type ProjectId,
+  type ProjectIconOverride,
+  type ProviderApprovalDecision,
+  type ProviderInteractionMode,
+  type ProviderUserInputAnswers,
+  type RunId,
+  type RuntimeMode,
+  type RuntimeRequestId,
+  type ThreadId,
+  type ThreadToolOverrides,
+  type UploadChatAttachment,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import {
+  currentSession,
+  EnvironmentRpcUnavailableError,
+  isLostTransportCause,
+  request,
+  requestInSession,
+} from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
+
+interface CommandMetadata {
+  readonly commandId?: CommandId;
+  readonly createdAt?: string;
+  readonly creationSource?: OrchestrationV2CreationSource;
+}
+
+export interface CreateProjectInput extends CommandMetadata {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly createWorkspaceRootIfMissing?: boolean;
+  readonly defaultModelSelection?: ModelSelection | null;
+}
+
+export interface UpdateProjectInput extends CommandMetadata {
+  readonly projectId: ProjectId;
+  readonly title?: string;
+  readonly workspaceRoot?: string;
+  readonly defaultModelSelection?: ModelSelection | null;
+  readonly projectIcon?: ProjectIconOverride | null;
+  readonly faviconPath?: string | null;
+  /** Replaces the whole list. Paths only mean something on the project's own environment. */
+  /** Added to, and removed by path from, the list as the server has it. */
+  readonly pinned?: boolean;
+  readonly archived?: boolean;
+}
+
+export interface DeleteProjectInput extends CommandMetadata {
+  readonly projectId: ProjectId;
+  readonly force?: boolean;
+  readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly snapshotSequence?: number;
+}
+
+export interface CreateThreadInput extends CommandMetadata {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
+export interface ThreadCommandInput extends CommandMetadata {
+  readonly threadId: ThreadId;
+}
+
+export interface DeleteThreadInput extends ThreadCommandInput {
+  /** The server deletes only a thread with no runs and no messages. */
+  readonly onlyIfUnused?: boolean;
+}
+export type ArchiveThreadInput = ThreadCommandInput;
+export type UnarchiveThreadInput = ThreadCommandInput;
+export type SettleThreadInput = ThreadCommandInput;
+
+export interface UnsettleThreadInput extends ThreadCommandInput {
+  readonly reason: "user";
+  readonly restoreUnsettledAt?: string | null;
+}
+
+export interface PinThreadInput extends ThreadCommandInput {
+  readonly orderKey?: string;
+}
+export type UnpinThreadInput = ThreadCommandInput;
+
+export interface SnoozeThreadInput extends ThreadCommandInput {
+  readonly snoozedUntil: string;
+}
+
+export interface UnsnoozeThreadInput extends ThreadCommandInput {
+  readonly reason: "user";
+}
+
+export interface VisitThreadInput extends ThreadCommandInput {
+  readonly visitedAt: string;
+  /** Counts toward search frecency; `searchQuery` is the palette query that picked it. */
+  readonly opened?: boolean;
+  readonly searchQuery?: string;
+}
+
+export type MarkThreadUnreadInput = ThreadCommandInput;
+
+export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
+  readonly title?: string;
+  readonly modelSelection?: ModelSelection;
+  readonly regenerateTitle?: boolean;
+  readonly expectedEmpty?: boolean;
+}
+
+export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
+  readonly runtimeMode: RuntimeMode;
+}
+
+export interface SetThreadInteractionModeInput extends ThreadCommandInput {
+  readonly interactionMode: ProviderInteractionMode;
+}
+
+export interface SetThreadToolOverridesInput extends ThreadCommandInput {
+  readonly toolOverrides: ThreadToolOverrides;
+}
+
+interface StartThreadBootstrap {
+  readonly createThread: {
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly modelSelection: ModelSelection;
+    readonly runtimeMode: RuntimeMode;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly createdAt: string;
+  };
+}
+
+export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly manualContinuationOfRunId?: RunId;
+  readonly message: {
+    readonly messageId: MessageId;
+    readonly role: "user";
+    readonly text: string;
+    readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
+    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
+    readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+  };
+  readonly modelSelection?: ModelSelection;
+  readonly titleSeed?: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly bootstrap?: StartThreadBootstrap;
+  readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
+  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
+  /** Start a new provider session; needs the server's `freshContext` capability. */
+  readonly freshContext?: boolean;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  readonly resendAfterSocketLoss?: boolean;
+  /**
+   * Resends a send whose reply was lost on every new socket until the server answers, for a
+   * caller that cannot otherwise learn whether it landed. Stops when the connection stops trying.
+   */
+  readonly resendUntilAnswered?: boolean;
+}
+
+export interface InterruptThreadTurnInput extends ThreadCommandInput {
+  readonly runId?: RunId;
+  readonly subagentId?: NodeId;
+  readonly turnId?: string;
+}
+
+export interface RespondToThreadApprovalInput extends ThreadCommandInput {
+  readonly requestId: RuntimeRequestId;
+  readonly decision: ProviderApprovalDecision;
+  readonly feedback?: string;
+}
+
+export interface RespondToThreadUserInputInput extends ThreadCommandInput {
+  readonly requestId: RuntimeRequestId;
+  readonly answers: ProviderUserInputAnswers;
+  readonly modelSelection?: ModelSelection;
+  readonly attachmentsByQuestionId?: import("@t3tools/contracts").UserInputAttachments;
+}
+
+export interface DismissThreadUserInputInput extends ThreadCommandInput {
+  readonly requestId: RuntimeRequestId;
+}
+
+export type StopThreadSessionInput = ThreadCommandInput;
+
+export interface ForkThreadFromRunInput extends CommandMetadata {
+  readonly sourceThreadId: ThreadId;
+  readonly targetThreadId: ThreadId;
+  readonly runId: RunId;
+  readonly title?: string;
+}
+
+export interface ForkSideChatInput extends CommandMetadata {
+  readonly sourceThreadId: ThreadId;
+  readonly targetThreadId: ThreadId;
+  readonly title?: string;
+}
+
+export interface MergeThreadBackInput extends CommandMetadata {
+  readonly sourceThreadId: ThreadId;
+  readonly targetThreadId: ThreadId;
+  readonly runId: RunId;
+}
+
+export interface ResumeThreadQueueInput extends ThreadCommandInput {
+  readonly runId?: RunId;
+}
+
+export interface PromoteQueuedRunInput extends ThreadCommandInput {
+  readonly queuedRunId: RunId;
+  readonly targetRunId: RunId;
+}
+
+export interface CancelQueuedRunInput extends ThreadCommandInput {
+  readonly runId: RunId;
+}
+
+export interface ReorderQueuedRunInput extends ThreadCommandInput {
+  readonly runId: RunId;
+  readonly beforeRunId: RunId | null;
+}
+
+export interface EditQueuedRunInput extends ThreadCommandInput {
+  readonly modelSelection?: ModelSelection;
+  readonly runId: RunId;
+  readonly text: string;
+  /**
+   * Full replacement attachment list for the queued message. Omitted =
+   * text-only edit that leaves attachments untouched.
+   */
+  readonly edit?: {
+    readonly messageId: MessageId;
+    readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
+    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
+  };
+}
+
+const allocateCommandId = Effect.fn("EnvironmentCommands.allocateCommandId")(function* (
+  input: CommandMetadata,
+) {
+  if (input.commandId !== undefined) return input.commandId;
+  const random = yield* SecureRandom.SecureRandom;
+  return CommandId.make(yield* random.uuidV4());
+});
+
+const CommandDispatchObserver = Context.Reference<((session: RpcSession) => void) | undefined>(
+  "EnvironmentCommands/DispatchObserver",
+  { defaultValue: () => undefined },
+);
+
+export function withCommandDispatch<A, E, R, D>(
+  effect: Effect.Effect<A, E, R>,
+  onDispatch: (session: RpcSession) => D,
+) {
+  return Effect.suspend(() => {
+    let dispatched: D | undefined;
+    return effect.pipe(
+      Effect.provideService(CommandDispatchObserver, (session) => {
+        dispatched = onDispatch(session);
+      }),
+      Effect.map((value) => ({ value, dispatched })),
+    );
+  });
+}
+
+const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
+  const observe = yield* CommandDispatchObserver;
+  if (observe === undefined)
+    return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+  const session = yield* currentSession();
+  observe(session);
+  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+});
+
+// The socket can close after the server accepted the frame but before it answered.
+// The server replays an accepted commandId from its receipt, so the same command
+// waits out reconnect backoff until the supervisor stops trying. The resend cap
+// stops a frame that kills the socket from looping.
+const MAX_LOST_TRANSPORT_RESENDS = 2;
+
+// A live socket can still carry a command the host never answers; the heartbeat
+// alone would leave the send pending forever.
+const MESSAGE_DISPATCH_TIMEOUT = "60 seconds";
+
+const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
+  A,
+  E,
+  R,
+>(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  for (let resends = 0; ; resends += 1) {
+    const attemptSession = yield* SubscriptionRef.get(supervisor.session);
+    const exit = yield* Effect.exit(attempt);
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
+    const replacement = yield* Effect.raceFirst(
+      SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.filter(
+          (session) =>
+            Option.isSome(session) &&
+            !(Option.isSome(attemptSession) && session.value === attemptSession.value),
+        ),
+        Stream.runHead,
+      ),
+      SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
+        Stream.runHead,
+        Effect.as(Option.none()),
+      ),
+    );
+    if (Option.isNone(replacement)) return yield* exit;
+  }
+});
+
+const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
+  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  resend: boolean,
+  maxResends?: number,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const attempt = dispatch(command).pipe(
+    Effect.timeoutOrElse({
+      duration: MESSAGE_DISPATCH_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(
+              msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
+            ),
+          }),
+        ),
+    }),
+  );
+  return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
+});
+
+const getProjection = (
+  threadId: ThreadId,
+  options?: Omit<OrchestrationV2GetThreadProjectionInput, "threadId">,
+) =>
+  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+    threadId,
+    acceptPrunedOffWindowMessages: true,
+    ...options,
+  });
+
+const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
+  threadId: ThreadId,
+  messageId: MessageId,
+  attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>,
+) {
+  const stored = attachments.filter(
+    (attachment): attachment is ChatAttachment => !("dataUrl" in attachment),
+  );
+  const uploads = attachments.filter(
+    (attachment): attachment is UploadChatAttachment => "dataUrl" in attachment,
+  );
+  if (uploads.length === 0) return stored;
+  const result = yield* request(WS_METHODS.assetsPersistChatAttachments, {
+    threadId,
+    messageId,
+    attachments: uploads,
+  });
+  if (stored.length === 0) return result.attachments;
+  const byUpload = new Map(
+    uploads.map((attachment, index) => [attachment, result.attachments[index]]),
+  );
+  return attachments.flatMap((attachment) => {
+    if (!("dataUrl" in attachment)) return [attachment];
+    const persisted = byUpload.get(attachment);
+    return persisted === undefined ? [] : [persisted];
+  });
+});
+
+const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+  mutation:
+    | {
+        readonly type: "project.create";
+        readonly commandId: CommandId;
+        readonly projectId: ProjectId;
+        readonly title: string;
+        readonly workspaceRoot: string;
+        readonly createWorkspaceRootIfMissing?: boolean;
+        readonly defaultModelSelection?: ModelSelection | null;
+      }
+    | {
+        readonly type: "project.update";
+        readonly commandId: CommandId;
+        readonly projectId: ProjectId;
+        readonly title?: string;
+        readonly workspaceRoot?: string;
+        readonly defaultModelSelection?: ModelSelection | null;
+      }
+    | {
+        readonly type: "project.delete";
+        readonly commandId: CommandId;
+        readonly projectId: ProjectId;
+        readonly force?: boolean;
+        readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+        readonly snapshotSequence?: number;
+      },
+) {
+  return yield* request(WS_METHODS.projectsMutate, mutation);
+});
+
+export const createProject = Effect.fn("EnvironmentCommands.createProject")(function* (
+  input: CreateProjectInput,
+) {
+  return yield* mutateProject({
+    type: "project.create",
+    commandId: yield* allocateCommandId(input),
+    projectId: input.projectId,
+    title: input.title,
+    workspaceRoot: input.workspaceRoot,
+    ...(input.createWorkspaceRootIfMissing === undefined
+      ? {}
+      : { createWorkspaceRootIfMissing: input.createWorkspaceRootIfMissing }),
+    ...(input.defaultModelSelection === undefined
+      ? {}
+      : { defaultModelSelection: input.defaultModelSelection }),
+  });
+});
+
+export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(function* (
+  input: UpdateProjectInput,
+) {
+  return yield* mutateProject({
+    type: "project.update",
+    commandId: yield* allocateCommandId(input),
+    projectId: input.projectId,
+    ...(input.title === undefined ? {} : { title: input.title }),
+    ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
+    ...(input.defaultModelSelection === undefined
+      ? {}
+      : { defaultModelSelection: input.defaultModelSelection }),
+    ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
+    ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+    ...(input.archived === undefined ? {} : { archived: input.archived }),
+  });
+});
+
+export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(function* (
+  input: DeleteProjectInput,
+) {
+  return yield* mutateProject({
+    type: "project.delete",
+    commandId: yield* allocateCommandId(input),
+    projectId: input.projectId,
+    ...(input.force === undefined ? {} : { force: input.force }),
+    ...(input.expectedThreadIds === undefined
+      ? {}
+      : { expectedThreadIds: input.expectedThreadIds }),
+    ...(input.snapshotSequence === undefined ? {} : { snapshotSequence: input.snapshotSequence }),
+  });
+});
+
+export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
+  input: CreateThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.create",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+  });
+});
+
+function simpleThreadCommand(
+  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
+  input: ThreadCommandInput,
+) {
+  return allocateCommandId(input).pipe(
+    Effect.flatMap((commandId) => dispatch({ type, commandId, threadId: input.threadId })),
+  );
+}
+
+export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(function* (
+  input: DeleteThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.delete",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+  });
+});
+
+export const archiveThread = Effect.fn("EnvironmentCommands.archiveThread")(function* (
+  input: ArchiveThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.archive", input);
+});
+
+export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(function* (
+  input: UnarchiveThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.unarchive", input);
+});
+
+export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (
+  input: SettleThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.settle", input);
+});
+
+export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
+  input: PinThreadInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  return yield* dispatch({
+    type: "thread.pin",
+    commandId,
+    threadId: input.threadId,
+    ...(input.orderKey === undefined ? {} : { orderKey: input.orderKey }),
+  });
+});
+
+export interface SetThreadAutoSettleInput extends ThreadCommandInput {
+  readonly enabled: boolean;
+}
+export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoSettle")(function* (
+  input: SetThreadAutoSettleInput,
+) {
+  return yield* dispatch({
+    type: "thread.auto-settle.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
+export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function* (
+  input: UnpinThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.unpin", input);
+});
+
+export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(function* (
+  input: UnsettleThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.unsettle",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    reason: input.reason,
+    ...(input.restoreUnsettledAt === undefined
+      ? {}
+      : { restoreUnsettledAt: input.restoreUnsettledAt }),
+  });
+});
+
+export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(function* (
+  input: SnoozeThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.snooze",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    snoozedUntil: input.snoozedUntil,
+  });
+});
+
+export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(function* (
+  input: UnsnoozeThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.unsnooze",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    reason: input.reason,
+  });
+});
+
+export const visitThread = Effect.fn("EnvironmentCommands.visitThread")(function* (
+  input: VisitThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.visit",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    visitedAt: input.visitedAt,
+    ...(input.opened ? { opened: true } : {}),
+    ...(input.searchQuery ? { searchQuery: input.searchQuery } : {}),
+  });
+});
+
+export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread")(function* (
+  input: MarkThreadUnreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.mark-unread",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+  });
+});
+
+export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadMetadata")(
+  function* (input: UpdateThreadMetadataInput) {
+    const commandId = yield* allocateCommandId(input);
+    let result = null;
+    if (
+      input.title !== undefined ||
+      input.regenerateTitle !== undefined ||
+      input.limitRecovery !== undefined
+    ) {
+      result = yield* dispatch({
+        type: "thread.metadata.update",
+        ...(input.limitRecovery === undefined ? {} : { limitRecovery: input.limitRecovery }),
+        commandId,
+        threadId: input.threadId,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
+        ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
+      });
+    }
+    if (input.modelSelection !== undefined) {
+      result = yield* dispatch({
+        type: "thread.model-selection.set",
+        commandId: result === null ? commandId : CommandId.make(`${commandId}:model-selection`),
+        threadId: input.threadId,
+        modelSelection: input.modelSelection,
+      });
+    }
+    return result ?? { sequence: 0 };
+  },
+);
+
+export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRuntimeMode")(
+  function* (input: SetThreadRuntimeModeInput) {
+    return yield* dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runtimeMode: input.runtimeMode,
+    });
+  },
+);
+
+export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThreadInteractionMode")(
+  function* (input: SetThreadInteractionModeInput) {
+    return yield* dispatch({
+      type: "thread.interaction-mode.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      interactionMode: input.interactionMode,
+    });
+  },
+);
+
+export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadToolOverrides")(
+  function* (input: SetThreadToolOverridesInput) {
+    return yield* dispatch({
+      type: "thread.tool-overrides.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      toolOverrides: input.toolOverrides,
+    });
+  },
+);
+
+// Servers without native resume dispatch command.text verbatim; newer ones clear
+// it when manualContinuationOfRunId is set.
+const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
+
+export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+  input: StartThreadTurnInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  const attachments = yield* persistAttachments(
+    input.threadId,
+    input.message.messageId,
+    input.message.attachments,
+  );
+  const context = remapComposerContextAttachments(
+    input.message.context,
+    input.message.attachments,
+    attachments,
+  );
+  const resend = input.resendAfterSocketLoss ?? true;
+  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
+  const thread = input.bootstrap?.createThread;
+  if (thread !== undefined) {
+    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+      commandId,
+      creationSource: input.creationSource ?? "web",
+      threadId: input.threadId,
+      projectId: thread.projectId,
+      title: input.titleSeed ?? thread.title,
+      generateTitle: input.titleSeed !== undefined,
+      modelSelection: input.modelSelection ?? thread.modelSelection,
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+      initialMessage: {
+        messageId: input.message.messageId,
+        text: input.message.text,
+        ...(context ? { context } : {}),
+        attachments,
+      },
+    });
+    return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+  }
+
+  const requestedMode = input.dispatchMode ?? "auto";
+  if (requestedMode === "start") {
+    return yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId,
+        createdBy: "user",
+        creationSource: input.creationSource ?? "web",
+        threadId: input.threadId,
+        messageId: input.message.messageId,
+        ...(input.manualContinuationOfRunId === undefined
+          ? {}
+          : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
+        text:
+          input.manualContinuationOfRunId !== undefined &&
+          input.message.text.trim().length === 0 &&
+          attachments.length === 0
+            ? MANUAL_CONTINUATION_FALLBACK_TEXT
+            : input.message.text,
+        ...(context ? { context } : {}),
+        ...(input.message.idleCompaction === undefined
+          ? {}
+          : { idleCompaction: input.message.idleCompaction }),
+        attachments,
+        ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.sourceProposedPlan === undefined
+          ? {}
+          : { sourcePlanRef: input.sourceProposedPlan }),
+        ...(input.freshContext ? { freshContext: true } : {}),
+        dispatchMode: { type: "start_immediately" },
+      },
+      resend,
+      maxResends,
+    );
+  }
+
+  const dispatchMode =
+    requestedMode === "queue"
+      ? ({ type: "queue_after_active" } as const)
+      : ({ type: "start_immediately" } as const);
+  return yield* dispatchMessage(
+    {
+      type: "message.dispatch",
+      commandId,
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      threadId: input.threadId,
+      messageId: input.message.messageId,
+      text: input.message.text,
+      ...(context ? { context } : {}),
+      ...(input.message.idleCompaction === undefined
+        ? {}
+        : { idleCompaction: input.message.idleCompaction }),
+      attachments,
+      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.sourceProposedPlan === undefined
+        ? {}
+        : { sourcePlanRef: input.sourceProposedPlan }),
+      ...(input.freshContext ? { freshContext: true } : {}),
+      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      dispatchMode,
+    },
+    resend,
+    maxResends,
+  );
+});
+
+export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
+  input: InterruptThreadTurnInput,
+) {
+  if (input.subagentId !== undefined) {
+    const projection = yield* getProjection(input.threadId, {
+      fields: ["subagents"],
+      subagentId: input.subagentId,
+    });
+    const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
+    if (subagent?.runId == null) return { sequence: 0 };
+    return yield* dispatch({
+      type: "subagent.stop",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runId: subagent.runId,
+      subagentId: subagent.id,
+    });
+  }
+  const runId = input.runId ?? (input.turnId as RunId | undefined);
+  // A paginated projection can omit commands still running from earlier turns.
+  if (runId === undefined) {
+    return yield* dispatch({
+      type: "thread.stop",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+    });
+  }
+  return yield* dispatch({
+    type: "run.interrupt",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId,
+    holdQueue: true,
+  });
+});
+
+export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToThreadApproval")(
+  function* (input: RespondToThreadApprovalInput) {
+    return yield* dispatch({
+      type: "runtime-request.respond",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      requestId: input.requestId,
+      decision: input.decision,
+      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+    });
+  },
+);
+
+export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondToThreadUserInput")(
+  function* (input: RespondToThreadUserInputInput) {
+    return yield* dispatch({
+      type: "runtime-request.respond",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      requestId: input.requestId,
+      answers: input.answers,
+      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.attachmentsByQuestionId === undefined
+        ? {}
+        : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
+    });
+  },
+);
+
+export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThreadUserInput")(
+  function* (input: DismissThreadUserInputInput) {
+    return yield* dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      requestId: input.requestId,
+    });
+  },
+);
+
+export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
+  input: StopThreadSessionInput,
+) {
+  const projection = yield* getProjection(input.threadId, {
+    fields: ["providerSessions"],
+  });
+  const commandId = yield* allocateCommandId(input);
+  let result = { sequence: 0 };
+  for (const session of projection.providerSessions) {
+    result = yield* dispatch({
+      type: "provider-session.detach",
+      commandId: CommandId.make(`${commandId}:detach:${session.id}`),
+      threadId: input.threadId,
+      providerSessionId: session.id,
+      reason: "client-requested",
+    });
+  }
+  return result;
+});
+
+export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRun")(function* (
+  input: ForkThreadFromRunInput,
+) {
+  return yield* dispatch({
+    type: "thread.fork",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    sourceThreadId: input.sourceThreadId,
+    targetThreadId: input.targetThreadId,
+    sourcePoint: { type: "run", runId: input.runId },
+    ...(input.title === undefined ? {} : { title: input.title }),
+  });
+});
+
+/**
+ * Forks the thread's latest stable point into a hidden side chat; works while it runs. A fork
+ * lost to the socket is resent, so a retry cannot leave the first, empty side chat behind.
+ */
+export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(function* (
+  input: ForkSideChatInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      ...(input.title === undefined ? {} : { title: input.title }),
+    }),
+  );
+});
+
+export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(function* (
+  input: MergeThreadBackInput,
+) {
+  return yield* dispatch({
+    type: "thread.merge_back",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    sourceThreadId: input.sourceThreadId,
+    targetThreadId: input.targetThreadId,
+    sourcePoint: { type: "run", runId: input.runId },
+  });
+});
+
+export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueue")(function* (
+  input: ResumeThreadQueueInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      ...(input.runId === undefined
+        ? { type: "queue.resume" as const }
+        : { type: "queued-run.start" as const, runId: input.runId }),
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+    }),
+  );
+});
+
+export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun")(function* (
+  input: PromoteQueuedRunInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "queued-message.promote-to-steer",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      queuedRunId: input.queuedRunId,
+      targetRunId: input.targetRunId,
+    }),
+  );
+});
+
+export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (
+  input: CancelQueuedRunInput,
+) {
+  return yield* dispatch({
+    type: "queued-run.cancel",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
+  });
+});
+
+export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun")(function* (
+  input: ReorderQueuedRunInput,
+) {
+  return yield* dispatch({
+    type: "queued-run.reorder",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
+    beforeRunId: input.beforeRunId,
+  });
+});
+
+export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(function* (
+  input: EditQueuedRunInput,
+) {
+  const attachments =
+    input.edit === undefined
+      ? undefined
+      : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
+  return yield* dispatch({
+    type: "queued-run.edit",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
+    text: input.text,
+    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+    ...(attachments === undefined ? {} : { attachments }),
+    ...(input.edit?.context && attachments
+      ? {
+          context: remapComposerContextAttachments(
+            input.edit.context,
+            input.edit.attachments,
+            attachments,
+          ),
+        }
+      : {}),
+  });
+});

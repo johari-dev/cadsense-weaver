@@ -1,0 +1,28 @@
+{
+  "name": "@t3tools/scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "scenarios": "E2E_TELEMETRY_DISABLED=1 e2e run",
+    "test": "vp test run --config ../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@e2e-dev/web": "0.15.5",
+    "@effect/platform-node": "catalog:",
+    "@electron/asar": "^4.3.0",
+    "@electron/osx-sign": "2.7.0",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/provider-testing": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "e2e": "0.24.0",
+    "effect": "catalog:",
+    "playwright-core": "1.64.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "esbuild": "0.28.2",
+    "jszip": "3.10.1",
+    "typescript-legacy": "npm:typescript@~6.0.3",
+    "vite-plus": "catalog:"
+  }
+}

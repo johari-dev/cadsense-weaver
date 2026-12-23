@@ -1,0 +1,71 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
+import { Connection } from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import {
+  BoundedThreadSnapshotLoader,
+  ThreadHistoryController,
+} from "@t3tools/client-runtime/state/threads";
+import * as Layer from "effect/Layer";
+import { Atom } from "effect/reactivity";
+
+import * as Runtime from "../lib/runtime";
+import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
+import * as ConnectionPlatform from "./platform";
+
+export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
+  hostPressure: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
+} satisfies ServerConfigSubscriptionOptions;
+
+const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
+
+const layerSnapshotLoader = Layer.mergeAll(
+  BoundedThreadSnapshotLoader.layer,
+  ShellSnapshotLoader.layer,
+  ThreadHistoryController.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+);
+
+const layerClientState = ClientState.layer();
+
+type ConnectionLayerSource =
+  | typeof layerClientState
+  | typeof Connection.layer
+  | typeof layerSnapshotLoader
+  | typeof Runtime.layer
+  | typeof ConnectionPlatform.layer
+  | typeof BackgroundActivityReporter.layerObserver
+  | typeof BackgroundActivityReporter.layer;
+
+const layerProvidedClientConnection = layerClientState.pipe(
+  Layer.provideMerge(layerSnapshotLoader),
+  Layer.provideMerge(
+    Connection.layerWithOptions({
+      ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+      pingInterval: "10 seconds",
+    }),
+  ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      Runtime.layer,
+      layerProvidedConnectionPlatform,
+      BackgroundActivityReporter.layerObserver,
+    ),
+  ),
+);
+
+const layerConnection = BackgroundActivityReporter.layer.pipe(
+  Layer.provideMerge(layerProvidedClientConnection),
+);
+
+export const connectionAtomRuntime: Atom.AtomRuntime<
+  Layer.Success<ConnectionLayerSource>,
+  Layer.Error<ConnectionLayerSource>
+> = Atom.runtime(layerConnection);

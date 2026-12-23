@@ -1,0 +1,166 @@
+import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { useAtomValue } from "@effect/atom-react";
+import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
+import {
+  createEnvironmentThreadDetailAtoms,
+  createEnvironmentThreadShellAtoms,
+  createEnvironmentThreadStateAtoms,
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  createOlderSettledThreadAtoms,
+  createThreadEnvironmentAtoms,
+  createThreadFamilyAtoms,
+} from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+
+import { environmentCatalog } from "../connection/catalog";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentShell } from "./shell";
+import { environmentPresentations, environmentSummaries } from "./presentation";
+
+export const threadFamilies = createThreadFamilyAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+export const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+export const threadEnvironment = createThreadEnvironmentAtoms(
+  connectionAtomRuntime,
+  threadFamilies.snapshotAtom,
+  environmentShell.commandHistoryAtom,
+);
+const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const environmentThreadStateAtom = environmentThreads.stateAtom;
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
+  environmentThreads.stateAtom,
+);
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the composer and the thread's queue.
+export const startComposerTurn: typeof threadEnvironment.startTurn = {
+  label: threadEnvironment.startTurn.label,
+  run: (registry, target) => {
+    const dispatch = threadEnvironment.startTurn.run(registry, target);
+    const { environmentId, input } = target;
+    if (input.bootstrap) return dispatch;
+    const runEnded = AtomRegistry.toStream(
+      registry,
+      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
+    ).pipe(
+      Stream.filter((state) =>
+        Option.exists(state.data, (thread) =>
+          thread.runs.some(
+            (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
+          ),
+        ),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    return Effect.raceFirst(dispatch, runEnded);
+  },
+};
+
+export const environmentThreadShells = createEnvironmentThreadShellAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  snapshotAtom: threadEnvironment.snapshotAtom,
+});
+export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
+  childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+  pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+});
+
+const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
+  Atom.withLabel("web-environment-thread:empty"),
+);
+
+export function useEnvironmentThread(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
+): EnvironmentThreadState {
+  const result = useAtomValue(
+    environmentId !== null && threadId !== null
+      ? environmentThreads.stateAtom(environmentId, threadId)
+      : EMPTY_THREAD_STATE_ATOM,
+  );
+  const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+  return state;
+}
+
+const isRunning = (status: string) =>
+  status === "preparing" || status === "queued" || status === "starting" || status === "running";
+
+type KeptThreads = ReadonlyMap<EnvironmentId, ReadonlySet<ThreadId>>;
+
+function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState, E>): boolean {
+  if (!AsyncResult.isSuccess(result)) return true;
+  const { status, data, error } = result.value;
+  if (status === "deleted" || Option.isSome(error)) return true;
+  return (
+    status === "live" &&
+    !Option.exists(data, (thread) => thread.runs.some((run) => isRunning(run.status)))
+  );
+}
+
+/** Keeps stopped threads mounted until their independent detail stream is live and also reports stopped. */
+export function createRunningThreadKeepAliveAtom<E>(input: {
+  readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly threadsAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "status">>>;
+  readonly stateAtom: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>;
+}) {
+  const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyArray<ThreadId> = [];
+    return Atom.make((get) => {
+      const running = get(input.threadsAtom(environmentId)).flatMap((thread) =>
+        isRunning(thread.status) ? [thread.id] : [],
+      );
+      if (arrayElementsEqual(previous, running)) return previous;
+      previous = running;
+      return running;
+    }).pipe(Atom.withLabel(`web-running-thread-ids:${environmentId}`));
+  });
+
+  return Atom.make((get): KeptThreads => {
+    const previous = Option.getOrUndefined(get.self<KeptThreads>());
+    const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
+    for (const environmentId of get(input.environmentIdsAtom)) {
+      const threadIds = new Set(get(runningThreadIdsAtom(environmentId)));
+      for (const threadId of previous?.get(environmentId) ?? []) {
+        if (threadIds.has(threadId)) continue;
+        const stateAtom = input.stateAtom(environmentId, threadId);
+        // A get dependency would hold stopped streams open until another change rebuilds this atom.
+        if (isDetailDone(get.once(stateAtom))) continue;
+        threadIds.add(threadId);
+        get.subscribe(stateAtom, (state) => {
+          if (isDetailDone(state)) get.refreshSelf();
+        });
+      }
+      for (const threadId of threadIds) get.mount(input.stateAtom(environmentId, threadId));
+      kept.set(environmentId, threadIds);
+    }
+    return kept;
+  }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
+}
+
+export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
+  environmentIdsAtom: environmentSummaries.environmentIdsAtom,
+  threadsAtom: environmentThreadShells.environmentThreadsAtom,
+  stateAtom: environmentThreads.stateAtom,
+});

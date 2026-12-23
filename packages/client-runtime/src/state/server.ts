@@ -1,0 +1,884 @@
+import {
+  type EnvironmentId,
+  type ProjectId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  type ServerConfig,
+  type ServerFeatureFlags,
+  shouldRecommendDatabaseCompaction,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
+import {
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as Persistence from "../platform/persistence.ts";
+import { sameData } from "./sameData.ts";
+import { request, requestGuarded, type EnvironmentRpcInput } from "../rpc/client.ts";
+import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+
+import * as EnvironmentServers from "./environmentServers.ts";
+import {
+  EMPTY_SERVER_LIFECYCLE_STATE,
+  type EnvironmentServerLifecycleState,
+  type FetchedWorkspaceSnapshot,
+  makeServerConfigValueResolver,
+  resolveServerWelcomeState,
+} from "./environmentServers.ts";
+
+export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+export {
+  type EnvironmentServerWelcomeState,
+  type FetchedMachineCatalog,
+  type ServerConfigSubscriptionOptions,
+} from "./environmentServers.ts";
+export * as EnvironmentServers from "./environmentServers.ts";
+
+function mapLifecycleResult<A, E>(
+  result: AsyncResult.AsyncResult<EnvironmentServerLifecycleState, E>,
+  select: (state: EnvironmentServerLifecycleState) => A | null,
+): AsyncResult.AsyncResult<A, E> {
+  return AsyncResult.flatMap(result, (state): AsyncResult.AsyncResult<A, E> => {
+    const value = select(state);
+    if (value === null) return AsyncResult.initial(result.waiting);
+    return result._tag === "Success"
+      ? AsyncResult.success(value, result)
+      : AsyncResult.success(value, { waiting: result.waiting });
+  });
+}
+
+/** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
+export function hasFeatureFlag(
+  config: Pick<ServerConfig, "featureFlags"> | null | undefined,
+  flag: keyof ServerFeatureFlags,
+): boolean {
+  return config?.featureFlags?.[flag] === true;
+}
+
+export function diagnosticsHistorySinceTimestamp(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly retainedSampleCount: number;
+    readonly buckets: ReadonlyArray<{ readonly startedAt: DateTime.Utc }>;
+  }>,
+  input: { readonly sinceTimestamp?: number | undefined },
+): number | undefined {
+  if (input.sinceTimestamp !== undefined || Option.isNone(previous)) {
+    return undefined;
+  }
+  const prev = previous.value;
+  // A failed native read returns zero-filled buckets with no samples. Request full history next
+  // so recovered samples backfill those buckets instead of only the incremental tail.
+  if (
+    !(prev.retainedSampleCount > 0) ||
+    !Array.isArray(prev.buckets) ||
+    prev.buckets.length === 0 ||
+    typeof prev.windowMs !== "number" ||
+    typeof prev.bucketMs !== "number"
+  ) {
+    return undefined;
+  }
+  const lastBucket = prev.buckets[prev.buckets.length - 1];
+  if (lastBucket === undefined || !DateTime.isDateTime(lastBucket.startedAt)) {
+    return undefined;
+  }
+  const ms = DateTime.toEpochMillis(lastBucket.startedAt);
+  return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined;
+}
+
+function alignedDiagnosticsBucketStart(ms: number, bucketMs: number): number {
+  return Math.floor(ms / bucketMs) * bucketMs;
+}
+
+export function mergeIncrementalDiagnosticsBuckets<
+  Bucket extends { readonly startedAt: DateTime.Utc; readonly endedAt: DateTime.Utc },
+>(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+  }>,
+  incoming: {
+    readonly readAt: DateTime.Utc;
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+    readonly incremental?: boolean | undefined;
+  },
+): ReadonlyArray<Bucket> | null {
+  if (
+    incoming.incremental !== true ||
+    Option.isNone(previous) ||
+    !Array.isArray(previous.value.buckets) ||
+    !Array.isArray(incoming.buckets) ||
+    !DateTime.isDateTime(incoming.readAt) ||
+    typeof incoming.windowMs !== "number" ||
+    typeof incoming.bucketMs !== "number" ||
+    incoming.bucketMs <= 0
+  ) {
+    return null;
+  }
+  const prev = previous.value;
+  if (prev.windowMs !== incoming.windowMs || prev.bucketMs !== incoming.bucketMs) {
+    return null;
+  }
+  const readAtMs = DateTime.toEpochMillis(incoming.readAt);
+  const windowStartMs = readAtMs - incoming.windowMs;
+  const bucketMs = incoming.bucketMs;
+
+  const mergedBySlot = new Map<number, Bucket>();
+  for (const bucket of incoming.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      return null;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      return null;
+    }
+    mergedBySlot.set(alignedDiagnosticsBucketStart(startMs, bucketMs), bucket);
+  }
+
+  // Only retain prior buckets fully inside [windowStartMs, readAtMs]; any bucket starting before
+  // windowStartMs holds expired samples and must come recomputed from `incoming` (or a full read).
+  for (const bucket of prev.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      continue;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      continue;
+    }
+    const slot = alignedDiagnosticsBucketStart(startMs, bucketMs);
+    if (!mergedBySlot.has(slot)) {
+      mergedBySlot.set(slot, bucket);
+    }
+  }
+
+  const merged = [...mergedBySlot.values()].sort(
+    (left, right) =>
+      DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+  );
+  if (merged.length === 0) {
+    return null;
+  }
+  if (
+    DateTime.toEpochMillis(merged[0]!.startedAt) !== windowStartMs ||
+    DateTime.toEpochMillis(merged[merged.length - 1]!.endedAt) !== readAtMs
+  ) {
+    return null;
+  }
+  for (let index = 1; index < merged.length; index += 1) {
+    if (
+      DateTime.toEpochMillis(merged[index - 1]!.endedAt) !==
+      DateTime.toEpochMillis(merged[index]!.startedAt)
+    ) {
+      return null;
+    }
+  }
+  return merged;
+}
+
+const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
+
+/**
+ * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
+ * turn-on builds on this client's previous write until it settles. Another device can still race.
+ */
+export async function writeAgentMcpServerOff<A>(
+  environmentId: EnvironmentId,
+  current: ReadonlyArray<string>,
+  change: { readonly server: string; readonly off: boolean },
+  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
+): Promise<A> {
+  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
+  const others = base.filter((name) => name !== change.server);
+  const next = change.off ? [...others, change.server] : others;
+  agentMcpServersOffWriting.set(environmentId, next);
+  try {
+    return await write(next);
+  } finally {
+    if (agentMcpServersOffWriting.get(environmentId) === next) {
+      agentMcpServersOffWriting.delete(environmentId);
+    }
+  }
+}
+
+/**
+ * The config subscription's options come from `EnvironmentServers.layer`, which takes the
+ * session's own options so only one config subscription opens per environment.
+ */
+export function createServerEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<
+    | EnvironmentRegistry.EnvironmentRegistry
+    | Persistence.EnvironmentCacheStore
+    | EnvironmentServers.EnvironmentServers
+    | R,
+    E
+  >,
+  options: {
+    readonly initialConfigValueAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ServerConfig | null>;
+    /** Machine refresh replies carry no providers; the config stream already delivers them. */
+    readonly omitRefreshedProviders?: boolean;
+  },
+) {
+  const configScheduler = createAtomCommandScheduler();
+  const configConcurrency = {
+    mode: "serial" as const,
+    key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
+  };
+  // The runtime provides the service; a command's execute cannot require it.
+  const configSubscription = Effect.map(
+    Effect.serviceOption(EnvironmentServers.EnvironmentServers),
+    Option.match({
+      onNone: (): EnvironmentServers.ServerConfigSubscriptionOptions => ({}),
+      onSome: (servers) => servers.subscription,
+    }),
+  );
+  const requestsKeybindingsOverridesOnly = Effect.map(
+    configSubscription,
+    (subscription) =>
+      subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
+  );
+  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.projection(environmentId),
+        ),
+      ),
+    ),
+  );
+  const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const current = get(configProjectionStreamFamily(environmentId));
+      return AsyncResult.flatMap(current, (projection) =>
+        Option.match(projection, {
+          onNone: () => AsyncResult.initial(current.waiting),
+          onSome: (value) => AsyncResult.success(value, { waiting: current.waiting }),
+        }),
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:config-projection:${environmentId}`)),
+  );
+  const configProjection = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerConfig>;
+  }) => configProjectionFamily(target.environmentId);
+  const EMPTY_FETCHED_SNAPSHOTS: ReadonlyArray<FetchedWorkspaceSnapshot> = [];
+  const fetchedWorkspaceSnapshotsResultAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.workspaceSnapshots(environmentId),
+        ),
+      ),
+      { initialValue: EMPTY_FETCHED_SNAPSHOTS },
+    ),
+  );
+  const fetchedWorkspaceSnapshotsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(fetchedWorkspaceSnapshotsResultAtom(environmentId)),
+        () => EMPTY_FETCHED_SNAPSHOTS,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`)),
+  );
+  const EMPTY_SKILL_MENTIONS: ReadonlyArray<EnvironmentServers.RetainedSkillMentions> = [];
+  const skillMentionsResultAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.skillMentions(environmentId),
+        ),
+      ),
+      { initialValue: EMPTY_SKILL_MENTIONS },
+    ),
+  );
+  const skillMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(skillMentionsResultAtom(environmentId)),
+        () => EMPTY_SKILL_MENTIONS,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:skill-mentions:${environmentId}`)),
+  );
+  const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
+    Atom.withLabel("environment-data:server:config:empty"),
+  );
+  const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
+    if (environmentId === null) {
+      return emptyConfigAtom;
+    }
+    const resolve = makeServerConfigValueResolver();
+    return Atom.make((get): ServerConfig | null =>
+      resolve(
+        AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
+        get(options.initialConfigValueAtom(environmentId)),
+        get(fetchedWorkspaceSnapshotsAtom(environmentId)),
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
+  });
+  const settingsValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(configValueAtom(environmentId))?.settings ?? null).pipe(
+      Atom.withLabel(`environment-data:server:settings:${environmentId}`),
+    ),
+  );
+  const providersValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(configValueAtom(environmentId))?.providers ?? null).pipe(
+      Atom.withLabel(`environment-data:server:providers:${environmentId}`),
+    ),
+  );
+  // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
+  const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      const providers = get(providersValueAtom(environmentId));
+      return {
+        mcpServers: settings?.mcpServers ?? null,
+        disabledSkills: settings?.disabledSkills ?? null,
+        projectToolOverrides:
+          settings === null
+            ? null
+            : Object.fromEntries(
+                Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
+                  override.mcpServers === undefined && override.disabledSkills === undefined
+                    ? []
+                    : [
+                        [
+                          projectId,
+                          {
+                            mcpServers: override.mcpServers,
+                            disabledSkills: override.disabledSkills,
+                          },
+                        ],
+                      ],
+                ),
+              ),
+        providers:
+          providers?.map((provider) => ({
+            instanceId: provider.instanceId,
+            enabled: provider.enabled,
+            skills: provider.skills,
+            workspaceSnapshots: provider.workspaceSnapshots?.map((snapshot) => ({
+              cwd: snapshot.cwd,
+              skills: snapshot.skills,
+            })),
+          })) ?? null,
+      };
+    }).pipe(Atom.withEquality(sameData)),
+  );
+  const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      return {
+        enabled: settings?.mcpGatewayEnabled ?? false,
+        mcpServers: settings?.mcpServers ?? null,
+        secretProviders: settings?.secretProviders ?? null,
+        revision: get(mcpGatewayRevision(environmentId)),
+      };
+    }).pipe(Atom.withEquality(sameData)),
+  );
+  /** A project's own servers on top: an agent can add or remove one while Settings shows them. */
+  const projectMcpGatewayInputs = Atom.family((key: string) => {
+    const [environmentId, projectId] = JSON.parse(key) as [EnvironmentId, ProjectId];
+    return Atom.make((get) => ({
+      environment: get(mcpGatewayInputs(environmentId)),
+      mcpServers:
+        get(settingsValueAtom(environmentId))?.projectSettingsOverrides[projectId]?.mcpServers ??
+        null,
+    })).pipe(Atom.withEquality(sameData));
+  });
+  // Only which servers sit at which addresses, and sign-ins, change an icon; other settings don't.
+  const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const servers = get(settingsValueAtom(environmentId))?.mcpServers ?? {};
+      const addresses = Object.entries(servers)
+        .map(([name, config]) =>
+          config.transport.type === "http" ? `${name} ${config.transport.url}` : name,
+        )
+        .sort()
+        .join("\n");
+      return `${get(mcpGatewayRevision(environmentId))}\n${addresses}`;
+    }),
+  );
+  const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(
+        Stream.unwrap(
+          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+            servers.lifecycle(environmentId),
+          ),
+        ),
+        { initialValue: EMPTY_SERVER_LIFECYCLE_STATE },
+      )
+      .pipe(Atom.withLabel(`environment-data:server:lifecycle-state:${environmentId}`)),
+  );
+  const welcomeFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      mapLifecycleResult(get(lifecycleStateFamily(environmentId)), resolveServerWelcomeState),
+    ).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:server:welcome:${environmentId}`),
+    ),
+  );
+  const legacyThreadMigrationFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      mapLifecycleResult(get(lifecycleStateFamily(environmentId)), (state) =>
+        Option.getOrNull(state.legacyThreadMigration),
+      ),
+    ).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:server:legacy-thread-migration:${environmentId}`),
+    ),
+  );
+  const databaseStorage = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:database-storage",
+    tag: WS_METHODS.serverGetDatabaseStorage,
+    idleTtlMs: 0,
+  });
+  // Keyed by a JSON array of environment ids so one notice can list every machine.
+  const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
+    const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
+      environmentId,
+      atom: databaseStorage({ environmentId, input: {} }),
+    }));
+    return Atom.make((get) =>
+      sources
+        .flatMap(({ environmentId, atom }) => {
+          const result = get(atom);
+          return result._tag === "Success" &&
+            result.value !== null &&
+            shouldRecommendDatabaseCompaction(result.value)
+            ? [{ environmentId, status: result.value }]
+            : [];
+        })
+        .sort((left, right) => right.status.reclaimableBytes - left.status.reclaimableBytes),
+    ).pipe(
+      Atom.withLabel(
+        `environment-data:server:database-compaction-recommendations:${environmentIdsKey}`,
+      ),
+    );
+  });
+  const welcome = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
+  }) => welcomeFamily(target.environmentId);
+  const legacyThreadMigration = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
+  }) => legacyThreadMigrationFamily(target.environmentId);
+  const updateSettings = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:update-settings",
+    tag: WS_METHODS.serverUpdateSettings,
+    scheduler: configScheduler,
+    concurrency: configConcurrency,
+    execute: Effect.fnUntraced(function* (input) {
+      const { sparseSettings } = yield* configSubscription;
+      const requestSparse = input.sparseResult ?? (sparseSettings === true ? true : undefined);
+      return yield* requestGuarded(
+        WS_METHODS.serverUpdateSettings,
+        requestSparse === true
+          ? {
+              ...input,
+              sparseResult: true,
+              settingsDefaultsDigest:
+                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
+          : input,
+      );
+    }),
+  });
+
+  return {
+    configValueAtom,
+    skillMentionsAtom,
+    runStorageCleanup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:run-storage-cleanup",
+      tag: WS_METHODS.serverRunStorageCleanup,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    databaseStorage,
+    databaseCompactionRecommendations,
+    reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:reclaim-database-space",
+      tag: WS_METHODS.serverReclaimDatabaseSpace,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:storage-cleanup-report",
+      tag: WS_METHODS.serverGetStorageCleanupReport,
+      idleTtlMs: 0,
+    }),
+    settingsValueAtom,
+    providersValueAtom,
+    /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
+    toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:tools-list",
+      tag: WS_METHODS.toolsList,
+      refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
+    mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:mcp-gateway-servers",
+      tag: WS_METHODS.mcpGatewayServers,
+      refreshTrigger: ({ environmentId, input }) =>
+        input.projectId === undefined
+          ? mcpGatewayInputs(environmentId)
+          : projectMcpGatewayInputs(JSON.stringify([environmentId, input.projectId])),
+    }),
+    /**
+     * Each server's icon by name, fetched once per environment and shared by every transcript row
+     * that names the server, so no tool row carries one.
+     */
+    mcpServerIcons: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:mcp-server-icons",
+      tag: WS_METHODS.mcpServerIcons,
+      refreshTrigger: ({ environmentId }) => mcpServerIconInputs(environmentId),
+    }),
+    /** Servers the environment's agents load from their own configs. */
+    agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:agent-mcp-servers",
+      tag: WS_METHODS.toolsAgentMcpServers,
+    }),
+    mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-in-start",
+      tag: WS_METHODS.mcpGatewaySignInStart,
+    }),
+    mcpGatewaySignInComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-in-complete",
+      tag: WS_METHODS.mcpGatewaySignInComplete,
+      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
+    }),
+    mcpGatewaySignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-out",
+      tag: WS_METHODS.mcpGatewaySignOut,
+      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
+    }),
+    providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:provider:auth-state",
+      tag: WS_METHODS.providerAuthSubscribe,
+      idleTtlMs: 0,
+    }),
+    startProviderAuth: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-start",
+      tag: WS_METHODS.providerAuthStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+    }),
+    respondProviderAuth: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-respond",
+      tag: WS_METHODS.providerAuthRespond,
+    }),
+    completeProviderAuth: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-complete",
+      tag: WS_METHODS.providerAuthComplete,
+    }),
+    cancelProviderAuth: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-cancel",
+      tag: WS_METHODS.providerAuthCancel,
+    }),
+    removeProviderAuthMethod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-remove-method",
+      tag: WS_METHODS.providerAuthRemoveMethod,
+    }),
+    logoutProviderAuth: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:auth-logout",
+      tag: WS_METHODS.providerAuthLogout,
+    }),
+    providerInstallState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:provider:install-state",
+      tag: WS_METHODS.providerInstallSubscribe,
+      idleTtlMs: 0,
+    }),
+    startProviderInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:install-start",
+      tag: WS_METHODS.providerInstallStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+    }),
+    cancelProviderInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:install-cancel",
+      tag: WS_METHODS.providerInstallCancel,
+    }),
+    removeProviderInstallation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:install-remove",
+      tag: WS_METHODS.providerInstallRemove,
+    }),
+    // Short-lived so opening a mode picker shows a setting changed a moment ago.
+    providerRuntimeModeLimits: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:provider-runtime-mode-limits",
+      tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
+      staleTimeMs: 5_000,
+    }),
+    traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:trace-diagnostics",
+      tag: WS_METHODS.serverGetTraceDiagnostics,
+    }),
+    processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:process-diagnostics",
+      tag: WS_METHODS.serverGetProcessDiagnostics,
+    }),
+    hostResources: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:host-resources",
+      idleTtlMs: 0,
+      staleTimeMs: 5_000,
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
+        request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
+    }),
+    /** The same snapshot, refreshed while a thread's details card shows machine load. */
+    liveHostResources: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:live-host-resources",
+      idleTtlMs: 0,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 15_000,
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
+        request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
+    }),
+    processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:process-resource-history",
+      tag: WS_METHODS.serverGetProcessResourceHistory,
+      staleTimeMs: 5_000,
+      refreshIntervalMs: 5_000,
+      idleTtlMs: 0,
+      execute: (input, _emit, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetProcessResourceHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetProcessResourceHistory, input);
+          }),
+        );
+      },
+    }),
+    resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:resource-telemetry",
+      tag: WS_METHODS.subscribeResourceTelemetry,
+      idleTtlMs: 0,
+    }),
+    resourceTelemetryHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:resource-telemetry-history",
+      tag: WS_METHODS.serverGetResourceTelemetryHistory,
+      staleTimeMs: 5_000,
+      refreshIntervalMs: 5_000,
+      idleTtlMs: 0,
+      execute: (input, _emit, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetResourceTelemetryHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetResourceTelemetryHistory, input);
+          }),
+        );
+      },
+    }),
+    configProjection,
+    welcome,
+    legacyThreadMigration,
+    refreshProviders: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:refresh-providers",
+      tag: WS_METHODS.serverRefreshProviders,
+      // Untraced: the RPC command wrapper and `EnvironmentServers.recordProviderRefresh` own the spans.
+      execute: Effect.fnUntraced(function* (input, registry, environmentId) {
+        const { instanceId, cwd } = input;
+        const currentConfig: ServerConfig | null = registry.get(configValueAtom(environmentId));
+        const provider =
+          instanceId === undefined || cwd === undefined
+            ? undefined
+            : currentConfig?.providers.find((candidate) => candidate.instanceId === instanceId);
+        // The runtime provides the service; the command's execute cannot require it.
+        const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);
+        const subscription: EnvironmentServers.ServerConfigSubscriptionOptions = Option.match(
+          servers,
+          {
+            onNone: () => ({}),
+            onSome: (service) => service.subscription,
+          },
+        );
+        const startedToken = Option.isSome(servers)
+          ? yield* servers.value.registrationToken(environmentId)
+          : undefined;
+        const result = yield* requestGuarded(WS_METHODS.serverRefreshProviders, {
+          ...input,
+          workspaceSnapshotsOnDemand: true,
+          ...(subscription.providerCatalogsOnDemand === true
+            ? { providerCatalogsOnDemand: true }
+            : {}),
+          ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
+          // The held lists are stale or missing, so the cwd snapshot brings the current ones.
+          ...(provider?.catalogDigest !== undefined &&
+          provider.loadedCatalogDigest !== provider.catalogDigest
+            ? { machineCatalog: true }
+            : {}),
+        });
+        if (instanceId !== undefined && cwd !== undefined && Option.isSome(servers)) {
+          yield* servers.value.recordProviderRefresh(environmentId, {
+            instanceId,
+            cwd,
+            fresh: input.fresh === true,
+            providers: result.providers,
+            startedProvider: provider,
+            ...(startedToken === undefined ? {} : { registrationToken: startedToken }),
+          });
+        }
+        return result;
+      }),
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([
+            environmentId,
+            input.instanceId ?? null,
+            input.cwd ?? null,
+            input.fresh ?? false,
+            input.refreshModels ?? false,
+            input.modelCatalogOnly ?? false,
+          ]),
+      },
+    }),
+    updateProvider: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-provider",
+      tag: WS_METHODS.serverUpdateProvider,
+    }),
+    upsertKeybinding: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:upsert-keybinding",
+      tag: WS_METHODS.serverUpsertKeybinding,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+      execute: Effect.fnUntraced(function* (input) {
+        const requestOverridesOnly =
+          input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
+        return yield* requestGuarded(
+          WS_METHODS.serverUpsertKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      }),
+    }),
+    removeKeybinding: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-keybinding",
+      tag: WS_METHODS.serverRemoveKeybinding,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+      execute: Effect.fnUntraced(function* (input) {
+        const requestOverridesOnly =
+          input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
+        return yield* requestGuarded(
+          WS_METHODS.serverRemoveKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      }),
+    }),
+    updateSettings,
+    mutateProviderInstance: updateSettings,
+    signalProcess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:signal-process",
+      tag: WS_METHODS.serverSignalProcess,
+    }),
+    // Off the config lane: answering a card must not queue behind settings
+    // edits. One answer per card at a time.
+    answerSecretRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:answer-request",
+      tag: WS_METHODS.secretsAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
+    storePastedSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:store-pasted",
+      tag: WS_METHODS.secretsStorePasted,
+    }),
+    checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-otlp-endpoint",
+      tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    checkSecretSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-secret-source",
+      tag: WS_METHODS.serverCheckSecretSource,
+    }),
+    listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:list-text-generator-models",
+      tag: WS_METHODS.serverListTextGeneratorModels,
+    }),
+    retryResourceTelemetry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:retry-resource-telemetry",
+      tag: WS_METHODS.serverRetryResourceTelemetry,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+  };
+}

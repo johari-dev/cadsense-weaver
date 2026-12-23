@@ -1,0 +1,209 @@
+{
+  "97080d71fa024cce": "Cadsense Weaver failed to start",
+  "2a333b09a5fe739d": "This data folder is in use",
+  "e65bbe9fcd576a10": "OK",
+  "dbec43cfd0600758": "Allow Cadsense Weaver in System Settings › Privacy & Security, then restart Cadsense Weaver.",
+  "2a1bb6d6e945a5e9": "Copier les détails",
+  "36376190a4b2e0fa": "Quitter",
+  "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
+  "8dfa88276f3b6917": "This version of Cadsense Weaver does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
+  "db7fa515dbc1dc6f": [
+    "Another Cadsense Weaver process is using the data folder ",
+    [
+      "folder"
+    ],
+    ". Quit it, then open Cadsense Weaver again."
+  ],
+  "2c3813a1e4de4360": [
+    "Another Cadsense Weaver process (PID ",
+    [
+      "pid"
+    ],
+    ") is using the data folder ",
+    [
+      "folder"
+    ],
+    ". Quit it, then open Cadsense Weaver again."
+  ],
+  "4b99117c06a10209": [
+    "Version ",
+    [
+      "version"
+    ],
+    ". Journaux : ",
+    [
+      "logDir"
+    ]
+  ],
+  "51e41cb31311954e": [
+    "Version ",
+    [
+      "version"
+    ],
+    ". Cadsense Weaver tries again in the background. Logs: ",
+    [
+      "logDir"
+    ]
+  ],
+  "1382cef46795c718": "Cadsense Weaver could not start",
+  "8930286b4c6e67d8": "Aucune autorité de confiance n’a émis ce certificat.",
+  "fafa28a9a0c86ad8": "Ce certificat ne correspond pas à cette adresse.",
+  "534feb3050ddeb82": "Ce certificat a expiré ou n’est pas encore valide.",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " veut utiliser votre caméra et votre micro"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " veut utiliser votre micro"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " veut utiliser votre caméra"
+  ],
+  "9fe084119fee1062": "macOS blocked Cadsense Weaver from using your camera and microphone",
+  "8b8515195e6c9e57": "macOS blocked Cadsense Weaver from using your microphone",
+  "3048044f03b57ab3": "macOS blocked Cadsense Weaver from using your camera",
+  "c345d00924a92be1": "Ouvrir",
+  "744985ab3a0d1e4e": "Annuler",
+  "7fbe6d61df6b59b8": [
+    "Ouvrir ce lien ",
+    [
+      "protocol"
+    ],
+    " ?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Une page du navigateur veut ouvrir une autre application :\n\n",
+    [
+      "url"
+    ]
+  ],
+  "c4e4ae0b8fe1b147": "Faire confiance et mémoriser",
+  "1c99bdb4ea717497": [
+    [
+      "host"
+    ],
+    " a un certificat non fiable"
+  ],
+  "cf80c5ce72c27154": [
+    "Délivré à : ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Délivré par : ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Valide : ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Empreinte : ",
+    [
+      "fingerprint"
+    ]
+  ],
+  "adb80c5e0028772a": "Faites-lui confiance uniquement si vous savez que ce certificat appartient au site. Effacer les cookies de ce profil de navigateur l’oublie.",
+  "08b5d738539b7463": [
+    "Impossible de faire confiance au certificat de ",
+    [
+      "host"
+    ]
+  ],
+  "b88d4421e09f0820": "Cadsense Weaver could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
+  "68efd8afc5acda41": "Autoriser",
+  "b99b41c2bbd45a69": "Bloquer",
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " souhaite connaître votre position"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " veut voir le texte et les images copiés dans le presse-papiers"
+  ],
+  "3dc72d36f773ee32": "Quitter",
+  "21da1557b49dac2b": "Rester",
+  "91e43e48467582a4": "Quitter cette page ?",
+  "024cc23f99870bbd": "Les modifications apportées ne seront peut-être pas enregistrées.",
+  "2605288cfd106cc8": [
+    "Aperçu · ",
+    [
+      "title"
+    ]
+  ],
+  "5fc83e63e028cfed": "Aperçu du navigateur",
+  "461d2709ee66419a": [
+    "À propos de ",
+    [
+      "appName"
+    ]
+  ],
+  "87111169e6f002e4": "Paramètres...",
+  "4a68edd86ac8138e": "Services",
+  "ea5807311cde5ccb": [
+    "Masquer ",
+    [
+      "appName"
+    ]
+  ],
+  "ed6261c81e85b1be": "Masquer les autres",
+  "683ee862a8f20cb3": "Tout afficher",
+  "3b81d07d6c446645": [
+    "Quitter ",
+    [
+      "appName"
+    ]
+  ],
+  "0d91c5bf1f88e860": "Fichier",
+  "3d4f5cfdfbc1ee83": "Fermer les outils de développement",
+  "2fc9e196cf9b50a6": "Fermer la fenêtre",
+  "e0475c1e40e72822": "Quitter",
+  "f0a4283faf8a9b3e": "Quitter",
+  "77e5b4caff8b68af": "Édition",
+  "cb7c384358c99ef5": "Annuler",
+  "8b7c108f4c450ea9": "Rétablir",
+  "6b66a40eb1b6de36": "Couper",
+  "f1c4123bdda8f587": "Copier",
+  "0b59c01867047580": "Coller",
+  "875c75f97723efa8": "Coller en texte brut",
+  "2d865f0f73e3358d": "Supprimer",
+  "063d52948fe3de2b": "Tout sélectionner",
+  "4590a513415c6cef": "Présentation",
+  "cc423ba542c74378": "Recharger",
+  "f3ff0e3448460f67": "Forcer le rechargement",
+  "27887a295c8c4ffa": "Afficher/masquer les outils de développement",
+  "3f9808d216329e7f": "Taille réelle",
+  "02adc8412a6aa3bf": "Zoom avant",
+  "5cba23e34a00dd4f": "Zoom arrière",
+  "f2a4757041c347dd": "Activer/désactiver le plein écran",
+  "9729883c44cfa502": "Fenêtre",
+  "8a377dbaf8e3aa33": "Réduire",
+  "e70c04e71faf3b55": "Zoom",
+  "212f81a832f97856": "Tout ramener au premier plan",
+  "45e4a6de6b15817b": "Aucune suggestion",
+  "65f3b974446a77d7": "Copier le lien",
+  "699e785bd8e7ccee": "Copier l’adresse e-mail",
+  "7b82ecc522028dbb": "Copier l’image",
+  "4188ef53a7b02ef1": "Images"
+}

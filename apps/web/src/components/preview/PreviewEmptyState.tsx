@@ -1,0 +1,67 @@
+import { T } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
+import { Globe, History } from "lucide-react";
+
+import type { BrowserHistoryEntry } from "~/browserHistoryStore";
+import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { DiscoveryList } from "../ui/discovery-list";
+
+import { PreviewRecentUrlCard } from "./PreviewRecentUrlCard";
+
+interface Props {
+  threadRef: ScopedThreadRef;
+  recentEntries: ReadonlyArray<BrowserHistoryEntry>;
+  onRemoveRecent: (url: string) => void;
+  onOpenUrl: (url: string) => void;
+}
+
+export function PreviewEmptyState({ threadRef, recentEntries, onRemoveRecent, onOpenUrl }: Props) {
+  const recents: BrowserHistoryEntry[] = [];
+  for (const entry of recentEntries) {
+    if (parseUrl(entry.url) !== null) recents.push(entry);
+    if (recents.length === 8) break;
+  }
+
+  if (recents.length === 0) {
+    return (
+      <Empty>
+        <EmptyMedia variant="icon">
+          <Globe className="size-4.5 text-muted-foreground" />
+        </EmptyMedia>
+        <EmptyTitle>
+          <T>No page open</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>Type a URL above to open a page.</T>
+        </EmptyDescription>
+      </Empty>
+    );
+  }
+
+  return (
+    <div className="scrollbar-gutter-both flex h-full min-h-0 overflow-y-auto px-5 py-8">
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <History className="size-4 shrink-0" />
+            <h2 className="font-medium">
+              <T>Recently used</T>
+            </h2>
+          </div>
+          <DiscoveryList>
+            {recents.map((entry) => (
+              <PreviewRecentUrlCard
+                key={entry.url}
+                threadRef={threadRef}
+                entry={entry}
+                onOpen={() => onOpenUrl(entry.url)}
+                onRemove={() => onRemoveRecent(entry.url)}
+              />
+            ))}
+          </DiscoveryList>
+        </div>
+      </div>
+    </div>
+  );
+}

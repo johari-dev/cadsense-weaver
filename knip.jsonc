@@ -1,0 +1,88 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Exported types are part of our contracts even before they have consumers.
+  "rules": { "types": "off", "nsTypes": "off" },
+  // These executables are supplied by the OS or installed separately from npm.
+  "ignoreBinaries": ["file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
+  "workspaces": {
+    ".": {
+      "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
+    },
+    "scripts": {
+      // electron-builder loads the macOS signer and the Linux afterPack hook by path, release.yml bundles the Windows verify script
+      // with esbuild through a path knip does not trace, and runs the launch check through
+      // xvfb-run.
+      "entry": [
+        "linux-after-pack.ts",
+        // e2e loads its config and the scenarios by path, and starts the app script.
+        "e2e.config.ts",
+        "scenarios/*.ts",
+        "sign-macos.ts",
+        "prepare-server-compile-cache.cjs",
+        "smoke-desktop-app.ts",
+        "verify-windows-desktop-artifact.ts",
+      ],
+    },
+    "apps/server": {
+      // Vite+ pack entries and maintenance scripts run by hand.
+      "entry": [
+        "src/bin.ts!",
+        "src/claude-history-worker.ts!",
+        "scripts/cli.ts",
+        "scripts/probe-claude-fork-local-rollback-replay.ts",
+        "scripts/update-test-shard-weights.ts",
+        "src/provider/testFixtures/*.mjs",
+        "scripts/record-*.ts",
+        "scripts/sqlite-state.ts",
+      ],
+      // The Vite+ web build prerequisite.
+      // Native and disk-loaded provider packages stay external to the bundle; the
+      // desktop package stages them from this manifest.
+      "ignoreDependencies": ["@effect/platform-node-shared", "@t3tools/web", "ffi-rs", "koffi"],
+    },
+    "apps/desktop": {
+      // Electron loads these bundles by filename rather than importing them.
+      "entry": [
+        "src/backend/DesktopBackendRecoveryWorker.ts!",
+        "src/boot.ts!",
+        "src/compileCache.ts!",
+        "src/serverCompileCache.ts!",
+        "src/main.ts!",
+        "src/preload.ts!",
+        "src/preview-guest-preload.ts!",
+        "src/preview-pip-preload.ts!",
+      ],
+      // The injected runtime resolves Playwright by string; release tooling runs
+      // electron-builder from this workspace, outside its package scripts.
+      "ignoreDependencies": ["playwright-core", "electron-builder"],
+    },
+    "apps/web": {
+      // The dev runner starts this directly, and evidence fixtures run under node.
+      "entry": ["scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      // UI component modules are copied and adapted as cohesive sets. Keep their
+      // named subcomponents even before they have callers; the file audit still
+      // reports an entire component module when nothing imports it.
+      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+    },
+    "packages/*": {
+      // These workspace packages are private to this monorepo.
+      "includeEntryExports": true,
+    },
+    "packages/shared": {
+      "includeEntryExports": true,
+      // The HTML render generator bundles these entries by path.
+      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+    },
+    "packages/effect-acp": {
+      "includeEntryExports": true,
+      "entry": ["test/fixtures/*.ts"],
+      // Generated upstream protocol definitions are retained as a complete set.
+      "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
+    },
+    "packages/effect-codex-app-server": {
+      "includeEntryExports": true,
+      "entry": ["test/fixtures/*.ts"],
+      "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
+    },
+  },
+}
