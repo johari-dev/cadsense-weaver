@@ -1,5 +1,9 @@
 import type { CadBatch, CadDraft, CadFeatureProblem, CadModelSource } from "@t3tools/contracts";
 
+/** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
+export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
+  branchWorkspaceId !== null || replacedBranchIds.length > 0;
+
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null &&
@@ -39,8 +43,7 @@ export function shownBatch(
       if (draft === null) return null;
       // Until the local copy catches up, its changes are already in Onshape and must not look pending.
       if (isCopyBehind(batch, draft)) return batch;
-      // The server refuses to apply anything else while this batch still has a branch.
-      if (batch.branchWorkspaceId !== null) return batch;
+      if (hasBranches(batch)) return batch;
       const movedOn = draft.operations.length > 0;
       return movedOn || dismissalOf(batch) === dismissed ? null : batch;
     }

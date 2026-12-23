@@ -7,6 +7,7 @@ import {
   CadRequestError,
   OnshapeFeatureId,
   OnshapeUnavailableError,
+  OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   batchOf,
+  BRANCH_CHECKED,
   type CadWorld,
   CHANGES,
   draftOf,
@@ -285,6 +287,18 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       says: "Your main workspace has the changes, and nothing broke.",
       next: "Delete temporary branch",
     },
+    {
+      name: "merged-replaced-branch-left",
+      show: {
+        ...during(
+          { _tag: "merged", ...merge },
+          { ...cleared, replacedBranchIds: [OnshapeWorkspaceId.make("7".repeat(24))] },
+        ),
+        draft: synced,
+      },
+      says: "Delete the temporary branch before you apply again.",
+      next: "Delete temporary branch",
+    },
   ],
   "merged-broken": [
     {
@@ -504,14 +518,19 @@ it("merges and discards only after a second, deliberate step", async () => {
   await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
   const { batchId } = batchOf({ _tag: "merging" });
   await vi.waitFor(() =>
-    expect(cad.calls).toMatchObject([{ method: "merge", input: { batchId } }]),
+    expect(cad.calls).toMatchObject([
+      { method: "merge", input: { batchId, checkedBranch: BRANCH_CHECKED } },
+    ]),
   );
   await button("Discard").click();
   await button("Delete branch").click();
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([
       { method: "merge" },
-      { method: "discard", input: { batchId } },
+      {
+        method: "discard",
+        input: { batchId, seen: { state: "ready-to-merge", checkedBranch: BRANCH_CHECKED } },
+      },
     ]),
   );
 
@@ -640,6 +659,25 @@ it("asks before a sync drops a version that another save may have replaced", asy
   expect(cad.calls).toEqual([]);
 });
 
+it("confirms the branch the user was asked about, even if a newer one passes its check meanwhile", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  await using _app = await openPanel(WIDE);
+  await button("Merge 3 changes").click();
+  const dialog = page.getByRole("alertdialog");
+  await act(() =>
+    cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }, { checkedBranch: MOVED }) }),
+  );
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  // The server refuses it, because this branch is no longer the checked one.
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "merge", input: { checkedBranch: BRANCH_CHECKED } },
+    ]),
+  );
+});
+
 it("finds out what became of a merge, and shows a worse result even after Done", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -649,7 +687,7 @@ it("finds out what became of a merge, and shows a worse result even after Done",
   });
   await using _app = await openPanel(WIDE);
   await button("Check what happened").click();
-  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "checkMerge" }]));
   cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
   await button("Check what happened").click();
   await expect.element(page.getByRole("alert")).toMatchTextContent(/^Could not check the merge/);

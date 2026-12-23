@@ -6,6 +6,8 @@ import {
   type CadBatch,
   CadBatchId,
   type CadBatchInput,
+  type CadDiscardInput,
+  type CadMergeInput,
   type CadBatchState,
   type CadDraft,
   type CadError,
@@ -103,6 +105,9 @@ export const draftOf = (
   workingFilesProblem: null,
 });
 
+/** The microversion of the branch that passed its check. */
+export const BRANCH_CHECKED = OnshapeMicroversionId.make(id("6"));
+
 export const batchOf = (
   state: CadBatchState,
   fields: Partial<Omit<CadBatch, "state">> = {},
@@ -112,6 +117,8 @@ export const batchOf = (
   state,
   branchWorkspaceId: OnshapeWorkspaceId.make(id("5")),
   checkedAgainst: SYNCED,
+  checkedBranch: BRANCH_CHECKED,
+  replacedBranchIds: [],
   featureIds: {},
   createdAt: "2026-03-17T19:12:28.000Z",
   ...fields,
@@ -140,8 +147,9 @@ type OnshapeWork =
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "sync"; readonly input: CadSyncInput }
   | { readonly method: "apply"; readonly input: CadApplyInput }
-  | { readonly method: "merge"; readonly input: CadBatchInput }
-  | { readonly method: "discard"; readonly input: CadBatchInput };
+  | { readonly method: "merge"; readonly input: CadMergeInput }
+  | { readonly method: "checkMerge"; readonly input: CadBatchInput }
+  | { readonly method: "discard"; readonly input: CadDiscardInput };
 
 const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
@@ -200,10 +208,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         Effect.succeed(batchOf({ _tag: "applying", appliedOperations: 0 })),
       ),
     ),
-    answerRpc(CAD_WS_METHODS.merge, (input: CadBatchInput) =>
+    answerRpc(CAD_WS_METHODS.merge, (input: CadMergeInput) =>
       work({ method: "merge", input }, currentBatch),
     ),
-    answerRpc(CAD_WS_METHODS.discard, (input: CadBatchInput) =>
+    answerRpc(CAD_WS_METHODS.checkMerge, (input: CadBatchInput) =>
+      work({ method: "checkMerge", input }, currentBatch),
+    ),
+    answerRpc(CAD_WS_METHODS.discard, (input: CadDiscardInput) =>
       work({ method: "discard", input }, currentBatch),
     ),
   ];

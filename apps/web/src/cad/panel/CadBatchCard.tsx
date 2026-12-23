@@ -17,7 +17,13 @@ import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText } from "./cadErrorText";
-import { isCopyBehind, isMixedMerge, isSavedMeanwhile, isNewFailure } from "./cadStage";
+import {
+  hasBranches,
+  isCopyBehind,
+  isMixedMerge,
+  isSavedMeanwhile,
+  isNewFailure,
+} from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -296,16 +302,21 @@ function DiscardButton(props: {
   readonly label: string;
 }) {
   const gt = useGT();
+  /** The batch as it was when the question was asked, which is what the user answers for. */
+  const [asked, setAsked] = useState(props.batch);
   const [open, setOpen] = useState(false);
-  const hasBranch = props.batch.branchWorkspaceId !== null;
-  const landed = "mergedInto" in props.batch.state;
+  const hasBranch = hasBranches(asked);
+  const landed = "mergedInto" in asked.state;
   return (
     <>
       <Button
         size="xs"
         variant="ghost-muted"
         disabled={props.actions.pending !== null}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setAsked(props.batch);
+          setOpen(true);
+        }}
       >
         {props.label}
       </Button>
@@ -320,7 +331,7 @@ function DiscardButton(props: {
         }
         confirmLabel={hasBranch ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
-        onConfirm={() => void props.actions.discard(props.batch.batchId)}
+        onConfirm={() => void props.actions.discard(asked)}
       />
     </>
   );
@@ -367,6 +378,8 @@ const NewerLeftOut = () => (
 
 function MergeButton({ batch, draft, actions }: BatchCardProps) {
   const gt = useGT();
+  /** The batch as it was when the question was asked, which is what the user answers for. */
+  const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
   const { operations } = batch.plan;
   const label = gt`${plural(
@@ -378,7 +391,14 @@ function MergeButton({ batch, draft, actions }: BatchCardProps) {
   )}`;
   return (
     <>
-      <Button size="xs" disabled={actions.pending !== null} onClick={() => setOpen(true)}>
+      <Button
+        size="xs"
+        disabled={actions.pending !== null}
+        onClick={() => {
+          setAsked(batch);
+          setOpen(true);
+        }}
+      >
         {label}
       </Button>
       <CadConfirm
@@ -388,7 +408,7 @@ function MergeButton({ batch, draft, actions }: BatchCardProps) {
         description={gt`Everyone who can open this document will see these changes.`}
         confirmLabel={label}
         variant="default"
-        onConfirm={() => void actions.merge(batch.batchId)}
+        onConfirm={() => void actions.merge(asked)}
       >
         <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
         {hasNewerChanges(batch, draft) ? (
@@ -445,7 +465,7 @@ function AfterMergeButtons(props: BatchCardProps) {
       />
     );
   }
-  if (batch.branchWorkspaceId !== null) {
+  if (hasBranches(batch)) {
     return <DiscardButton batch={batch} actions={actions} label={gt`Delete temporary branch`} />;
   }
   return (
@@ -796,7 +816,7 @@ const SavedMeanwhile = ({ batch }: Pick<BatchCardProps, "batch">) =>
 /** What is left to do before the next changes can be applied. */
 function LeftToDo({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
   if (!isCopyBehind(batch, draft)) {
-    return batch.branchWorkspaceId === null ? null : (
+    return !hasBranches(batch) ? null : (
       <p>
         <T>Delete the temporary branch before you apply again.</T>
       </p>

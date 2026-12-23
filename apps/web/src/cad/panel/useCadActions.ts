@@ -3,7 +3,7 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { CadBatchId, ScopedThreadRef } from "@t3tools/contracts";
+import type { CadBatch, CadBatchId, ScopedThreadRef } from "@t3tools/contracts";
 import { useState } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,6 +32,7 @@ export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situ
   const sync = useAtomCommand(cadEnvironment.sync, quiet);
   const apply = useAtomCommand(cadEnvironment.apply, quiet);
   const merge = useAtomCommand(cadEnvironment.merge, quiet);
+  const checkMerge = useAtomCommand(cadEnvironment.checkMerge, quiet);
   const discard = useAtomCommand(cadEnvironment.discard, quiet);
 
   const run = async (action: CadAction, call: Promise<AtomCommandResult<unknown, unknown>>) => {
@@ -63,13 +64,23 @@ export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situ
       ),
     apply: (revision: number) =>
       run("apply", apply({ environmentId, input: { threadId, revision } })),
-    merge: (batchId: CadBatchId) =>
-      run("merge", merge({ environmentId, input: { threadId, batchId } })),
-    /** In a state where the server only finds out what became of a merge. */
+    /** Merges the checked branch of the batch as the user confirmed it, and no other. */
+    merge: ({ batchId, checkedBranch }: CadBatch) =>
+      checkedBranch === null
+        ? Promise.resolve()
+        : run("merge", merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
+    /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
-      run("check", merge({ environmentId, input: { threadId, batchId } })),
-    discard: (batchId: CadBatchId) =>
-      run("discard", discard({ environmentId, input: { threadId, batchId } })),
+      run("check", checkMerge({ environmentId, input: { threadId, batchId } })),
+    /** Refused when the batch is no longer the one the user confirmed. */
+    discard: ({ batchId, checkedBranch, state }: CadBatch) =>
+      run(
+        "discard",
+        discard({
+          environmentId,
+          input: { threadId, batchId, seen: { state: state._tag, checkedBranch } },
+        }),
+      ),
   };
 }
 export type CadActions = ReturnType<typeof useCadActions>;
