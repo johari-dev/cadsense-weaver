@@ -365,7 +365,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
       if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
         return env.unsupported(
-          `Whether Onshape counts what ${joined(locatedId("featureId"))} split, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
+          `Whether Onshape counts what ${joined(locatedId("featureId"))} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
         );
       return all((entity) => wanted(entity) && its(entity));
     }

@@ -64,8 +64,9 @@ export interface Entity {
   readonly alsoCreatedBy?: readonly (readonly string[])[];
   /**
    * Operations that Onshape may count as its creators too, which isn't recorded: a boolean that
-   * split it (a cut across an edge, a rib across a face, a pattern's copy of a slot), and for a
-   * cut's wall, what was merged into the face of the part that cut it.
+   * split it (a cut across an edge, a rib across a face, a pattern's copy of a slot), what was
+   * merged into the face of a part that then cut a wall, and a cut whose wall or floor runs on from
+   * one that was there.
    */
   readonly maybeCreatedBy?: readonly (readonly string[])[];
   readonly construction: boolean;
@@ -575,7 +576,7 @@ export function replaceBodies(
     wasSplit: boolean,
     createdBy: readonly string[],
   ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy"> => {
-    const type = sources[0]?.type;
+    const type = (sources[0] ?? tools[0])?.type;
     const byBoolean = wasSplit && replacement.boolean !== undefined && type !== "BODY";
     const split = wasSplit && !byBoolean;
     const maybeCreatedBy = [
@@ -809,9 +810,10 @@ export function replaceBodies(
           sourceBodies[index]!.has(source.body),
         );
         // A cut's walls are its tools' faces; where one lay against a target's, that's the target's.
-        const goesOn = from.length
-          ? from
-          : (continues.get(shape) ?? []).filter((source) => !kept(source.body));
+        const cutters = (continues.get(shape) ?? []).filter(
+          (source) => !kept(source.body) && !from.includes(source),
+        );
+        const goesOn = from.length ? from : cutters;
         descend(
           continued,
           id,
@@ -826,8 +828,8 @@ export function replaceBodies(
           createdBy,
           ...alsoCreatedBy(
             from,
-            from.length ? [] : goesOn,
-            from.some((source) => splitEntities.has(source.id)),
+            cutters,
+            [...from, ...cutters].some((source) => splitEntities.has(source.id)),
             createdBy,
           ),
           construction: link?.from?.construction ?? false,

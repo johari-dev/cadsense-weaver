@@ -2371,6 +2371,26 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const inMold = feature("On_1", "deleteFace", [written("deleteFaces", level("Rib_2"))]);
     expect(why(replay([...mold, inMold]))).toMatch(/what Rib_2 split/);
 
+    // A second cut that widens a pocket: the floor and two sides run on from the first one's.
+    const pocket = (id: string, [x1, x2]: readonly [number, number]) => [
+      rectangle(`${id}_1`, cap("Block_2", "Block_1"), [x1, 5], [x2, 15]),
+      set(
+        extrude(`${id}_2`, regionsOf(`${id}_1`), "4 mm", "REMOVE", [body("Block_2", "Block_1")]),
+        flag("oppositeDirection", true),
+      ),
+    ];
+    const plane = (id: string) =>
+      feature("On_1", "deleteFace", [written("deleteFaces", level(id))]);
+    const widened = replay([...block, ...pocket("Old_1", [5, 15]), ...pocket("Wide_1", [15, 25])]);
+    expect(widened.last.status, why(widened)).toBe("OK");
+    expect(widened.volumes[0]).toBeCloseTo(40 * 20 * 10 - 20 * 10 * 4, 6);
+    const ofWide = [...block, ...pocket("Old_1", [5, 15]), ...pocket("Wide_1", [15, 25])];
+    expect(why(replay([...ofWide, plane("Wide_1_2")]))).toMatch(/what Wide_1_2 split, ran on from/);
+    // Two pockets apart from each other are each their own.
+    const apart = [...block, ...pocket("Old_1", [5, 10]), ...pocket("Wide_1", [15, 25])];
+    expect(facesOf(replay(apart), "Wide_1_2")).toBe(5);
+    expect(why(replay([...apart, plane("Wide_1_2")]))).not.toMatch(/isn't known/);
+
     // A bar right through a block splits its own sides and edges, which are its own either way.
     const barred = replay([
       ...block,
