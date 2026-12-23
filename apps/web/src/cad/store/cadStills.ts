@@ -32,8 +32,10 @@ const settled = <T>(request: IDBRequest<T>) =>
   });
 
 function openDatabase() {
-  const request = indexedDB.open(DATABASE, 1);
+  const request = indexedDB.open(DATABASE, 2);
   request.addEventListener("upgradeneeded", () => {
+    // Version 1 kept pictures with a black background.
+    if (request.result.objectStoreNames.contains(STORE)) request.result.deleteObjectStore(STORE);
     request.result.createObjectStore(STORE, { keyPath: "key" }).createIndex(BY_AGE, BY_AGE);
   });
   return settled(request);

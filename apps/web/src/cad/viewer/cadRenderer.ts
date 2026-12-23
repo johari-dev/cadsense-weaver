@@ -85,7 +85,8 @@ const hexToRgb = (hex: string) =>
  */
 export function createCadRenderer(canvas: OffscreenCanvas) {
   const context = canvas.getContext("webgl2", {
-    alpha: false,
+    // The panel behind the canvas is the background, so it follows the theme.
+    alpha: true,
     antialias: false,
     depth: false,
     powerPreference: "high-performance",
@@ -592,7 +593,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const occluded = lines.length;
     if (measured) {
       const ends = measured.map(({ point, part }) => moved(point, part));
-      addLine(ends, CAD_LOOK.measure.color, CAD_LOOK.measure.width);
+      const { color, width, casing } = CAD_LOOK.measure;
+      addLine(ends, casing, width + 2);
+      addLine(ends, color, width);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, model.states);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, states);
@@ -790,7 +793,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
     gl.viewport(0, 0, width, height);
-    gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
+    gl.clearColor(0, 0, 0, 0);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -837,7 +840,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     }
 
     gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     const edges = use("edges");
     gl.uniformMatrix4fv(edges("viewProjection"), false, matrix);
@@ -912,6 +915,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     bindTexture(1, targets.depth, finish("depthMap"));
     bindTexture(2, targets.occlusion[0]!, finish("occlusion"));
     gl.uniform2f(finish("range"), near, far);
+    gl.uniform1f(finish("rimWidth"), CAD_LOOK.rim.width * ratio);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -921,7 +925,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     look,
     clear: () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
+      gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
     /** Frees everything but the models. The next `draw` makes it again. */
