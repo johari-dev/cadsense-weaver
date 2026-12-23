@@ -56,8 +56,12 @@ export const CadDraftVersionSummary = Schema.Struct({
   revision: CadDraft.fields.revision,
   author: CadDraftAuthor,
   savedAt: IsoDateTime,
-  /** A hash of the version's feature list, so equal lists have equal ids without loading them. */
+  /** A hash of the version's feature list, so equal lists have equal ids without loading them. Ignores the ids Onshape adds beside a query. */
   contentId: TrimmedNonEmptyString,
+  /** The revision that undo leads to from this version. Null when there is none, or it is no longer kept. */
+  undoTo: Schema.NullOr(NonNegativeInt),
+  /** The same for redo. */
+  redoTo: Schema.NullOr(NonNegativeInt),
 });
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 

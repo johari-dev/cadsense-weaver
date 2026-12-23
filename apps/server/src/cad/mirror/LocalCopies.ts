@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
-import { sameJson, workingListProblem } from "./featureList.ts";
+import { canonicalFeatures, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
 /**
  * `local-copy.json`, the copy itself, replaced in one step. The files people and agents see are
@@ -111,15 +111,25 @@ const REJECTED_PREFIX = "features.rejected-";
 const MAX_VERSIONS = 50;
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-/** The same for lists that are equal as JSON, whatever order their keys are in. */
-const contentIdOf = (features: ReadonlyArray<OnshapeFeature>) =>
-  digest(
-    JSON.stringify(features, (_key, value: unknown) =>
-      value !== null && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)))
-        : value,
-    ),
-  );
+/**
+ * Where undo and redo lead from a new version, given the one before it. Going back to where undo led
+ * is an undo, so it passes on that version's own undo, and the way back becomes redo. Redo mirrors it.
+ */
+const stepsFrom = (
+  previous: CadDraftVersionSummary | undefined,
+  contentId: string,
+  history: ReadonlyArray<CadDraftVersionSummary>,
+): Pick<CadDraftVersionSummary, "undoTo" | "redoTo"> => {
+  if (previous === undefined) return { undoTo: null, redoTo: null };
+  const { revision, undoTo, redoTo } = previous;
+  if (contentId === previous.contentId) return { undoTo, redoTo };
+  const undone = history.find((version) => version.revision === undoTo);
+  if (contentId === undone?.contentId) return { undoTo: undone.undoTo, redoTo: revision };
+  const redone = history.find((version) => version.revision === redoTo);
+  if (contentId === redone?.contentId) return { undoTo: revision, redoTo: redone.redoTo };
+  return { undoTo: revision, redoTo: null };
+};
+const versionText = (features: ReadonlyArray<OnshapeFeature>) => JSON.stringify(features);
 const render = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const storageFailed = (cause: unknown) =>
   Effect.logError("The CAD local copy could not be read or saved.", { cause }).pipe(
@@ -273,20 +283,23 @@ export const make = Effect.gen(function* () {
    */
   const commit = Effect.fn("LocalCopies.commit")(function* (
     paths: Paths,
-    next: StoredCopy,
+    wanted: StoredCopy,
     author: CadDraftAuthor,
   ) {
-    const contentId = contentIdOf(next.workingFeatures);
+    const { baseFeatures } = wanted;
+    const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
+    const next = { ...wanted, workingFeatures };
+    const contentId = digest(canonicalFeatures(baseFeatures, workingFeatures));
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
-    yield* fs.exists(file).pipe(
-      Effect.flatMap((exists) =>
-        exists ? Effect.void : writeAtomically(file, JSON.stringify(next.workingFeatures)),
-      ),
-      Effect.catch(storageFailed),
-    );
+    // Written even when it exists: an equal version may have been saved while ids were missing.
+    yield* writeAtomically(file, versionText(workingFeatures)).pipe(Effect.catch(storageFailed));
     const savedAt = DateTime.formatIso(yield* DateTime.now);
-    const all = [{ revision: next.revision, author, savedAt, contentId }, ...next.history];
+    const steps = stepsFrom(next.history[0], contentId, next.history);
+    const all = [
+      { revision: next.revision, author, savedAt, contentId, ...steps },
+      ...next.history,
+    ];
     // The oldest entry is the synced copy, which undo must always be able to reach.
     const history =
       all.length > MAX_VERSIONS ? [...all.slice(0, MAX_VERSIONS - 1), ...all.slice(-1)] : all;
