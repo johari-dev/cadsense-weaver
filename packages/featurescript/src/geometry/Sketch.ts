@@ -1,5 +1,5 @@
-import { addBodies, type EntityType, type GeometryState } from "./Model.ts";
-import { subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
+import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
+import { curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
 export type Vec3 = readonly [number, number, number];
 export type Vec2 = readonly [number, number];
@@ -263,6 +263,8 @@ export const GEOMETRIC_CONSTRAINT_TYPES = [
   "MIRROR",
   "FIX",
   "NORMAL",
+  "QUADRANT",
+  "OFFSET",
 ] as const;
 /** Constraint types that hold a length. ANGLE, the one other, holds an angle. */
 export const DIMENSION_TYPES = [
@@ -301,6 +303,13 @@ export class Sketch {
   readonly id: readonly string[];
   readonly plane: SketchPlane;
   readonly entities: SketchEntity[] = [];
+  /** Geometry outside the sketch its constraints refer to, held still while it solves. */
+  readonly externals: SketchEntity[] = [];
+  /**
+   * The edges of the face it's drawn on, by entity id. They cut its regions too, unless imprinting
+   * is off, but a region along one isn't the sketch's own (`qSketchRegion` leaves it out).
+   */
+  outline: ReadonlyMap<string, Shape> = new Map();
   readonly constraints: SketchConstraint[] = [];
   /** `skSetInitialGuess` entries by entity id, applied when the sketch is solved. */
   readonly guesses = new Map<string, readonly number[]>();
@@ -467,12 +476,41 @@ function compound(oc: Oc, shapes: readonly Shape[]): Shape {
   return result;
 }
 
+/** A circle cut into `pieces`, redrawn to start where another curve crosses it; anything else as is. */
+function seatedCircle(oc: Oc, edge: Shape, pieces: readonly Shape[]): Shape {
+  if (pieces.length < 2 || !oc.BRep_Tool.IsClosed(edge)) return edge;
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+  if (curveKind(curve) !== "Circle") return edge;
+  const at = (vertex: Shape) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
+  const wrap = xyz(curve.Value(curve.FirstParameter()));
+  const crossing = pieces
+    .flatMap((piece) => subShapes(oc, piece, "VERTEX"))
+    .map(at)
+    .find((p) => Math.hypot(p[0] - wrap[0], p[1] - wrap[1], p[2] - wrap[2]) > ZERO_LENGTH);
+  if (!crossing) return edge;
+  const circle = curve.Circle();
+  const center = xyz(circle.Location());
+  const towards = new oc.gp_Dir(
+    crossing[0] - center[0],
+    crossing[1] - center[1],
+    crossing[2] - center[2],
+  );
+  const axes = new oc.gp_Ax2(circle.Location(), circle.Axis().Direction(), towards);
+  return new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Circ(axes, circle.Radius())).Edge();
+}
+
 /**
  * Onshape-style regions: the bounded faces that the sketch's curves cut out of the sketch plane.
  * Splits a plane face larger than the sketch by every curve and keeps faces that don't touch its rim.
+ * `cutBy` gives the places in `edges` of the curves a region's edge lies on.
  */
-function sketchRegions(oc: Oc, plane: SketchPlane, edges: readonly Shape[]): Shape[] {
-  if (edges.length === 0) return [];
+function sketchRegions(
+  oc: Oc,
+  plane: SketchPlane,
+  edges: readonly Shape[],
+): { readonly faces: readonly Shape[]; readonly cutBy: ShapeSet<number[]> } {
+  const cutBy = new ShapeSet<number[]>(oc);
+  if (edges.length === 0) return { faces: [], cutBy };
   // The sheet reaches four times past the farthest any curve gets from the plane's origin, and a
   // meter more. That's measured on each edge's own bounding box (a B-spline's by its poles), not
   // on the points it was drawn through: a fit spline can swing far past those.
@@ -496,11 +534,24 @@ function sketchRegions(oc: Oc, plane: SketchPlane, edges: readonly Shape[]): Sha
     ),
   );
   const sheet = new oc.BRepBuilderAPI_MakeFace(gpPlane, -bound, bound, -bound, bound).Face();
-  const splitter = new oc.BRepAlgoAPI_Splitter();
-  splitter.SetArguments(toList(oc, [sheet]));
-  splitter.SetTools(toList(oc, edges));
-  splitter.Build(new oc.Message_ProgressRange());
-  if (splitter.HasErrors()) return [];
+  const split = (tools: readonly Shape[]) => {
+    const splitter = new oc.BRepAlgoAPI_Splitter();
+    splitter.SetArguments(toList(oc, [sheet]));
+    splitter.SetTools(toList(oc, tools));
+    splitter.Build(new oc.Message_ProgressRange());
+    if (splitter.HasErrors()) return null;
+    const history = historyOf(oc, splitter);
+    return { shape: splitter.Shape(), pieces: tools.map((edge) => imagesOf(history, edge)) };
+  };
+  let done = split(edges);
+  // OpenCascade cuts a circle where its parameter wraps too. Onshape's kernel doesn't, so circles
+  // that other curves cross are cut again starting at a crossing.
+  const seated = done && edges.map((edge, i) => seatedCircle(oc, edge, done!.pieces[i]!));
+  if (seated?.some((edge, i) => edge !== edges[i])) done = split(seated);
+  if (!done) return { faces: [], cutBy };
+  done.pieces.forEach((pieces, i) => {
+    for (const piece of pieces) cutBy.set(piece, [...(cutBy.get(piece) ?? []), i]);
+  });
   // The unbounded outside is the face that still reaches the sheet's rim; its corners lie at
   // (+-bound, +-bound) in plane coordinates, while the sketch's curves stay well inside. Measured
   // along the plane's own axes: a world-axis box of a tilted sheet never reaches its rim.
@@ -512,7 +563,36 @@ function sketchRegions(oc: Oc, plane: SketchPlane, edges: readonly Shape[]): Sha
       const at = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
       return Math.max(Math.abs(along(plane.x, at)), Math.abs(along(y, at))) > bound * 0.99;
     });
-  return subShapes(oc, splitter.Shape(), "FACE").filter((face) => !touchesRim(face));
+  return {
+    faces: subShapes(oc, done.shape, "FACE").filter((face) => !touchesRim(face)),
+    cutBy,
+  };
+}
+
+/**
+ * Which of `loops` each region is part of. Where the edge of a sketch's face cuts through a loop, its
+ * pieces share one; the rest of the face has none.
+ */
+function loopsOf(oc: Oc, regions: readonly Shape[], loops: readonly Shape[]): ShapeSet<number> {
+  const found = new ShapeSet<number>(oc);
+  if (loops.length === 0) return found;
+  const common = new oc.BRepAlgoAPI_Common();
+  common.SetArguments(toList(oc, regions));
+  common.SetTools(toList(oc, loops));
+  common.SetNonDestructive(true);
+  common.Build(new oc.Message_ProgressRange());
+  const history = historyOf(oc, common);
+  // A region and the loop it's in have the same face in common.
+  const inLoop = new ShapeSet<number>(oc);
+  loops.forEach((loop, i) => {
+    for (const face of imagesOf(history, loop)) inLoop.set(face, i);
+  });
+  for (const region of regions)
+    for (const face of imagesOf(history, region)) {
+      const loop = inLoop.get(face);
+      if (loop !== undefined) found.set(region, loop);
+    }
+  return found;
 }
 
 /**
@@ -576,20 +656,60 @@ export function addSketch(
       },
     ];
   });
-  const regions = sketchRegions(
-    oc,
-    sketch.plane,
-    curves.filter(({ entity }) => !entity.construction).map(({ edge }) => edge),
+  const bounding = curves.filter(({ entity }) => !entity.construction);
+  const regions = sketchRegions(oc, sketch.plane, [
+    ...bounding.map(({ edge }) => edge),
+    ...(bounding.length ? sketch.outline.values() : []),
+  ]);
+  const drawn = addBodies(oc, state, wires).state;
+  if (regions.faces.length === 0) return addBodies(oc, drawn, points).state;
+  // What each region, and each edge and vertex of one, was cut from: the ids of the sketch's curves.
+  const curveIds = new Map(
+    [...drawn.entities.values()].flatMap(({ id, type, sketch: origin }) =>
+      type === "EDGE" && origin?.sketchId === sketch.id ? [[origin.entityId, id]] : [],
+    ),
   );
-  const sheet = regions.length
-    ? [
-        {
-          shape: compound(oc, regions),
-          bodyType: "SHEET" as const,
-          createdBy: sketch.id,
-          annotate: () => named(null),
-        },
-      ]
-    : [];
-  return addBodies(oc, state, [...wires, ...sheet, ...points]).state;
+  const sources = [
+    ...bounding.map(({ entity }) => curveIds.get(entity.id)),
+    ...sketch.outline.keys(),
+  ];
+  // Where a curve runs along the face's own edge, the cut is the curve's.
+  const cutFrom = (edge: Shape) => {
+    const by = regions.cutBy.get(edge) ?? [];
+    const drawnBy = by.filter((i) => i < bounding.length);
+    return (drawnBy.length ? drawnBy : by).flatMap((i) => sources[i] ?? []);
+  };
+  const loopOf = sketch.outline.size
+    ? loopsOf(
+        oc,
+        regions.faces,
+        sketchRegions(
+          oc,
+          sketch.plane,
+          bounding.map(({ edge }) => edge),
+        ).faces,
+      )
+    : null;
+  const atVertex = new ShapeSet<Set<string>>(oc);
+  for (const face of regions.faces)
+    for (const edge of subShapes(oc, face, "EDGE"))
+      for (const vertex of subShapes(oc, edge, "VERTEX"))
+        atVertex.set(vertex, new Set([...(atVertex.get(vertex) ?? []), ...cutFrom(edge)]));
+  const sheet = {
+    shape: compound(oc, regions.faces),
+    bodyType: "SHEET" as const,
+    createdBy: sketch.id,
+    annotate: () => named(null),
+    origin: (shape: Shape, type: EntityType) => ({
+      kind: "IMPRINT" as const,
+      from:
+        type === "VERTEX"
+          ? [...(atVertex.get(shape) ?? [])]
+          : type === "EDGE"
+            ? cutFrom(shape)
+            : [...new Set(subShapes(oc, shape, "EDGE").flatMap(cutFrom))],
+      ...(type === "FACE" && loopOf ? { loop: loopOf.get(shape) ?? null } : {}),
+    }),
+  };
+  return addBodies(oc, drawn, [sheet, ...points]).state;
 }

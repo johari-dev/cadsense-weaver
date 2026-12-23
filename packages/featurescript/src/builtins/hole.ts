@@ -21,6 +21,7 @@ import {
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
+import { piecesOf } from "./faceEdit.ts";
 import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
 import { regenError, stdType } from "./std.ts";
 import { requireValid } from "./validity.ts";
@@ -665,6 +666,7 @@ export const HOLE_BUILTINS = {
     model.geometry = replaceBodies(oc, model.geometry, {
       consumed: cutTargets.map((target) => target.id),
       keepIds: cutTargets.map((target) => target.id),
+      pieceOf: piecesOf(oc, cutTargets),
       results: solids.map((shape) => ({ shape, bodyType: "SOLID" as const })),
       history,
       createdBy: idOf(id),

@@ -1,3 +1,4 @@
+import { evaluatePick } from "./PickQuery.ts";
 import { coneOf, edgeConvexity, edgeJoint, isReversed, properties } from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
 import { equals, FsMap, FsTagged, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
@@ -11,6 +12,7 @@ import {
 } from "./Model.ts";
 import {
   curveKind,
+  planeFacing,
   ShapeSet,
   subShapes,
   surfaceKind,
@@ -129,6 +131,8 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const ofType = (entities: readonly Entity[]) =>
     entityType ? entities.filter((entity) => entity.type === entityType) : [...entities];
 
+  if (map.getField("savedPick") === true) return evaluatePick(env, map);
+
   switch (type) {
     case "NOTHING":
       return [];
@@ -167,10 +171,12 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
           entity.type === "FACE" &&
           entity.sketch !== null &&
           entity.sketch.entityId === null &&
-          joined(entity.sketch.sketchId) === id,
+          joined(entity.sketch.sketchId) === id &&
+          // Not what's left of the face the sketch is on.
+          env.state.origins.get(entity.id)?.[0]?.loop !== null,
       );
       return untag(map.getField("filterInnerLoops")) === true
-        ? outerRegions(env.oc, regions)
+        ? outerRegions(env, regions)
         : regions;
     }
     case "SWEPT_FACE": {
@@ -231,6 +237,8 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       return text(map.getField("flatFilter")) === "YES" ? [] : sub();
     case "ACTIVE_SM_FILTER":
       return text(map.getField("activeSheetMetal")) === "YES" ? [] : sub();
+    case "SM_FORM_FILTER":
+      return text(map.getField("formFilter")) === "YES" ? [] : sub();
     case "SM_DEFINITION_ENTITY_FILTER":
     // Bend lines attached to a flattened sheet metal part.
     case "PARTS_ATTACHED_TO":
@@ -745,7 +753,6 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
         "Historical queries come from Onshape's saved selections and can't be evaluated locally.",
       );
     case "SM_APPLICATION_TYPE_FILTER":
-    case "SM_FORM_FILTER":
     case "CORRESPONDING_IN_FLAT":
       return env.unsupported(
         `Query type ${type} is about sheet metal, which isn't supported locally.`,
@@ -799,9 +806,8 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
         `Query type ${type} isn't implemented by std itself ("Not yet implemented").`,
       );
     case "COEDGE":
-      return env.unsupported(
-        "qCoEdge can't be evaluated: std says it only names an oriented edge in generated code.",
-      );
+      // An edge with the side it's seen from; a sketch constraint only needs the edge.
+      return evaluateQuery(env, map.getField("edgeQuery"));
     case "TANGENT_CONNECTED_EDGES":
       return tangentChain(
         env,
@@ -1840,7 +1846,7 @@ function planeNormal(oc: Oc, entity: Entity): readonly [number, number, number] 
   if (entity.type !== "FACE") return null;
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
   if (surfaceKind(surface) !== "Plane") return null;
-  const n = xyz(surface.Plane().Axis().Direction());
+  const n = planeFacing(surface.Plane());
   return String(entity.shape.Orientation()) === "TopAbs_REVERSED" ? [-n[0], -n[1], -n[2]] : n;
 }
 
@@ -2077,7 +2083,7 @@ function tangentChain(env: QueryEnv, seeds: readonly Entity[]): Entity[] {
  * the regions together (std: "A region whose border has a vertex or edge on the outside boundary
  * is not considered contained").
  */
-function outerRegions(oc: Oc, regions: readonly Entity[]): Entity[] {
+function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Entity[] {
   if (regions.length < 2) return [...regions];
   const fuse = new oc.BRepAlgoAPI_Fuse();
   fuse.SetArguments(toList(oc, [regions[0]!.shape]));
@@ -2095,7 +2101,16 @@ function outerRegions(oc: Oc, regions: readonly Entity[]): Entity[] {
   builder.MakeCompound(boundary);
   for (const face of subShapes(oc, unified.Shape(), "FACE"))
     builder.Add(boundary, oc.BRepTools.OuterWire(oc.TopoDS.Face(face)));
-  return regions.filter((region) => distance(oc, region.shape, boundary) < CONTAINS_TOLERANCE);
+  const outer = new Set(
+    regions.filter((region) => distance(oc, region.shape, boundary) < CONTAINS_TOLERANCE),
+  );
+  // A loop the edges of the sketch's face cut up is in or out as a whole.
+  const loopOf = (region: Entity) => state.origins.get(region.id)?.[0]?.loop;
+  const outerLoops = new Set([...outer].map(loopOf));
+  return regions.filter((region) => {
+    const loop = loopOf(region);
+    return outer.has(region) || (typeof loop === "number" && outerLoops.has(loop));
+  });
 }
 
 /** A numeric 3-vector from a query field; normalized unless `normalize` is false. */

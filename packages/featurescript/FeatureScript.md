@@ -5,7 +5,7 @@ calling the Onshape API. It runs Onshape's real Standard Library (`std/`, MIT, P
 interpreter, with the native `@builtins` implemented on OpenCascade (`replicad-opencascadejs`).
 
 Onshape stays the reference. Local results are expected to drift from it in places (different geometry
-kernel), and haven't been checked against recorded Onshape results yet.
+kernel). "Replaying a Part Studio" below measures how far, against recorded Onshape results.
 
 ## Previewing a feature
 
@@ -26,6 +26,33 @@ Parameters are FeatureScript expressions; unset inputs take their defaults. It w
 `report.json` to `--out` (default `.cadsense-weaver/fs-preview/<file name>`), and exits 1 if a feature fails.
 
 An agent can run this, read the PNGs and the summary, edit the script, and run it again.
+
+## Replaying a Part Studio
+
+`src/replay/FeatureList.ts` turns the feature list Onshape's API returns into FeatureScript, one
+function per feature, and `runFeatures` runs them under their own ids. Sketch references to other
+geometry are only transient ids there, so their queries come from the FeatureScript representation
+recorded with it (`sketchReferences`).
+
+```sh
+node packages/featurescript/scripts/replay.ts <recordings> [part]... [--picks] [--json out.json]
+```
+
+runs recorded parts feature by feature and compares each result with Onshape's: status, and every
+solid's volume, area, bounding box and faces (each one's area and middle), plus the sketch curves,
+regions and planes the feature added, removed or changed. `scripts/measure.fs` measures both sides; its results in Onshape, one per rollback
+position, are the recording (the script's header gives the file names). A feature that ran to a
+different shape is reported as WRONG, apart from one that stopped. `--picks` also checks that each
+saved pick finds the geometry Onshape's did.
+
+Onshape saves what a person picks as `qCompressed("...")`, a packed query that says how the entity
+was made. `src/geometry/SavedPick.ts` reads the text and `PickQuery.ts` resolves it, using how each
+operation here made its entities (`GeometryState.origins`) and what became of them (`continued`). A
+pick must fit exactly one entity the operation made. If it fits none or several (even when only one
+of those is left), or says something not understood, the feature stops: the nearest face could be
+the wrong one. Resolved so far: default and construction
+planes, sketch regions, extrude and revolve sides, caps, edges and corners, boolean copies, split
+pieces and new edges, and pattern copies.
 
 ## Layout
 
@@ -68,10 +95,10 @@ created faces. They do count in `qEverything`: an empty context holds 32 entitie
 (std's `mateConnector.fs` filters them out with `qConstructionFilter`). A runtime without a geometry
 kernel creates none.
 
-`newSketch` on a face (which realigns the plane with `@alignCanonically`) works for faces facing
-like Top, Front or Right (normal +Z, -Y or +X), and sketches in that plane's axes, with the origin
-at the projection of the world origin. A face facing any other way stops the run naming its normal;
-`newSketchOnPlane` with `evPlane(...)` works on any planar face.
+`newSketch` on a face realigns the plane with `@alignCanonically`: the origin is the projection of the
+world origin, and the x axis follows a rule read from Onshape's answers for 16 normals (`planes.ts`).
+Unless `disableImprinting` is set, the face's outline cuts the sketch's regions too; `qSketchRegion`
+leaves out the rest of the face, outside the loops the sketch itself draws.
 
 Std is 3095 (277 files, from the mirror's `be9fafcd067d`), re-vendored with
 `scripts/vendor-std.ts`; it calls no builtins 3083 didn't. Contexts run at std's current version
@@ -316,7 +343,7 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 - Identity tracking: a body split or merged after tracking starts stops the run, as do
   `startTracking`'s derived entities.
 - Query types that stop: sheet metal, composite, mesh, tolerance, `MATE_CONNECTOR`,
-  `LAMINAR_DEPENDENCY`, historical, `qMatching`, std's four unimplemented types, and `qDependency`
+  `LAMINAR_DEPENDENCY`, `HISTORICAL`, `qMatching`, std's four unimplemented types, and `qDependency`
   of anything but a body `opExtrude` made (whose dependency is its profile, so std's drafted
   extrude runs).
 - `qCreatedBy` follows std's split and merge rules: a split piece is also created by the split and
@@ -350,7 +377,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   part cuts solid, sheet and wire targets (sheets and wires by a planar tool; the pieces are the
   touching faces or edges on each side) and leaves construction and point bodies as they are.
 - Every `GeometryState` carries `lineage`: for each entity id, the ids it came from (split, merged,
-  generated, pattern-copied), kept across operations and dropped with a rolled-back feature.
+  generated, pattern-copied), kept across operations and dropped with a rolled-back feature. Its
+  part `continued` is only the same thing going on (a split's pieces, a merge), which saved picks
+  follow: not a fillet's face from its edge, nor a cut body from its tool.
 - Splitting a whole cylinder's top leaves one more vertex and edge than Parasolid: OpenCascade
   needs a vertex where a periodic face's seam ends.
 - Curves and surfaces: `opHole` (std's hole profiles and position references, measured where a
@@ -390,8 +419,9 @@ vertex or the next face, std Boolean's offset option (derived tracking), sheet m
 variable/partial/conic/asymmetric fillets, chamfers other than equal offsets, healing or offsetting
 faces of sheets, `opBodyDraft`, `opFaceBlend`, `opBooleanedPattern`, `opDerip`, offset and other
 curve and surface definitions, `evFaceCurvatureDerivatives`, the curve and surface cases listed
-above, sketch constraints of other types (projected, offset, patterns, pierce, quadrant,
-silhouette, rho, curvature, freeze) or on external references, constraints that would move Bezier
+above, sketch constraints of other types (patterns, silhouette, rho, curvature, freeze), sketch
+references to outside geometry the sketch sees as anything but a point, line or circle, quadrants and
+offsets of curves other than lines and circles, constraints that would move Bezier
 curves, conics or fit splines, ellipse constraints beyond centers, diameters, axis direction and
 points on them, distances between circles, and `skSpline`, `skSplineSegment`,
 `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
@@ -485,8 +515,6 @@ To confirm against Onshape:
 - `qEverything(EntityType.BODY)` includes the Origin and the three planes here.
 - `opDeleteBodies` deletes default bodies here (a later feature failing restores them). Onshape may
   refuse.
-- The canonical sketch x axis (`alignCanonically`) for normals other than +Z, -Y and +X. Onshape
-  doesn't document it; locally those stop the run.
 - What `V3095_LARGE_INTEGER_LITERALS` changed in Onshape's parser. Check:
   `println(12345678901234567890);` in a module declaring 3083 and one declaring 3095.
 - Whether a script importing an older std runs that std's code in Onshape (locally it runs 3095's,

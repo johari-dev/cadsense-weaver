@@ -126,3 +126,14 @@ export const curveKind = (curve: { GetType(): GeomAbs_CurveType }) =>
 export const xyz = (
   point: InstanceType<Oc["gp_Pnt"]> | InstanceType<Oc["gp_Dir"]> | InstanceType<Oc["gp_Vec"]>,
 ): [number, number, number] => [point.X(), point.Y(), point.Z()];
+
+/**
+ * The way a planar surface faces: its x axis cross its y axis, as OpenCascade measures a face's
+ * outside. That's its axis's direction, or the opposite where the plane's frame is left-handed (a
+ * disc turned by a revolve has one). A reversed face faces the other way again.
+ */
+export function planeFacing(plane: InstanceType<Oc["gp_Pln"]>): [number, number, number] {
+  const position = plane.Position();
+  const [x, y, z] = xyz(position.Direction());
+  return position.Direct() ? [x, y, z] : [-x, -y, -z];
+}

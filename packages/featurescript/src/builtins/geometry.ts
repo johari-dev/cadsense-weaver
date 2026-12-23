@@ -12,6 +12,7 @@ import {
   type History,
 } from "../geometry/Model.ts";
 import {
+  planeFacing,
   ShapeSet,
   subShapes,
   surfaceKind,
@@ -24,8 +25,9 @@ import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { map } from "./args.ts";
 import { properties } from "./edges.ts";
-import { tidied } from "./faceEdit.ts";
+import { piecesOf, tidied } from "./faceEdit.ts";
 import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
+import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdPlane } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -140,14 +142,16 @@ export const GEOMETRY_BUILTINS = {
     const length = end + start;
     if (Math.abs(length) < 1e-12) return call.fail("The extrude has zero depth.");
     const caps = new ShapeSet<"START" | "END">(oc);
-    const shapes = faces.map((face) => {
+    const profiles = profilesOf(oc, model.geometry, faces);
+    if (!profiles) return regenError(call, "EXTRUDE_FAILED");
+    const solids = profiles.map((profile) => {
       const offset = new oc.gp_Trsf();
       offset.SetTranslation(
         new oc.gp_Vec(-direction[0] * start, -direction[1] * start, -direction[2] * start),
       );
-      const base = new oc.BRepBuilderAPI_Transform(face.shape, offset, true, false).Shape();
+      const placed = new oc.BRepBuilderAPI_Transform(profile.face, offset, true, false);
       const prism = new oc.BRepPrimAPI_MakePrism(
-        base,
+        placed.Shape(),
         new oc.gp_Vec(direction[0] * length, direction[1] * length, direction[2] * length),
         false,
         true,
@@ -158,13 +162,18 @@ export const GEOMETRY_BUILTINS = {
         caps.set(cap, length > 0 ? "END" : "START");
       const solid = prism.Shape();
       // A negative-length prism comes out inside-out; reversing it keeps volumes positive.
-      return length < 0 ? solid.Reversed() : solid;
+      return {
+        shape: length < 0 ? solid.Reversed() : solid,
+        origin: sweptOrigins(oc, profile, (part) => placed.ModifiedShape(part), prism, {
+          reversed: length < 0,
+        }),
+      };
     });
     model.geometry = addBodies(
       oc,
       model.geometry,
-      shapes.map((shape) => ({
-        shape,
+      solids.map((solid) => ({
+        ...solid,
         bodyType: "SOLID" as const,
         createdBy: idOf(id),
         annotate: (s: Shape) => ({ cap: caps.get(s) ?? null }),
@@ -191,7 +200,7 @@ export const GEOMETRY_BUILTINS = {
     const position = surface.Plane().Position();
     // A reversed face's outward normal is opposite its surface's; keep x, flip the normal.
     const flip = String(entity.shape.Orientation()) === "TopAbs_REVERSED" ? -1 : 1;
-    const [nx, ny, nz] = xyz(position.Direction());
+    const [nx, ny, nz] = planeFacing(surface.Plane());
     // The origin is the face's centroid, integrated as accurately as evArea's (adaptively when
     // the boundary isn't lines, circles and ellipses). Unverified: Onshape doesn't document it.
     const centroid = properties(oc, entity.shape, 2, call.unsupported).CentreOfMass();
@@ -396,6 +405,7 @@ export const GEOMETRY_BUILTINS = {
       consumed: consumed.map((body) => body.id),
       keepIds,
       keepIdBy,
+      ...(operation.startsWith("SUBTRACT") ? { pieceOf: piecesOf(oc, targets) } : {}),
       results: subShapes(oc, result.shape, "SOLID").map((shape) => ({
         shape,
         bodyType: "SOLID" as const,

@@ -1,5 +1,5 @@
 import { distance } from "../geometry/Query.ts";
-import { EdgeWalk } from "./edges.ts";
+import { EdgeWalk, facesAround } from "./edges.ts";
 import {
   addBodies,
   chainHistory,
@@ -13,6 +13,7 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  planeFacing,
   curveKind,
   fromList,
   ShapeSet,
@@ -34,6 +35,7 @@ import {
   connectedGroups,
   copyShape,
   edgePoints,
+  interiorPoint,
   mergedPlanarFaces,
   normalNear,
   offsetFace,
@@ -128,7 +130,7 @@ function planeOfFace(oc: Oc, face: Shape): { origin: Vec3; normal: Vec3; x: Vec3
   const plane = surface.Plane();
   return {
     origin: xyz(plane.Location()),
-    normal: xyz(plane.Axis().Direction()),
+    normal: planeFacing(plane),
     x: xyz(plane.XAxis().Direction()),
   };
 }
@@ -897,6 +899,23 @@ export const FACE_BUILTINS = {
       return call.unsupported(
         "Full round fillets propagating across faces tangent to the sides are not supported locally yet.",
       );
+    // The round ends where the center face does, which is only right at flat ends square to it. At a
+    // boss, say, it would cut into the boss.
+    const capped = subShapes(oc, center.shape, "EDGE").every((edge) =>
+      facesAround(oc, body, edge).every((face) => {
+        if ([center, side1, side2].some((known) => known.shape.IsSame(face))) return true;
+        const end = planeOfFace(oc, face);
+        return (
+          end !== null &&
+          Math.abs(dot3(end.normal, a.normal)) < 1e-9 &&
+          Math.abs(dot3(end.normal, top.normal)) < 1e-9
+        );
+      }),
+    );
+    if (!capped)
+      return call.unsupported(
+        "Full round fillets that end on anything but a flat face square to them are not supported locally yet.",
+      );
     const radius = Math.abs(along(b.origin) - along(a.origin)) / 2;
     const middle = (along(a.origin) + along(b.origin)) / 2;
     const n = top.normal;
@@ -1398,12 +1417,13 @@ export function patternFaces(
         "Patterning faces that don't enclose a feature with their neighbors is not supported locally yet.",
       );
     // A seed piece's attributes, for the copies made from it.
-    const seedOf = (piece: Shape) =>
-      seeds.find(
-        (seed) =>
-          normalNear(oc, seed.shape, edgePoints(oc, subShapes(oc, piece, "EDGE")[0]!, 3)[1]!)
-            .distance < 1e-7,
-      );
+    const seedOf = (piece: Shape) => {
+      // Inside the piece: its edges lie on the seeds next to it too.
+      const inside = interiorPoint(oc, piece);
+      if (!inside) return undefined;
+      const at = new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt(...inside)).Vertex();
+      return seeds.find((seed) => distance(oc, at, seed.shape) < 1e-7);
+    };
     /** The seed face's edge `edge` (a piece's, at the seed) lies on, by its ends and middle. */
     const seedEdgeOf = (seed: Entity | undefined, edge: Shape) => {
       if (!seed) return undefined;
@@ -1488,8 +1508,8 @@ export function patternFaces(
         history: changed.history,
         createdBy: [...idOf(id), name],
         sources: (shape, type) => {
-          const seed = type === "FACE" ? copyOf.get(shape) : undefined;
-          return seed ? [seed.id] : [];
+          const seed = copyOf.get(shape);
+          return seed?.type === type ? [seed.id] : [];
         },
         annotate: (shape, type) => {
           const seed =
