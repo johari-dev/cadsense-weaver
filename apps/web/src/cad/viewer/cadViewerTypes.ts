@@ -56,6 +56,33 @@ export interface CadMeasurement {
   readonly centerDistance: number | null;
 }
 
+/** The faces that a feature made: the box around them, and the parts they are on, in the file's order. */
+export interface CadFeatureBounds {
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly partIds: ReadonlyArray<string>;
+}
+
+/** Where a line goes through the surface of a part, in meters from where it starts. */
+export interface CadCrossing {
+  readonly at: number;
+  /** Into the material, not out of it. */
+  readonly enters: boolean;
+}
+
+/** A shape that an edit would cut away or add: a flat base, moved along a line. */
+export interface CadHintVolume {
+  readonly effect: "cut" | "add";
+  /**
+   * The base in the assembled model: its outline, then any holes in it. Each is points in order, in
+   * either direction, without the first one again at the end. All of them are in one plane. A side line is
+   * drawn where the outline turns by more than about 25 degrees, so a circle needs at least 16 points.
+   */
+  readonly loops: ReadonlyArray<ReadonlyArray<Vec3>>;
+  /** How far and where to the base is moved. Not along its own plane. */
+  readonly along: Vec3;
+}
+
 type Unsubscribe = () => void;
 
 /** What the viewer's calls reject with. */
@@ -140,7 +167,29 @@ export interface CadViewer {
    * no model is shown. Asks the model given to the last `show` that did not fail, so await `show` first.
    * Curved faces are as wide as their triangles.
    */
-  boundsOf(featureId: string): Promise<{ readonly min: Vec3; readonly max: Vec3 } | null>;
+  boundsOf(featureId: string): Promise<CadFeatureBounds | null>;
+  /**
+   * Where lines go through the surface of one part of the assembled model, for each line in order and
+   * only ahead of where it starts. `toward` has length one. Curved walls are as exact as their triangles.
+   * A line that starts on the surface may or may not cross it there. Null if there is no such part, or
+   * no model is shown. Asks the same model as `boundsOf`.
+   */
+  crossings(
+    partId: string,
+    rays: ReadonlyArray<{ readonly from: Vec3; readonly toward: Vec3 }>,
+  ): Promise<ReadonlyArray<ReadonlyArray<CadCrossing>> | null>;
+  /**
+   * The closed lines around a flat face of the assembled model, the outer one first. Points in order,
+   * without the first one again at the end. Null for a curved face, one whose lines do not close or
+   * touch themselves, and one the model does not have. Asks the same model as `boundsOf`.
+   */
+  outlineOf(faceId: string): Promise<ReadonlyArray<ReadonlyArray<Vec3>> | null>;
+  /**
+   * Shows what an edit would cut away or add, over the model on screen, or nothing. The volumes must
+   * not overlap. Gone once another model is shown. Not drawn while exploded, and never part of
+   * `capture`, picking, `pickInside` or `boundsOf`.
+   */
+  setHint(volumes: ReadonlyArray<CadHintVolume> | null): void;
   /** From 0, assembled, to 1. */
   setExplode(amount: number): void;
   /** While on, clicks collect up to two picks to measure instead of selecting. */
