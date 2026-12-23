@@ -9,6 +9,7 @@ import {
   type CadLocalError,
   type CadReadDraftVersionInput,
   CadRequestError,
+  type CadStartPartInput,
   type CadSyncInput,
   type CadThreadInput,
   type CadUpdateDraftInput,
@@ -50,8 +51,13 @@ export class CadMirror extends Context.Service<
   {
     readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
     /**
-     * With `expectedMicroversionId`, fails with `main-keeps-changing` and changes nothing unless main
-     * is still there. For a caller that checked main before giving up the draft.
+     * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
+     * an import. Never contacts Onshape.
+     */
+    readonly startPart: (input: CadStartPartInput) => Effect.Effect<void, CadLocalError>;
+    /**
+     * Fails with `not-in-onshape` for a part started here. With `expectedMicroversionId`, fails with
+     * `main-keeps-changing` and changes nothing unless main is still there. For a caller that checked main before giving up the draft.
      */
     readonly sync: (
       input: CadSyncInput & { readonly expectedMicroversionId?: OnshapeMicroversionId },
@@ -124,6 +130,12 @@ const make = Effect.gen(function* () {
     return (yield* open(threadId)) ?? (yield* refuse("no-local-copy"));
   });
 
+  /** A copy that came from Onshape, and so can be synced. */
+  const openSynced = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { manifest, ...copy } = yield* openExisting(threadId);
+    return manifest === null ? yield* refuse("not-in-onshape") : { ...copy, manifest };
+  });
+
   const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) => {
     const count = (change: number) =>
       Effect.suspend(() => {
@@ -171,7 +183,7 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
-      const { microversionId: _base, ...source } = copy?.manifest.source ?? {};
+      const { microversionId: _base, ...source } = copy?.manifest?.source ?? {};
       const known = copy !== null && sameJson(source, studio) ? copy.baseFeatures : null;
       const baseFeatures = known === null ? features : withIdsFrom(known, features);
       const startOver = {
@@ -259,10 +271,43 @@ const make = Effect.gen(function* () {
     }).pipe((run) => whileSyncing(threadId, run));
   });
 
+  const startPart: CadMirror["Service"]["startPart"] = Effect.fn("CadMirror.startPart")(function* ({
+    threadId,
+    discardRevision,
+  }) {
+    yield* Effect.gen(function* () {
+      const copy = yield* openToReplace(threadId, discardRevision);
+      if (copy !== null) {
+        yield* requireRevision(copy, discardRevision);
+        if (discardRevision === undefined && hasEdits(copy))
+          return yield* refuse("draft-has-edits");
+      }
+      yield* models.dropSynced({ threadId });
+      yield* copies.save(
+        threadId,
+        copy,
+        {
+          manifest: null,
+          baseFeatures: [],
+          workingFeatures: [],
+          variableTables: [],
+          faceMakersKnown: true,
+        },
+        { author: "user", history: "start over" },
+      );
+    }).pipe(
+      // A client that disconnects halfway would leave the old part without its model.
+      Effect.uninterruptible,
+      (start) => copyLock.withLock(threadId, start),
+      // Waits for a running import or sync, which would otherwise replace the new part.
+      (start) => whileSyncing(threadId, start),
+    );
+  });
+
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, expectedMicroversionId } = input;
     yield* Effect.gen(function* () {
-      const opened = yield* copyLock.withLock(threadId, openExisting(threadId));
+      const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId } = opened.manifest;
@@ -281,7 +326,7 @@ const make = Effect.gen(function* () {
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
       yield* Effect.gen(function* () {
-        const latest = yield* openExisting(threadId);
+        const latest = yield* openSynced(threadId);
         yield* requireRevision(latest, discardRevision);
         if (discardRevision === undefined || !hasEdits(latest))
           return yield* copies.touch(threadId, syncedAt);
@@ -355,9 +400,11 @@ const make = Effect.gen(function* () {
     const copy = yield* copyLock.withLock(threadId, open(threadId));
     return {
       copy: copy && {
-        name: copy.manifest.name,
-        source: copy.manifest.source,
-        syncedAt: copy.manifest.syncedAt,
+        onshape: copy.manifest && {
+          name: copy.manifest.name,
+          source: copy.manifest.source,
+          syncedAt: copy.manifest.syncedAt,
+        },
         draftRevision: copy.revision,
         operationCount: operationsOf(copy).length,
         workingFilesProblem: copy.problem,
@@ -408,6 +455,7 @@ const make = Effect.gen(function* () {
 
   return CadMirror.of({
     importPartStudio,
+    startPart,
     sync,
     readDraft,
     updateDraft,

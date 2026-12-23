@@ -36,8 +36,11 @@ export function cadContextRecord(
     ...known.map(({ featureId, name }) => ({ featureId, name })),
     ...[...wanted].map((id) => ({ featureId: OnshapeFeatureId.make(id), name: id })),
   ];
+  // Without Onshape's model the ids are this computer's own, and mean nothing to an agent.
+  const source = draft.manifest?.source ?? null;
+  const named = source === null ? [] : found;
   const idsOf = (kind: CadEditFound["kind"]) => [
-    ...new Set(found.flatMap((each) => (each.kind === kind ? each.id : []))),
+    ...new Set(named.flatMap((each) => (each.kind === kind ? each.id : []))),
   ];
   const [faceIds, edgeIds] = [idsOf("face"), idsOf("edge")];
   const kept = {
@@ -50,7 +53,7 @@ export function cadContextRecord(
     kind: "cad",
     contextId: toKindScopedComposerContextId("cad", randomUUID()),
     label: sanitizeComposerContextLabel(label, "cad"),
-    source: draft.manifest.source,
+    source,
     features: kept.features.map(({ featureId, name }) => ({
       featureId,
       name: sanitizeComposerContextLabel(name, "cad"),

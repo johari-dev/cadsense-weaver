@@ -32,7 +32,8 @@ export type CadOperation = typeof CadOperation.Type;
 
 /** The local copy a user and an agent edit together. */
 export const CadDraft = Schema.Struct({
-  manifest: CadManifest,
+  /** Null for a part that was started here and has never been in Onshape. */
+  manifest: Schema.NullOr(CadManifest),
   /** In build order. */
   baseFeatures: Schema.Array(OnshapeFeature),
   workingFeatures: Schema.Array(OnshapeFeature),

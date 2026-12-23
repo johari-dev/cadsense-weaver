@@ -68,6 +68,8 @@ interface Problem {
 }
 interface Result {
   readonly revision: number;
+  readonly partStudio?: string;
+  readonly failedInOnshape?: ReadonlyArray<string>;
   readonly features?: ReadonlyArray<string>;
   readonly variables?: ReadonlyArray<string>;
   readonly feature?: Record<string, ReadonlyArray<Record<string, unknown>>>;
@@ -191,6 +193,35 @@ const update = (featureId: string, ...parameters: ReadonlyArray<object>) => ({
   featureId,
   changes: { parameters },
 });
+
+live("says that a part started here is not in Onshape, and works on it like any other", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.copies.mirror.startPart({ threadId: mine });
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
+    const asked = agent.copies.calls.length;
+    const empty = yield* agent.call("cad_read");
+    expect(empty.partStudio).toMatch(/^New part, 0 features, .*not in Onshape/);
+    expect(empty).toMatchObject({ features: [], failedInOnshape: [], variables: [] });
+
+    const { revision } = yield* agent.call("cad_edit", {
+      revision: empty.revision,
+      edits: [
+        {
+          action: "add",
+          feature: { ...variable, featureId: "new-thickness" },
+        },
+      ],
+    });
+    const checked = yield* agent.call("cad_check");
+    expect(checked.problems).toEqual([]);
+    expect(checked.notChecked[0]).toContain("cannot apply it yet");
+    const read = yield* agent.call("cad_read");
+    expect(read.revision).toBe(revision);
+    expect(read.features).toHaveLength(1);
+    expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
 
 live("offers reading, editing and checking, and nothing that reaches Onshape", () =>
   Effect.gen(function* () {

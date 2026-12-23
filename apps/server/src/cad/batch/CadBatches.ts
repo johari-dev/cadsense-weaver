@@ -1253,8 +1253,8 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the merged result into the local copy, unless the draft has newer edits, then removes the
-   * branches. Runs only when main holds the whole draft; otherwise both stay for the user to decide.
+   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by
+   * now, then removes the branches. Runs only when main holds the whole draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
     function* (input: CadBatchInput) {
@@ -1271,9 +1271,11 @@ const make = Effect.gen(function* () {
           expectedMicroversionId: microversionId,
         })
         .pipe(
-          // The draft has newer edits, so it stays. Anything else also keeps the branches.
+          // Then the draft stays. Anything else also keeps the branches.
           Effect.catchIf(
-            (error) => error._tag === "CadRequestError" && error.reason === "draft-changed",
+            (error) =>
+              error._tag === "CadRequestError" &&
+              (error.reason === "draft-changed" || error.reason === "not-in-onshape"),
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
@@ -1458,7 +1460,9 @@ const make = Effect.gen(function* () {
       if (draft.revision !== revision) return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
       if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
-      const { source, accountId, apiVersion } = draft.manifest;
+      const { manifest } = draft;
+      if (manifest === null) return yield* requestError("not-in-onshape");
+      const { source, accountId, apiVersion } = manifest;
 
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
@@ -1517,7 +1521,7 @@ const make = Effect.gen(function* () {
         baseFeatures: draft.baseFeatures,
         workingFeatures: draft.workingFeatures,
         start: null,
-        statuses: draft.manifest.featureStatuses,
+        statuses: manifest.featureStatuses,
         movedRollbackBar: false,
         landedSteps: 0,
         checked: null,

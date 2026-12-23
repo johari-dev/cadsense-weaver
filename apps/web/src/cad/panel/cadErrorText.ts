@@ -14,6 +14,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "no-local-copy":
       return resolve(msg("Open a Part Studio in this thread first."));
+    case "not-in-onshape":
+      return resolve(msg("This part is only on this computer. It is not in Onshape yet."));
     case "draft-has-edits":
       return resolve(msg("The draft has changes that this would drop."));
     case "draft-changed":

@@ -190,11 +190,14 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const end = cursor + FEATURES_PER_PAGE;
       const failed = workingFeatures.filter(
-        (feature) => manifest.featureStatuses[feature.featureId] === "ERROR",
+        (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
       );
       return {
         revision,
-        partStudio: `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
+        partStudio:
+          manifest === null
+            ? `New part, ${workingFeatures.length} features, only on this computer and not in Onshape yet`
+            : `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
         features: lines.slice(cursor, end).map(clip),
         ...(cursor === 0 && wanted === "" ? { variables: bounded(variableLines(draft)) } : {}),
         failedInOnshape: bounded(failed.map(nameOf)),
@@ -237,7 +240,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         changes: bounded(changeLines(draft)),
         problems: boundedProblems(problems),
         notChecked: [
-          "Whether Onshape can rebuild the part. That is only known after the user applies.",
+          draft.manifest === null
+            ? "Whether Onshape can rebuild the part. It is only on this computer, so the user cannot apply it yet."
+            : "Whether Onshape can rebuild the part. That is only known after the user applies.",
           ...(problems.length > MAX_LINES
             ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
             : []),

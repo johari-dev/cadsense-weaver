@@ -21,6 +21,7 @@ import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
   importPartStudio: "cad.importPartStudio",
+  startPart: "cad.startPart",
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
@@ -51,6 +52,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
   reason: Schema.Literals([
     "not-a-part-studio",
     "no-local-copy",
+    "not-in-onshape",
     "draft-has-edits",
     "draft-changed",
     "unknown-feature",
@@ -74,6 +76,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This link does not open an Onshape Part Studio.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
+      case "not-in-onshape":
+        return "This part is only on this computer. It is not in Onshape yet.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
       case "draft-changed":
@@ -139,6 +143,12 @@ export const CadImportInput = Schema.Struct({
 });
 export type CadImportInput = typeof CadImportInput.Type;
 
+export const CadStartPartInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  ...discardFields,
+});
+export type CadStartPartInput = typeof CadStartPartInput.Type;
+
 export const CadSyncInput = Schema.Struct({
   ...CadThreadInput.fields,
   ...discardFields,
@@ -164,12 +174,17 @@ export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
 
 /** What changed in the local copy, small enough to send on every edit. The draft itself comes from `readDraft`. */
 export const CadLocalCopyStatus = Schema.Struct({
-  /** Null before the first import. */
+  /** Null until the user imports or starts a part. */
   copy: Schema.NullOr(
     Schema.Struct({
-      name: CadManifest.fields.name,
-      source: CadManifest.fields.source,
-      syncedAt: CadManifest.fields.syncedAt,
+      /** Null for a part that was started here and has never been in Onshape. */
+      onshape: Schema.NullOr(
+        Schema.Struct({
+          name: CadManifest.fields.name,
+          source: CadManifest.fields.source,
+          syncedAt: CadManifest.fields.syncedAt,
+        }),
+      ),
       draftRevision: NonNegativeInt,
       operationCount: NonNegativeInt,
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
@@ -177,7 +192,7 @@ export const CadLocalCopyStatus = Schema.Struct({
       faceMakersKnown: Schema.Boolean,
     }),
   ),
-  /** An import or sync is running. */
+  /** The copy is being imported, synced or started. */
   syncing: Schema.Boolean,
 });
 export type CadLocalCopyStatus = typeof CadLocalCopyStatus.Type;
@@ -229,7 +244,16 @@ const CadImportPartStudioRpc = Rpc.make(CAD_WS_METHODS.importPartStudio, {
   error,
 });
 
-/** Returns once the local copy is saved. */
+/**
+ * Replaces the thread's local copy with an empty part that Onshape does not know. Never contacts
+ * Onshape and needs no sign-in. Returns once it is saved.
+ */
+const CadStartPartRpc = Rpc.make(CAD_WS_METHODS.startPart, {
+  payload: CadStartPartInput,
+  error: localError,
+});
+
+/** Returns once the local copy is saved. Fails with `not-in-onshape` for a part started here. */
 const CadSyncRpc = Rpc.make(CAD_WS_METHODS.sync, { payload: CadSyncInput, error });
 
 const CadReadDraftRpc = Rpc.make(CAD_WS_METHODS.readDraft, {
@@ -272,6 +296,7 @@ const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
 /** Import, sync and the draft. Served by `apps/server/src/cad/mirror`. */
 export const CadMirrorRpcGroup = RpcGroup.make(
   CadImportPartStudioRpc,
+  CadStartPartRpc,
   CadSyncRpc,
   CadReadDraftRpc,
   CadUpdateDraftRpc,
@@ -280,7 +305,10 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadSubscribeLocalCopyRpc,
 );
 
-/** Returns once the batch is saved. Progress arrives on `subscribeBatch`. */
+/**
+ * Returns once the batch is saved. Progress arrives on `subscribeBatch`. Fails with `not-in-onshape`
+ * for a part started here.
+ */
 const CadApplyRpc = Rpc.make(CAD_WS_METHODS.apply, {
   payload: CadApplyInput,
   success: CadBatch,

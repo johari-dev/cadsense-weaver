@@ -172,7 +172,7 @@ type Scene = {
 
 const signedIn = {
   _tag: "signed-in",
-  accountId: draftOf([], 1).manifest.accountId,
+  accountId: draftOf([], 1).manifest!.accountId,
   name: "T",
 } as const;
 const draft = draftOf(CHANGES, 3);
@@ -579,6 +579,21 @@ it("applies the draft on screen, with an agent's edits next to the user's", asyn
     .element(page.getByRole("alert"))
     .toMatchTextContent(/The draft changed a moment ago/);
   expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
+});
+
+it("offers neither Sync nor Apply for a part Onshape has never seen", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Apply")).toBeVisible();
+  await act(() => cad.set({ draft: { ...draft, manifest: null } }));
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await button("3 changes").click();
+  await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
+  await expect.element(button(/^Sync/)).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "CAD", exact: true })).toBeVisible();
+  expect(cad.calls).toEqual([]);
 });
 
 it("merges and discards only after a second, deliberate step", async () => {

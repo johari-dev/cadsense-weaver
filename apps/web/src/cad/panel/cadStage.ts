@@ -13,7 +13,7 @@ export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null &&
-  draft.manifest.source.elementId === batch.plan.source.elementId &&
+  draft.manifest?.source.elementId === batch.plan.source.elementId &&
   draft.manifest.source.microversionId === batch.plan.source.microversionId;
 
 /** Names a batch in the state it was put away in, so that a later result shows again. */
@@ -105,7 +105,9 @@ export const modelRevision = (
 ): string =>
   source._tag === "batch"
     ? (batch?.checkedBranch ?? source.batchId)
-    : `${copy.source.elementId}/${copy.source.microversionId}`;
+    : copy.onshape === null
+      ? "not in Onshape"
+      : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
 
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>

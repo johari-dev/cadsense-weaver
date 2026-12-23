@@ -184,7 +184,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   // Measuring takes the model over, and the old pick must not become the next tool's first one.
   if (props.measuring && lastSelection?.from === "model") setSelection(null);
-  const modelVersion = draft.manifest.source.microversionId;
+  const modelVersion = draft.manifest?.source.microversionId ?? "not in Onshape";
   const selection =
     lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
       ? null

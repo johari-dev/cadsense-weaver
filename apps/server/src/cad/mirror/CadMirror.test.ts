@@ -179,6 +179,10 @@ const makeOnshape = () => {
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  const hooks = {
+    /** Runs once the synced model is gone, before its caller goes on. */
+    afterDrop: Effect.void as Effect.Effect<void>,
+  };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
     source: { _tag: "synced" } as const,
@@ -189,6 +193,7 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    hooks,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
@@ -196,7 +201,10 @@ const makeModels = () => {
           saves.push(input);
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId }) => Effect.sync(() => void drops.push(threadId)),
+      dropSynced: ({ threadId }) =>
+        Effect.sync(() => void drops.push(threadId)).pipe(
+          Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
+        ),
       dropBatch: () => Effect.void,
     }),
   };
@@ -346,6 +354,8 @@ const makeWorld = Effect.gen(function* () {
         url: URL,
         ...(discardRevision !== undefined && { discardRevision }),
       }),
+    startPart: (discardRevision?: number) =>
+      mirror.startPart({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
     draft: mirror.readDraft({ threadId }),
@@ -366,6 +376,131 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  // Ways this can go wrong: something is asked of Onshape; edits are dropped unasked; an import that
+  // is still running replaces the new part; undo leads back into the old one, or an older view of the
+  // draft can write to the new one; the old model stays; a restart loses the part.
+  describe("a part started here", () => {
+    it.effect("is edited, undone and kept over a restart without a call to Onshape", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.signedIn = false;
+        yield* world.startPart();
+        const started = yield* world.draft;
+        expect(started).toMatchObject({ manifest: null, baseFeatures: [], operations: [] });
+
+        const add = { _tag: "add-feature", feature: added("first"), afterFeatureId: null } as const;
+        const { revision } = yield* world.update(started.revision, add);
+        yield* world.editWorking((features) => [...features, added("by an agent")]);
+        const draft = yield* world.draft;
+        expect(draft.revision).toBeGreaterThan(revision);
+        expect(names(draft.workingFeatures)).toEqual(["first", "by an agent"]);
+        expect(draft.operations.map(({ _tag }) => _tag)).toEqual(["add-feature", "add-feature"]);
+        const [latest] = yield* world.history;
+        expect(latest?.undoTo).toBe(revision);
+
+        const again = yield* world.restart;
+        expect(yield* again.readDraft({ threadId })).toEqual(draft);
+        const status = yield* again.status({ threadId }).pipe(Stream.runHead);
+        expect(Option.getOrThrow(status).copy).toMatchObject({ onshape: null, operationCount: 2 });
+        expect(world.onshape.calls).toEqual([]);
+      }),
+    );
+
+    it.effect("cannot be synced", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.startPart();
+        const { revision } = yield* world.draft;
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("not-in-onshape"));
+        expect(yield* Effect.flip(world.sync(revision))).toEqual(requestError("not-in-onshape"));
+        expect((yield* world.draft).revision).toBe(revision);
+        expect(world.onshape.calls).toEqual([]);
+      }),
+    );
+
+    it.effect("replaces a synced copy, its model and its history, and no edits unasked", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const synced = yield* world.draft;
+        const { revision } = yield* world.update(
+          synced.revision,
+          update(renamed(sketch, "edited")),
+        );
+        expect(yield* Effect.flip(world.startPart())).toEqual(requestError("draft-has-edits"));
+        expect(yield* Effect.flip(world.startPart(synced.revision))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect((yield* world.draft).operations).toHaveLength(1);
+        expect(world.models.drops).toEqual([]);
+
+        yield* world.startPart(revision);
+        const started = yield* world.draft;
+        expect(started).toMatchObject({ manifest: null, workingFeatures: [], variableTables: [] });
+        expect(started.revision).toBeGreaterThan(revision);
+        expect(world.models.drops).toEqual([threadId]);
+        expect(yield* world.history).toMatchObject([{ undoTo: null, redoTo: null }]);
+        expect(yield* Effect.flip(world.update(revision, update(renamed(sketch, "late"))))).toEqual(
+          requestError("draft-changed"),
+        );
+      }),
+    );
+
+    it.effect("waits for an import that is still running, and is not replaced by it", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [reading, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        world.onshape.before = (path) =>
+          path.endsWith("/features")
+            ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(answer)))
+            : Effect.void;
+        const importing = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(reading);
+        const starting = yield* Effect.forkChild(world.startPart());
+        yield* Deferred.succeed(answer, undefined);
+        yield* Fiber.join(importing);
+        yield* Fiber.join(starting);
+        expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("is saved even when the client disconnects halfway", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const [dropped, goOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        world.models.hooks.afterDrop = Deferred.succeed(dropped, undefined).pipe(
+          Effect.andThen(Deferred.await(goOn)),
+        );
+        const starting = yield* Effect.forkChild(world.startPart());
+        yield* Deferred.await(dropped);
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(starting));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(goOn, undefined);
+        yield* Fiber.join(leaving);
+        expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("gives way to an import only when its features may go", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.startPart();
+        const { revision } = yield* world.update((yield* world.draft).revision, {
+          _tag: "add-feature",
+          feature: added("first"),
+          afterFeatureId: null,
+        });
+        expect(yield* Effect.flip(world.import())).toEqual(requestError("draft-has-edits"));
+        expect(names((yield* world.draft).workingFeatures)).toEqual(["first"]);
+        yield* world.import(revision);
+        const draft = yield* world.draft;
+        expect(draft.manifest?.name).toBe("Part Studio 1");
+        expect(draft.revision).toBeGreaterThan(revision);
+      }),
+    );
+  });
+
   describe("import", () => {
     it.effect("reads one state, keeps every field, and hands the shapes over", () =>
       Effect.gen(function* () {
@@ -386,7 +521,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           libraryVersion: recordedFeatures.libraryVersion,
           source: { workspaceId: WORKSPACE, microversionId: version(1) },
         });
-        expect(draft.manifest.featureStatuses[id("Origin")]).toBe("OK");
+        expect(draft.manifest?.featureStatuses[id("Origin")]).toBe("OK");
 
         const pin = `/partstudios/d/${DOCUMENT}/m/${version(1)}/e/${ELEMENT}`;
         expect(world.models.saves).toEqual([
@@ -503,7 +638,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         };
         yield* world.import();
         const draft = yield* world.draft;
-        expect(draft.manifest.source.microversionId).toBe(version(2));
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
         expect(draft.baseFeatures).toEqual([variable, sketch]);
         expect(draft.variableTables[0]?.variables[0]?.value).toBe(version(2));
         expect(world.models.saves[0]?.microversionId).toBe(version(2));
@@ -698,7 +833,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(base);
         yield* world.sync();
         const draft = yield* world.draft;
-        expect(draft.manifest.source.microversionId).toBe(version(2));
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
         expect(names(draft.workingFeatures)).toContain("Mine");
         expect(draft.operations).toHaveLength(1);
         expect((yield* world.readWorking).revision).toBe(draft.revision);
@@ -773,7 +908,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         });
         const after = yield* world.draft;
         expect(after.baseFeatures).toEqual(merged);
-        expect(after.manifest.source.microversionId).toBe(checked);
+        expect(after.manifest?.source.microversionId).toBe(checked);
       }),
     );
 
@@ -828,7 +963,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(picked);
         yield* world.sync();
         const after = yield* world.draft;
-        expect(after.manifest.source.microversionId).toBe(version(3));
+        expect(after.manifest?.source.microversionId).toBe(version(3));
         expect(after.baseFeatures).toEqual(before.baseFeatures);
         expect(after.workingFeatures).toEqual(before.workingFeatures);
         expect(after.operations).toEqual(before.operations);

@@ -31,7 +31,7 @@ type ChatRightPanelProps = Omit<
 
 const NO_LOCAL_COPY = Atom.make(AsyncResult.initial<CadLocalCopyStatus>());
 const partStudioNameOf = (localCopy: AsyncResult.AsyncResult<CadLocalCopyStatus, unknown>) =>
-  AsyncResult.getOrElse(localCopy, () => null)?.copy?.name ?? null;
+  AsyncResult.getOrElse(localCopy, () => null)?.copy?.onshape?.name ?? null;
 
 /**
  * The right panel, inline beside the chat column or as a sheet on narrow
