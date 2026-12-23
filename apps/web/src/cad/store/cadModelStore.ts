@@ -41,7 +41,7 @@ export interface CadModelStoreInput {
 const RETRY_MS = 500;
 /** After this many in a row it is not the connection: the question before each download waits for that. */
 const MAX_LOST_DOWNLOADS = 3;
-/** A viewer lost this soon after another is not bad luck, and the next would go the same way. */
+/** A viewer that replaced a lost one must draw for this long, or another would go the same way. */
 const REPEATED_LOSS_MS = 60_000;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
@@ -84,7 +84,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
     readonly pause: () => void;
     readonly fail: (error: unknown) => void;
   }> = [];
-  let lostAt = -Infinity;
+  /** When a viewer first drew since the last loss, `Infinity` until one does. The first loss is free. */
+  let drawingSince = -Infinity;
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -99,8 +100,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         loadedViewer = null;
         viewer.dispose();
         viewer.canvas.remove();
-        const isRepeated = performance.now() - lostAt < REPEATED_LOSS_MS;
-        lostAt = performance.now();
+        const isRepeated = performance.now() - drawingSince < REPEATED_LOSS_MS;
+        drawingSince = Infinity;
         if (isRepeated) panels.at(-1)?.fail(new Error("The CAD viewer keeps stopping."));
         else panels.at(-1)?.resume();
       });
@@ -220,6 +221,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live) view = viewer.camera() ?? view;
       await models.load(file, (model) => input.download(thread, model, signal), signal);
       if (signal.aborted) return;
+      // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
+      if (live) view = viewer.camera() ?? view;
       // Laid out but hidden, because it still holds the previous thread's picture.
       if (viewer.canvas.parentElement !== host) host.prepend(viewer.canvas);
       viewer.resume();
@@ -235,6 +238,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       live = { viewer, modelId: file.modelId };
       view = null;
       lostDownloads = 0;
+      drawingSince = Math.min(drawingSince, performance.now());
       drawn = {
         viewer,
         key,

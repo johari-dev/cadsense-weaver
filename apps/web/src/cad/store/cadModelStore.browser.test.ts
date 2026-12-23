@@ -592,6 +592,9 @@ it("gives up on viewers that keep dying, and tries again when asked", async () =
   await using app = await setUp();
   app.models.set("a", "red");
   app.broken.viewer = true;
+  // However long each try takes, as a large download on a slow connection does.
+  let time = 0;
+  using _clock = vi.spyOn(performance, "now").mockImplementation(() => (time += 120_000));
   app.open("a");
   await app.until("failed");
   expect(app.viewers.length).toBe(2);
@@ -654,4 +657,24 @@ it("gives up on a viewer that keeps dying after it has drawn", async () => {
   app.fake.lose();
   expect(app.states.at(-1)).toBe("failed");
   expect(app.seen()).toBe(null);
+});
+
+it("keeps a view chosen while loading when the turned model is dropped after the upload", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red");
+  // It fits beside the red one by its file, but not by what it really uses.
+  app.fakeSizes.set("green", MODEL_BYTES * 1.5);
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(1);
+  await app.saved();
+  const release = app.holdDownloads();
+  app.models.set("a", "green");
+  app.show(synced, "2");
+  await app.saved();
+  app.fake.orbit(5);
+  release();
+  await app.until("live");
+  expect([...app.fake.loaded.keys()]).toEqual(["green"]);
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(5) });
 });
