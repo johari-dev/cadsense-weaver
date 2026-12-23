@@ -86,6 +86,20 @@ export function creatorOf(
   return undefined;
 }
 
+/**
+ * Operations that rebuild a solid from its changed faces. The faces go on, but the edges and
+ * vertices around them come back as new ones the operation made.
+ */
+const EDITS_FACES = new Set([
+  "opDeleteFace",
+  "opDraft",
+  "opFullRoundFillet",
+  "opModifyFillet",
+  "opMoveFace",
+  "opOffsetFace",
+  "opReplaceFace",
+]);
+
 const sameId = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((part, i) => part === b[i]);
 
@@ -313,9 +327,15 @@ export class ModelContext {
     const covered = ofFeature.filter((other) =>
       own ? sameId(other.id, named) : under(other.id, named),
     );
+    const all = [...this.state.operations.values()];
+    const since = covered.length ? all.slice(all.indexOf(covered[0]!)) : [];
+    const edited = (operation: OperationRecord) => EDITS_FACES.has(operation.builtin);
     return {
       id: named,
       partly: covered.length < ofFeature.length,
+      losesEdges:
+        since.some((operation) => edited(operation) && !covered.includes(operation)) ||
+        (covered.length > 0 && covered.every(edited)),
       builtins: covered.map(({ builtin, definition }) => {
         const fields = untag(definition);
         if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;

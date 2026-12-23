@@ -64,6 +64,8 @@ export interface NamedOperations {
   readonly id: readonly string[];
   /** Whether the feature ran others too. */
   readonly partly: boolean;
+  /** Whether faces were edited since, so that not all their edges are known to be theirs. */
+  readonly losesEdges: boolean;
   /** Their builtins, with `opBoolean` told apart as `union` and `cut`. */
   readonly builtins: readonly string[];
 }
@@ -214,7 +216,7 @@ const BY_ID = new Set([
  * revolve that made a new part, or the end faces of one added to a part. For others it isn't known
  * what Onshape counts as their ends (a cut's floor that joined another's, the edges along a boss's
  * foot), or not recorded here (a loft's). An end that merged with a face it lies flush with is one
- * `found` misses: something is left that was made as an end.
+ * `found` misses: something is left that was made as an end. One joined with the other end is both.
  */
 function endsCertain(env: QueryEnv, map: FsMap, found: readonly Entity[]): boolean {
   const named = env.named?.(env.locate(idOf(map.getField("featureId"))));
@@ -224,19 +226,21 @@ function endsCertain(env: QueryEnv, map: FsMap, found: readonly Entity[]): boole
     return false;
   const cap = text(map.getField("capType"));
   const { origins, continued } = env.state;
-  const wasEnd = (id: string, seen = new Set<string>()): boolean => {
+  const wasEnd = (id: string, which = cap, seen = new Set<string>()): boolean => {
     if (seen.has(id)) return false;
     seen.add(id);
     return (
       (origins.get(id) ?? []).some(
         ({ kind, operation }) =>
           (kind === "START" || kind === "END") &&
-          (cap === "EITHER" || kind === cap) &&
+          (which === "EITHER" || kind === which) &&
           continues(joined(operation), joined(named.id)),
-      ) || (continued.get(id) ?? []).some((earlier) => wasEnd(earlier, seen))
+      ) || (continued.get(id) ?? []).some((earlier) => wasEnd(earlier, which, seen))
     );
   };
   const ids = new Set(found.map(({ id }) => id));
+  const other = cap === "START" ? "END" : cap === "END" ? "START" : null;
+  if (other && found.some(({ id }) => wasEnd(id, other))) return false;
   return ![...env.state.entities.values()].some(
     (entity) =>
       entity.type !== "BODY" &&
@@ -274,6 +278,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
     const id = joined(idOf(map.getField("featureId") ?? map.getField("operationId")));
+    const wanted = text(map.getField("entityType"));
+    if (wanted !== "FACE" && wanted !== "BODY" && env.named?.(env.locate(id.split("."))).losesEdges)
+      return env.unsupported(
+        `Which edges are still ${id}'s isn't certain once a feature has moved, replaced or deleted faces. Pick them from its faces.`,
+      );
     const says = `${env.pick}, ${type} of ${id}`;
     const key = `${env.pick} ${formatValue(map)}`;
     if (type === "CAP_ENTITY") {

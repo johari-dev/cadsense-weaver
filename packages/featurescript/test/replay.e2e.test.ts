@@ -2128,4 +2128,76 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(strip("ANTI_ALIGNED"))).toBe("");
     expect(why(strip("ALIGNED"))).toMatch(/only solves without a constraint's alignment/);
   });
+
+  it("stops at a feature's edges once faces were edited, and at an end that is both", () => {
+    const moved = [
+      ...block,
+      feature("Move_1", "moveFace", [
+        choice("moveFaceType", "MoveFaceType", "OFFSET"),
+        written(
+          "moveFaces",
+          'qContainsPoint(qNonCapEntity(makeId("Block_2"), EntityType.FACE), vector(40, 10, 5) * millimeter)',
+        ),
+        flag("limitOffset", false),
+        amount("offsetDistance", "3 mm"),
+        flag("oppositeDirection", false),
+        flag("reFillet", false),
+      ]),
+    ];
+    for (const pick of [
+      'qCapEntity(makeId("Block_2"), CapType.END, EntityType.EDGE)',
+      'qNonCapEntity(makeId("Block_2"), EntityType.EDGE)',
+      'qCreatedBy(makeId("Block_2"), EntityType.EDGE)',
+      'qCreatedBy(makeId("Move_1"), EntityType.EDGE)',
+    ])
+      expect(why(replay([...moved, rounded("Round_1", "1 mm", pick)]))).toMatch(
+        /Which edges are still \w+'s isn't certain/,
+      );
+    // Its faces are, with their edges.
+    const top = replay([
+      ...moved,
+      rounded(
+        "Round_1",
+        "1 mm",
+        'qParallelEdges(qAdjacent(qNonCapEntity(makeId("Block_2"), EntityType.FACE), AdjacencyType.EDGE, EntityType.EDGE), vector(0, 0, 1))',
+      ),
+    ]);
+    expect(top.last.status, why(top)).toBe("OK");
+    expect(top.volumes[0]).toBeCloseTo(43 * 20 * 10 - 4 * 10 * off(1), 6);
+
+    // Half a ring whose two ends a block between them joins into one face.
+    const FRONT = made("DUMMY", "FACE", "Front/planeOp");
+    const ring = [
+      sketch("Ax_1", FRONT, [line("axis", [0, -5], [0, 25])]),
+      rectangle("Rev_1", FRONT, [5, 0], [20, 10]),
+      feature("Rev_2", "revolve", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        regionsOf("Rev_1"),
+        written("axis", 'sketchEntityQuery(makeId("Ax_1"), EntityType.EDGE, "axis")'),
+        flag("fullRevolve", false),
+        choice("endBound", "RevolveBoundingType", "BLIND"),
+        amount("angle", "180 deg"),
+      ]),
+      rectangle("Key_1", TOP, [-8, 0], [8, 10]),
+      extrude("Key_2", regionsOf("Key_1"), "6 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Rev_2/opRevolve", sides("Rev_1")),
+      ]),
+    ];
+    const joined = replay(ring);
+    expect(joined.last.status, why(joined)).toBe("OK");
+    for (const cap of ["START", "END"])
+      expect(
+        why(
+          replay([
+            ...ring,
+            rounded(
+              "Round_1",
+              "1 mm",
+              `qParallelEdges(qCapEntity(makeId("Rev_2"), CapType.${cap}, EntityType.EDGE), vector(0, 0, 1))`,
+            ),
+          ]),
+        ),
+      ).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
+  });
 });
