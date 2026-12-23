@@ -467,7 +467,7 @@ export function CadBatchCard(props: BatchCardProps) {
       return (
         <Card title={title}>
           <p>
-            <MainUnchanged />
+            <MainUnchanged /> <T>You can discard these changes when this finishes.</T>
           </p>
           <ApplySteps batch={batch} />
           {notices}
