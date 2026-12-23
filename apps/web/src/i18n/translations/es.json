@@ -4379,7 +4379,8 @@
   "a8af0705025a888f": "Primero fusiona o descarta los cambios que ya aplicaste.",
   "638fd31ce6e2755e": "El estado de estos cambios ya es otro, así que esto ya no se puede hacer.",
   "08482aed8a52f62c": "El estado de estos cambios es otro desde que los viste. Vuelve a mirarlos antes de decidir.",
-  "8bf44645ab860934": "Una versión anterior de Weaver leyó este Part Studio. Sincroniza y vuelve a aplicar los cambios.",
+  "80730faf2b39df1d": "Otra versión de Weaver leyó este Part Studio, y desde entonces ha cambiado en Onshape. Guarda un hito para poder seguir viendo tus cambios y después sincroniza.",
+  "2b2c12650cd96d4d": "Otra versión de Weaver envió estos cambios, y Onshape ha cambiado desde entonces. Descártalos y vuelve a aplicar.",
   "5b2a10b3ed33e2fb": "Estos cambios ya se fusionaron. Sincroniza antes de volver a aplicar.",
   "c3f79d31f6fd36ea": "Tus cambios anteriores se fusionaron, y el borrador se editó después de aplicarlos. Al sincronizar se pierden las ediciones más recientes.",
   "3169b7dff23bd2fe": [
@@ -4406,6 +4407,7 @@
   "d8c4925329e074a3": "Onshape no acepta más solicitudes en este momento.",
   "458d38b6590dcbe3": "Abre Onshape desde la aplicación de escritorio de Weaver e inténtalo de nuevo.",
   "af8be74c3ae6242e": "Abre Onshape e inténtalo de nuevo.",
+  "f5e20fb3f068c8be": "Una versión anterior de Weaver no pudo hacer esto. Inténtalo de nuevo.",
   "09095266e0bbf81e": "Onshape ha cambiado y esta aplicación aún no es compatible. Actualiza la aplicación.",
   "57888a4f9d4a1c33": "Este Part Studio es demasiado grande para que Weaver lo cargue.",
   "1af1121a289137bd": "Weaver no pudo conectar con Onshape. Comprueba tu conexión.",

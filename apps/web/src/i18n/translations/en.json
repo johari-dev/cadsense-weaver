@@ -4349,7 +4349,8 @@
   "a8af0705025a888f": "Merge or discard the changes you already applied first.",
   "638fd31ce6e2755e": "These changes have moved on, so this can no longer be done.",
   "08482aed8a52f62c": "These changes have moved on since you last saw them. Look again before you decide.",
-  "8bf44645ab860934": "An earlier version of Weaver read this Part Studio. Sync, then apply again.",
+  "80730faf2b39df1d": "Another version of Weaver read this Part Studio, and it has changed in Onshape since. Save a milestone to keep your changes to look at, then sync.",
+  "2b2c12650cd96d4d": "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
   "5b2a10b3ed33e2fb": "These changes were already merged. Sync before you apply again.",
   "c3f79d31f6fd36ea": "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
   "3169b7dff23bd2fe": [
@@ -4372,6 +4373,7 @@
   "d8c4925329e074a3": "Onshape is not taking more requests right now.",
   "458d38b6590dcbe3": "Open Onshape from Weaver's desktop app, then try again.",
   "af8be74c3ae6242e": "Open Onshape, then try again.",
+  "f5e20fb3f068c8be": "An earlier version of Weaver could not do this. Try again.",
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
   "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver could not reach Onshape. Check your connection.",

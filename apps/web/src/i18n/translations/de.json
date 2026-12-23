@@ -4420,7 +4420,8 @@
   "a8af0705025a888f": "Führe zuerst die bereits angewendeten Änderungen zusammen oder verwirf sie.",
   "638fd31ce6e2755e": "Der Stand dieser Änderungen ist inzwischen ein anderer, daher geht das nicht mehr.",
   "08482aed8a52f62c": "Diese Änderungen haben sich verändert, seit du sie zuletzt gesehen hast. Sieh noch einmal nach, bevor du entscheidest.",
-  "8bf44645ab860934": "Eine frühere Version von Weaver hat dieses Part Studio gelesen. Synchronisiere es und wende die Änderungen dann erneut an.",
+  "80730faf2b39df1d": "Eine andere Version von Weaver hat dieses Part Studio gelesen, und es hat sich seitdem in Onshape geändert. Speichere einen Meilenstein, um deine Änderungen weiter ansehen zu können, und synchronisiere dann.",
+  "2b2c12650cd96d4d": "Eine andere Version von Weaver hat diese Änderungen gesendet, und Onshape hat sich seitdem geändert. Verwirf sie und wende sie dann erneut an.",
   "5b2a10b3ed33e2fb": "Diese Änderungen wurden bereits zusammengeführt. Synchronisiere, bevor du erneut anwendest.",
   "c3f79d31f6fd36ea": "Deine früheren Änderungen wurden zusammengeführt, und der Entwurf wurde nach dem Anwenden bearbeitet. Das Synchronisieren verwirft die neueren Änderungen.",
   "3169b7dff23bd2fe": [
@@ -4447,6 +4448,7 @@
   "d8c4925329e074a3": "Onshape nimmt im Moment keine weiteren Anfragen an.",
   "458d38b6590dcbe3": "Öffne Onshape in der Desktop-App von Weaver und versuche es dann erneut.",
   "af8be74c3ae6242e": "Öffne Onshape und versuche es dann erneut.",
+  "f5e20fb3f068c8be": "Eine frühere Version von Weaver konnte das nicht ausführen. Versuche es erneut.",
   "09095266e0bbf81e": "Onshape hat sich geändert, und diese App unterstützt das noch nicht. Aktualisiere die App.",
   "57888a4f9d4a1c33": "Dieses Part Studio ist zu groß, um in Weaver geladen zu werden.",
   "1af1121a289137bd": "Weaver konnte Onshape nicht erreichen. Prüfe deine Verbindung.",

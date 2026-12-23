@@ -4375,7 +4375,8 @@
   "a8af0705025a888f": "Slå först samman eller kassera de ändringar du redan har tillämpat.",
   "638fd31ce6e2755e": "De här ändringarnas status är nu en annan, så det här går inte längre att göra.",
   "08482aed8a52f62c": "De här ändringarna har gått vidare sedan du såg dem senast. Titta igen innan du bestämmer dig.",
-  "8bf44645ab860934": "En tidigare version av Weaver läste den här Part Studio. Synkronisera och tillämpa sedan igen.",
+  "80730faf2b39df1d": "En annan version av Weaver läste den här Part Studio, och den har ändrats i Onshape sedan dess. Spara en milstolpe för att kunna se dina ändringar, och synkronisera sedan.",
+  "2b2c12650cd96d4d": "En annan version av Weaver skickade de här ändringarna, och Onshape har ändrats sedan dess. Kassera dem och tillämpa sedan igen.",
   "5b2a10b3ed33e2fb": "De här ändringarna har redan slagits samman. Synkronisera innan du tillämpar igen.",
   "c3f79d31f6fd36ea": "Dina tidigare ändringar slogs samman, och utkastet redigerades efter att du tillämpade dem. De nyare ändringarna försvinner när du synkroniserar.",
   "3169b7dff23bd2fe": [
@@ -4402,6 +4403,7 @@
   "d8c4925329e074a3": "Onshape tar inte emot fler förfrågningar just nu.",
   "458d38b6590dcbe3": "Öppna Onshape från Weavers skrivbordsapp och försök sedan igen.",
   "af8be74c3ae6242e": "Öppna Onshape och försök sedan igen.",
+  "f5e20fb3f068c8be": "En tidigare version av Weaver kunde inte göra detta. Försök igen.",
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",

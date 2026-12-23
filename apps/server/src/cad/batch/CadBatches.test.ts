@@ -50,6 +50,7 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
 import { referencesWithoutIds } from "./featureDiff.ts";
 import { withIdsFrom } from "../mirror/featureList.ts";
+import { sameFeatureJson } from "./sameFeatureJson.ts";
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
@@ -321,6 +322,15 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   importMain(1);
 
+  /** As the mirror does without permission to drop anything. */
+  const syncKeepingEdits = Effect.suspend(() => {
+    const { baseFeatures: known, workingFeatures } = draft;
+    if (!sameFeatureJson(known, places[place].onshape.main().studio.features))
+      return Effect.fail(new CadRequestError({ reason: "draft-has-edits" }));
+    importMain(draft.revision + 1);
+    draft = { ...draft, workingFeatures };
+    return Effect.void;
+  });
   const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
@@ -357,6 +367,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         readDraft: () => Effect.sync(() => draft),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
+            if (discardRevision === undefined) return yield* syncKeepingEdits;
             yield* Queue.offer(syncs, discardRevision);
             if (draft.manifest === null) {
               return yield* new CadRequestError({ reason: "not-in-onshape" });
@@ -4648,16 +4659,58 @@ for (const act of ["merge", "discard"] as const)
     }),
   );
 
-scenario("V1 V3 after an update nothing is sent before a sync, and the user is told so", (world) =>
-  Effect.gen(function* () {
-    world.change(setValue("Fillet", "radius", "4 mm"));
-    yield* world.updateApp;
-    const { length } = world.onshape.calls;
-    assert.strictEqual(yield* reasonOf(world.apply), "synced-by-older-app");
-    assert.strictEqual(world.onshape.calls.length, length);
-    world.syncOtherTab();
-    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-  }),
+scenario(
+  "V1 V5 after an update Apply reads main again by itself, and sends the same edits",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.updateApp;
+      yield* world.apply;
+      const { plan } = (yield* world.settled)!;
+      assert.strictEqual(plan.draftRevision, world.draft().revision);
+      assert.deepEqual(
+        plan.operations.map(({ _tag }) => _tag),
+        ["update-feature"],
+      );
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+scenario(
+  "V2 V3 V5 after an update and a change in Onshape, Apply sends nothing and drops nothing",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      onshape.edit(onshape.mainId, "adds a feature", addLast(theirs));
+      yield* world.updateApp;
+      const before = world.draft();
+      assert.strictEqual(yield* reasonOf(world.apply), "draft-of-other-app");
+      assert.deepEqual(world.draft(), before);
+      assert.isFalse(onshape.calls.some((call) => isUpdate(call) || isCreateBranch(call)));
+    }),
+);
+
+scenario(
+  "V3 a merge after an update and a change in Onshape does not send the older plan again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      onshape.edit(onshape.mainId, "saves another tab", (features) => features);
+      const writes = () =>
+        onshape.calls.filter((call) => isUpdate(call) || isCreateBranch(call)).length;
+      const sent = writes();
+      assert.strictEqual(yield* reasonOf(world.merge), "batch-of-other-app");
+      assert.strictEqual(writes(), sent);
+      assert.strictEqual((yield* world.read)!.state._tag, "ready-to-merge");
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
 );
 
 for (const when of ["during Apply", "before Merge"] as const) {

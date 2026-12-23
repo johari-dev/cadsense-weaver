@@ -4648,7 +4648,8 @@
   "a8af0705025a888f": "Najpierw scal lub odrzuć zmiany, które już zastosowano.",
   "638fd31ce6e2755e": "Stan tych zmian jest już inny, więc nie można tego zrobić.",
   "08482aed8a52f62c": "Stan tych zmian jest inny, niż gdy je ostatnio widziano. Spójrz jeszcze raz, zanim zdecydujesz.",
-  "8bf44645ab860934": "To Part Studio zostało odczytane przez wcześniejszą wersję Weavera. Zsynchronizuj, a potem zastosuj ponownie.",
+  "80730faf2b39df1d": "To Part Studio zostało odczytane przez inną wersję Weavera i od tego czasu zmieniło się w Onshape. Zapisz kamień milowy, aby móc nadal oglądać swoje zmiany, a potem zsynchronizuj.",
+  "2b2c12650cd96d4d": "Te zmiany wysłała inna wersja Weavera, a Onshape zmienił się od tego czasu. Odrzuć je, a potem zastosuj ponownie.",
   "5b2a10b3ed33e2fb": "Te zmiany już scalono. Zsynchronizuj przed ponownym zastosowaniem.",
   "c3f79d31f6fd36ea": "Wcześniejsze zmiany scalono, a wersję roboczą edytowano po ich zastosowaniu. Synchronizacja usunie nowsze zmiany.",
   "3169b7dff23bd2fe": [
@@ -4677,6 +4678,7 @@
   "d8c4925329e074a3": "Onshape nie przyjmuje teraz więcej żądań.",
   "458d38b6590dcbe3": "Otwórz Onshape w aplikacji desktopowej Weaver, a potem spróbuj ponownie.",
   "af8be74c3ae6242e": "Otwórz Onshape, a potem spróbuj ponownie.",
+  "f5e20fb3f068c8be": "Wcześniejsza wersja Weavera nie mogła tego zrobić. Spróbuj ponownie.",
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",

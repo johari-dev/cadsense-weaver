@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { CadError, type CadRequestError } from "@t3tools/contracts";
+import { CadError, type CadRequestError, OnshapeApiVersion } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural } from "gt-react";
 
@@ -58,9 +58,17 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(
         msg("These changes have moved on since you last saw them. Look again before you decide."),
       );
-    case "synced-by-older-app":
+    case "draft-of-other-app":
       return resolve(
-        msg("An earlier version of Weaver read this Part Studio. Sync, then apply again."),
+        msg(
+          "Another version of Weaver read this Part Studio, and it has changed in Onshape since. Save a milestone to keep your changes to look at, then sync.",
+        ),
+      );
+    case "batch-of-other-app":
+      return resolve(
+        msg(
+          "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
+        ),
       );
     case "already-merged":
       return resolve(msg("These changes were already merged. Sync before you apply again."));
@@ -112,6 +120,9 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
           : msg("Open Onshape, then try again."),
       )}`;
     case "OnshapeVersionMismatchError":
+      // Saved by the version before an update, which has put it right.
+      if (error.actual === OnshapeApiVersion.literal)
+        return resolve(msg("An earlier version of Weaver could not do this. Try again."));
       return resolve(
         msg("Onshape has changed and this app does not support it yet. Update the app."),
       );
