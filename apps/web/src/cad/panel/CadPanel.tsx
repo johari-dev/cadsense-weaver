@@ -1,0 +1,520 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { CadBatch, CadBatchId, CadModelSource, ScopedThreadRef } from "@t3tools/contracts";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { ChevronDownIcon, LinkIcon } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import {
+  type EnvironmentQueryView,
+  useEnvironmentQuery,
+  useEnvironmentQueryData,
+} from "../../state/query";
+import { cn } from "../../lib/utils";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
+import { CadChangeList } from "./CadChangeList";
+import { cadEnvironment } from "./cadEnvironment";
+import { cadFailureText } from "./cadErrorText";
+import { isWorking, openingSource, shownBatch } from "./cadStage";
+import { CadSyncButton } from "./CadSyncButton";
+import { type CadModelPhase, cadPanelSlots } from "./slots";
+import { CAD_SURFACE_CLASS } from "./surface";
+import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
+
+interface CadPanelProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+}
+
+/** One thread's Part Studio: the model fills the panel and everything else floats over it. */
+export default function CadPanel({ threadRef, visible }: CadPanelProps) {
+  const { environmentId, threadId } = threadRef;
+  const target = { environmentId, input: { threadId } };
+  const gt = useGT();
+  const messages = useMessages();
+  const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
+  const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
+  /** The batch whose rebuilt model the user turned off, to look at the synced one. */
+  const [comparing, setComparing] = useState<CadBatchId | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+
+  const content = () => {
+    if (localCopy.data === null) {
+      return localCopy.failure === null ? (
+        <Centered title={gt`Loading`} />
+      ) : (
+        <Centered
+          title={gt`The CAD panel could not open`}
+          text={cadFailureText(localCopy.failure, messages)}
+        >
+          <RetryButton onClick={localCopy.refresh} />
+        </Centered>
+      );
+    }
+    const { copy, syncing } = localCopy.data;
+    if (copy === null) {
+      return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
+    }
+    // Null also means no batch, so only a first answer says which model to open on.
+    if (!batchQuery.isSuccess && batchQuery.failure === null) {
+      return <Centered title={gt`Loading`} />;
+    }
+    const batch = batchQuery.data;
+    const opening = openingSource(batch);
+    const source: CadModelSource = comparing === batch?.batchId ? { _tag: "synced" } : opening;
+    return (
+      <cadPanelSlots.Model
+        threadRef={threadRef}
+        visible={visible}
+        source={source}
+        revision={
+          source._tag === "batch"
+            ? (batch?.branchWorkspaceId ?? source.batchId)
+            : copy.source.microversionId
+        }
+      >
+        {(phase) => (
+          <OpenedPartStudio
+            key={threadKey}
+            threadRef={threadRef}
+            syncing={syncing}
+            workingFilesProblem={copy.workingFilesProblem}
+            batchQuery={batchQuery}
+            phase={phase}
+            source={source}
+            onCompare={
+              opening._tag === "batch"
+                ? (next) => setComparing(next === "synced" ? opening.batchId : null)
+                : null
+            }
+          />
+        )}
+      </cadPanelSlots.Model>
+    );
+  };
+
+  return (
+    <section
+      aria-label={localCopy.data?.copy ? gt`CAD: ${{ name: localCopy.data.copy.name }}` : gt`CAD`}
+      className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs"
+    >
+      {content()}
+    </section>
+  );
+}
+
+const useOnshapeSession = ({ environmentId }: ScopedThreadRef) =>
+  useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} }));
+
+function Centered(props: {
+  readonly title: string;
+  readonly text?: string;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className="flex h-full items-center justify-center overflow-y-auto p-5 scrollbar-gutter-both">
+      <div className="flex w-full max-w-82 flex-col items-center gap-3.5 text-center">
+        <div role="status">
+          <h2 className="text-sm font-medium">{props.title}</h2>
+          {props.text ? <p className="text-muted-foreground">{props.text}</p> : null}
+        </div>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+const RetryButton = (props: { readonly onClick: () => void }) => (
+  <Button size="xs" variant="outline" onClick={props.onClick}>
+    <T>Try again</T>
+  </Button>
+);
+
+const SignInButton = (props: { readonly signIn: () => void }) => (
+  <Button size="xs" onClick={props.signIn}>
+    <T>Sign in to Onshape</T>
+  </Button>
+);
+
+/** Before the first import: sign in, then paste a link. */
+function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly syncing: boolean }) {
+  const session = useOnshapeSession(props.threadRef);
+  const actions = useCadActions(props.threadRef);
+  const { signIn } = cadPanelSlots;
+  const gt = useGT();
+  const messages = useMessages();
+  if (session.data === null) {
+    return session.failure === null ? (
+      <Centered title={gt`Loading`} />
+    ) : (
+      <Centered
+        title={gt`Weaver cannot reach Onshape here`}
+        text={cadFailureText(session.failure, messages)}
+      />
+    );
+  }
+  switch (session.data._tag) {
+    case "signed-out":
+      return (
+        <Centered
+          title={gt`Sign in to open a Part Studio`}
+          text={gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`}
+        >
+          {signIn === null ? null : <SignInButton signIn={signIn} />}
+        </Centered>
+      );
+    case "signed-in":
+      return <ImportForm syncing={props.syncing} actions={actions} />;
+  }
+}
+
+function ImportForm(props: { readonly syncing: boolean; readonly actions: CadActions }) {
+  const { actions } = props;
+  const gt = useGT();
+  const [url, setUrl] = useState("");
+  const errorId = useId();
+  const busy = props.syncing || actions.pending !== null;
+  return (
+    <Centered
+      title={busy ? gt`Opening the Part Studio` : gt`Open a Part Studio`}
+      text={
+        busy
+          ? gt`Weaver is reading it from Onshape.`
+          : gt`Weaver keeps a local copy. Changes stay here until you apply them.`
+      }
+    >
+      <form
+        className="flex w-full gap-1.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && url.trim() !== "") void actions.importPartStudio(url.trim());
+        }}
+      >
+        <InputGroup className="min-w-0 flex-1">
+          <InputGroupAddon>
+            <LinkIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            size="sm"
+            type="url"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            readOnly={busy}
+            maxLength={2048}
+            aria-label={gt`Onshape Part Studio link`}
+            aria-invalid={actions.failed !== null}
+            aria-describedby={actions.failed === null ? undefined : errorId}
+            placeholder={gt`Paste an Onshape Part Studio link`}
+          />
+        </InputGroup>
+        <Button type="submit" size="sm" disabled={busy || url.trim() === ""}>
+          <T>Open</T>
+        </Button>
+      </form>
+      <ActionFailure id={errorId} actions={actions} />
+    </Centered>
+  );
+}
+
+const FAILED_TITLES = {
+  import: msg("Could not open the Part Studio."),
+  sync: msg("Could not sync."),
+  apply: msg("Could not apply."),
+  merge: msg("Could not merge."),
+  discard: msg("Could not delete the temporary branch."),
+} satisfies Record<CadAction, unknown>;
+
+function ActionFailure(props: { readonly actions: CadActions; readonly id?: string }) {
+  const messages = useMessages();
+  const { failed } = props.actions;
+  if (failed === null) return null;
+  return (
+    <p id={props.id} role="alert" className="text-destructive-foreground">
+      {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
+    </p>
+  );
+}
+
+/** Everything that floats over the model. */
+function OpenedPartStudio(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly syncing: boolean;
+  readonly workingFilesProblem: string | null;
+  readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
+  readonly phase: CadModelPhase;
+  readonly source: CadModelSource;
+  /** Null while there is only one model to show. */
+  readonly onCompare: ((next: CadModelSource["_tag"]) => void) | null;
+}) {
+  const { threadRef, syncing, batchQuery, phase, source } = props;
+  const { environmentId, threadId } = threadRef;
+  const target = { environmentId, input: { threadId } };
+  const messages = useMessages();
+  const actions = useCadActions(threadRef);
+  const signedOut = useOnshapeSession(threadRef).data?._tag === "signed-out";
+  const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
+  const history = useEnvironmentQueryData(cadEnvironment.history(target));
+  const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
+    reportFailure: false,
+  });
+  const updateDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const [dismissed, setDismissed] = useState<CadBatchId | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const holdsFocus = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pressed button goes away with the state it acted on, which drops the browser's focus to the page
+  useEffect(() => {
+    const element = root.current;
+    if (element && holdsFocus.current && element.ownerDocument.activeElement?.tagName === "BODY") {
+      element.focus({ preventScroll: true });
+    }
+  });
+
+  const draft = draftQuery.data;
+  const batch = shownBatch(batchQuery.data, draft, dismissed);
+  const failure = draft === null ? draftQuery.failure : batchQuery.failure;
+  const { signIn, EditLayer } = cadPanelSlots;
+  const notices = (
+    <>
+      {signedOut ? (
+        <p className="flex flex-wrap items-center gap-2">
+          <T>You are signed out of Onshape.</T>
+          {signIn === null ? null : <SignInButton signIn={signIn} />}
+        </p>
+      ) : null}
+      <ActionFailure actions={actions} />
+    </>
+  );
+
+  return (
+    <div
+      ref={root}
+      tabIndex={-1}
+      className="pointer-events-none absolute inset-0 outline-none"
+      onFocus={() => (holdsFocus.current = true)}
+      onBlur={() => (holdsFocus.current = false)}
+    >
+      {draft === null ? null : (
+        <EditLayer
+          threadRef={threadRef}
+          draft={draft}
+          history={history ?? []}
+          readVersion={async (revision) => {
+            const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
+            return result._tag === "Success" ? result.value.workingFeatures : null;
+          }}
+          readOnly={batch !== null && isWorking(batch.state)}
+          toolbar={batch === null && !isLoading(phase)}
+          updateDraft={(input) => updateDraft({ environmentId, input })}
+        />
+      )}
+      <BatchAnnouncement batch={batch} />
+      <div className="absolute inset-x-2.5 top-2.5 flex flex-col items-end gap-1.5 *:pointer-events-auto">
+        {/* Applying before the last batch is known could start on top of unfinished work. */}
+        {batch !== null || draft === null || batchQuery.failure !== null ? null : (
+          <DraftControls draft={draft} syncing={syncing} signedOut={signedOut} actions={actions} />
+        )}
+        <Notice show={batch === null && (signedOut || actions.failed !== null)}>{notices}</Notice>
+        <Notice show={failure !== null}>
+          <p role="alert">{failure === null ? null : cadFailureText(failure, messages)}</p>
+          <RetryButton
+            onClick={() => {
+              draftQuery.refresh();
+              batchQuery.refresh();
+            }}
+          />
+        </Notice>
+        <Notice show={props.workingFilesProblem !== null}>
+          <p>
+            <T>Some edits to the working files could not be read, so they are not in the draft.</T>
+          </p>
+          <p className="wrap-anywhere text-muted-foreground">{props.workingFilesProblem}</p>
+        </Notice>
+      </div>
+      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 *:pointer-events-auto @xl:contents">
+        <div className="flex max-w-full flex-col items-center gap-2 @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
+          <ModelNote phase={phase} source={source} />
+          {props.onCompare === null ? null : (
+            <VersionSwitch source={source} onChange={props.onCompare} />
+          )}
+          {batch === null && draft !== null && draft.operations.length > 0 && phase === "live" ? (
+            // Clear of the editing toolbar.
+            <p className="mb-11 text-center text-muted-foreground">
+              <T>The model does not show your changes yet.</T>
+            </p>
+          ) : null}
+        </div>
+        {batch === null ? null : (
+          <div className="flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
+            <CadBatchCard
+              key={batch.batchId}
+              batch={batch}
+              draft={draft}
+              syncing={syncing}
+              actions={actions}
+              notices={notices}
+              onDismiss={() => setDismissed(batch.batchId)}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
+  const title = useBatchTitle();
+  return (
+    <p role="status" className="sr-only">
+      {batch === null ? null : title(batch)}
+    </p>
+  );
+}
+
+const Notice = (props: { readonly show: boolean; readonly children: ReactNode }) =>
+  props.show ? (
+    <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}>
+      {props.children}
+    </div>
+  ) : null;
+
+/** The draft's changes and the ways to send them or read Onshape again. */
+function DraftControls(props: {
+  readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
+  readonly syncing: boolean;
+  readonly signedOut: boolean;
+  readonly actions: CadActions;
+}) {
+  const { draft, syncing, signedOut, actions } = props;
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const count = draft.operations.length;
+  const sync = signedOut ? null : (
+    <CadSyncButton draft={draft} syncing={syncing} actions={actions} />
+  );
+  if (count === 0) return sync;
+  return (
+    <>
+      <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-1 p-0.5")}>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          {gt`${plural(
+            { count },
+            { one: part`${{ count }} change`, other: part`${{ count }} changes` },
+          )}`}
+          <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
+        </Button>
+        {signedOut ? null : (
+          <Button
+            size="xs"
+            disabled={syncing || actions.pending !== null}
+            onClick={() => void actions.apply(draft.revision)}
+          >
+            <T>Apply</T>
+          </Button>
+        )}
+      </div>
+      {open ? (
+        <div
+          id={listId}
+          className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col gap-1 py-1.5")}
+        >
+          <CadChangeList operations={draft.operations} baseFeatures={draft.baseFeatures} />
+          <div className="flex justify-end border-t border-border/60 px-1.5 pt-1.5">{sync}</div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function isLoading(phase: CadModelPhase): boolean {
+  switch (phase) {
+    case "loading":
+    case "still":
+      return true;
+    case "live":
+    case "empty":
+    case "failed":
+      return false;
+  }
+}
+
+const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");
+
+/** Says so whenever the model on screen is not live. */
+function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadModelSource }) {
+  switch (props.phase) {
+    case "loading":
+      return (
+        <p role="status" className={NOTE_CLASS}>
+          <T>Loading the model</T>
+        </p>
+      );
+    case "still":
+      return (
+        <p role="status" className={NOTE_CLASS}>
+          <T>Loading the model. This is your last view of it.</T>
+        </p>
+      );
+    case "failed":
+      return (
+        <p role="alert" className={NOTE_CLASS}>
+          <T>The model could not be shown. Your draft is safe.</T>
+        </p>
+      );
+    case "empty":
+      return (
+        <p role="status" className={NOTE_CLASS}>
+          {props.source._tag === "batch" ? (
+            <T>Weaver could not read the model with your changes. The check still counts.</T>
+          ) : (
+            <T>There is no model to show yet.</T>
+          )}
+        </p>
+      );
+    case "live":
+      return null;
+  }
+}
+
+/** Compares what Onshape rebuilt on the temporary branch with the version last synced. */
+function VersionSwitch(props: {
+  readonly source: CadModelSource;
+  readonly onChange: (next: CadModelSource["_tag"]) => void;
+}) {
+  const gt = useGT();
+  const shown = props.source._tag;
+  return (
+    <div className={cn(NOTE_CLASS, "flex flex-wrap items-center justify-center gap-2 py-1.5")}>
+      <ToggleGroup
+        aria-label={gt`Model to show`}
+        value={[shown]}
+        onValueChange={([next]) => {
+          if (next === "synced" || next === "batch") props.onChange(next);
+        }}
+      >
+        <Toggle value="batch">
+          <T>With changes</T>
+        </Toggle>
+        <Toggle value="synced">
+          <T>Synced</T>
+        </Toggle>
+      </ToggleGroup>
+      <span
+        role="status"
+        className={shown === "batch" ? "text-warning-foreground" : "text-muted-foreground"}
+      >
+        {shown === "batch" ? <T>Not merged yet</T> : <T>Without your changes</T>}
+      </span>
+    </div>
+  );
+}

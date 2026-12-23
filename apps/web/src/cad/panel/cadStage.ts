@@ -1,0 +1,76 @@
+import type {
+  CadBatch,
+  CadBatchState,
+  CadDraft,
+  CadFeatureProblem,
+  CadModelSource,
+} from "@t3tools/contracts";
+
+/** The merge is in Onshape, and the local copy still starts from the version before it. */
+export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
+  draft !== null &&
+  draft.manifest.source.elementId === batch.plan.source.elementId &&
+  draft.manifest.source.microversionId === batch.plan.source.microversionId;
+
+/** The batch the panel is about, or null when it is about the draft. */
+export function shownBatch(
+  batch: CadBatch | null,
+  draft: CadDraft | null,
+  dismissedBatchId: string | null,
+): CadBatch | null {
+  if (batch === null) return null;
+  switch (batch.state._tag) {
+    case "draft":
+    case "applying":
+    case "checking":
+    case "conflicted":
+    case "ready-to-merge":
+    case "merging":
+    case "merged-unverified":
+    case "failed":
+    case "interrupted":
+      return batch;
+    case "merged":
+    case "merged-broken": {
+      // Until the local copy catches up, its changes are already in Onshape and must not look pending.
+      if (isCopyBehind(batch, draft)) return batch;
+      const movedOn = draft !== null && draft.operations.length > 0;
+      return movedOn || batch.batchId === dismissedBatchId ? null : batch;
+    }
+    case "discarded":
+      return null;
+  }
+}
+
+/** Nothing may edit the draft or start other work while Onshape is being written to. */
+export function isWorking(state: CadBatchState): boolean {
+  switch (state._tag) {
+    case "draft":
+    case "applying":
+    case "checking":
+    case "merging":
+      return true;
+    case "conflicted":
+    case "ready-to-merge":
+    case "merged-unverified":
+    case "merged":
+    case "merged-broken":
+    case "failed":
+    case "interrupted":
+    case "discarded":
+      return false;
+  }
+}
+
+/**
+ * What the panel shows first: the branch's model once Onshape has rebuilt every change on it and until
+ * main has them, and otherwise the synced one.
+ */
+export const openingSource = (batch: CadBatch | null): CadModelSource =>
+  batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging"
+    ? { _tag: "batch", batchId: batch.batchId }
+    : { _tag: "synced" };
+
+/** The batch broke this feature. */
+export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>
+  !brokenBefore && (status === "ERROR" || status === "UNKNOWN");

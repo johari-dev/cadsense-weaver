@@ -1,0 +1,223 @@
+// The server's CAD side for panel scenarios: it answers the real RPCs from one state a test sets,
+// and records every call that would reach Onshape.
+import {
+  CAD_WS_METHODS,
+  type CadApplyInput,
+  type CadBatch,
+  CadBatchId,
+  type CadBatchInput,
+  type CadBatchState,
+  type CadDraft,
+  type CadError,
+  type CadFeatureProblem,
+  type CadImportInput,
+  type CadLocalCopyStatus,
+  type CadLocalError,
+  type CadOperation,
+  type CadSyncInput,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  type OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+  type OnshapeSession,
+  OnshapeUserId,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import { answerRpc } from "./fakeEnvironment";
+
+const id = (digit: string) => digit.repeat(24);
+export const SYNCED = OnshapeMicroversionId.make(id("a"));
+export const MOVED = OnshapeMicroversionId.make(id("b"));
+
+const source = {
+  documentId: OnshapeDocumentId.make(id("1")),
+  workspaceId: OnshapeWorkspaceId.make(id("2")),
+  elementId: OnshapeElementId.make(id("3")),
+  microversionId: SYNCED,
+};
+
+const feature = (
+  featureId: string,
+  featureType: string,
+  name: string,
+  sizes: Record<string, string> = {},
+): OnshapeFeature => ({
+  featureId: OnshapeFeatureId.make(featureId),
+  featureType,
+  name,
+  parameters: Object.entries(sizes).map(([parameterId, expression]) => ({
+    btType: "BTMParameterQuantity-147",
+    parameterId,
+    expression,
+  })),
+});
+
+const BASE = [
+  feature("outline", "newSketch", "Plate outline"),
+  feature("plate", "extrude", "Plate", { depth: "0.1875 in" }),
+  feature("bore", "hole", "Bearing bore", { holeDiameterV3: "1.125 in" }),
+  feature("bolts", "hole", "Bolt holes", { holeDiameterV3: "0.191 in" }),
+  feature("lead-in", "fillet", "Bore lead-in", { radius: "0.020 in" }),
+];
+
+/** Two edits by the user and one by an agent. Nothing in a draft tells them apart. */
+export const CHANGES: ReadonlyArray<CadOperation> = [
+  { _tag: "update-feature", feature: feature("plate", "extrude", "Plate", { depth: "0.250 in" }) },
+  {
+    _tag: "update-feature",
+    feature: feature("bore", "hole", "Bearing bore", { holeDiameterV3: "1.250 in" }),
+  },
+  {
+    _tag: "add-feature",
+    feature: feature("hole-4", "hole", "Hole 4", { holeDiameterV3: "0.191 in" }),
+    afterFeatureId: OnshapeFeatureId.make("bolts"),
+  },
+];
+
+export const draftOf = (
+  operations: ReadonlyArray<CadOperation>,
+  revision: number,
+  microversionId = SYNCED,
+): CadDraft => ({
+  manifest: {
+    formatVersion: 1,
+    name: "Gearbox plate",
+    source: { ...source, microversionId },
+    accountId: OnshapeUserId.make(id("4")),
+    apiVersion: "v17",
+    serializationVersion: "1.2.26",
+    libraryVersion: 0,
+    featureStatuses: {},
+    syncedAt: "2026-03-17T19:12:28.000Z",
+  },
+  baseFeatures: BASE,
+  workingFeatures: BASE,
+  variableTables: [],
+  revision,
+  operations,
+  workingFilesProblem: null,
+});
+
+export const batchOf = (
+  state: CadBatchState,
+  fields: Partial<Omit<CadBatch, "state">> = {},
+): CadBatch => ({
+  batchId: CadBatchId.make("batch-1"),
+  plan: { source, draftRevision: 3, operations: CHANGES },
+  state,
+  branchWorkspaceId: OnshapeWorkspaceId.make(id("5")),
+  checkedAgainst: SYNCED,
+  featureIds: {},
+  createdAt: "2026-03-17T19:12:28.000Z",
+  ...fields,
+});
+
+export const problem = (fields: Partial<CadFeatureProblem> = {}): CadFeatureProblem => ({
+  featureId: OnshapeFeatureId.make("lead-in"),
+  name: "Bore lead-in",
+  featureType: "fillet",
+  status: "ERROR",
+  reason: "The edge this fillet used no longer exists.",
+  parameterId: "entities",
+  operationIndex: null,
+  brokenBefore: false,
+  ...fields,
+});
+
+export interface CadWorld {
+  readonly session: OnshapeSession;
+  readonly draft: CadDraft | null;
+  readonly syncing: boolean;
+  readonly batch: CadBatch | null;
+}
+
+type OnshapeWork =
+  | { readonly method: "import"; readonly input: CadImportInput }
+  | { readonly method: "sync"; readonly input: CadSyncInput }
+  | { readonly method: "apply"; readonly input: CadApplyInput }
+  | { readonly method: "merge"; readonly input: CadBatchInput }
+  | { readonly method: "discard"; readonly input: CadBatchInput };
+
+const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
+  copy: draft && {
+    name: draft.manifest.name,
+    source: draft.manifest.source,
+    syncedAt: draft.manifest.syncedAt,
+    draftRevision: draft.revision,
+    operationCount: draft.operations.length,
+    workingFilesProblem: draft.workingFilesProblem,
+  },
+  syncing,
+});
+
+const EMPTY: CadWorld = {
+  session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
+  draft: null,
+  syncing: false,
+  batch: null,
+};
+// Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
+const world = Effect.runSync(SubscriptionRef.make(EMPTY));
+
+export function installFakeCad(initial: Partial<CadWorld> = {}) {
+  Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
+  const calls: OnshapeWork[] = [];
+  let refusal: CadError | CadLocalError | null = null;
+  const pick = <A>(select: (state: CadWorld) => A) =>
+    SubscriptionRef.changes(world).pipe(Stream.map(select), Stream.changes);
+  const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
+    Effect.suspend((): Effect.Effect<A, CadError | CadLocalError> => {
+      calls.push(call);
+      return refusal === null ? answer : Effect.fail(refusal);
+    });
+  // A click on a batch that is not there would be the panel's mistake.
+  const currentBatch = Effect.suspend(() => {
+    const { batch } = SubscriptionRef.getUnsafe(world);
+    return batch === null ? Effect.die("no batch") : Effect.succeed(batch);
+  });
+  const answers = [
+    answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
+    answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
+    answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
+    answerRpc(CAD_WS_METHODS.readDraft, () =>
+      Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
+    ),
+    answerRpc(CAD_WS_METHODS.readHistory, () => Effect.succeed([])),
+    answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
+      work({ method: "import", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.sync, (input: CadSyncInput) =>
+      work({ method: "sync", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.apply, (input: CadApplyInput) =>
+      work(
+        { method: "apply", input },
+        Effect.succeed(batchOf({ _tag: "applying", appliedOperations: 0 })),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.merge, (input: CadBatchInput) =>
+      work({ method: "merge", input }, currentBatch),
+    ),
+    answerRpc(CAD_WS_METHODS.discard, (input: CadBatchInput) =>
+      work({ method: "discard", input }, currentBatch),
+    ),
+  ];
+  return {
+    /** Everything the panel asked Onshape to do, oldest first. */
+    calls,
+    set: (next: Partial<CadWorld>) =>
+      Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
+    /** Fails every later call to Onshape with this, until null. */
+    refuse: (error: CadError | null) => {
+      refusal = error;
+    },
+    [Symbol.dispose]: () => {
+      for (const answer of answers) answer[Symbol.dispose]();
+    },
+  };
+}

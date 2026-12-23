@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type ClientGuardedRpcTag,
+  CAD_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -73,7 +74,10 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribePreviewEvents
   | typeof WS_METHODS.subscribeHtmlPreviewTheme
-  | typeof WS_METHODS.subscribeResourceTelemetry;
+  | typeof WS_METHODS.subscribeResourceTelemetry
+  | typeof CAD_WS_METHODS.subscribeSession
+  | typeof CAD_WS_METHODS.subscribeLocalCopy
+  | typeof CAD_WS_METHODS.subscribeBatch;
 
 export type EnvironmentStreamRpcTag = EnvironmentSubscriptionRpcTag;
 

@@ -2429,6 +2429,108 @@
   "41641060bcd240e1": ["Sökningen är begränsad till ", ["count"], " tecken."],
   "78d84dfb70888176": "Miljöbegäran misslyckades.",
   "78a3c5c5e2ef4710": "Den här anslutningen kan inte ändra trådar eller projekt.",
+  "6e9011b6403c3131": "Onshape skapade inte den tillfälliga grenen",
+  "c7d49a59ffcb6d97": "Onshape avvisade en ändring",
+  "c03f53e1fd69f1af": "Onshape kunde inte kontrollera ändringarna",
+  "e7f3379a0027ad26": "Onshape avvisade sammanslagningen",
+  "cc16bd014629c258": "Onshape tog inte bort den tillfälliga grenen",
+  "50c9c58a16e62511": "Ändringarna gick inte att bygga om",
+  "774362878616028a": [["name"], " gick inte att bygga om"],
+  "3048e6f34e67028e": [["count"], " funktioner gick inte att bygga om"],
+  "3b875e4979a798c4": "Ändringarna tillämpades inte",
+  "e8d8915a4fcaf776": "Kontrollerar i Onshape",
+  "d5f4d3f37dbe449a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konflikt med Onshape"],
+        "other": [["count"], " konflikter med Onshape"]
+      }
+    ]
+  ],
+  "cd5ecc149906cb2e": "Redo att slås samman",
+  "f76849bae0544ee1": "Slår samman till din huvudarbetsyta",
+  "dfad555b47820975": "Sammanslaget, inte kontrollerat ännu",
+  "d60b6b409d88cae5": "Sammanslaget",
+  "efe729776443333a": ["Sammanslaget, men ", ["name"], " fungerar inte längre"],
+  "8cb9d607b9b00169": "Sammanslaget, men vissa funktioner fungerar inte längre",
+  "aae3b11f604b07ac": "Tappade kontakten under sammanslagningen",
+  "8ffce154133b6216": "Tappade kontakten under tillämpningen",
+  "3cbc97f9fabbdbea": "Kasserat",
+  "86915327e6ba860b": "Skapa en tillfällig gren",
+  "e5f63f225c4e0bb1": ["Skicka ändringar, ", ["sent"], " av ", ["total"]],
+  "df93f8f56248b1f3": "Bygg om alla funktioner",
+  "d988300118aca95b": "Funktioner med problem",
+  "3fc5c982f4e884b2": "Ta bort den tillfälliga grenen?",
+  "b7c7035b1f232b87": "Gå tillbaka till ditt utkast?",
+  "df08b958e8a55894": "Ditt utkast behåller sina ändringar, så du kan redigera dem och tillämpa igen. Din huvudarbetsyta är oförändrad.",
+  "24894c6827082fb9": "Ta bort gren",
+  "2fbd421139ce3c29": "Gå tillbaka",
+  "7f592dbf86d985e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slå samman ", ["count"], " ändring"],
+        "other": ["Slå samman ", ["count"], " ändringar"]
+      }
+    ]
+  ],
+  "c48605b120b24f1f": "Slå samman till din huvudarbetsyta?",
+  "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
+  "01221f0f8bc33c79": "Tillbaka till utkastet",
+  "db319a6f2f0a5ac9": [
+    "De här funktionerna gick inte att bygga om i Onshape efter utkastets ändringar: ",
+    ["names"],
+    ". Ta reda på varför och rätta utkastet."
+  ],
+  "54aa046892677e0e": "Försök igen",
+  "2c0ba99068606e4d": [
+    "Utkastet är i konflikt med nyare ändringar i Onshape för de här funktionerna: ",
+    ["names"],
+    ". Hjälp mig att lösa det."
+  ],
+  "e1609479ef833e4e": "Konflikter",
+  "8da2cb2319c96a81": "Kassera",
+  "a7b54d86002d3d2f": [
+    "Efter sammanslagningen är de här funktionerna trasiga i Onshapes huvudarbetsyta: ",
+    ["names"],
+    ". Ta reda på varför och rätta dem i utkastet."
+  ],
+  "f615a29453a4740b": "Kontrollera och fortsätt",
+  "0ee4ae0e083e1d07": "Din huvudarbetsyta är oförändrad.",
+  "9262a0c62d753c7d": "Hade redan det här problemet före dina ändringar.",
+  "220dd709fd1254db": "Onshape angav ingen orsak.",
+  "38a0133bac4562ca": "En annan ändring i utkastet orsakade det.",
+  "24042b75dca973e0": "Du tog bort den, och någon redigerade den i Onshape.",
+  "2a9613effdf7cc1f": "Du redigerade den, och någon tog bort den i Onshape.",
+  "7fd3732c01edb54b": [
+    "Båda sidor ändrade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "8defb90bbdad952e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " här och ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " i Onshape."
+  ],
+  "f47b3a43fabab92a": "Fråga agenten",
   "5c2718d4f7ef8bb4": "Autentiseringen misslyckades.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -3876,6 +3978,128 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Ansluter…",
   "fb4516dffeebe159": "Klar",
+  "d31e8bf6d3330003": [
+    "Onshape angav ingen orsak (kod ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "98c7d361d995c4d4": "Någon har ändrat samma saker i Onshape sedan du senast synkroniserade.",
+  "7b123455d6de8716": "Gå tillbaka till ditt utkast, ta bort de här ändringarna och tillämpa igen.",
+  "0d234fc2460e727b": "Alla funktioner byggdes om på den tillfälliga grenen.",
+  "cd6272a0bfd4b1bf": "Dina ändringar förstörde inget på den tillfälliga grenen.",
+  "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
+  "1915fa707a221776": "Utkastet ändrades efter den här kontrollen. Sammanslagningen tar inte med de nyare ändringarna.",
+  "db2491c45e7d72ff": "Det här går inte att avbryta.",
+  "22feb9c247a9ee77": "Din huvudarbetsyta har ändringarna. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där. Öppna den i Onshape för att vara säker.",
+  "7eee6d4e65d04cca": "Din huvudarbetsyta har ändringarna, och inget gick sönder.",
+  "c202af51b821f212": "Någon sparade i Onshape precis före sammanslagningen, så deras ändringar och dina kombinerades. Granska resultatet i Onshape.",
+  "bf7fe2c2c97f3549": "Din huvudarbetsyta har ändringarna. Rätta dem här och tillämpa igen, eller återställ den tidigare versionen från dokumentets historik i Onshape.",
+  "5f0ddf16edc515d0": "Kontrollera Onshape",
+  "b40eb841c52ffd48": "Din huvudarbetsyta kanske har ändringarna, kanske inte. Kontrollera innan du gör något annat.",
+  "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
+  "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
+  "09763c231b8c2625": ["Tidigare ", ["value"]],
+  "bdad1a43dd00bd8f": "Ändringar",
+  "19d4b890532a5103": "Tillagd",
+  "d6c8fad26b565faa": "Borttagen",
+  "43327e5f20dcd255": "Redigerad",
+  "9c39f79714e552f3": "Undertryckt",
+  "de02d28b79b5c4bf": "Inte längre undertryckt",
+  "6e57dc3c1bf5c113": "Det gick inte att öppna Part Studio.",
+  "1649c97966fd5933": "Det gick inte att synkronisera.",
+  "ee3c39fc7f90233e": "Det gick inte att tillämpa.",
+  "ce0f9fc4dc271bdf": "Det gick inte att slå samman.",
+  "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
+  "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
+  "4dee5b05d907e4dd": ["CAD: ", ["name"]],
+  "3cd5655c19b9e56a": "CAD",
+  "b8b7e55e859d6fa6": "Weaver kan inte nå Onshape här",
+  "c72fa6fca71a90b2": "Logga in för att öppna en Part Studio",
+  "389cde33ff35694b": "Du loggar in på Onshapes egen sida, i en separat webbläsarprofil som agenter inte kan öppna.",
+  "123244ed4f04afb6": "Öppnar Part Studio",
+  "b0f1adb2d72f219f": "Öppna en Part Studio",
+  "eac3fdbd54f6745c": "Weaver läser den från Onshape.",
+  "2b81b2a1e6dbbca4": "Weaver behåller en lokal kopia. Ändringarna stannar här tills du tillämpar dem.",
+  "823ac4923057da19": "Länk till Part Studio i Onshape",
+  "96819f7d630127c1": "Klistra in en länk till en Part Studio i Onshape",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ändring"],
+        "other": [["count"], " ändringar"]
+      }
+    ]
+  ],
+  "8fba3c0d14789cf4": "Modell som visas",
+  "ffe3e64f5d8f1328": "Logga in på Onshape",
+  "115c69de3202f664": "Öppna",
+  "f528505b2ec9ed59": "Du är utloggad från Onshape.",
+  "8dcf627129ce8689": "Vissa ändringar i arbetsfilerna kunde inte läsas, så de finns inte i utkastet.",
+  "5e4bd493da5d7ffe": "Modellen visar inte dina ändringar ännu.",
+  "e321d312eb7386a8": "Tillämpa",
+  "edd1de301d7731b6": "Läser in modellen",
+  "59943ef3d2b22064": "Läser in modellen. Det här är din senaste vy av den.",
+  "015b26723fc334ee": "Modellen kunde inte visas. Ditt utkast är säkert.",
+  "9d4ca5bfe0e839ba": "Weaver kunde inte läsa modellen med dina ändringar. Kontrollen gäller ändå.",
+  "fe5edd4e8448009a": "Det finns ingen modell att visa ännu.",
+  "670722dfb01d3282": "Med ändringar",
+  "2641e96ead74fb75": "Synkroniserad",
+  "0f6b2643a191e0f1": "Inte sammanslaget ännu",
+  "e6a5d291a38344f1": "Utan dina ändringar",
+  "368eb73a01ecd1b4": "Synkronisera",
+  "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "a06b930b2948b089": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kassera ", ["count"], " ändring och synkronisera?"],
+        "other": ["Kassera ", ["count"], " ändringar och synkronisera?"]
+      }
+    ]
+  ],
+  "683dc366889aea12": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade.",
+  "8a578eea54700f6e": "Kassera ändringar och synkronisera",
+  "42faa3833abdafcd": "Synkroniserar",
+  "24ff6e2760fd26d8": "Synkronisera",
+  "21c06c0cf7db5f32": [
+    "Synkroniserad ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "62fdf315821def87": "Den här länken öppnar ingen Part Studio i Onshape.",
+  "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
+  "618565bc477744cc": "Utkastet har ändringar som skulle gå förlorade.",
+  "e8abd55ae337cb96": "Utkastet ändrades alldeles nyss. Granska ändringarna och försök igen.",
+  "197c19b16bd8486d": "Den här ändringen gäller en funktion som inte längre finns i utkastet.",
+  "64cd0c5464f738b3": "Den här ändringen passar inte utkastets funktioner.",
+  "149db350506fe249": "Den versionen av utkastet är inte längre tillgänglig.",
+  "e4d15e29411c364f": "Part Studio fortsatte att ändras medan Weaver läste den. Försök igen.",
+  "706830d48c877577": "Weaver kunde inte läsa eller spara den lokala kopian på den här datorn.",
+  "7117c16984e3a231": "Den här modellen är inte redo att visas.",
+  "85641bb750b41ecc": "Utkastet har inga ändringar att tillämpa.",
+  "a8af0705025a888f": "Slå först samman eller kassera de ändringar du redan har tillämpat.",
+  "638fd31ce6e2755e": "De här ändringarnas status är nu en annan, så det här går inte längre att göra.",
+  "0ff098528b476c91": "Den här versionen av appen kan inte göra det här ännu.",
+  "8edf81fc41a4fafd": "Du är utloggad från Onshape. Logga in för att fortsätta.",
+  "b9b28f2f7853bc91": "Den här Part Studio öppnades med ett annat Onshape-konto. Logga in med det kontot.",
+  "f14e820daf426ffc": "Onshape blockerade den här begäran.",
+  "041b87d934c17361": "Onshape begränsar antalet begäranden. Försök igen senare.",
+  "4576155d41be55a0": [
+    "Onshape begränsar antalet begäranden. Försök igen om ",
+    ["minutes"],
+    " min."
+  ],
+  "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
+  "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "4f612bf1873cfdc6": "Försöker igen…",
   "fe07417ad744e88c": "Agentåtkomst",
   "bb13948928f4ce11": "Installerar…",

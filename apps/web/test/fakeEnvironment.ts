@@ -4,6 +4,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -502,15 +503,14 @@ const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
 };
 
-// Unanswered calls stay pending, like a server that has not replied yet.
-const client = new Proxy(handlers, {
-  get: (target, method: string) =>
-    target[method] ??
-    (() => {
-      const rpc = WsRpcGroup.requests.get(method);
-      return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
-    }),
-});
+/** Unanswered calls stay pending, like a server that has not replied yet. */
+export const answerTo = (method: string): ((input: never) => unknown) =>
+  handlers[method] ??
+  (() => {
+    const rpc = WsRpcGroup.requests.get(method);
+    return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
+  });
+const client = new Proxy(handlers, { get: (_target, method: string) => answerTo(method) });
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
@@ -638,6 +638,27 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         message,
       }),
     ),
+  );
+}
+
+/** Sends one more piece of a thread's running reply, as a provider does while it streams. */
+export async function streamReply(threadId: ThreadId, text: string): Promise<void> {
+  const subscriber = threadSubscribers.get(threadId);
+  const runId = threads.find((thread) => thread.id === threadId)?.runs.at(-1)?.id;
+  if (!subscriber || !runId) throw new Error(`Thread ${threadId} is not open`);
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(subscriber, {
+      kind: "event",
+      sequence,
+      event: {
+        id: EventId.make(`stream-${sequence}`),
+        threadId,
+        occurredAt: AT,
+        type: "turn-item.updated",
+        payload: assistantItem(threadId, runId, `${threadId}-streaming`, 1_000, text, true),
+      },
+    }),
   );
 }
 
