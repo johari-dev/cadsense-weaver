@@ -1,9 +1,10 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import type * as Schema from "effect/Schema";
 
 import type { CadProblem } from "./check.ts";
 import { lengthOf } from "./expression.ts";
-import { inputsOf, isObject, type JsonObject } from "./feature.ts";
+import { inputsOf, isObject, type JsonObject, withoutNoise } from "./feature.ts";
 
 type Json = Schema.Json;
 type Point = readonly [x: number, y: number];
@@ -71,19 +72,31 @@ const queryOf = (parameter: JsonObject | undefined): string => {
   return queries.length === 1 && typeof text === "string" ? text : "";
 };
 
+/** Every function agents and recorded lists pick a sketch's face with. */
+const FACE_PICKS = new Set([
+  "qCreatedBy",
+  "qCapEntity",
+  "qParallelPlanes",
+  "qFarthestAlong",
+  "makeId",
+  "vector",
+]);
+
 /**
  * The readable pick of the face a sketch is on, or null when its origin may be elsewhere than the
  * part's origin seen straight on: a mate connector, for one, brings an origin of its own.
  */
 const faceOf = (sketch: OnshapeFeature, earlier: Features): string | null => {
   const query = queryOf(inputsOf(sketch.parameters).get("sketchPlane"));
-  const makers = [...query.matchAll(/makeId\("([^"]*)"\)/g)].map(([, id]) => id);
+  const functions = [...query.matchAll(/(\w+)\s*\(/g)].map(([, name]) => name ?? "");
+  const makers = [...query.matchAll(/makeId\(\s*"([^"]*)"\s*\)/g)].map(([, id]) => id ?? "");
   return makers.length > 0 &&
+    makers.length === functions.filter((name) => name === "makeId").length &&
+    functions.every((name) => FACE_PICKS.has(name)) &&
     query.includes("EntityType.FACE") &&
-    !query.includes("MATE_CONNECTOR") &&
     makers.every(
       (id) =>
-        ["Top", "Front", "Right"].includes(id ?? "") ||
+        ["Top", "Front", "Right"].includes(id) ||
         earlier.some(({ featureId, featureType }) => featureId === id && featureType === "extrude"),
     )
     ? query
@@ -155,7 +168,7 @@ const backwardsIn = (
         : pointElsewhere(query);
     };
     const [first, second] = [pointAt("First"), pointAt("Second")];
-    const [curve, other] = names.map((name) => curves.get(name ?? ""));
+    const [curve, other] = names.map((name) => (name === undefined ? undefined : curves.get(name)));
     const isAlone = !["localSecond", "externalFirst", "externalSecond"].some((id) =>
       inputs.has(id),
     );
@@ -250,6 +263,15 @@ export const backwardsDimensions = (
   const position = new Map<string, number>(
     features.map(({ featureId }, index) => [featureId, index]),
   );
+  /** Also when its sketch was deleted and added again under another id. */
+  const isOld = (sketchId: string, dimension: JsonObject) =>
+    draft.baseFeatures.some(({ featureId, constraints }) =>
+      objects(constraints).some(
+        (old) =>
+          (featureId === sketchId && old.entityId === dimension.entityId) ||
+          Equal.equals(withoutNoise(old), withoutNoise(dimension)),
+      ),
+    );
   /** Drawings of earlier sketches where every constraint holds, and null for the others. */
   const trusted = new Map<number, Drawing | null>();
   const trustedAt = (index: number) => {
@@ -292,10 +314,8 @@ export const backwardsDimensions = (
     };
 
     const found = backwardsIn(sketch, lengthsBefore(draft, earlier), pointElsewhere) ?? [];
-    const base = draft.baseFeatures.find(({ featureId }) => featureId === sketch.featureId);
-    const old = new Set(objects(base?.constraints).map(({ entityId }) => entityId));
     // Onshape solved the old ones, so the drawing is out of date, or one was turned on purpose.
-    if (found.some(({ dimension }) => old.has(dimension.entityId))) return [];
+    if (found.some(({ dimension }) => isOld(sketch.featureId, dimension))) return [];
     return found.map(({ dimension, direction, alignment, drawn }) => ({
       featureId: sketch.featureId,
       feature: sketch.name,

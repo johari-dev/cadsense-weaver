@@ -1378,17 +1378,52 @@ const leftAlone: Readonly<Record<string, ReadonlyArray<ReadonlyArray<object>>>> 
       ),
     ],
   ],
-  "is in a sketch on whichever mate connector is found": [
+  ...Object.fromEntries(
+    [
+      "qBodyType(qEverything(EntityType.FACE), BodyType.MATE_CONNECTOR)",
+      'qMateConnectorsOfParts(qOwnerBody(qCreatedBy(makeId("Top"), EntityType.FACE)))',
+      `qCreatedBy(makeId( "${plateIds.loft}" ), EntityType.FACE)`,
+    ].map((plane) => [
+      `is in a sketch on ${plane}`,
+      [
+        [
+          add({
+            ...drawing("hole", { a: [-20, 20] }, [
+              dimension("x", originPoint, "a.center", "HORIZONTAL", "ALIGNED", "20 mm"),
+            ]),
+            parameters: [query("sketchPlane", `query=${plane};`)],
+          }),
+        ],
+      ],
+    ]),
+  ),
+  "is beside a constraint on an edge nobody can name": [
     [
       add({
         ...drawing("hole", { a: [-20, 20] }, [
+          constrain(
+            "onEdge",
+            "COINCIDENT",
+            text("localFirst", "a.center"),
+            query("externalSecond", "query=qUnknown();"),
+          ),
           dimension("x", originPoint, "a.center", "HORIZONTAL", "ALIGNED", "20 mm"),
         ]),
-        parameters: [
-          query(
-            "sketchPlane",
-            "query=qBodyType(qEverything(EntityType.FACE), BodyType.MATE_CONNECTOR);",
-          ),
+        entities: [
+          ...drawing("hole", { a: [-20, 20] }).entities,
+          {
+            btType: "BTMSketchCurveSegment-155",
+            entityId: "",
+            startParam: 0,
+            endParam: 1,
+            geometry: {
+              btType: "BTCurveGeometryLine-117",
+              pntX: -0.02,
+              pntY: 0,
+              dirX: 0,
+              dirY: 1,
+            },
+          },
         ],
       }),
     ],
@@ -1470,6 +1505,40 @@ live("leaves a dimension alone that Onshape solved before its hole moved past th
       ],
     });
     expect(problems).toEqual([]);
+  }),
+);
+
+live("leaves a dimension alone that Onshape solved, when its sketch is added again", () =>
+  Effect.gen(function* () {
+    const turned = dimension("x", originPoint, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "20 mm");
+    const agent = yield* connect([drawing("before", { a: [20, 20] }, [turned])]);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        { action: "delete", featureId: "before" },
+        add(drawing("again", { a: [20, 20] }, [turned])),
+      ],
+    });
+    expect(problems).toEqual([]);
+  }),
+);
+
+live("finds a backwards dimension on the end of an extrude", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const onPlate = `query=qCapEntity(makeId("${plateIds.plate}"), CapType.END, EntityType.FACE);`;
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        add({
+          ...drawing("hole", { a: [20, 20] }, [
+            dimension("x", originPoint, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "20 mm"),
+          ]),
+          parameters: [query("sketchPlane", onPlate)],
+        }),
+      ],
+    });
+    expect(problems.map(({ input }) => input)).toEqual(["x.alignment"]);
   }),
 );
 
