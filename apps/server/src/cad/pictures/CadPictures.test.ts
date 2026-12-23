@@ -306,8 +306,6 @@ const stuckBrowser = Effect.fn("stuckBrowser")(function* (platform: NodeJS.Platf
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const staticDir = path.join(config.stateDir, "page");
-  yield* fs.makeDirectory(staticDir, { recursive: true });
-  yield* fs.writeFileString(path.join(staticDir, "cad-picture.html"), "");
   const modelFile = cadModelPath(path, config.stateDir, MODEL);
   yield* fs.makeDirectory(path.dirname(modelFile), { recursive: true });
   yield* fs.writeFileString(modelFile, "CADM");
@@ -330,6 +328,11 @@ const stuckBrowser = Effect.fn("stuckBrowser")(function* (platform: NodeJS.Platf
       ),
       Layer.provide(Layer.succeed(ServerConfig.ServerConfig)({ ...config, staticDir })),
       Layer.provide(layerSpawner),
+      // A picture looks for its page before it waits for its turn. Without the disk, one yield is
+      // enough to get it there; with it, the clock could move before the wait has begun.
+      Layer.provide(
+        Layer.succeed(FileSystem.FileSystem)({ ...fs, exists: () => Effect.succeed(true) }),
+      ),
       Layer.provide(NodeServices.layer),
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(Layer.succeed(HostProcess.Platform)(platform)),
