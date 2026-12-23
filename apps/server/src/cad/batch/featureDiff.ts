@@ -721,6 +721,9 @@ export const restsOnIds = (feature: OnshapeFeature) =>
 const idOnlyPicks = (feature: OnshapeFeature) =>
   picksOf(feature).filter(({ node }) => isIdReference(node));
 
+/** Whether a feature has a reference that is nothing but ids, and does not have them. */
+export const hidesReference = (feature: OnshapeFeature) => holds(feature, isEmptyReference);
+
 /** How many of a sketch's constraints are not in `before`, whether or not they have an id yet. */
 const countNewConstraints = (feature: OnshapeFeature, before: OnshapeFeature) => {
   const constraintsOf = ({ constraints }: OnshapeFeature): ReadonlyArray<Json> =>
@@ -754,19 +757,21 @@ export const mayBeIgnored = (
 
 /**
  * Whether a change replaces a reference that someone may have pointed elsewhere in main: its ids show in
- * only one of the two copies, or main's list has none at all. That main still has the synced version proves
- * nothing, because a sync may not have seen the ids either. `to` is what was sent, null for a delete.
+ * only one of the two copies, main's list has none at all, or the copy got them late (`isUnsure`). That main
+ * still has the synced version proves nothing, because a sync may not have seen the ids either. `to` is what
+ * was sent, null for a delete.
  */
 export const mayUndo = (
   base: OnshapeFeature,
   main: OnshapeFeature,
   to: OnshapeFeature | null,
-  isMainUnread: boolean,
+  { isMainUnread, isUnsure }: { readonly isMainUnread: boolean; readonly isUnsure: boolean },
 ) =>
   picksOf(main).some(({ node, path }) => {
     const known = nodeAt(base, path);
     if (known === undefined || hasQuery(node)) return false;
-    if (!isMainUnread && hasIds(known) === hasIds(node)) return false;
+    const gotLate = isUnsure && hasIds(node);
+    if (!isMainUnread && !gotLate && hasIds(known) === hasIds(node)) return false;
     const sent = to === null ? undefined : nodeAt(to, path)?.deterministicIds;
     return !sameFeatureJson(sent, node.deterministicIds);
   });

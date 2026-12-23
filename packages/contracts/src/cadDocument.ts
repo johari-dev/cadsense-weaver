@@ -80,6 +80,11 @@ export const CadManifest = Schema.Struct({
    * attached to before, and a sync reads main again although its version is the same.
    */
   idsMissing: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Features with a reference whose ids were not known while the part moved on to another version. What
+   * the base shows there now may be someone else's change, which nobody told the draft's author.
+   */
+  unsureFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
   syncedAt: IsoDateTime,
 });
 export type CadManifest = typeof CadManifest.Type;

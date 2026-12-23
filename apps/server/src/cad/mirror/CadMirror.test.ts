@@ -1098,6 +1098,79 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
   });
 
   describe("picks whose ids Onshape left out", () => {
+    // N1 to N5 in the lane's list: what someone else changed there must not look as if it was always so.
+    describe("may be someone else's by the time they are known", () => {
+      const picked = (edge: string) => [...base, picking("Picked", edge)];
+      /** A copy that knows no ids, with a draft that picks another edge. */
+      const draftWithoutIds = Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked("theirs before"));
+        yield* world.import();
+        yield* world.update(1, update(picking("Picked", "mine")));
+        return world;
+      });
+      const unsureIn = (world: Effect.Success<typeof makeWorld>) =>
+        Effect.map(world.draft, ({ manifest }) => manifest?.unsureFeatureIds);
+
+      it.effect("which is said after any number of syncs and a restart, until it starts over", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          expect(yield* unsureIn(world)).toBeUndefined();
+          // The version that changed it comes without ids too.
+          world.onshape.edit(picked("theirs now"));
+          yield* world.sync();
+          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          world.onshape.losesIds = false;
+          yield* world.sync();
+          const draft = yield* world.draft;
+          expect(draft.baseFeatures.at(-1)).toEqual(picking("Picked", "theirs now"));
+          expect(draft.operations).toHaveLength(1);
+          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          world.onshape.edit(picked("theirs now"));
+          yield* world.sync();
+          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+          const again = yield* world.restart;
+          expect((yield* again.readDraft({ threadId })).manifest?.unsureFeatureIds).toHaveLength(1);
+
+          const { revision } = yield* world.draft;
+          yield* world.import(revision);
+          expect(yield* unsureIn(world)).toBeUndefined();
+        }),
+      );
+
+      it.effect("and not when they are of the version the draft was made on", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          world.onshape.losesIds = false;
+          yield* world.sync();
+          expect((yield* world.draft).baseFeatures.at(-1)).toEqual(
+            picking("Picked", "theirs before"),
+          );
+          expect(yield* unsureIn(world)).toBeUndefined();
+        }),
+      );
+
+      it.effect("also after going back to a milestone from before", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          const { revision } = yield* world.draft;
+          const { milestoneId } = yield* world.mirror.saveMilestone(
+            { threadId, revision, name: "Mine" },
+            "user",
+          );
+          world.onshape.losesIds = false;
+          world.onshape.edit(picked("theirs now"));
+          yield* world.import(revision);
+          const now = yield* world.draft;
+          expect(now.manifest?.unsureFeatureIds).toBeUndefined();
+          yield* world.mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+          expect((yield* world.draft).operations).toHaveLength(1);
+          expect(yield* unsureIn(world)).toEqual([id("Picked")]);
+        }),
+      );
+    });
+
     it.effect("are not a change, and do not cost the copy its ids or the user their edits", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

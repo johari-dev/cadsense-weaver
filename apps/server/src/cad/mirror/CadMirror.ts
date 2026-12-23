@@ -27,6 +27,8 @@ import {
   OnshapeSignedOutError,
   type OnshapeUserId,
   type ThreadId,
+  type OnshapeFeature,
+  type OnshapeFeatureId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,7 +44,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
-import { lacksIds } from "../batch/featureDiff.ts";
+import { hidesReference, lacksIds } from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -139,6 +141,20 @@ const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionI
   expected === undefined || expected === main
     ? Effect.void
     : Effect.fail(refuse("main-keeps-changing"));
+
+/**
+ * For the manifest: `known`, and the features of `base` with a reference that it does not know. Someone may
+ * have changed that, once the copy goes on at another version of the part.
+ */
+const unsureAfter = (
+  known: ReadonlyArray<OnshapeFeatureId>,
+  base: ReadonlyArray<OnshapeFeature>,
+  isSameVersion: boolean,
+) => {
+  const unknown = isSameVersion ? [] : base.filter(hidesReference);
+  const all = new Set([...known, ...unknown.map(({ featureId }) => featureId)]);
+  return all.size === 0 ? {} : { unsureFeatureIds: [...all] };
+};
 
 const operationsOf = (copy: CadMilestoneDraft) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
@@ -301,12 +317,13 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
-      const { microversionId: _base, ...source } = copy?.manifest?.source ?? {};
+      const { microversionId: knownVersion, ...source } = copy?.manifest?.source ?? {};
       const known = copy !== null && sameJson(source, studio) ? copy.baseFeatures : null;
       const baseFeatures = known === null ? features : withIdsFrom(known, features);
       const startOver = {
         baseFeatures,
         workingFeatures: baseFeatures,
+        unsure: {},
         history: "start over",
       } as const;
       if (copy === null) return startOver;
@@ -318,6 +335,11 @@ const make = Effect.gen(function* () {
         return {
           baseFeatures: withIdsFrom(features, known),
           workingFeatures: copy.workingFeatures,
+          unsure: unsureAfter(
+            copy.manifest?.unsureFeatureIds ?? [],
+            known,
+            knownVersion === microversionId,
+          ),
           history: "continue",
         } as const;
       return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
@@ -335,7 +357,7 @@ const make = Effect.gen(function* () {
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
-      const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
+      const { baseFeatures, workingFeatures, unsure, history } = yield* nextDraft(latest);
       if (geometry !== null) {
         yield* models.save({
           threadId,
@@ -351,7 +373,7 @@ const make = Effect.gen(function* () {
         threadId,
         latest,
         {
-          manifest: { ...manifest, syncedAt },
+          manifest: { ...manifest, ...unsure, syncedAt },
           baseFeatures,
           workingFeatures,
           variableTables,
@@ -633,6 +655,7 @@ const make = Effect.gen(function* () {
       .add(copies.milestonesDirectory(threadId), {
         milestone,
         draft: { baseFeatures, workingFeatures },
+        ...(manifest?.unsureFeatureIds && { unsureFeatureIds: manifest.unsureFeatureIds }),
       })
       .pipe(Effect.catch(milestonesFailed));
     return { ...milestone, canRestore: true } satisfies CadMilestone;
@@ -713,12 +736,23 @@ const make = Effect.gen(function* () {
         .list(copies.milestonesDirectory(threadId), baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
       const present = contentIdOf(copy.baseFeatures, copy.workingFeatures);
+      const isSameVersion =
+        found.milestone.source?.microversionId === copy.manifest?.source.microversionId;
+      const unsure = unsureAfter(
+        [...(copy.manifest?.unsureFeatureIds ?? []), ...(found.unsureFeatureIds ?? [])],
+        found.draft.baseFeatures,
+        isSameVersion,
+      );
       const isKept = all.some((one) => one.contentId === present);
       if (!isKept) yield* keep(threadId, copy, null, "user");
       return yield* copies.save(
         threadId,
         copy,
-        { ...copy, workingFeatures: Milestones.draftOn(found, baseOf(copy)) },
+        {
+          ...copy,
+          manifest: copy.manifest && { ...copy.manifest, ...unsure },
+          workingFeatures: Milestones.draftOn(found, baseOf(copy)),
+        },
         { author: "user", history: "continue" },
       );
     }).pipe(
