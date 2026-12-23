@@ -143,6 +143,7 @@ const APP_MCP_TOOL_DEFINITIONS = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   cad_read: tool(["Read", "Reading", "Read", "the CAD draft"], "cad"),
   cad_edit: tool(["Edit", "Editing", "Edited", "the CAD draft"], "cad"),
+  cad_view: tool(["Look at", "Looking at", "Looked at", "the CAD model"], "cad"),
   cad_check: tool(["Check", "Checking", "Checked", "the CAD draft"], "cad"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   tool_search: tool(["Search", "Searching", "Searched", "app tools"], "tool-search"),

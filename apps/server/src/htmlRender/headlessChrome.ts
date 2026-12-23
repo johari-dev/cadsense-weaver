@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { publicProxy } from "./publicProxy.ts";
 
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
@@ -36,6 +37,27 @@ export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowser
 
 type BrowserFailure = HtmlRenderBrowserError;
 
+/** Replaces a failed start with what the user can do about it, when the browser's output says. */
+export const explainLaunchFailure =
+  (executable: string) =>
+  <A, R>(run: Effect.Effect<A, HtmlRenderBrowserError, R>) =>
+    run.pipe(
+      Effect.catchTags({
+        HtmlRenderBrowserError: (error) =>
+          error.output === undefined
+            ? Effect.fail(error)
+            : PreviewBrowserHost.diagnoseLaunchFailure({ executable, output: error.output }).pipe(
+                Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
+              ),
+      }),
+    );
+
+/** A file of a page that belongs to the app. */
+export interface PageFile {
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface ConsoleMessage {
   readonly level: "log" | "info" | "warning" | "error";
   readonly text: string;
@@ -52,12 +74,18 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+/** The app's own pages size what they draw themselves; this only has to hold it. */
+const APP_PAGE_WIDTH = 1_280;
 
 const textEncoder = new TextEncoder();
 
 // Pages reach 25 MiB; use Node's encoder.
-const pageBody = (html: string) =>
-  Buffer.from(Buffer.from(html, "utf8").toString("base64"), "latin1");
+const encodeBody = (bytes: Uint8Array) =>
+  Buffer.from(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
+    "latin1",
+  );
+const pageBody = (html: string) => encodeBody(Buffer.from(html, "utf8"));
 
 const CdpMessage = Schema.fromJsonString(
   Schema.Struct({
@@ -162,6 +190,12 @@ const MEASURE_EXPRESSION =
 
 const Ignored = Schema.Unknown;
 const Navigation = Schema.Struct({ errorText: Schema.optional(Schema.String) });
+const Evaluated = Schema.Struct({
+  result: Schema.Struct({ value: Schema.optional(Schema.Unknown) }),
+  exceptionDetails: Schema.optional(
+    Schema.Struct({ text: Schema.String, exception: Schema.optional(RemoteObject) }),
+  ),
+});
 const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Finite }) });
 
 // Effect's spawner names the signal that ended a child only in its error message.
@@ -170,6 +204,8 @@ const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
 interface PageEvents {
   readonly mainFrameId: string;
   body: Uint8Array | undefined;
+  /** Answers requests to the page's own origin, by path. Null refuses one. */
+  files: ((path: string) => Effect.Effect<PageFile | null>) | undefined;
   loaded: Deferred.Deferred<void, BrowserFailure> | undefined;
   readonly consoleMessages: Array<ConsoleMessage>;
   omittedConsoleMessages: number;
@@ -180,8 +216,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly executable: string;
   readonly noSandbox: boolean;
   readonly profileDirectory: string;
+  /** Chrome's switches for how to draw. */
+  readonly graphics?: ReadonlyArray<string>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Effect.scope;
   const proxy = yield* publicProxy.pipe(
     Effect.mapError(
       (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
@@ -197,7 +236,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           "--remote-debugging-pipe",
           "--no-first-run",
           "--no-default-browser-check",
-          "--disable-gpu",
+          ...(input.graphics ?? ["--disable-gpu"]),
           "--hide-scrollbars",
           "--mute-audio",
           "--block-new-web-contents",
@@ -265,14 +304,17 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     ).pipe(Effect.asVoid);
 
   // Queue shared body bytes between JSON halves to avoid copies across capture widths.
-  const fulfillPage = (sessionId: string, requestId: string, body: Uint8Array) =>
+  const fulfill = (sessionId: string, requestId: string, contentType: string, body: Uint8Array) =>
     Queue.offerAll(outgoing, [
       textEncoder.encode(
-        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"text/html; charset=utf-8"}],"body":"`,
+        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":${JSON.stringify(contentType)}}],"body":"`,
       ),
       body,
       textEncoder.encode('"}}\0'),
     ]).pipe(Effect.asVoid);
+
+  const refuse = (sessionId: string, requestId: string) =>
+    post("Fetch.failRequest", { requestId, errorReason: "AccessDenied" }, sessionId);
 
   // Incoming messages share the session span; frame acknowledgements are frequent.
   const receive = Effect.fnUntraced(function* (raw: string) {
@@ -303,7 +345,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const body = page.body;
       const url = paused.request.url.split("#", 1)[0]!;
       if (url === PAGE_URL && body !== undefined) {
-        return yield* fulfillPage(sessionId, paused.requestId, body);
+        return yield* fulfill(sessionId, paused.requestId, "text/html; charset=utf-8", body);
+      }
+      if (page.files !== undefined && url.startsWith(`${PAGE_ORIGIN}/`)) {
+        // On its own, because reading a file must not hold up the browser's other messages.
+        return yield* page.files(url.slice(PAGE_ORIGIN.length)).pipe(
+          Effect.flatMap((file) =>
+            file === null
+              ? refuse(sessionId, paused.requestId)
+              : fulfill(sessionId, paused.requestId, file.contentType, encodeBody(file.bytes)),
+          ),
+          Effect.forkIn(scope),
+        );
       }
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
@@ -312,11 +365,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         !url.startsWith(`${PAGE_ORIGIN}/`);
       return yield* otherSiteFrame
         ? post("Fetch.continueRequest", { requestId: paused.requestId }, sessionId)
-        : post(
-            "Fetch.failRequest",
-            { requestId: paused.requestId, errorReason: "AccessDenied" },
-            sessionId,
-          );
+        : refuse(sessionId, paused.requestId);
     }
     const consoleMessage = consoleMessageFromEvent(message.method, message.params);
     if (!consoleMessage) return yield* Effect.void;
@@ -440,6 +489,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       // A page target's id is its main frame's id.
       mainFrameId: targetId,
       body: undefined,
+      files: undefined,
       loaded: undefined,
       consoleMessages: [],
       omittedConsoleMessages: 0,
@@ -484,20 +534,19 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       sessionId,
     );
 
-    const load = Effect.fnUntraced(function* (body: Uint8Array, urlFragment: string) {
+    const navigate = Effect.fnUntraced(function* (url: string) {
       const loaded = yield* Deferred.make<void, BrowserFailure>();
-      events.body = body;
       events.loaded = loaded;
-      const navigation = yield* send(
-        "Page.navigate",
-        { url: `${PAGE_URL}${urlFragment}` },
-        Navigation,
-        sessionId,
-      );
+      const navigation = yield* send("Page.navigate", { url }, Navigation, sessionId);
       if (navigation.errorText) {
         return yield* new HtmlRenderBrowserError({ reason: "the page could not be opened" });
       }
-      yield* Deferred.await(loaded);
+      return yield* Deferred.await(loaded);
+    });
+
+    const load = Effect.fnUntraced(function* (body: Uint8Array, urlFragment: string) {
+      events.body = body;
+      yield* navigate(`${PAGE_URL}${urlFragment}`);
       yield* send(
         "Runtime.evaluate",
         { expression: SETTLE_EXPRESSION, awaitPromise: true },
@@ -511,6 +560,29 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         sessionId,
       );
       return Math.max(0, Math.ceil(measured.result.value));
+    });
+
+    /** Opens one of the app's own pages and returns what `expression` settles to in it. */
+    const run = Effect.fnUntraced(function* (
+      pagePath: string,
+      files: NonNullable<PageEvents["files"]>,
+      expression: string,
+    ) {
+      events.files = files;
+      yield* navigate(`${PAGE_ORIGIN}${pagePath}`);
+      const { result, exceptionDetails } = yield* send(
+        "Runtime.evaluate",
+        { expression, awaitPromise: true, returnByValue: true },
+        Evaluated,
+        sessionId,
+      );
+      if (exceptionDetails) {
+        return yield* new HtmlRenderBrowserError({
+          reason: "the app's own page failed",
+          cause: exceptionDetails.exception?.description ?? exceptionDetails.text,
+        });
+      }
+      return result.value;
     });
 
     const screenshot = (height: number) =>
@@ -541,7 +613,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, run, screenshot, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -635,4 +707,28 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
       ),
     { concurrency: MEASURE_CONCURRENCY },
   );
+}, Effect.scoped);
+
+/**
+ * Opens a page that belongs to the app and returns what `expression` settles to in it. The page's
+ * requests to its own origin are answered by `files`, so it needs no port, session or network.
+ */
+export const runAppPage = Effect.fn("headlessChrome.runAppPage")(function* (input: {
+  readonly executable: string;
+  readonly noSandbox: boolean;
+  readonly graphics: ReadonlyArray<string>;
+  readonly path: string;
+  readonly files: (path: string) => Effect.Effect<PageFile | null>;
+  readonly expression: string;
+}) {
+  const path = yield* Path.Path;
+  const directory = yield* scratchDirectory;
+  const browser = yield* launchBrowser({
+    executable: input.executable,
+    noSandbox: input.noSandbox,
+    profileDirectory: path.join(directory, "profile"),
+    graphics: input.graphics,
+  });
+  const page = yield* browser.openPage(APP_PAGE_WIDTH, "dark");
+  return yield* page.run(input.path, input.files, input.expression);
 }, Effect.scoped);

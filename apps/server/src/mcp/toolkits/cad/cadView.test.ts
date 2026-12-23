@@ -1,0 +1,538 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import {
+  type CadBatch,
+  CadBatchId,
+  type CadDraft,
+  type CadOperation,
+  type CadPictureRequest,
+  type CadPictureResult,
+  CadRequestError,
+  EnvironmentId,
+  OnshapeElementId,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+
+import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as CadModels from "../../../cad/models/CadModels.ts";
+import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { importParts } from "./localCopies.testkit.ts";
+import { plate, plateIds } from "./plate.testkit.ts";
+
+// Every call goes through the MCP server's HTTP route with an issued credential, and the drafts are the
+// real ones. Only the drawing is stood in for: what these guard is what a picture claims to show.
+
+const mine = ThreadId.make("thread-mine");
+const other = ThreadId.make("thread-other");
+const empty = ThreadId.make("thread-without-a-part");
+const CHECKED = OnshapeMicroversionId.make("c".repeat(24));
+const EARLIER = OnshapeMicroversionId.make("e".repeat(24));
+const batchId = CadBatchId.make("batch-1");
+
+const layerSessions = McpSessionRegistry.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-cad-view")),
+        getDescriptor: Effect.die("unused"),
+      }),
+    ),
+  ),
+  Layer.provide(NodeCrypto.layer),
+);
+
+interface View {
+  readonly shape: string;
+  readonly notShown: ReadonlyArray<string>;
+  readonly notes: ReadonlyArray<string>;
+  readonly screenshot: { readonly mimeType: string; readonly width: number };
+}
+
+const connect = Effect.fn("connect")(function* (threadId = mine) {
+  const copies = yield* importParts(
+    new Map([
+      [mine, plate],
+      [other, plate],
+    ]),
+  );
+  const draft = copies.mirror.readDraft({ threadId: mine });
+  const synced = (yield* draft).manifest?.source.microversionId ?? null;
+  const world = {
+    /** The branch's model, as `CadModels` would keep it. */
+    branch: null as OnshapeMicroversionId | null,
+    synced,
+    batch: null as CadBatch | null,
+    /** Why saved working files were refused. */
+    problem: null as string | null,
+    result: {} as Partial<Extract<CadPictureResult, { _tag: "drawn" }>>,
+  };
+  const asked: Array<{
+    modelId: string;
+    request: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs">;
+  }> = [];
+  const file = (modelId: string, microversionId: OnshapeMicroversionId) =>
+    ({ modelId, microversionId, relativeUrl: "/model", byteLength: 1 }) as const;
+
+  const sessions = yield* Layer.build(layerSessions);
+  const { config } = yield* Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
+    threadId,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  });
+  yield* HttpRouter.serve(
+    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadViewToolkit).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(CadMirror.CadMirror)({
+            ...copies.mirror,
+            readDraft: (input) =>
+              Effect.map(copies.mirror.readDraft(input), (read) => ({
+                ...read,
+                workingFilesProblem: world.problem,
+              })),
+          }),
+          Layer.succeed(CadModels.CadModels)({
+            read: ({ threadId: of, source }) => {
+              const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
+              if (source._tag === "local") return noModel;
+              const version = source._tag === "synced" ? world.synced : world.branch;
+              return version === null
+                ? noModel
+                : Effect.succeed({ ...file(`${of} ${source._tag}`, version), source });
+            },
+            save: () => Effect.die("unused"),
+            dropBatch: () => Effect.die("unused"),
+            dropSynced: () => Effect.die("unused"),
+          }),
+          Layer.succeed(CadBatches.CadBatches)({
+            latest: () => Stream.make(world.batch),
+            apply: () => Effect.die("Looking applies nothing."),
+            merge: () => Effect.die("Looking merges nothing."),
+            checkMerge: () => Effect.die("Looking asks Onshape nothing."),
+            discard: () => Effect.die("Looking discards nothing."),
+          }),
+          Layer.succeed(CadPictures.CadPictures)({
+            draw: (modelId, request) =>
+              Effect.sync(() => {
+                asked.push({ modelId, request });
+                return {
+                  _tag: "drawn",
+                  jpeg: "AAAA",
+                  width: 1520,
+                  height: 1200,
+                  size: [60, 40, 6],
+                  parts: [{ partId: "JHD", name: "Part 1" }],
+                  cameras: request.views.map(() => ({ azimuth: 0, elevation: 0 })),
+                  partsInShape: 1,
+                  unknownParts: [],
+                  leftOut: [],
+                  unknown: [],
+                  ...world.result,
+                } as const;
+              }),
+          }),
+        ),
+      ),
+      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(Layer.succeedContext(sessions)),
+    ),
+    { disableListenLog: true, disableLogger: true },
+  ).pipe(Layer.build);
+  const http = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", config.authorizationHeader)),
+  );
+  const post = (method: string, params: object, headers: Record<string, string> = {}) =>
+    http.post("/mcp", {
+      headers: { accept: "application/json, text/event-stream", ...headers },
+      body: HttpBody.text(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        "application/json",
+      ),
+    });
+  const opened = yield* post("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "cad-view-test", version: "1.0.0" },
+  });
+  const session = {
+    "mcp-session-id": opened.headers["mcp-session-id"] ?? "",
+    "mcp-protocol-version": "2025-06-18",
+  };
+  const call = (args: object = {}) =>
+    post("tools/call", { name: "cad_view", arguments: args }, session).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map(
+        (body) =>
+          (
+            body as unknown as {
+              readonly result: {
+                readonly isError: boolean;
+                readonly structuredContent: View;
+                readonly content: ReadonlyArray<{ type: string; text: string; mimeType?: string }>;
+              };
+            }
+          ).result,
+      ),
+    );
+  return {
+    world,
+    draft,
+    call,
+    /** The answer, and what the page was asked to draw for it. */
+    look: (args: object = {}) =>
+      Effect.map(call(args), (result) => {
+        if (result.isError) throw new Error(result.content[0]?.text);
+        const { modelId, request } = asked.at(-1)!;
+        const caption = request.caption.map(({ text }) => text).join("\n");
+        return { ...result.structuredContent, modelId, request, caption, content: result.content };
+      }),
+    edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
+    startPart: copies.mirror.startPart({ threadId: mine }),
+  };
+});
+
+const live = <A, E>(
+  name: string,
+  test: () => Effect.Effect<A, E, Effect.Services<ReturnType<typeof connect>>>,
+) => it.effect(name, () => Effect.scoped(test()).pipe(Effect.provide(NodeHttpServer.layerTest)));
+
+const remove = (featureId: string): CadOperation => ({
+  _tag: "delete-feature",
+  featureId: OnshapeFeatureId.make(featureId),
+});
+const decodeFeature = Schema.decodeUnknownSync(OnshapeFeature);
+const resize = (depth: string): CadOperation => {
+  const feature = plate.find(({ featureId }) => featureId === plateIds.plate)!;
+  const parameters = feature.parameters.map((one) =>
+    "parameterId" in one && one.parameterId === "depth" ? { ...one, expression: depth } : one,
+  );
+  return {
+    _tag: "update-feature",
+    feature: decodeFeature({ ...feature, parameters }),
+  };
+};
+/** The draft as a batch would have sent it, checked by Onshape. */
+const checkedBatch = (draft: CadDraft, change: Partial<CadBatch> = {}): CadBatch => {
+  if (draft.manifest === null) throw new Error("A part that is not in Onshape has no batch.");
+  const { source } = draft.manifest;
+  return {
+    batchId,
+    plan: { source, draftRevision: draft.revision, operations: draft.operations },
+    state: { _tag: "ready-to-merge", problems: [] },
+    branchWorkspaceId: null,
+    checkedAgainst: source.microversionId,
+    checkedBranch: CHECKED,
+    replacedBranchIds: [],
+    featureIds: {},
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...change,
+  };
+};
+
+live("shows the synced shape of its own thread, and says it has everything", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect();
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.shape).toContain("synced 1970-01-01");
+    expect(view.notShown).toEqual([]);
+    expect(view.caption).toContain("Every change in the draft is in this picture");
+    expect(view.content.map(({ type, mimeType }) => mimeType ?? type)).toEqual([
+      "text",
+      "image/jpeg",
+    ]);
+  }),
+);
+
+live("names every draft change the synced shape lacks, in the text and on the picture", () =>
+  Effect.gen(function* () {
+    const { look, edit } = yield* connect();
+    yield* edit(remove(plateIds.group), remove(plateIds.loft));
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.notShown).toEqual(expect.arrayContaining(['Deleted "Group"', 'Deleted "Neck"']));
+    expect(view.caption).toContain("NOT SHOWN, 2 draft changes");
+    expect(view.caption).toContain('Deleted "Neck"');
+    expect(view.caption).not.toContain("Every change");
+  }),
+);
+
+live("shows the checked branch, with its changes in blue", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(remove(plateIds.loft), resize("7 mm"));
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine batch");
+    expect(view.shape).toContain("temporary branch");
+    expect(view.notShown).toEqual([]);
+    expect(view.caption).toContain("Every change in the draft is in this picture");
+    // A deleted feature has no faces to show, so it is named instead.
+    expect(view.caption).toContain('Deleted in this branch: "Neck"');
+    expect(view.notes).toEqual(['Deleted in this branch: "Neck".']);
+    expect(view.request.highlight).toEqual([{ id: plateIds.plate, name: '"Plate"' }]);
+    expect((yield* look({ highlight: [] })).request.highlight).toEqual([]);
+  }),
+);
+
+live("tells apart what changed in the draft after the branch was made", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    const { baseFeatures } = yield* draft;
+    yield* edit(remove(plateIds.group));
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    // The user takes one change back and makes another.
+    const group = baseFeatures.find(({ featureId }) => featureId === plateIds.group)!;
+    yield* edit({
+      _tag: "add-feature",
+      feature: group,
+      afterFeatureId: OnshapeFeatureId.make(plateIds.loft),
+    });
+    yield* edit(remove(plateIds.edges));
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine batch");
+    expect(view.notShown).toEqual(['Deleted "Slot edges"']);
+    expect(view.caption).toContain('SHOWN BUT NO LONGER IN THE DRAFT: Deleted "Group"');
+  }),
+);
+
+live("never draws a branch that stands for nothing any more", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(remove(plateIds.loft));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    const merged = { mergedInto: null, microversionId: CHECKED, unchecked: false };
+    for (const state of [
+      { _tag: "discarded", mayBeInMain: false },
+      { _tag: "merged", ...merged },
+      { _tag: "merged-unverified", ...merged },
+      { _tag: "merged-broken", ...merged, problems: [] },
+    ] as const) {
+      world.batch = { ...checked, state };
+      const view = yield* look();
+      expect(view.modelId, state._tag).toBe("thread-mine synced");
+      expect(view.notShown, state._tag).toEqual(['Deleted "Neck"']);
+    }
+  }),
+);
+
+live("lists the changes as not shown while a checked branch is being sent again", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    // Without what is in the features, as `CadBatches` sends a batch that is at work.
+    const operations = checked.plan.operations.map((operation) =>
+      operation._tag === "delete-feature"
+        ? operation
+        : { ...operation, feature: { ...operation.feature, parameters: [] } },
+    );
+    for (const state of [
+      { _tag: "applying", appliedOperations: 1 },
+      { _tag: "checking" },
+    ] as const) {
+      world.batch = { ...checked, state, plan: { ...checked.plan, operations } };
+      const view = yield* look();
+      expect(view.modelId).toBe("thread-mine synced");
+      expect(view.notShown).toEqual([expect.stringMatching(/Edited "Plate".*7 mm/)]);
+      expect(view.caption).not.toContain("NO LONGER IN THE DRAFT");
+    }
+  }),
+);
+
+live("says what is not sure about a branch whose merge or start went differently", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(remove(plateIds.loft));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    const failure = { _tag: "stopped", reason: "branch-changed" } as const;
+    for (const [change, doubt] of [
+      [{ state: { _tag: "merging" } }, "result is not known"],
+      [{ state: { _tag: "interrupted", during: "merging" } }, "result is not known"],
+      [{ state: { _tag: "failed", failure } }, "may have changed or be gone"],
+      [{ state: { _tag: "interrupted", during: "applying" } }, "from before that"],
+      [{ mayBeInMain: true }, "result is not known"],
+      [{ checkedAgainst: EARLIER }, "another version of main"],
+    ] as const) {
+      world.batch = { ...checked, ...change };
+      const view = yield* look();
+      expect(view.modelId).toBe("thread-mine batch");
+      expect(view.caption).toContain(doubt);
+      expect(view.notes.join()).toContain(doubt);
+      expect(view.caption).not.toContain("Every change");
+    }
+  }),
+);
+
+live("falls back to the synced shape, and says so, when the branch's own is missing or older", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(remove(plateIds.loft));
+    world.batch = checkedBatch(yield* draft);
+    for (const version of [null, EARLIER]) {
+      world.branch = version;
+      const view = yield* look();
+      expect(view.modelId).toBe("thread-mine synced");
+      expect(view.notShown).toEqual(['Deleted "Neck"']);
+      expect(view.caption).toContain("that shape is not here");
+    }
+  }),
+);
+
+live("doubts a synced shape that is of another version than the feature list", () =>
+  Effect.gen(function* () {
+    const { look, world } = yield* connect();
+    world.synced = EARLIER;
+    const view = yield* look();
+    expect(view.caption).toContain("different versions");
+    expect(view.caption).not.toContain("Every change");
+  }),
+);
+
+live("finds an added feature under the id Onshape gave it", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    const added = OnshapeFeatureId.make("draft-hole");
+    const given = OnshapeFeatureId.make("FGivenByOnshape_0");
+    const { workingFeatures } = yield* draft;
+    const slot = workingFeatures.find(({ featureId }) => featureId === plateIds.slot)!;
+    yield* edit({
+      _tag: "add-feature",
+      feature: { ...slot, featureId: added, name: "Second slot" },
+      afterFeatureId: workingFeatures.at(-1)!.featureId,
+    });
+    world.batch = checkedBatch(yield* draft, { featureIds: { [added]: given } });
+    world.branch = CHECKED;
+    const view = yield* look({ fit: [added] });
+    expect(view.request.fit).toEqual([given]);
+    expect(view.request.highlight).toEqual([{ id: given, name: '"Second slot"' }]);
+    world.result = { unknownParts: [given] };
+    const { notes, request } = yield* look({ hide: [added] });
+    expect(request.hide).toEqual([given]);
+    expect(notes.join()).toContain('"Second slot" is not a part');
+  }),
+);
+
+live("does not claim to have edits that the draft refused", () =>
+  Effect.gen(function* () {
+    const { look, world } = yield* connect();
+    world.problem = "features.json is not valid JSON.";
+    const view = yield* look();
+    expect(view.caption).toContain("features.json is not valid JSON.");
+    expect(view.notes).toEqual(["features.json is not valid JSON."]);
+    expect(view.caption).not.toContain("Every change");
+  }),
+);
+
+live("does not claim to show every change when parts are left out", () =>
+  Effect.gen(function* () {
+    const { look, world } = yield* connect();
+    world.result = { partsInShape: 3 };
+    for (const args of [{ only: ["Part 1"] }, { hide: ["Lid"] }]) {
+      const view = yield* look(args);
+      expect(view.caption).not.toContain("Every change");
+      expect(view.notes).toEqual(["Only 1 of 3 parts are drawn."]);
+    }
+    world.result = { partsInShape: 3, leftOut: ["Lid"] };
+    const { notes } = yield* look({ hide: ["Lid"], fit: ["Lid"] });
+    expect(notes.at(-1)).toBe("Not drawn, so not blue or zoomed in on: Lid");
+  }),
+);
+
+live("never draws the branch of another Part Studio", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world } = yield* connect();
+    yield* edit(remove(plateIds.loft));
+    const checked = checkedBatch(yield* draft);
+    const source = { ...checked.plan.source, elementId: OnshapeElementId.make("9".repeat(24)) };
+    world.batch = { ...checked, plan: { ...checked.plan, source } };
+    world.branch = CHECKED;
+    const view = yield* look();
+    expect(view.modelId).toBe("thread-mine synced");
+    expect(view.caption).not.toContain("temporary branch");
+  }),
+);
+
+live("cuts long names between characters", () =>
+  Effect.gen(function* () {
+    const { look, world } = yield* connect();
+    world.result = { parts: [{ partId: "JHD", name: `${"a".repeat(78)}😀 plate` }] };
+    const { content } = yield* look();
+    expect(content[0]?.text.isWellFormed()).toBe(true);
+  }),
+);
+
+live("says which names meant nothing, and which views were left out", () =>
+  Effect.gen(function* () {
+    const { look, world } = yield* connect();
+    world.result = {
+      unknown: [plateIds.outline, "Shaft"],
+      unknownParts: ["Lid"],
+      cameras: [{ azimuth: 0, elevation: 0 }],
+    };
+    const { notes } = yield* look({ fit: [plateIds.outline, "Shaft"], hide: ["Lid"] });
+    expect(notes).toEqual([
+      expect.stringContaining("Lid is not a part"),
+      expect.stringMatching(/not known which faces.*"Outline"/),
+      expect.stringContaining("no part or feature Shaft"),
+      expect.stringContaining("Drew 1 of 4 views"),
+    ]);
+  }),
+);
+
+live("says that there is no shape yet, and what the draft would add", () =>
+  Effect.gen(function* () {
+    const { call, edit, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.synced = null;
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("had no parts when it was synced");
+    expect(result.content[0]?.text).toContain('Edited "Plate"');
+  }),
+);
+
+live("shows nothing of the last Part Studio for a part that was started here", () =>
+  Effect.gen(function* () {
+    const { call, draft, startPart, world } = yield* connect();
+    // Both shapes are still there, as when they could not be deleted.
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    yield* startPart;
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("this is a new part, only on this computer");
+  }),
+);
+
+live("tells a thread without a Part Studio what to do", () =>
+  Effect.gen(function* () {
+    const { call } = yield* connect(empty);
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("Only the user can import one");
+  }),
+);
