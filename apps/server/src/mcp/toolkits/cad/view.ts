@@ -6,16 +6,20 @@ import {
   CadPictureView,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
-import { latestShape } from "../../../cad/pictures/latestShape.ts";
+import { type LatestShape, latestShape } from "../../../cad/pictures/latestShape.ts";
+import { localShape } from "../../../cad/pictures/localShape.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
@@ -26,7 +30,7 @@ const Lines = Schema.Array(Schema.String);
 
 export const CadViewTool = Tool.make("cad_view", {
   description:
-    "See the model: a picture of the last shape Onshape built for this thread, which is the synced part or the user's checked temporary branch. Your draft edits are NOT in it until the user applies them; the picture and `notShown` say which are missing. Look before placing something on a side or a face, and after a rebuild. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
+    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If that ends early, you see how far it got, or the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face, and after an edit that changes the shape. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
   parameters: Schema.Struct({
     views: Schema.optional(
       Schema.Array(CadPictureView)
@@ -42,10 +46,15 @@ export const CadViewTool = Tool.make("cad_view", {
     highlight: Schema.optional(
       Names.annotate({
         description:
-          "Paint these parts, or faces these features made, blue. Default on a branch: what it changed.",
+          "Paint these parts, or faces these features made, blue. Default: what your draft changed, where that is in the picture.",
       }),
     ),
     names: Schema.optional(Schema.Boolean.annotate({ description: "Write part names on it." })),
+    onshape: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Only the last shape Onshape itself built, to compare with your draft.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     shape: Schema.String,
@@ -69,6 +78,7 @@ export const CadViewTool = Tool.make("cad_view", {
     CadMirror.CadMirror,
     CadModels.CadModels,
     CadBatches.CadBatches,
+    CadLocalRebuilds.CadLocalRebuilds,
     CadPictures.CadPictures,
   ],
 })
@@ -109,28 +119,70 @@ const linesFor = (draft: CadDraft, operations: ReadonlyArray<CadOperation>) =>
 
 /**
  * Agents' tool calls end at about 60 seconds. This covers all of a call: reading the draft can wait for
- * a sync to save its model, and the first picture for the browser's install.
+ * a sync to save its model, the shape for a rebuild, and the first picture for the browser's install.
  */
-const CALL_TIMEOUT = "55 seconds";
+const CALL_TIMEOUT_MS = 55_000;
+
+const TITLES = {
+  synced: ({ manifest }) =>
+    `The Part Studio as Onshape built it, synced ${manifest?.syncedAt ?? "never"}`,
+  branch: () => "Onshape's temporary branch, as Onshape rebuilt and checked it",
+  local: () => "LOCAL PREVIEW of the draft, rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT",
+} satisfies Record<LatestShape["source"], (draft: CadDraft) => string>;
+
+const unlikeDraft = ({ missing, outdated }: LatestShape) => missing.length + outdated.length;
+
+/**
+ * Onshape's shape where it has all of the draft, since only that one counts. Otherwise the draft as
+ * rebuilt on this computer, if that shows more of it.
+ */
+const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
+  threadId: ThreadId,
+  onlyOnshape: boolean,
+) {
+  const mirror = yield* CadMirror.CadMirror;
+  const draft = yield* mirror.readDraft({ threadId });
+  const built = yield* latestShape(threadId, draft);
+  const isWhole = built === null ? draft.operations.length === 0 : unlikeDraft(built) === 0;
+  if (onlyOnshape || isWhole) return { draft, shape: built, reasons: [] };
+  const local = yield* localShape(threadId);
+  const reasons = local.reason === null ? [] : [local.reason];
+  // Somebody can edit, sync, apply or discard meanwhile, and all that is said must be about one moment.
+  const now = local.draft ?? draft;
+  const current = yield* latestShape(threadId, now);
+  if (current !== null && unlikeDraft(current) === 0)
+    return { draft: now, shape: current, reasons: [] };
+  return local.shape !== null &&
+    (current === null || unlikeDraft(local.shape) < unlikeDraft(current))
+    ? { draft: now, shape: local.shape, reasons: [] }
+    : { draft: now, shape: current, reasons };
+});
 
 export const layer = McpToolAccess.toLayer(CadViewToolkit, {
   cad_view: McpToolAccess.reads(
-    ({ views = DEFAULT_VIEWS, fit = [], only = [], hide = [], highlight, names = false }) =>
+    ({
+      views = DEFAULT_VIEWS,
+      fit = [],
+      only = [],
+      hide = [],
+      highlight,
+      names = false,
+      onshape = false,
+    }) =>
       Effect.gen(function* () {
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
-        const mirror = yield* CadMirror.CadMirror;
         const pictures = yield* CadPictures.CadPictures;
-        const draft = yield* mirror
-          .readDraft({ threadId: thread.threadId })
-          .pipe(Effect.mapError(toFailure));
-        const shape = yield* latestShape(thread.threadId, draft).pipe(Effect.mapError(toFailure));
-        const { manifest } = draft;
-        if (shape === null || manifest === null)
+        const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
+        const { draft, shape, reasons } = yield* shapeToShow(thread.threadId, onshape).pipe(
+          Effect.mapError(toFailure),
+        );
+        if (shape === null)
           return yield* invalid(
             [
-              manifest === null
-                ? "There is no shape to show: this is a new part, only on this computer, and Onshape has not built it."
-                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${manifest.syncedAt}, and no shape of the draft's changes is here.`,
+              draft.manifest === null
+                ? "There is no shape to show yet: this is a new part, only on this computer."
+                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and no shape of the draft's changes is here.`,
+              ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations)),
             ].join("\n"),
@@ -138,10 +190,8 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
 
         const notShown = linesFor(draft, shape.missing);
         const outdated = linesFor(draft, shape.outdated);
-        const what =
-          shape.source === "branch"
-            ? "Onshape's temporary branch, as Onshape rebuilt and checked it"
-            : `The Part Studio as Onshape built it, synced ${manifest.syncedAt}`;
+        const what = TITLES[shape.source](draft);
+        const isLocal = shape.source === "local";
         const warnings = [
           ...(notShown.length === 0
             ? []
@@ -149,7 +199,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           ...(outdated.length === 0
             ? []
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
-          ...shape.doubts,
+          ...new Set([...shape.doubts, ...reasons]),
         ];
         // A deleted feature has no faces to mark.
         const changed = shape.included.flatMap((operation) =>
@@ -175,27 +225,39 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           operation._tag === "delete-feature" ? [nameOf(operation.featureId)] : [],
         );
         const removal =
-          deleted.length === 0 ? [] : [`Deleted in this branch: ${firstOf(deleted).join(", ")}.`];
+          deleted.length === 0
+            ? []
+            : [
+                `Deleted in ${isLocal ? "the draft" : "this branch"}: ${firstOf(deleted).join(", ")}.`,
+              ];
         const toShape = (items: ReadonlyArray<string>) => items.map(shape.idInShape);
         const isPartial = only.length > 0 || hide.length > 0;
         const picture = yield* pictures
-          .draw(shape.modelId, {
-            views,
-            fit: toShape(fit),
-            only: toShape(only),
-            hide: toShape(hide),
-            highlight: marks.map(({ id, name }) => ({ id: shape.idInShape(id), name })),
-            highlightCaption:
-              highlight === undefined ? "Blue: faces this branch changed." : "Blue: highlighted.",
-            names,
-            caption: [
-              { text: `${what}. Draft revision ${draft.revision}.`, warning: false },
-              ...(warnings.length === 0 && !isPartial
-                ? [{ text: "Every change in the draft is in this picture.", warning: false }]
-                : warnings.map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
-              ...removal.map((text) => ({ text: clip(text, MAX_CAPTION), warning: false })),
-            ],
-          })
+          .draw(
+            shape.modelId,
+            {
+              views,
+              fit: toShape(fit),
+              only: toShape(only),
+              hide: toShape(hide),
+              highlight: marks.map(({ id, name }) => ({ id: shape.idInShape(id), name })),
+              highlightCaption:
+                highlight !== undefined
+                  ? "Blue: highlighted."
+                  : isLocal
+                    ? "Blue: faces the draft's changes made."
+                    : "Blue: faces this branch changed.",
+              names,
+              caption: [
+                { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
+                ...(warnings.length === 0 && !isPartial
+                  ? [{ text: "Every change in the draft is in this picture.", warning: false }]
+                  : warnings.map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
+                ...removal.map((text) => ({ text: clip(text, MAX_CAPTION), warning: false })),
+              ],
+            },
+            deadline,
+          )
           .pipe(
             Effect.mapError(
               (error) =>
@@ -258,7 +320,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         };
       }).pipe(
         Effect.timeoutOrElse({
-          duration: CALL_TIMEOUT,
+          duration: CALL_TIMEOUT_MS,
           orElse: () =>
             Effect.fail(
               new OrchestratorMcpFailure({

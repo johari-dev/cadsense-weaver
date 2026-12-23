@@ -138,25 +138,21 @@ const isBuiltAsInBase = (
   );
 };
 
-/** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
-const withoutShape = (
-  { comparison, request }: Base,
-  draftStop: CadLocalStop | null,
-): CadLocalStop => {
+/**
+ * Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. Not what
+ * is shown instead, because only its reader knows that.
+ */
+const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): CadLocalStop => {
   const why =
     comparison?.result === "differs"
       ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
       : "This computer could not rebuild the original part completely and compare it with Onshape's.";
-  const instead =
-    request.onshape.path === null
-      ? "So there is no shape to show."
-      : "So you see its shape from Onshape, without your changes.";
   if (draftStop === null) {
     const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
-    return { featureId: null, reason, message: `${why} ${instead}` };
+    return { featureId: null, reason, message: why };
   }
   const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
-  return { ...draftStop, message: `${own} ${why} ${instead}` };
+  return { ...draftStop, message: `${own} ${why}` };
 };
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (

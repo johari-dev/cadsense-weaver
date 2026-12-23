@@ -248,6 +248,17 @@ it.each([
   },
 );
 
+/** A rebuild whose shape cannot be shown, because the part itself comes out differently here. */
+const untrusted = (revision: number) =>
+  rebuiltHere(revision, "outline", {
+    hasModel: false,
+    stop: {
+      featureId: null,
+      reason: "differs-from-onshape",
+      message: "This part does not come out here as Onshape has it.",
+    },
+  });
+
 /** What the user reads when a picture alone would mislead. */
 const NEWS: ReadonlyArray<{
   readonly name: string;
@@ -293,15 +304,8 @@ const NEWS: ReadonlyArray<{
   },
   {
     name: "not-trusted",
-    result: rebuiltHere(3, "outline", {
-      hasModel: false,
-      stop: {
-        featureId: null,
-        reason: "differs-from-onshape",
-        message: "This part does not come out here as Onshape has it.",
-      },
-    }),
-    says: "This part does not come out here as Onshape has it. Onshape may still build what is missing here.",
+    result: untrusted(3),
+    says: "This part does not come out here as Onshape has it. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
     labelled: "From OnshapeWithout your changes",
     hasNow: false,
   },
@@ -320,6 +324,22 @@ it("says what this computer cannot show, and why", async () => {
 });
 
 const merge = { mergedInto: SYNCED, microversionId: MOVED, unchecked: false };
+
+it("says what is shown instead only while that is on screen", async () => {
+  await using app = await openPanel({ draft, batch: ready, ...rebuilt(untrusted(3)) });
+  const instead = app.panel.getByText(/So you see the part as it is in Onshape/);
+  // The branch has the changes, and Onshape built it.
+  await expect.element(branch, SLOW).toHaveAttribute("aria-pressed", "true");
+  await expect.element(instead).not.toBeInTheDocument();
+  await main.click();
+  await expect.element(instead).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-main-beside-branch.png" });
+  // A part that has never been in Onshape has nothing else to show.
+  const started = { ...draft, manifest: null };
+  await act(() => app.cad.set({ draft: started, batch: null, ...rebuilt(untrusted(3)) }));
+  await expect.element(app.panel).toMatchTextContent(/So there is no shape to show\./);
+  await expect.element(instead).not.toBeInTheDocument();
+});
 
 it("says how far the changes are on their way to the branch", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
@@ -424,10 +444,12 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await act(() =>
     app.cad.set({
       draft: draftOf(CHANGES, 6),
-      ...rebuilt(rebuiltHere(6, null, { hasModel: false })),
+      ...rebuilt(untrusted(6)),
     }),
   );
   await expect.element(label).toMatchTextContent(/^On this computer/);
+  await expect.element(app.panel).toMatchTextContent(/This part does not come out here/);
+  await expect.element(app.panel).not.toMatchTextContent(/So you see|So there is no shape/);
   await expect.element(measured).toBeInTheDocument();
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 7), ...rebuilt(rebuiltHere(7)) }));
   await button("Measure").click();
@@ -448,6 +470,23 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   // A branch with a new check is what the user waits for, and still comes first.
   await act(() => app.cad.set({ batch: { ...ready, checkedBranch: MOVED } }));
   await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+});
+
+it("does not say that there is no shape while the user measures on one", async () => {
+  // Started here, so there is no other shape.
+  const started = (revision: number) => ({ ...draftOf(CHANGES, revision), manifest: null });
+  await using app = await openPanel({ draft: started(3), ...rebuilt(rebuiltHere(3)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await button("Measure").click();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: "Area" });
+  await expect.element(measured, SLOW).toBeInTheDocument();
+  await act(() => app.cad.set({ draft: started(4), ...rebuilt(untrusted(4)) }));
+  await expect.element(app.panel).toMatchTextContent(/This part does not come out here/);
+  await expect.element(label).toMatchTextContent(/^On this computer/);
+  await expect.element(measured).toBeInTheDocument();
+  await expect.element(app.panel).not.toMatchTextContent(/So there is no shape/);
 });
 
 it("goes on to the next shape when one could not be read while measuring", async () => {

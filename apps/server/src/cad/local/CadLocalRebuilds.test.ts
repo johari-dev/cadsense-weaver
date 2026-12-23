@@ -328,8 +328,9 @@ it.live("W3 shows no solid for a part that Onshape has nothing to draw of", () =
       world.onshapeHasNone();
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
+      // Only the reader knows what is shown instead: main's shape, the branch's or nothing.
+      assert.notMatch(result.stop!.message, /So (you see|there is)/);
       assert.isFalse(result.hasModel);
-      assert.match(result.stop!.message, /So there is no shape to show/);
     }),
   ),
 );
