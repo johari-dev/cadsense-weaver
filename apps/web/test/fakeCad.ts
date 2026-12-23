@@ -272,6 +272,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
   const calls: OnshapeWork[] = [];
   let refusal: CadError | CadLocalError | null = null;
+  let losesAnswers = false;
   let refusesSaves = false;
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
@@ -280,7 +281,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
     Effect.suspend((): Effect.Effect<A, CadError | CadLocalError> => {
       calls.push(call);
-      return refusal === null ? answer : Effect.fail(refusal);
+      if (refusal !== null) return Effect.fail(refusal);
+      return losesAnswers ? Effect.andThen(answer, Effect.never) : answer;
     });
   // A click on a batch that is not there would be the panel's mistake.
   const currentBatch = Effect.suspend(() => {
@@ -418,7 +420,20 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       work({ method: "checkMerge", input }, currentBatch),
     ),
     answerRpc(CAD_WS_METHODS.discard, (input: CadDiscardInput) =>
-      work({ method: "discard", input }, currentBatch),
+      work(
+        { method: "discard", input },
+        Effect.gen(function* () {
+          const batch = yield* currentBatch;
+          const discarded: CadBatch = {
+            ...batch,
+            state: { _tag: "discarded", mayBeInMain: false },
+            branchWorkspaceId: null,
+            replacedBranchIds: [],
+          };
+          yield* SubscriptionRef.update(world, (state) => ({ ...state, batch: discarded }));
+          return discarded;
+        }),
+      ),
     ),
   ];
   return {
@@ -433,6 +448,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Fails every later call to Onshape with this, until null. */
     refuse: (error: CadError | null) => {
       refusal = error;
+    },
+    /** Does what is asked and never answers. Then drop the socket, as when a connection is lost. */
+    loseAnswers: (on: boolean) => {
+      losesAnswers = on;
     },
     [Symbol.dispose]: () => {
       for (const answer of answers) answer[Symbol.dispose]();

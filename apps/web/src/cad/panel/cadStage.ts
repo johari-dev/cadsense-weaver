@@ -21,10 +21,12 @@ export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
 
 /**
  * The batch is about this draft's Part Studio, at any version. Importing or starting a part can leave an
- * unfinished batch of another one behind.
+ * unfinished batch of another one behind. Every workspace of a document has the same element ids.
  */
 export const isBatchOf = (batch: CadBatch, source: CadPartStudioRef | null | undefined) =>
-  source?.elementId === batch.plan.source.elementId;
+  source?.documentId === batch.plan.source.documentId &&
+  source.workspaceId === batch.plan.source.workspaceId &&
+  source.elementId === batch.plan.source.elementId;
 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>

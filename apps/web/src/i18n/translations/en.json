@@ -4142,6 +4142,7 @@
   "8d1896d6fbb7bedf": "These changes are for another Part Studio, not for the part you have open.",
   "f528505b2ec9ed59": "You are signed out of Onshape.",
   "653405e4ed498d9f": "Send",
+  "6257e1619f2da931": "The connection was lost, so Weaver does not know yet whether this was sent. If the sending does not appear here, send it again.",
   "6b83b3663573e05f": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you apply.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",

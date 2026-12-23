@@ -31,8 +31,8 @@ interface ActionState {
 }
 
 /**
- * Call these from a click and nowhere else. Each answers whether nothing is known to have gone wrong. A
- * failure is forgotten once `situation` is another than at the click. A failed discard stays while there
+ * Call these from a click and nowhere else. Each answers with its result, which a
+ * lost connection leaves unknown. A failure is forgotten once `situation` is another than at the click. A failed discard stays while there
  * are branches: the server may settle a lost merge first, and then fail to delete the branch.
  */
 export function useCadActions(
@@ -52,7 +52,10 @@ export function useCadActions(
   const checkMerge = useAtomCommand(cadEnvironment.checkMerge, quiet);
   const discard = useAtomCommand(cadEnvironment.discard, quiet);
 
-  const run = async (action: CadAction, call: Promise<AtomCommandResult<unknown, unknown>>) => {
+  const run = async <Result extends AtomCommandResult<unknown, unknown>>(
+    action: CadAction,
+    call: Promise<Result>,
+  ) => {
     setState({ pending: action, failed: null });
     const result = await call;
     // A lost connection says nothing about the result. The status streams do, once it is back.
@@ -61,7 +64,7 @@ export function useCadActions(
         ? { action, error: squashAtomCommandFailure(result), situation, branches }
         : null;
     setState({ pending: null, failed });
-    return failed === null;
+    return result;
   };
 
   const { failed } = state;
@@ -103,7 +106,7 @@ export function useCadActions(
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null
-        ? Promise.resolve(false)
+        ? undefined
         : run("merge", merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>

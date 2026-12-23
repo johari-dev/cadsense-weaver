@@ -103,9 +103,10 @@ function StandInModel({ source, children }: CadModelSlotProps) {
 }
 
 /** Stands where the editing controls will be, and says whether they would work. */
-const StandInEditLayer = ({ readOnly, notes }: CadEditSlotProps) => (
+const StandInEditLayer = ({ readOnly, notes, toolbar }: CadEditSlotProps) => (
   <>
     <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
+    {toolbar ? <p className="sr-only">Toolbar here</p> : null}
     <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center">{notes}</div>
   </>
 );
@@ -606,7 +607,8 @@ it("offers neither Sync nor Apply for a part Onshape has never seen", async () =
 // A new part. Failures these guard against: one can be started before anybody can see it; starting one
 // asks for a sign-in or drops a part unasked; it is sent without the click, somewhere else, or as an
 // older draft than the one on screen; a refusal loses the link or goes unexplained; the old place keeps
-// its branch; an unfinished batch of another part locks this one or passes for its shape.
+// its branch; an unfinished batch of another part locks this one or passes for its shape; an answer that
+// never came passes for a yes; the keyboard's place is lost.
 
 // The app reads a draft again only for a new revision, so no two scenarios here may share one.
 const newPart = (revision: number, operations = CHANGES) => {
@@ -724,7 +726,7 @@ it("takes a part to another link only after its old branch is gone", async () =>
   await button("Delete branch").click();
   await expect.element(linkField).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/another-link.png" });
-  await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }) }));
+  await expect.element(linkField).toHaveFocus();
   await linkField.fill(LINK);
   await button("Send").click();
   await expect.element(linkField).not.toBeInTheDocument();
@@ -734,6 +736,124 @@ it("takes a part to another link only after its old branch is gone", async () =>
     "setTarget",
     "apply",
   ]);
+});
+
+it("sends nothing that the panel does not show yet", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(33) });
+  await using _app = await openPanel(WIDE);
+  await button("Send to Onshape").click();
+  await linkField.fill(LINK);
+  await expect.element(button("Send")).toBeEnabled();
+  {
+    using _slow = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.never);
+    await act(() => cad.set({ draft: newPart(34) }));
+    await expect.element(button("Send")).toBeDisabled();
+    await linkField.click();
+    await userEvent.keyboard("{Enter}");
+  }
+  await act(() => cad.set({ draft: newPart(35) }));
+  await expect.element(button("Send")).toBeEnabled();
+  expect(cad.calls).toEqual([]);
+});
+
+it("asks for the link when the discard is known, however its answer goes", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const show = failed({ _tag: "target-not-empty", featureCount: 2 });
+  using cad = installFakeCad({ ...show, draft: { ...draft, revision: 43, baseFeatures: [] } });
+  await using _app = await openPanel(WIDE);
+  {
+    // Onshape refused to delete the branch. The server answers with the batch that says so.
+    const kept = batchOf({
+      _tag: "failed",
+      failure: {
+        _tag: "rejected",
+        step: "discard",
+        operationIndex: null,
+        status: 403,
+        message: null,
+      },
+    });
+    using _kept = answerRpc(CAD_WS_METHODS.discard, () =>
+      Effect.promise(() => cad.set({ batch: kept })).pipe(Effect.as(kept)),
+    );
+    await button("Use another link").click();
+    await button("Delete branch").click();
+    await expect.element(button("Use another link")).not.toBeInTheDocument();
+    await expect.element(linkField).not.toBeInTheDocument();
+  }
+  // Going back to the draft is no wish for another link.
+  await button("Back to draft").click();
+  await button("Delete branch").click();
+  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+
+  await act(() => cad.set(show));
+  cad.loseAnswers(true);
+  await button("Use another link").click();
+  await button("Delete branch").click();
+  await expect.element(linkField).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await act(() => socket.drop());
+  await expect.element(linkField).toBeVisible();
+});
+
+it("sends to the link in the field and to no other", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(53) });
+  await using _app = await openPanel(WIDE);
+  await button("Send to Onshape").click();
+  await linkField.fill(LINK);
+  {
+    using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
+      Effect.fail(new OnshapeUnavailableError({ maybeSent: false })),
+    );
+    await button("Send").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/could not reach Onshape/);
+  }
+  // The link is saved by now, so the part could be applied like any other.
+  const linked = { ...draftOf(CHANGES, 54), baseFeatures: [] };
+  await act(() => cad.set({ draft: linked }));
+  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await linkField.fill(`${LINK}5`);
+
+  cad.loseAnswers(true);
+  await button("Send").click();
+  await vi.waitFor(() => expect(cad.calls).toHaveLength(2));
+  await act(() => socket.drop());
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/The connection was lost/);
+  await expect.element(linkField).toHaveValue(`${LINK}5`);
+  expect(cad.calls).toMatchObject([
+    { method: "setTarget", input: { revision: 53, url: LINK } },
+    { method: "setTarget", input: { revision: 54, url: `${LINK}5` } },
+  ]);
+  // It did arrive, and the form makes way for it.
+  await act(() => cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 1 }) }));
+  await expect.element(page.getByText("Create a temporary branch")).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+  await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }, cleared) }));
+  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+});
+
+it("keeps the keyboard's place when the form for the link opens and closes", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(63) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button("Send to Onshape")).not.toHaveFocus();
+  button("Send to Onshape").element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(linkField).toHaveFocus();
+  button("Cancel").element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button("Send to Onshape")).toHaveFocus();
+  expect(cad.calls).toEqual([]);
 });
 
 it("does not take an unfinished batch of another part for this one's", async () => {
@@ -756,6 +876,23 @@ it("does not take an unfinished batch of another part for this one's", async () 
   await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   await act(() => cad.set({ draft }));
   await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+
+  // Every workspace of a document has the same element ids.
+  const { manifest } = draft;
+  const workspaceId = OnshapeWorkspaceId.make("7".repeat(24));
+  const source = { ...manifest!.source, workspaceId };
+  const problems = [problem()];
+  await act(() =>
+    cad.set({
+      draft: { ...draft, revision: 25, manifest: { ...manifest!, source } },
+      batch: batchOf({ _tag: "failed", failure: { _tag: "rebuild-failed", problems } }),
+    }),
+  );
+  await expect.element(page.getByText(/are for another Part Studio/)).toBeVisible();
+  await expect.element(button("Back to draft")).toBeVisible();
+  // The agent of this chat cannot fix a part that is not open.
+  await expect.element(button("Ask agent")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Toolbar here")).toBeInTheDocument();
   expect(cad.calls).toEqual([]);
 });
 

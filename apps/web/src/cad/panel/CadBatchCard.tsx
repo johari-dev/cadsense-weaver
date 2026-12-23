@@ -1,10 +1,12 @@
 import type {
   CadBatch,
+  CadBatchId,
   CadBatchFailure,
   CadConflict,
   CadDraft,
   CadFeatureProblem,
 } from "@t3tools/contracts";
+import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CircleDashedIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -37,8 +39,8 @@ interface BatchCardProps {
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
-  /** Asks where else the part should go. */
-  readonly onAskForLink: () => void;
+  /** Asks where else the part should go, once this batch is discarded. With null, no longer. */
+  readonly onAskForLink: (after: CadBatchId | null) => void;
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
@@ -334,9 +336,10 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
 }
 
 /** Writes the problem into the chat. The user still sends it. */
-function AskAgent({ text }: { readonly text: string }) {
+function AskAgent({ draft, text }: { readonly draft: CadDraft | null; readonly text: string }) {
   const composerRef = useComposerHandleContext();
-  if (composerRef === null) return null;
+  // The agent of this chat can only change the part that is open.
+  if (composerRef === null || draft === null) return null;
   return (
     <Button
       size="xs"
@@ -357,7 +360,7 @@ function DiscardButton(props: {
   readonly actions: CadActions;
   readonly label: string;
   readonly variant?: "default" | "ghost-muted";
-  readonly onDiscarded?: () => void;
+  readonly onAskForLink?: BatchCardProps["onAskForLink"];
 }) {
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
@@ -409,7 +412,14 @@ function DiscardButton(props: {
         confirmLabel={hasBranch && !mayHaveLanded ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
         onConfirm={async () => {
-          if (await props.actions.discard(asked)) props.onDiscarded?.();
+          props.onAskForLink?.(asked.batchId);
+          const result = await props.actions.discard(asked);
+          // The branch may still be there after an answer. Without one, the batch will say so itself.
+          const isKept =
+            result._tag === "Success"
+              ? result.value.state._tag !== "discarded"
+              : !isAtomCommandOutcomeUnknown(result);
+          if (isKept) props.onAskForLink?.(null);
         }}
       />
     </>
@@ -700,6 +710,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               <AskAgent
+                draft={draft}
                 text={[
                   gt`These features failed to rebuild in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
                   ...(isOnNewerMain(batch)
@@ -769,7 +780,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                   actions={actions}
                   label={gt`Use another link`}
                   variant="default"
-                  onDiscarded={props.onAskForLink}
+                  onAskForLink={props.onAskForLink}
                 />
               )}
               {back}
@@ -870,6 +881,7 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={
             <>
               <AskAgent
+                draft={draft}
                 text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(({ name }) => name).join(", ") }}. Help me resolve it.`}
               />
               <DiscardButton
@@ -973,6 +985,7 @@ export function CadBatchCard(props: BatchCardProps) {
               {/* A fix made in a draft from before the merge could not be applied. */}
               {isCopyBehind(batch, draft) ? null : (
                 <AskAgent
+                  draft={draft}
                   text={gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`}
                 />
               )}

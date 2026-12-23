@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type CadBatch,
+  type CadBatchId,
   type CadLocalCopyStatus,
   type CadLocalResult,
   type CadModelSource,
@@ -83,10 +84,21 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly source: CadModelSource;
     readonly result: CadLocalResult | null;
   } | null>(null);
-  /** The thread whose user is being asked where a part should go. */
-  const [askingIn, setAskingIn] = useState<string | null>(null);
+  /** The user wants to say where the part goes, as soon as the batch in the old place is discarded. */
+  const [asking, setAsking] = useState<{
+    readonly threadKey: string;
+    readonly after: CadBatchId | null;
+  } | null>(null);
+  const root = useRef<HTMLElement>(null);
+  const holdsFocus = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
+  useEffect(() => {
+    if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
+      root.current.focus({ preventScroll: true });
+    }
+  });
   const threadKey = scopedThreadKey(threadRef);
-  const askForLink = (isAsking: boolean) => setAskingIn(isAsking ? threadKey : null);
+  const stopAsking = () => setAsking((now) => (now?.threadKey === threadKey ? null : now));
 
   const content = () => {
     if (localCopy.data === null) {
@@ -141,6 +153,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
+    const isSending =
+      batch !== null && batch.state._tag !== "discarded" && isBatchOf(batch, copy.onshape?.source);
+    // The answer to a send can be lost, and then only its batch tells that it arrived.
+    if (asking?.threadKey === threadKey && isSending && batch.batchId !== asking.after) {
+      setAsking(null);
+    }
+    const isAsking =
+      asking?.threadKey === threadKey &&
+      !isSending &&
+      (asking.after === null || (batch?.batchId === asking.after && !hasBranches(batch)));
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const row =
@@ -193,7 +215,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             localResult={result}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
-            onAskForLink={() => askForLink(true)}
+            isAskingForLink={isAsking}
+            onAskForLink={(after) =>
+              after === null ? stopAsking() : setAsking({ threadKey, after })
+            }
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
@@ -203,14 +228,15 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       <div className="flex h-full flex-col">
         <div className="relative min-h-0 flex-1">{model}</div>
         {row}
-        {copy.onshape !== null && askingIn !== threadKey ? null : (
+        {copy.onshape !== null && !isAsking ? null : (
           <CadFirstSend
             key={threadKey}
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
-            isAsking={askingIn === threadKey}
-            onAsk={askForLink}
+            isAsking={isAsking}
+            onAsk={() => setAsking({ threadKey, after: null })}
+            onClose={stopAsking}
           />
         )}
       </div>
@@ -219,12 +245,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
 
   return (
     <section
+      ref={root}
+      tabIndex={-1}
       aria-label={
         localCopy.data?.copy?.onshape
           ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
           : gt`CAD`
       }
-      className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs"
+      className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
+      onFocus={() => (holdsFocus.current = true)}
+      onBlur={() => (holdsFocus.current = false)}
     >
       {content()}
     </section>
@@ -422,7 +452,9 @@ function OpenedPartStudio(props: {
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly onMerging: (isMerging: boolean) => void;
-  readonly onAskForLink: () => void;
+  /** The user is choosing a place, so nothing may go to the one saved before. */
+  readonly isAskingForLink: boolean;
+  readonly onAskForLink: (after: CadBatchId | null) => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -476,8 +508,9 @@ function OpenedPartStudio(props: {
     batch !== null && draft !== null && !isBatchOf(batch, draft.manifest?.source);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
+  // A batch of another part stays out of the way of this one.
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = batch === null && !isLoading(phase);
+  const toolbar = (batch === null || isOfOtherPart) && !isLoading(phase);
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
@@ -555,6 +588,22 @@ function OpenedPartStudio(props: {
   const hasNotices =
     needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
 
+  const card =
+    batch === null ? null : (
+      <CadBatchCard
+        key={batch.batchId}
+        batch={batch}
+        draft={isOfOtherPart ? null : draft}
+        syncing={syncing}
+        actions={actions}
+        onAskForLink={props.onAskForLink}
+        unreadableEdits={unreadableEdits}
+        notices={notices}
+        rebuiltModel={rebuiltModel}
+        onDismiss={() => setDismissed(dismissalOf(batch))}
+      />
+    );
+
   return (
     <div
       ref={root}
@@ -599,6 +648,7 @@ function OpenedPartStudio(props: {
             syncing={syncing}
             syncedAt={props.syncedAt}
             signedOut={signedOut}
+            canApply={!props.isAskingForLink}
             unreadableEdits={unreadableEdits}
             actions={actions}
           />
@@ -617,6 +667,10 @@ function OpenedPartStudio(props: {
             {notices}
           </div>
         ) : null}
+        {/* Clear of this part's toolbar at the bottom, and of its feature list. */}
+        {isOfOtherPart ? (
+          <div className="flex min-h-0 w-full @max-2xl:mt-10 @2xl:w-auto">{card}</div>
+        ) : null}
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
@@ -625,20 +679,9 @@ function OpenedPartStudio(props: {
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
-        {batch === null ? null : (
+        {card === null || isOfOtherPart ? null : (
           <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
-            <CadBatchCard
-              key={batch.batchId}
-              batch={batch}
-              draft={isOfOtherPart ? null : draft}
-              syncing={syncing}
-              actions={actions}
-              onAskForLink={props.onAskForLink}
-              unreadableEdits={unreadableEdits}
-              notices={notices}
-              rebuiltModel={rebuiltModel}
-              onDismiss={() => setDismissed(dismissalOf(batch))}
-            />
+            {card}
           </div>
         )}
       </div>
@@ -665,6 +708,7 @@ function DraftControls(props: {
    */
   readonly syncedAt: string | null;
   readonly signedOut: boolean;
+  readonly canApply: boolean;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
@@ -700,7 +744,7 @@ function DraftControls(props: {
           )}`}
           <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
         </Button>
-        {!canSend ? null : (
+        {!canSend || !props.canApply ? null : (
           <Button
             size="xs"
             disabled={syncing || unreadableEdits || actions.pending !== null}
