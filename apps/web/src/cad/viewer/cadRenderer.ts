@@ -316,10 +316,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       meshes.map((mesh) => mesh.edgePoints),
     );
 
-    // Parts that share a mesh and its painted faces become one draw call.
+    // Parts that share a mesh and its painted faces become one draw call, unless only some are invisible.
     const groups = new Map<string, Array<number>>();
     for (const [index, part] of parts.entries()) {
-      const key = `${part.mesh} ${part.color[3] < 255} ${JSON.stringify(part.faceColors)}`;
+      const opacity = part.color[3];
+      const kind = opacity === 0 ? "invisible" : opacity < 255 ? "see-through" : "solid";
+      const key = `${part.mesh} ${kind} ${JSON.stringify(part.faceColors)}`;
       const group = groups.get(key);
       if (group) group.push(index);
       else groups.set(key, [index]);
@@ -424,8 +426,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         to: number,
         color: (typeof part.faceColors)[number]["color"] | null,
       ) => {
-        if (to > from)
-          ((color ?? part.color)[3] < 255 ? translucent : opaque).push({
+        const opacity = (color ?? part.color)[3];
+        // Drawn, an invisible face would still hide what is behind it.
+        if (to > from && opacity > 0)
+          (opacity < 255 ? translucent : opaque).push({
             ...shared,
             vertexArray,
             offset: indices[part.mesh]!.offset + from * 4,
@@ -865,7 +869,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       let pointed: number | null = null;
       for (const { part, state, paint, start, end } of faces) {
         const { mesh, color } = model.geometry.header.parts[part]!;
-        if ((paint ?? color)[3] < 255 !== seeThrough) continue;
+        const opacity = (paint ?? color)[3];
+        if (opacity === 0 || opacity < 255 !== seeThrough) continue;
         gl.uniform4fv(surface("faceColor"), paint?.map((channel) => channel / 255) ?? [0, 0, 0, 0]);
         if (part !== pointed) model.pointAt(mesh, model.instanceOf[part]!, false);
         pointed = part;
