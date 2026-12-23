@@ -1781,11 +1781,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       );
       yield* addFeature(mirror, "Unseen");
       const draft = yield* mirror.readDraft({ threadId });
-      for (const stale of [
-        mirror.saveMilestone({ threadId, revision, name: "Late" }, "user"),
-        mirror.restoreMilestone({ threadId, milestoneId, revision }),
+      for (const refusal of [
+        Effect.flip(mirror.saveMilestone({ threadId, revision, name: "Late" }, "user")),
+        Effect.flip(mirror.restoreMilestone({ threadId, milestoneId, revision })),
       ])
-        expect(yield* Effect.flip(stale)).toMatchObject({ reason: "draft-changed" });
+        expect(yield* refusal).toMatchObject({ reason: "draft-changed" });
       expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
       expect(yield* milestonesIn(mirror)).toHaveLength(1);
 

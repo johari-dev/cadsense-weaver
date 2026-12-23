@@ -46,6 +46,10 @@ interface Summary {
 export const draftOn = ({ draft }: StoredMilestone, now: Base) =>
   moveToBase(draft.baseFeatures, draft.workingFeatures, now.baseFeatures);
 
+/** Of all of it, because another read of the same microversion can bring ids that were missing. */
+const digestOf = (base: Base | null) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(base)).digest("hex");
+
 /** Whether a milestone's draft is one of the very features the thread has as its base now. */
 export const isOfBase = ({ milestone, draft }: StoredMilestone, now: Base) =>
   milestone.source.documentId === now.source.documentId &&
@@ -82,8 +86,7 @@ export const make = Effect.gen(function* () {
 
   /** Oldest first. Without a base, none of them can be gone back to. */
   const list = Effect.fn("Milestones.list")(function* (folder: string, now: Base | null) {
-    // All of it, because another read of the same microversion can bring ids that were missing.
-    const base = NodeCrypto.createHash("sha256").update(JSON.stringify(now)).digest("hex");
+    const base = digestOf(now);
     const before = known.get(folder);
     const byName = new Map<string, Summary>();
     for (const name of yield* namesIn(folder)) {
