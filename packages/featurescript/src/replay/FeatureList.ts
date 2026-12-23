@@ -39,6 +39,9 @@ export interface QueryJson {
   readonly btType: string;
   readonly queryString?: string | null;
   readonly deterministicIds?: readonly string[];
+  /** A sketch region pick's sketch, and whether to leave out regions inside others. */
+  readonly featureId?: string;
+  readonly filterInnerLoops?: boolean;
 }
 interface SketchEntityJson {
   readonly btType: string;
@@ -91,7 +94,7 @@ function onlyQueries(expression: Expression): boolean {
     case "Call":
       return (
         expression.callee.kind === "Identifier" &&
-        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector)$/.test(expression.callee.name) &&
+        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector|normalize)$/.test(expression.callee.name) &&
         expression.args.every(onlyQueries)
       );
     default:
@@ -247,7 +250,11 @@ function quantity(expression: string): string {
 
 const query = (json: QueryJson): string => {
   const given = json.queryString?.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
-  return given ? safeQuery(given) : unreplayable("A pick saved only as a transient id");
+  if (given) return safeQuery(given);
+  // A new feature may name just the sketch. Onshape fills in this query when it's sent there.
+  if (kindOf(json) === "IndividualSketchRegionQuery" && json.featureId)
+    return `qSketchRegion(id + ${literal(json.featureId)}, ${json.filterInnerLoops === true})`;
+  return unreplayable("A pick saved only as a transient id");
 };
 
 function parameterValue(
