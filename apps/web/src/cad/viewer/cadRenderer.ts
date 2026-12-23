@@ -654,7 +654,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(surface("shadowMatrix"), false, shadows.matrix);
     bindTexture(0, shadows.shadowMap, surface("shadowMap"));
     gl.uniform1f(surface("faceState"), 0);
-    drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
+    if (section) {
+      // Where a cut part touches another, the inside of one ties with the outside of the other. The
+      // inside has to win, because it is where the cut shows, so outsides sit further back.
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
+      gl.cullFace(gl.BACK);
+      gl.polygonOffset(1, 16);
+      drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
+      gl.disable(gl.CULL_FACE);
+    } else drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
     const { faces } = highlighted;
     const drawFaces = (seeThrough: boolean) => {
       gl.bindVertexArray(model.partArray);

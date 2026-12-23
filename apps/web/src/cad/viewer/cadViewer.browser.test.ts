@@ -639,6 +639,19 @@ it("goes back to everything the first model had when its replacement is released
   await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(1));
 });
 
+it("finishes a movement that a model never drawn interrupted", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  viewer.setView("top");
+  viewer.show("green", null).catch(() => {});
+  viewer.release("green");
+  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
+});
+
 it("carries on from the picture on screen, not from one never drawn", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
@@ -702,6 +715,39 @@ it("picks only what a section leaves in sight", async () => {
   viewer.setSection({ normal: [0, 0, 1], offset: 0 });
   const bottom = EDGES.findIndex(([a, b]) => a === 0 && b === 1);
   expect(await pickAt(200, 179)).toBe(`near-edge${bottom}`);
+});
+
+it("covers a cut part with its cut face when other parts touch it", async () => {
+  const cut: TestPart = { id: "cut", at: [0, 0, 0], color: RED };
+  const removed: TestPart = { id: "removed", at: [0, -0.01, 0], color: BLUE };
+  const behind: TestPart = { id: "behind", at: [0, 0.01, 0], color: GREEN };
+  // Touching faces tie in depth, and which part comes first in the file must not decide.
+  for (const parts of [
+    [cut, removed, behind],
+    [behind, removed, cut],
+  ]) {
+    using opened = await openCubes(parts);
+    const { viewer, picks } = opened;
+    viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+    await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+    const hues = new Set<ReturnType<typeof hueAt>>();
+    for (let x = 180; x <= 220; x += 4)
+      for (let y = 130; y <= 170; y += 4) hues.add(hueAt(viewer, x, y));
+    expect([...hues]).toEqual(["red"]);
+
+    const outline = viewer.project([0.005, 0, 0])!.x;
+    for (const [x, id] of [
+      [200, "cut"],
+      [outline - 3, "cut"],
+      // Beside the cut face, where the far edges it hides are close.
+      [outline + 2, null],
+    ] as const) {
+      picks.select.mockClear();
+      await click(viewer, x, 150);
+      await vi.waitFor(() => expect(picks.select).toHaveBeenCalled());
+      expect(picks.select.mock.lastCall![0]?.id ?? null).toBe(id);
+    }
+  }
 });
 
 it("keeps a painted face's own color under a highlight", async () => {
