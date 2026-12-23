@@ -1,0 +1,928 @@
+{
+  "btType": "BTFeatureListResponse-2457",
+  "rollbackIndex": 4,
+  "microversionSkew": false,
+  "defaultFeatures": [
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "MTCSEAeULGe6kS8em",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Origin",
+      "suppressed": false,
+      "parameters": [],
+      "featureId": "Origin",
+      "featureType": "origin",
+      "parameterLibraries": [],
+      "suppressionState": null
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "M8uEYUdNKjakopRxg",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Top",
+      "suppressed": false,
+      "parameters": [],
+      "featureId": "Top",
+      "featureType": "defaultPlane",
+      "parameterLibraries": [],
+      "suppressionState": null
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "MGH+EMqpdylB1iUB+",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Front",
+      "suppressed": false,
+      "parameters": [],
+      "featureId": "Front",
+      "featureType": "defaultPlane",
+      "parameterLibraries": [],
+      "suppressionState": null
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "M7AR//UxnV3bgLL9p",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Right",
+      "suppressed": false,
+      "parameters": [],
+      "featureId": "Right",
+      "featureType": "defaultPlane",
+      "parameterLibraries": [],
+      "suppressionState": null
+    }
+  ],
+  "isComplete": true,
+  "serializationVersion": "1.2.26",
+  "rejectMicroversionSkew": false,
+  "features": [
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "MEeiVnyCiErhIdYB2",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "#height",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "nodeId": "MZZGqt7Qor6ps4aNR",
+          "enumName": "VariableMode",
+          "libraryRelationType": "DEFAULT",
+          "value": "ASSIGNED",
+          "parameterName": "",
+          "parameterId": "mode"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "nodeId": "Mxca0OOWkGImChTUh",
+          "enumName": "VariableType",
+          "libraryRelationType": "DEFAULT",
+          "value": "LENGTH",
+          "parameterName": "",
+          "parameterId": "variableType"
+        },
+        {
+          "btType": "BTMParameterString-149",
+          "libraryRelationType": "DEFAULT",
+          "value": "height",
+          "parameterName": "",
+          "nodeId": "Mk+djtwJs5zos7VJS",
+          "parameterId": "name"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "libraryRelationType": "DEFAULT",
+          "value": 0.0,
+          "units": "",
+          "expression": "20 mm",
+          "parameterName": "",
+          "nodeId": "MFqgVHKBNz/JWeREC",
+          "parameterId": "lengthValue"
+        }
+      ],
+      "featureId": "FrcHT32GyBiFoFS_0",
+      "featureType": "assignVariable",
+      "parameterLibraries": [],
+      "suppressionState": null
+    },
+    {
+      "btType": "BTMSketch-151",
+      "constraints": [
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c1",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "b.end",
+              "parameterName": "",
+              "nodeId": "Mc4wznmnOUbJvUhOX",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "r.start",
+              "parameterName": "",
+              "nodeId": "M/XIvuenfEXVaQ+GC",
+              "parameterId": "localSecond"
+            }
+          ],
+          "index": 1,
+          "constraintType": "COINCIDENT",
+          "nodeId": "MEkv7qSvZjgPiRQTi"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c2",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "r.end",
+              "parameterName": "",
+              "nodeId": "Mdrw+PlD8R/g+Vozp",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "t.start",
+              "parameterName": "",
+              "nodeId": "MSNeKYY0SnDljlbmd",
+              "parameterId": "localSecond"
+            }
+          ],
+          "index": 2,
+          "constraintType": "COINCIDENT",
+          "nodeId": "MF90kWXdfbItJWRvf"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c3",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "t.end",
+              "parameterName": "",
+              "nodeId": "MYwsAOKZNn/DbTBn0",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "l.start",
+              "parameterName": "",
+              "nodeId": "Mi5RWTP3Q9FJIx7I3",
+              "parameterId": "localSecond"
+            }
+          ],
+          "index": 3,
+          "constraintType": "COINCIDENT",
+          "nodeId": "Mu9z6d+t/aoiZ7dLB"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c4",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "l.end",
+              "parameterName": "",
+              "nodeId": "MPw61JhRpaM32fvLF",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "b.start",
+              "parameterName": "",
+              "nodeId": "MNo9C5r91fA63WQpc",
+              "parameterId": "localSecond"
+            }
+          ],
+          "index": 4,
+          "constraintType": "COINCIDENT",
+          "nodeId": "MwLh/vo4xXHPbzbZH"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c5",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "b",
+              "parameterName": "",
+              "nodeId": "MPqS71PCrlIafC7Q4",
+              "parameterId": "localFirst"
+            }
+          ],
+          "index": 1,
+          "constraintType": "HORIZONTAL",
+          "nodeId": "M0XV/7r0P48m8524c"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c6",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "t",
+              "parameterName": "",
+              "nodeId": "M3jPgUB/7ce/FKt2I",
+              "parameterId": "localFirst"
+            }
+          ],
+          "index": 2,
+          "constraintType": "HORIZONTAL",
+          "nodeId": "MjRhF/wO7zzWTssJt"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c7",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "l",
+              "parameterName": "",
+              "nodeId": "MSScDa97wLHamOMsE",
+              "parameterId": "localFirst"
+            }
+          ],
+          "index": 1,
+          "constraintType": "VERTICAL",
+          "nodeId": "MkKGmBbbN/Q2i5c/B"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c8",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "r",
+              "parameterName": "",
+              "nodeId": "MdqMJzEB5EMnslSMh",
+              "parameterId": "localFirst"
+            }
+          ],
+          "index": 2,
+          "constraintType": "VERTICAL",
+          "nodeId": "MAVU+kQ+OeOi2+u8L"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c9",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "b",
+              "parameterName": "",
+              "nodeId": "MvOrbMaUKFvOmxrnr",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterQuantity-147",
+              "isInteger": false,
+              "libraryRelationType": "DEFAULT",
+              "value": 0.0,
+              "units": "",
+              "expression": "60 mm",
+              "parameterName": "",
+              "nodeId": "MSiMJ6qmxnLSHpafO",
+              "parameterId": "length"
+            }
+          ],
+          "index": 1,
+          "constraintType": "LENGTH",
+          "nodeId": "MDK7Cf4ys5IvdrC7u"
+        },
+        {
+          "btType": "BTMSketchConstraint-2",
+          "namespace": "",
+          "helpParameters": [],
+          "hasOffsetData1": false,
+          "offsetOrientation1": false,
+          "offsetDistance1": 0.0,
+          "hasOffsetData2": false,
+          "offsetOrientation2": false,
+          "offsetDistance2": 0.0,
+          "hasPierceParameter": false,
+          "pierceParameter": 0.0,
+          "entityId": "c10",
+          "name": "",
+          "parameters": [
+            {
+              "btType": "BTMParameterString-149",
+              "libraryRelationType": "DEFAULT",
+              "value": "r",
+              "parameterName": "",
+              "nodeId": "MN9jzx33p5q6fGCXc",
+              "parameterId": "localFirst"
+            },
+            {
+              "btType": "BTMParameterQuantity-147",
+              "isInteger": false,
+              "libraryRelationType": "DEFAULT",
+              "value": 0.0,
+              "units": "",
+              "expression": "40 mm",
+              "parameterName": "",
+              "nodeId": "MKLXH7YUp1IIxw0np",
+              "parameterId": "length"
+            }
+          ],
+          "index": 2,
+          "constraintType": "LENGTH",
+          "nodeId": "Mie/PC5wYGKXAOV7s"
+        }
+      ],
+      "namespace": "",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "isFromSplineControlPolygon": false,
+          "internalIds": [],
+          "startPointId": "b.start",
+          "endPointId": "b.end",
+          "offsetCurveExtensions": [],
+          "startParam": 0.0,
+          "endParam": 0.06,
+          "isFromSplineHandle": false,
+          "curvedTextIds": [],
+          "isFromEndpointSplineHandle": false,
+          "centerId": "",
+          "entityId": "b",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.03,
+            "pntY": -0.02,
+            "dirX": 1.0,
+            "dirY": 0.0
+          },
+          "isConstruction": false,
+          "name": "",
+          "index": 1,
+          "parameters": [],
+          "nodeId": "MSaJFN+CiwTvH8EKT"
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "isFromSplineControlPolygon": false,
+          "internalIds": [],
+          "startPointId": "r.start",
+          "endPointId": "r.end",
+          "offsetCurveExtensions": [],
+          "startParam": 0.0,
+          "endParam": 0.04,
+          "isFromSplineHandle": false,
+          "curvedTextIds": [],
+          "isFromEndpointSplineHandle": false,
+          "centerId": "",
+          "entityId": "r",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.03,
+            "pntY": -0.02,
+            "dirX": 0.0,
+            "dirY": 1.0
+          },
+          "isConstruction": false,
+          "name": "",
+          "index": 2,
+          "parameters": [],
+          "nodeId": "MI3RyNeAY9joMJYlq"
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "isFromSplineControlPolygon": false,
+          "internalIds": [],
+          "startPointId": "t.start",
+          "endPointId": "t.end",
+          "offsetCurveExtensions": [],
+          "startParam": 0.0,
+          "endParam": 0.06,
+          "isFromSplineHandle": false,
+          "curvedTextIds": [],
+          "isFromEndpointSplineHandle": false,
+          "centerId": "",
+          "entityId": "t",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.03,
+            "pntY": 0.02,
+            "dirX": -1.0,
+            "dirY": 0.0
+          },
+          "isConstruction": false,
+          "name": "",
+          "index": 3,
+          "parameters": [],
+          "nodeId": "MMlvcPgyu9WqMj2uN"
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "isFromSplineControlPolygon": false,
+          "internalIds": [],
+          "startPointId": "l.start",
+          "endPointId": "l.end",
+          "offsetCurveExtensions": [],
+          "startParam": 0.0,
+          "endParam": 0.04,
+          "isFromSplineHandle": false,
+          "curvedTextIds": [],
+          "isFromEndpointSplineHandle": false,
+          "centerId": "",
+          "entityId": "l",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.03,
+            "pntY": 0.02,
+            "dirX": 0.0,
+            "dirY": -1.0
+          },
+          "isConstruction": false,
+          "name": "",
+          "index": 4,
+          "parameters": [],
+          "nodeId": "MbsEPUPxpnz+B9sW5"
+        }
+      ],
+      "parameterLibraries": [],
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "suppressionState": null,
+      "name": "Sketch 1",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryStatement": null,
+              "deterministicIds": ["JDC"],
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);",
+              "nodeId": "MR3IUILUjt0ZU5RmI"
+            }
+          ],
+          "libraryRelationType": "DEFAULT",
+          "filter": {
+            "btType": "BTOrFilter-167",
+            "operand1": {
+              "btType": "BTOrFilter-167",
+              "operand1": {
+                "btType": "BTAndFilter-110",
+                "operand1": {
+                  "btType": "BTGeometryFilter-130",
+                  "geometryType": "PLANE"
+                },
+                "operand2": {
+                  "btType": "BTFlatSheetMetalFilter-3018",
+                  "allows": "MODEL_ONLY"
+                }
+              },
+              "operand2": {
+                "btType": "BTAndFilter-110",
+                "operand1": {
+                  "btType": "BTAndFilter-110",
+                  "operand1": {
+                    "btType": "BTSMDefinitionEntityTypeFilter-1651",
+                    "smDefinitionEntityType": "FACE"
+                  },
+                  "operand2": {
+                    "btType": "BTFlatSheetMetalFilter-3018",
+                    "allows": "MODEL_AND_FLATTENED"
+                  }
+                },
+                "operand2": {
+                  "btType": "BTGeometryFilter-130",
+                  "geometryType": "PLANE"
+                }
+              }
+            },
+            "operand2": {
+              "btType": "BTBodyTypeFilter-112",
+              "bodyType": "MATE_CONNECTOR"
+            }
+          },
+          "parameterName": "",
+          "nodeId": "MfMKoLZBKDcNsFgG1",
+          "parameterId": "sketchPlane"
+        }
+      ],
+      "suppressed": false,
+      "featureId": "FhCbJqDy1n1jz7p_0",
+      "nodeId": "MXsZ/xAPDExog9yrA",
+      "featureType": "newSketch"
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "MnQ6oi0L50nAEXFE9",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Extrude 1",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "nodeId": "MDHsfpXMdi71NgAGz",
+          "enumName": "ExtendedToolBodyType",
+          "libraryRelationType": "DEFAULT",
+          "value": "SOLID",
+          "parameterName": "",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "nodeId": "MmOBnyyxyVvvx9S8O",
+          "enumName": "NewBodyOperationType",
+          "libraryRelationType": "DEFAULT",
+          "value": "NEW",
+          "parameterName": "",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "queryStatement": null,
+              "filterInnerLoops": false,
+              "deterministicIds": ["JGC"],
+              "queryString": "query = qSketchRegion(id + \"FhCbJqDy1n1jz7p_0\", false);",
+              "featureId": "FhCbJqDy1n1jz7p_0",
+              "nodeId": "M2FmPtD1V39QBwBEE"
+            }
+          ],
+          "libraryRelationType": "DEFAULT",
+          "filter": {
+            "btType": "BTAndFilter-110",
+            "operand1": {
+              "btType": "BTOrFilter-167",
+              "operand1": {
+                "btType": "BTAndFilter-110",
+                "operand1": {
+                  "btType": "BTAndFilter-110",
+                  "operand1": {
+                    "btType": "BTFlatSheetMetalFilter-3018",
+                    "allows": "MODEL_AND_FLATTENED"
+                  },
+                  "operand2": {
+                    "btType": "BTSketchObjectFilter-184",
+                    "isSketchObject": true,
+                    "objectType": "ANY_SKETCH_OBJECT"
+                  }
+                },
+                "operand2": {
+                  "btType": "BTEntityTypeFilter-124",
+                  "entityType": "FACE"
+                }
+              },
+              "operand2": {
+                "btType": "BTAndFilter-110",
+                "operand1": {
+                  "btType": "BTAndFilter-110",
+                  "operand1": {
+                    "btType": "BTGeometryFilter-130",
+                    "geometryType": "PLANE"
+                  },
+                  "operand2": {
+                    "btType": "BTFlatSheetMetalFilter-3018",
+                    "allows": "MODEL_ONLY"
+                  }
+                },
+                "operand2": {
+                  "btType": "BTEntityTypeFilter-124",
+                  "entityType": "FACE"
+                }
+              }
+            },
+            "operand2": {
+              "btType": "BTConstructionObjectFilter-113",
+              "isConstruction": false
+            }
+          },
+          "parameterName": "",
+          "nodeId": "Mcqge/sDB8I2pRuHe",
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "nodeId": "MtgnCMRKqw22P2aIx",
+          "enumName": "BoundingType",
+          "libraryRelationType": "DEFAULT",
+          "value": "BLIND",
+          "parameterName": "",
+          "parameterId": "endBound"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "libraryRelationType": "DEFAULT",
+          "value": 0.0,
+          "units": "",
+          "expression": "#height",
+          "parameterName": "",
+          "nodeId": "Mu85qqWjjpx0Ub/0+",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "Fd0E9gmnpPSf8zy_0",
+      "featureType": "extrude",
+      "parameterLibraries": [],
+      "suppressionState": null
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "nodeId": "M+8d2FdY9z+K+gzL7",
+      "returnAfterSubfeatures": false,
+      "subFeatures": [],
+      "name": "Fillet 1",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryStatement": null,
+              "deterministicIds": ["JHB", "JHF", "JHJ", "JHN"],
+              "queryString": "query=qParallelEdges(qCreatedBy(makeId(\"Fd0E9gmnpPSf8zy_0\"), EntityType.EDGE), vector(0, 0, 1));",
+              "nodeId": "Mg9oT9w/hcPXZDpxj"
+            }
+          ],
+          "libraryRelationType": "DEFAULT",
+          "filter": {
+            "btType": "BTAndFilter-110",
+            "operand1": {
+              "btType": "BTAndFilter-110",
+              "operand1": {
+                "btType": "BTAndFilter-110",
+                "operand1": {
+                  "btType": "BTOrFilter-167",
+                  "operand1": {
+                    "btType": "BTAndFilter-110",
+                    "operand1": {
+                      "btType": "BTActiveSheetMetalFilter-2944",
+                      "isFromActiveSheetMetal": false
+                    },
+                    "operand2": {
+                      "btType": "BTOrFilter-167",
+                      "operand1": {
+                        "btType": "BTAndFilter-110",
+                        "operand1": {
+                          "btType": "BTEntityTypeFilter-124",
+                          "entityType": "EDGE"
+                        },
+                        "operand2": {
+                          "btType": "BTEdgeTopologyFilter-122",
+                          "isInternalEdge": true,
+                          "edgeTopology": "TWO_SIDED"
+                        }
+                      },
+                      "operand2": {
+                        "btType": "BTEntityTypeFilter-124",
+                        "entityType": "FACE"
+                      }
+                    }
+                  },
+                  "operand2": {
+                    "btType": "BTAndFilter-110",
+                    "operand1": {
+                      "btType": "BTEntityTypeFilter-124",
+                      "entityType": "EDGE"
+                    },
+                    "operand2": {
+                      "btType": "BTSMDefinitionEntityTypeFilter-1651",
+                      "smDefinitionEntityType": "VERTEX"
+                    }
+                  }
+                },
+                "operand2": {
+                  "btType": "BTConstructionObjectFilter-113",
+                  "isConstruction": false
+                }
+              },
+              "operand2": {
+                "btType": "BTSketchObjectFilter-184",
+                "isSketchObject": false,
+                "objectType": "NOT_SKETCH_OBJECT"
+              }
+            },
+            "operand2": {
+              "btType": "BTModifiableEntityOnlyFilter-1593",
+              "modifiableOnly": true
+            }
+          },
+          "parameterName": "",
+          "nodeId": "MLlkS35CgL8pZR4yA",
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "libraryRelationType": "DEFAULT",
+          "value": true,
+          "parameterName": "",
+          "nodeId": "M3PEWl2PMvRyTGn2V",
+          "parameterId": "tangentPropagation"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "libraryRelationType": "DEFAULT",
+          "value": 0.0,
+          "units": "",
+          "expression": "3 mm",
+          "parameterName": "",
+          "nodeId": "MJrq3oObuhYAMzGgG",
+          "parameterId": "radius"
+        }
+      ],
+      "featureId": "FIpu0c5Cv1DF5pb_1",
+      "featureType": "fillet",
+      "parameterLibraries": [],
+      "suppressionState": null
+    }
+  ],
+  "imports": [
+    {
+      "btType": "BTMImport-136",
+      "namespace": "",
+      "nodeId": "MpMqnaX6a7J0iKZhP",
+      "path": "onshape/std/geometry.fs",
+      "version": "3149.0"
+    }
+  ],
+  "featureStates": {
+    "FrcHT32GyBiFoFS_0": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "Origin": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "Top": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "Front": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "FIpu0c5Cv1DF5pb_1": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "Right": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "FhCbJqDy1n1jz7p_0": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    },
+    "Fd0E9gmnpPSf8zy_0": {
+      "btType": "BTFeatureState-1688",
+      "featureStatus": "OK",
+      "inactive": false
+    }
+  },
+  "libraryVersion": 3149,
+  "sourceMicroversion": "7be31b0222ecb1005d51452f"
+}

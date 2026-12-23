@@ -159,6 +159,7 @@ const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
     draftRevision: draft.revision,
     operationCount: draft.operations.length,
     workingFilesProblem: draft.workingFilesProblem,
+    faceMakersKnown: true,
   },
   syncing,
 });

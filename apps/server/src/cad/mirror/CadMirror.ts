@@ -7,17 +7,34 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
-  CadNotAvailableError,
   type CadReadDraftVersionInput,
+  CadRequestError,
   type CadSyncInput,
   type CadThreadInput,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
+  type OnshapeMicroversionId,
+  OnshapeSignedOutError,
+  type OnshapeUserId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+
+import * as CadModels from "../models/CadModels.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { applyOperations, diffFeatures, sameJson, workingListProblem } from "./featureList.ts";
+import * as LocalCopies from "./LocalCopies.ts";
+import * as PartStudioReads from "./PartStudioReads.ts";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -40,14 +57,313 @@ export class CadMirror extends Context.Service<
   }
 >()("t3/cad/mirror/CadMirror") {}
 
-const notAvailable = () => Effect.fail(new CadNotAvailableError());
+const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
-export const layer = Layer.succeed(CadMirror)({
-  importPartStudio: notAvailable,
-  sync: notAvailable,
-  readDraft: notAvailable,
-  updateDraft: notAvailable,
-  readHistory: notAvailable,
-  readDraftVersion: notAvailable,
-  status: () => Stream.fail(new CadNotAvailableError()),
+/** Agreeing to lose a draft covers the revision the user saw, and nothing newer. */
+const requireRevision = (copy: LocalCopies.OpenCopy, revision: number | undefined) =>
+  revision === undefined || revision === copy.revision
+    ? Effect.void
+    : Effect.fail(refuse("draft-changed"));
+
+const operationsOf = (copy: LocalCopies.OpenCopy) =>
+  diffFeatures(copy.baseFeatures, copy.workingFeatures);
+
+/** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
+const hasEdits = (copy: LocalCopies.OpenCopy) =>
+  copy.hasRefusedEdits || !sameJson(copy.baseFeatures, copy.workingFeatures);
+
+const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
+  manifest: copy.manifest,
+  baseFeatures: copy.baseFeatures,
+  workingFeatures: copy.workingFeatures,
+  variableTables: copy.variableTables,
+  revision: copy.revision,
+  operations: operationsOf(copy),
+  workingFilesProblem: copy.problem,
 });
+
+const make = Effect.gen(function* () {
+  const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const models = yield* CadModels.CadModels;
+  const fs = yield* FileSystem.FileSystem;
+  const copies = yield* LocalCopies.make;
+  /** Held while a copy is opened and saved, never while Onshape is read. */
+  const copyLock = yield* KeyedLock.make<ThreadId>();
+  /** Held for a whole import or sync, so an older read of main cannot land after a newer one. */
+  const syncLock = yield* KeyedLock.make<ThreadId>();
+  const changes = yield* PubSub.unbounded<ThreadId>();
+  const syncing = new Map<ThreadId, number>();
+
+  const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
+
+  const open = (threadId: ThreadId) =>
+    copies
+      .open(threadId)
+      .pipe(Effect.catchTags({ DamagedCopyError: () => Effect.fail(refuse("storage-failed")) }));
+
+  const openExisting = Effect.fnUntraced(function* (threadId: ThreadId) {
+    return (yield* open(threadId)) ?? (yield* refuse("no-local-copy"));
+  });
+
+  const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) => {
+    const count = (change: number) =>
+      Effect.suspend(() => {
+        syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
+        if (syncing.get(threadId) === 0) syncing.delete(threadId);
+        return announce(threadId);
+      });
+    return Effect.acquireUseRelease(
+      count(1),
+      () => syncLock.withLock(threadId, sync),
+      () => count(-1),
+    );
+  };
+
+  /** Nobody can know a damaged copy's revision, so agreeing to lose any revision allows replacing it. */
+  const openToReplace = (threadId: ThreadId, discardRevision: number | undefined) =>
+    discardRevision === undefined
+      ? open(threadId)
+      : copies
+          .open(threadId)
+          .pipe(Effect.catchTags({ DamagedCopyError: () => Effect.succeed(null) }));
+
+  /**
+   * Reads all of main at one microversion and makes it the thread's copy. Everything that decides
+   * whether the draft may be replaced is checked again under the lock, because Onshape can take
+   * long enough to answer for someone to edit the draft meanwhile.
+   */
+  const replaceCopy = Effect.fn("CadMirror.replaceCopy")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly studio: PartStudioReads.PartStudio;
+    readonly accountId: OnshapeUserId;
+    readonly current: OnshapeMicroversionId;
+    /** Null when the thread has no copy, or has one that is damaged and may be replaced. */
+    readonly opened: LocalCopies.OpenCopy | null;
+    readonly discardRevision: number | undefined;
+  }) {
+    const { threadId, studio, discardRevision } = input;
+    const reads = PartStudioReads.make(bridge, studio, input.accountId);
+    const { microversionId, variableTables } = yield* reads.variables(input.current);
+    const name = yield* reads.name(microversionId);
+    const { features, ...list } = yield* reads.features(microversionId);
+
+    /** What becomes of the draft and its history, or a refusal when that would drop edits. */
+    const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
+      const startOver = { workingFeatures: features, history: "start over" } as const;
+      if (copy === null) return startOver;
+      yield* requireRevision(copy, discardRevision);
+      if (discardRevision !== undefined) return startOver;
+      // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
+      const { microversionId: _base, ...source } = copy.manifest.source;
+      if (sameJson(source, studio) && sameJson(copy.baseFeatures, features))
+        return { workingFeatures: copy.workingFeatures, history: "continue" } as const;
+      return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
+    });
+    yield* nextDraft(input.opened);
+
+    const geometry = yield* reads.geometry(microversionId);
+    const faceFeatureIds = yield* reads.faceMakers(microversionId, features);
+    const syncedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.gen(function* () {
+      const latest = yield* openToReplace(threadId, discardRevision);
+      const { workingFeatures, history } = yield* nextDraft(latest);
+      yield* models.save({
+        threadId,
+        source: { _tag: "synced" },
+        microversionId,
+        ...geometry,
+        faceFeatureIds: faceFeatureIds ?? new Map(),
+      });
+      yield* copies.save(
+        threadId,
+        latest,
+        {
+          manifest: {
+            formatVersion: 1,
+            name,
+            source: { ...studio, microversionId },
+            accountId: input.accountId,
+            ...list,
+            syncedAt,
+          },
+          baseFeatures: features,
+          workingFeatures,
+          variableTables,
+          faceMakersKnown: faceFeatureIds !== null,
+        },
+        { author: "user", history },
+      );
+    }).pipe((replace) => copyLock.withLock(threadId, replace));
+  });
+
+  const importPartStudio = Effect.fn("CadMirror.importPartStudio")(function* (
+    input: CadImportInput,
+  ) {
+    const { threadId, discardRevision } = input;
+    const studio = PartStudioReads.parsePartStudioUrl(input.url);
+    if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
+    yield* Effect.gen(function* () {
+      const opened = yield* copyLock.withLock(threadId, openToReplace(threadId, discardRevision));
+      const session = Option.getOrUndefined(yield* Stream.runHead(bridge.session));
+      if (session?._tag !== "signed-in") return yield* new OnshapeSignedOutError();
+      const { accountId } = session;
+      yield* replaceCopy({
+        threadId,
+        studio: studio.value,
+        accountId,
+        current: yield* PartStudioReads.make(bridge, studio.value, accountId).microversion,
+        opened,
+        discardRevision,
+      });
+    }).pipe((run) => whileSyncing(threadId, run));
+  });
+
+  const sync = Effect.fn("CadMirror.sync")(function* ({ threadId, discardRevision }: CadSyncInput) {
+    yield* Effect.gen(function* () {
+      const opened = yield* copyLock.withLock(threadId, openExisting(threadId));
+      yield* requireRevision(opened, discardRevision);
+      const { microversionId, ...studio } = opened.manifest.source;
+      const { accountId } = opened.manifest;
+      const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
+      if (current !== microversionId)
+        return yield* replaceCopy({
+          threadId,
+          studio,
+          accountId,
+          current,
+          opened,
+          discardRevision,
+        });
+
+      const syncedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* Effect.gen(function* () {
+        const latest = yield* openExisting(threadId);
+        yield* requireRevision(latest, discardRevision);
+        if (discardRevision === undefined || !hasEdits(latest))
+          return yield* copies.touch(threadId, syncedAt);
+        yield* copies.save(
+          threadId,
+          latest,
+          {
+            ...latest,
+            manifest: { ...latest.manifest, syncedAt },
+            workingFeatures: latest.baseFeatures,
+          },
+          { author: "user", history: "start over" },
+        );
+      }).pipe((finish) => copyLock.withLock(threadId, finish));
+    }).pipe((run) => whileSyncing(threadId, run));
+  });
+
+  const readDraft: CadMirror["Service"]["readDraft"] = Effect.fn("CadMirror.readDraft")(function* ({
+    threadId,
+  }) {
+    return draftOf(yield* copyLock.withLock(threadId, openExisting(threadId)));
+  });
+
+  const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
+    function* ({ threadId, revision, operations }, author) {
+      const saved = yield* Effect.gen(function* () {
+        const copy = yield* openExisting(threadId);
+        if (copy.revision !== revision) return yield* refuse("draft-changed");
+        const workingFeatures = applyOperations(copy.workingFeatures, operations);
+        if (Result.isFailure(workingFeatures)) return yield* refuse(workingFeatures.failure);
+        if (workingListProblem(copy.baseFeatures, workingFeatures.success) !== null)
+          return yield* refuse("invalid-edit");
+        return yield* copies.save(
+          threadId,
+          copy,
+          { ...copy, workingFeatures: workingFeatures.success },
+          { author, history: "continue" },
+        );
+      }).pipe((edit) => copyLock.withLock(threadId, edit));
+      yield* announce(threadId);
+      return { revision: saved };
+    },
+  );
+
+  const readHistory: CadMirror["Service"]["readHistory"] = Effect.fn("CadMirror.readHistory")(
+    function* ({ threadId }) {
+      return (yield* copyLock.withLock(threadId, openExisting(threadId))).history;
+    },
+  );
+
+  const readDraftVersion: CadMirror["Service"]["readDraftVersion"] = Effect.fn(
+    "CadMirror.readDraftVersion",
+  )(function* ({ threadId, revision }) {
+    return yield* Effect.gen(function* () {
+      const { history } = yield* openExisting(threadId);
+      const version = history.find((candidate) => candidate.revision === revision);
+      if (version === undefined) return yield* refuse("unknown-version");
+      const workingFeatures = yield* copies.readVersion(threadId, version.contentId);
+      return { ...version, workingFeatures };
+    }).pipe((read) => copyLock.withLock(threadId, read));
+  });
+
+  const readStatus = Effect.fn("CadMirror.readStatus")(function* (threadId: ThreadId) {
+    const copy = yield* copyLock.withLock(threadId, open(threadId));
+    return {
+      copy: copy && {
+        name: copy.manifest.name,
+        source: copy.manifest.source,
+        syncedAt: copy.manifest.syncedAt,
+        draftRevision: copy.revision,
+        operationCount: operationsOf(copy).length,
+        workingFilesProblem: copy.problem,
+        faceMakersKnown: copy.faceMakersKnown,
+      },
+      syncing: syncing.has(threadId),
+    } satisfies CadLocalCopyStatus;
+  });
+
+  /** Direct edits have no caller to announce them, so the working folder is watched meanwhile. */
+  const status: CadMirror["Service"]["status"] = ({ threadId }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const directory = copies.workingDirectory(threadId);
+        const announced = yield* PubSub.subscribe(changes);
+        const saves = Stream.fromEffect(fs.makeDirectory(directory, { recursive: true })).pipe(
+          Stream.flatMap(() =>
+            // Announcing when the watch is ready covers a save made while there was none.
+            fs.watch(directory, { onReady: () => PubSub.publishUnsafe(changes, threadId) }),
+          ),
+          // A full disk or a used-up watch limit passes. Until then, app edits still announce themselves.
+          // The whole cause, because a watch that cannot start throws instead of failing.
+          Stream.catchCause((cause) =>
+            Stream.fromEffect(
+              Effect.logWarning("The CAD working folder is not being watched.", { cause }).pipe(
+                Effect.andThen(Effect.fail("not watching" as const)),
+              ),
+            ),
+          ),
+          Stream.retry(Schedule.spaced("2 seconds")),
+          Stream.ignoreCause({ log: true }),
+          Stream.as(undefined),
+        );
+        return Stream.make(undefined).pipe(
+          Stream.concat(
+            Stream.fromSubscription(announced).pipe(
+              Stream.filter((changed) => changed === threadId),
+              Stream.as(undefined),
+              Stream.merge(saves),
+              Stream.debounce("50 millis"),
+            ),
+          ),
+          Stream.mapEffect(() => readStatus(threadId)),
+          Stream.changesWith<CadLocalCopyStatus>(sameJson),
+        );
+      }),
+    );
+
+  return CadMirror.of({
+    importPartStudio,
+    sync,
+    readDraft,
+    updateDraft,
+    readHistory,
+    readDraftVersion,
+    status,
+  });
+});
+
+export const layer = Layer.effect(CadMirror, make);

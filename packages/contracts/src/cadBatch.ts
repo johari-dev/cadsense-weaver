@@ -62,8 +62,9 @@ export const CadDraftVersionSummary = Schema.Struct({
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 
 /**
- * The draft as one edit left it. A successful import or sync starts the history over, because a
- * version from an older base would undo what others changed in Onshape since. A failed one keeps it.
+ * The draft as one edit left it. History starts over when the user discards the draft, or when a sync
+ * or import brings another Part Studio or feature list, because an older version would undo what
+ * others changed. Otherwise it continues, also when a sync fails or finds the same feature list.
  */
 export const CadDraftVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,

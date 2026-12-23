@@ -1,0 +1,472 @@
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 of ids and file text, as elsewhere in the server
+import * as NodeCrypto from "node:crypto";
+
+import {
+  type CadDraftAuthor,
+  CadDraftVersionSummary,
+  CadManifest,
+  CadRequestError,
+  NonNegativeInt,
+  OnshapeFeature,
+  OnshapeVariableTable,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
+
+import * as ServerConfig from "../../config.ts";
+import { sameJson, workingListProblem } from "./featureList.ts";
+
+/**
+ * `local-copy.json`, the copy itself, replaced in one step. The files people and agents see are
+ * written from it, and written again if a crash got in between. Only the working file is read back.
+ */
+const StoredCopy = Schema.Struct({
+  manifest: CadManifest,
+  revision: NonNegativeInt,
+  baseFeatures: Schema.Array(OnshapeFeature),
+  workingFeatures: Schema.Array(OnshapeFeature),
+  variableTables: Schema.Array(OnshapeVariableTable),
+  faceMakersKnown: Schema.Boolean,
+  /** Newest first. Each version's features are in `versions`, under their `contentId`. */
+  history: Schema.Array(CadDraftVersionSummary),
+  /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
+  replacedText: Schema.NullOr(Schema.String),
+});
+type StoredCopy = typeof StoredCopy.Type;
+
+const decodeStoredCopy = decodeJsonResult(StoredCopy);
+const decodeVersion = decodeJsonResult(Schema.Array(OnshapeFeature));
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+/** Fails with what to fix. Guessing at another encoding would change names nobody edited. */
+const parseWorkingFile = (bytes: Uint8Array) =>
+  Result.try({
+    try: () => strictUtf8.decode(bytes),
+    catch: () => ({ expected: "UTF-8", reason: "Save it again with UTF-8 encoding." }),
+  }).pipe(
+    Result.flatMap((text) =>
+      Result.try({
+        try: (): { text: string; json: unknown } => ({ text, json: JSON.parse(text) }),
+        catch: (cause) => {
+          const errors: ParseError[] = [];
+          parseJsonWithErrors(text, errors, { disallowComments: true });
+          const line = text.slice(0, errors[0]?.offset).split("\n").length;
+          const reason = cause instanceof Error ? cause.message : String(cause);
+          return { expected: "JSON", reason: `Line ${line}: ${reason}` };
+        },
+      }),
+    ),
+  );
+/** A field we do not know is refused, because rewriting the file would lose it. */
+const decodeWorkingFile = Schema.decodeUnknownResult(
+  Schema.Struct({ revision: NonNegativeInt, features: Schema.Array(OnshapeFeature) }),
+  { onExcessProperty: "error" },
+);
+
+/** A copy with the working file's direct edits taken in. */
+export interface OpenCopy extends Pick<
+  StoredCopy,
+  | "manifest"
+  | "revision"
+  | "baseFeatures"
+  | "workingFeatures"
+  | "variableTables"
+  | "faceMakersKnown"
+  | "history"
+> {
+  /** Why the working files say something the draft does not, or null when they agree. */
+  readonly problem: string | null;
+  /** Digest of the working file, when its text is in the draft and may be replaced. */
+  readonly absorbed: string | null;
+  /** The working file holds edits that could not join the draft. */
+  readonly hasRefusedEdits: boolean;
+}
+
+/** The stored copy was read, and is not one. Trying again cannot help; replacing it can. */
+export class DamagedCopyError extends Schema.TaggedError<DamagedCopyError>()(
+  "DamagedCopyError",
+  {},
+) {}
+
+/** What `save` replaces a copy with. The revision is chosen here. */
+export type NextCopy = Pick<
+  StoredCopy,
+  "manifest" | "baseFeatures" | "workingFeatures" | "variableTables" | "faceMakersKnown"
+>;
+
+const WORKING_FILE = "features.json";
+/** Text that could not join the draft is kept beside the working file under this name, never dropped. */
+const REJECTED_PREFIX = "features.rejected-";
+
+const MAX_VERSIONS = 50;
+
+const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+/** The same for lists that are equal as JSON, whatever order their keys are in. */
+const contentIdOf = (features: ReadonlyArray<OnshapeFeature>) =>
+  digest(
+    JSON.stringify(features, (_key, value: unknown) =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+        : value,
+    ),
+  );
+const render = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const storageFailed = (cause: unknown) =>
+  Effect.logError("The CAD local copy could not be read or saved.", { cause }).pipe(
+    Effect.andThen(Effect.fail(new CadRequestError({ reason: "storage-failed" }))),
+  );
+const orNullIfMissing = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>) =>
+  read.pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(null),
+    ),
+  );
+
+/**
+ * The folder with `base` and `working`, for agents that edit the draft with file tools. It is in the
+ * state directory, where no repository can commit it and no worktree cleanup deletes it. Hashed,
+ * because a thread id can hold any character and be longer than a file name may be.
+ */
+export const filesDirectory = (path: Path.Path, stateDir: string, threadId: ThreadId) =>
+  path.join(stateDir, "cad", "copies", digest(threadId).slice(0, 32), "files");
+
+/**
+ * Opens and saves copies. Callers hold the thread's lock from `open` to `save`, which keeps other
+ * callers out. Nothing can keep an agent's file tools out, so `save` is given the copy the caller
+ * looked at and treats any text that arrived since as unseen.
+ */
+export const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const writeAtomically = (filePath: string, contents: string) =>
+    writeFileStringAtomically({ filePath, contents }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+
+  const pathsOf = (threadId: ThreadId) => {
+    const files = filesDirectory(path, config.stateDir, threadId);
+    const root = path.dirname(files);
+    const working = path.join(files, "working");
+    return {
+      stored: path.join(root, "local-copy.json"),
+      staged: path.join(root, "next-working.json"),
+      repair: path.join(root, "repaired-working.json"),
+      displaced: path.join(root, "displaced-working.json"),
+      versions: path.join(root, "versions"),
+      baseFeatures: path.join(files, "base", "features.json"),
+      variables: path.join(files, "base", "variables.json"),
+      working,
+      workingFeatures: path.join(working, WORKING_FILE),
+    };
+  };
+  type Paths = ReturnType<typeof pathsOf>;
+
+  const rejectedFiles = (paths: Paths) =>
+    Effect.map(fs.readDirectory(paths.working), (names) =>
+      names.filter((name) => name.startsWith(REJECTED_PREFIX)),
+    );
+
+  const rejectedProblem = (names: ReadonlyArray<string>) =>
+    names.length === 0
+      ? null
+      : `Edits kept in working/${names.join(", working/")} are not in the draft: they were invalid, or were saved over a newer draft. Make them again in working/${WORKING_FILE}, then delete the kept file.`;
+
+  type FilesState = Pick<OpenCopy, "problem" | "absorbed" | "hasRefusedEdits">;
+  const inDraft = (absorbed: string, rejected: ReadonlyArray<string>): FilesState => ({
+    problem: rejectedProblem(rejected),
+    absorbed,
+    hasRefusedEdits: false,
+  });
+
+  /** The revision tells a save made from this draft apart from one made from an older draft. */
+  const workingText = (copy: StoredCopy) =>
+    render({ revision: copy.revision, features: copy.workingFeatures });
+
+  /** Drops the working file that was moved out of the way, or keeps it when the draft lacks its text. */
+  const settleDisplaced = Effect.fn("LocalCopies.settleDisplaced")(function* (
+    paths: Paths,
+    copy: StoredCopy,
+    unfinished: boolean,
+  ) {
+    const text = yield* orNullIfMissing(fs.readFileString(paths.displaced));
+    if (text === null) return;
+    if (unfinished && digest(text) === copy.replacedText) return yield* fs.remove(paths.displaced);
+    const taken = new Set(yield* fs.readDirectory(paths.working));
+    let name = `${REJECTED_PREFIX}${copy.revision}.json`;
+    for (let n = 2; taken.has(name); n += 1) name = `${REJECTED_PREFIX}${copy.revision}-${n}.json`;
+    yield* fs.rename(paths.displaced, path.join(paths.working, name));
+  });
+
+  /** Puts the base files right, whatever state the working file is in. Nobody's edits are in them. */
+  const restoreBase = (paths: Paths, copy: StoredCopy) =>
+    Effect.forEach(
+      [
+        [paths.baseFeatures, render({ features: copy.baseFeatures })],
+        [paths.variables, render({ variableTables: copy.variableTables })],
+      ] as const,
+      ([file, contents]) =>
+        orNullIfMissing(fs.readFileString(file)).pipe(
+          Effect.flatMap((text) =>
+            text === contents ? Effect.void : writeAtomically(file, contents),
+          ),
+        ),
+      { discard: true },
+    ).pipe(Effect.ignore({ log: true }));
+
+  /**
+   * Writes the working file from the copy. The old one is moved out first, not overwritten, which
+   * catches a save that landed after we last looked. A file staged by `commit` means this revision's
+   * write never finished, and only then is the old text expected. A repair must not leave one.
+   */
+  const writeFiles = Effect.fn("LocalCopies.writeFiles")(function* (
+    paths: Paths,
+    copy: StoredCopy,
+  ) {
+    const working = workingText(copy);
+    const unfinished = yield* orNullIfMissing(fs.readFileString(paths.staged)).pipe(
+      Effect.map((staged) => staged === working),
+      Effect.orElseSucceed(() => false),
+    );
+    return yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(paths.working, { recursive: true });
+      if (!unfinished) yield* writeAtomically(paths.repair, working);
+      yield* settleDisplaced(paths, copy, unfinished);
+      yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
+      yield* settleDisplaced(paths, copy, unfinished);
+      yield* fs.rename(unfinished ? paths.staged : paths.repair, paths.workingFeatures);
+      return inDraft(digest(working), yield* rejectedFiles(paths));
+    }).pipe(
+      // The copy itself is saved. The next open finds the file out of date and writes it again.
+      Effect.catch((cause) =>
+        Effect.logWarning("The CAD working files could not be written.", { cause }).pipe(
+          Effect.as<FilesState>({
+            problem:
+              "The working files could not be written, so they may be out of date. Check for free disk space.",
+            // After a failed repair the old text may be a save nobody has seen, so nothing may drop it.
+            absorbed: unfinished ? copy.replacedText : null,
+            hasRefusedEdits: false,
+          }),
+        ),
+      ),
+    );
+  });
+
+  const store = (paths: Paths, copy: StoredCopy) =>
+    writeAtomically(paths.stored, JSON.stringify(copy)).pipe(Effect.catch(storageFailed));
+
+  /**
+   * Makes `next` the thread's copy, then writes its files. Storing the copy is the step that counts:
+   * the staged file and the version come before it, so neither is ever missing for a stored copy.
+   */
+  const commit = Effect.fn("LocalCopies.commit")(function* (
+    paths: Paths,
+    next: StoredCopy,
+    author: CadDraftAuthor,
+  ) {
+    const contentId = contentIdOf(next.workingFeatures);
+    const file = path.join(paths.versions, `${contentId}.json`);
+    yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
+    yield* fs.exists(file).pipe(
+      Effect.flatMap((exists) =>
+        exists ? Effect.void : writeAtomically(file, JSON.stringify(next.workingFeatures)),
+      ),
+      Effect.catch(storageFailed),
+    );
+    const savedAt = DateTime.formatIso(yield* DateTime.now);
+    const all = [{ revision: next.revision, author, savedAt, contentId }, ...next.history];
+    // The oldest entry is the synced copy, which undo must always be able to reach.
+    const history =
+      all.length > MAX_VERSIONS ? [...all.slice(0, MAX_VERSIONS - 1), ...all.slice(-1)] : all;
+    const copy = { ...next, history };
+    yield* store(paths, copy);
+
+    const listed = new Set(history.map((version) => `${version.contentId}.json`));
+    yield* fs.readDirectory(paths.versions).pipe(
+      Effect.flatMap((names) =>
+        Effect.forEach(
+          names.filter((name) => name.endsWith(".json") && !listed.has(name)),
+          (name) => fs.remove(path.join(paths.versions, name)),
+          { discard: true },
+        ),
+      ),
+      Effect.ignore({ log: true }),
+    );
+    yield* restoreBase(paths, copy);
+    return { ...copy, ...(yield* writeFiles(paths, copy)) };
+  });
+
+  const read = Effect.fn("LocalCopies.read")(function* (paths: Paths) {
+    const text = yield* orNullIfMissing(fs.readFileString(paths.stored)).pipe(
+      Effect.catch(storageFailed),
+    );
+    if (text === null) return null;
+    const copy = decodeStoredCopy(text);
+    if (Result.isSuccess(copy)) return copy.success;
+    yield* Effect.logError("The CAD local copy is damaged.", { cause: copy.failure });
+    return yield* new DamagedCopyError();
+  });
+
+  /** Many tools empty a file before filling it, so one that does not parse gets a second look. */
+  const readWorkingFile = Effect.fn("LocalCopies.readWorkingFile")(function* (paths: Paths) {
+    const parsed = orNullIfMissing(fs.readFile(paths.workingFeatures)).pipe(
+      Effect.map((bytes) => bytes && parseWorkingFile(bytes)),
+    );
+    const first = yield* parsed;
+    if (first === null || Result.isSuccess(first)) return first;
+    yield* Effect.sleep("100 millis");
+    return yield* parsed;
+  });
+
+  /** Takes the working file's direct edits into the copy, or says why it cannot. */
+  const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
+    paths: Paths,
+    copy: StoredCopy,
+  ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
+    yield* restoreBase(paths, copy);
+    const parsed = yield* readWorkingFile(paths);
+    if (parsed === null) return { ...copy, ...(yield* writeFiles(paths, copy)) };
+
+    const refuse = (problem: string): OpenCopy => ({
+      ...copy,
+      problem,
+      absorbed: null,
+      hasRefusedEdits: true,
+    });
+    if (Result.isFailure(parsed))
+      return refuse(
+        `working/${WORKING_FILE} is not valid ${parsed.failure.expected}, so its edits are not in the draft. ${parsed.failure.reason}`,
+      );
+    const { text, json } = parsed.success;
+    const file = decodeWorkingFile(json);
+    if (Result.isFailure(file))
+      return refuse(
+        `working/${WORKING_FILE} does not have the expected shape, so its edits are not in the draft. Keep "revision" as it was, add no other fields beside "features", and give every feature a featureId, featureType and name. ${file.failure.message}`,
+      );
+    if (file.success.revision !== copy.revision)
+      return { ...copy, ...(yield* writeFiles(paths, copy)) };
+
+    const { features } = file.success;
+    const listProblem = workingListProblem(copy.baseFeatures, features);
+    if (listProblem !== null)
+      return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);
+    if (sameJson(features, copy.workingFeatures))
+      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
+
+    // Rewriting the file with its new revision is what catches a second save made from the old one.
+    const edited = {
+      ...copy,
+      workingFeatures: features,
+      revision: copy.revision + 1,
+      replacedText: digest(text),
+    };
+    return yield* commit(paths, edited, "files").pipe(
+      Effect.orElseSucceed(() =>
+        refuse(
+          `The edits in working/${WORKING_FILE} could not be saved to the draft. Check for free disk space.`,
+        ),
+      ),
+    );
+  });
+
+  /** The thread's copy, null when it has none. Fails when there is one that cannot be read. */
+  const open = Effect.fn("LocalCopies.open")(function* (threadId: ThreadId) {
+    const paths = pathsOf(threadId);
+    const stored = yield* read(paths);
+    if (stored === null) return null;
+    return yield* reconcile(paths, stored).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("The CAD working files could not be read.", { cause }).pipe(
+          Effect.as<OpenCopy>({
+            ...stored,
+            problem: "The working files could not be read, so their edits are not in the draft.",
+            absorbed: null,
+            hasRefusedEdits: true,
+          }),
+        ),
+      ),
+    );
+  }, Effect.uninterruptible);
+
+  /**
+   * Replaces the copy the caller opened and raises the revision. Once this succeeds the new copy
+   * survives a crash; if it fails the old one is untouched. `previous` is null for a first copy or
+   * one that could not be read. `history` says whether earlier versions still apply to it.
+   */
+  const save = Effect.fn("LocalCopies.save")(function* (
+    threadId: ThreadId,
+    previous: OpenCopy | null,
+    next: NextCopy,
+    { author, history }: { author: CadDraftAuthor; history: "continue" | "start over" },
+  ) {
+    const paths = pathsOf(threadId);
+    const replacing =
+      previous !== null || (yield* fs.exists(paths.stored).pipe(Effect.catch(storageFailed)));
+    const revision =
+      previous !== null
+        ? previous.revision + 1
+        : replacing
+          ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
+            Math.floor((yield* Clock.currentTimeMillis) / 1000)
+          : 1;
+    const copy: StoredCopy = {
+      manifest: next.manifest,
+      baseFeatures: next.baseFeatures,
+      workingFeatures: next.workingFeatures,
+      variableTables: next.variableTables,
+      faceMakersKnown: next.faceMakersKnown,
+      history: history === "continue" ? (previous?.history ?? []) : [],
+      revision,
+      replacedText: previous?.absorbed ?? null,
+    };
+    yield* commit(paths, copy, author);
+    return revision;
+  }, Effect.uninterruptible);
+
+  /** Records when main was last checked. The draft and its revision stay as they are. */
+  const touch = Effect.fn("LocalCopies.touch")(function* (
+    threadId: ThreadId,
+    syncedAt: CadManifest["syncedAt"],
+  ) {
+    const paths = pathsOf(threadId);
+    const stored = yield* read(paths).pipe(
+      Effect.catchTags({
+        DamagedCopyError: () => Effect.fail(new CadRequestError({ reason: "storage-failed" })),
+      }),
+    );
+    if (stored) yield* store(paths, { ...stored, manifest: { ...stored.manifest, syncedAt } });
+  }, Effect.uninterruptible);
+
+  const readVersion = Effect.fn("LocalCopies.readVersion")(function* (
+    threadId: ThreadId,
+    contentId: string,
+  ) {
+    const text = yield* fs
+      .readFileString(path.join(pathsOf(threadId).versions, `${contentId}.json`))
+      .pipe(Effect.catch(storageFailed));
+    const features = decodeVersion(text);
+    return Result.isSuccess(features)
+      ? features.success
+      : yield* storageFailed(Cause.squash(features.failure));
+  });
+
+  return {
+    open,
+    readVersion,
+    save,
+    touch,
+    workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
+  };
+});
