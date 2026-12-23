@@ -25,25 +25,52 @@ export type Reply = (
 ) => void | Promise<void>;
 
 const EXPLORER_PAGE = NodePath.join(import.meta.dirname, "../explorer/testing/explorer-page.html");
+const operation = (operationId: string, withBody = false) => ({
+  operationId,
+  ...(withBody
+    ? { requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } } }
+    : {}),
+});
 const EXPLORER_SPEC = {
   servers: [{ url: "https://cad.onshape.com/api/v17" }],
   paths: {
+    "/documents/d/{did}/workspaces": {
+      get: operation("getDocumentWorkspaces"),
+      post: operation("createWorkspace", true),
+    },
+    "/documents/d/{did}/workspaces/{wid}": { delete: operation("deleteWorkspace") },
+    "/documents/d/{did}/{wv}/{wvid}/currentmicroversion": {
+      get: operation("getCurrentMicroversion"),
+    },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features": {
-      post: {
-        operationId: "addPartStudioFeature",
-        requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } },
-      },
-      get: { operationId: "getPartStudioFeatures" },
+      get: operation("getPartStudioFeatures"),
+      post: operation("addPartStudioFeature", true),
+    },
+    "/partstudios/d/{did}/w/{wid}/e/{eid}/features/updates": {
+      post: operation("updateFeatures", true),
+    },
+    "/partstudios/d/{did}/w/{wid}/e/{eid}/features/rollback": {
+      post: operation("updateRollback", true),
+    },
+    "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}": {
+      delete: operation("deletePartStudioFeature"),
     },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
-      post: {
-        operationId: "evalFeatureScript",
-        requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } },
-      },
+      post: operation("evalFeatureScript", true),
     },
-    "/documents/d/{did}/workspaces/{wid}": { delete: { operationId: "deleteWorkspace" } },
+    "/documents/{did}/workspaces/{wid}/merge": { post: operation("mergeIntoWorkspace", true) },
   },
 };
+
+const SIGN_IN_PAGE = `<h1>Sign in</h1><script type="module">
+  let person = null;
+  while (person === null) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    person = await (await fetch("/person")).json();
+  }
+  await fetch("/sign-in-as", { method: "POST", body: person });
+  location = "/documents";
+</script>`;
 
 /** One empty page. */
 const PDF = `%PDF-1.4
@@ -61,6 +88,10 @@ export const start = async (options: {
   readonly sessionsFile: string;
   /** Whether a sign-in's cookie values stop working once the app has restarted with a newer one. */
   readonly refuseOldValues: boolean;
+  /** Whoever is at the computer. The sign-in page asks until someone is, and signs them in. */
+  readonly signInAs?: () => User | undefined;
+  /** Answers the signed-in user's API calls, instead of only repeating what was asked. */
+  readonly api?: (path: string, ...reply: Parameters<Reply>) => Promise<void>;
 }) => {
   const sessions: Record<string, User> = NodeFS.existsSync(options.sessionsFile)
     ? JSON.parse(NodeFS.readFileSync(options.sessionsFile, "utf8"))
@@ -145,6 +176,8 @@ export const start = async (options: {
         saveSessions();
         return json(response, 200, {}, { "set-cookie": cookies(fresh) });
       }
+      if (url === "/person") return json(response, 200, options.signInAs?.() ?? null);
+      if (url === "/signin" && options.signInAs !== undefined) return page(SIGN_IN_PAGE);
       if (!url.startsWith("/api/")) return page('<iframe src="https://other.example/"></iframe>');
       const path = url.slice("/api/v17".length).split("?")[0]!;
       const reply = replies.get(path);
@@ -158,6 +191,9 @@ export const start = async (options: {
               { id: USERS[user], name: user, email: "private@example.com" },
               { "set-cookie": cookies(sid!) },
             );
+      }
+      if (user !== undefined && options.api !== undefined) {
+        return options.api(path, request, response);
       }
       return user === undefined
         ? json(response, 401, { message: "Unauthenticated API request", status: 401 })

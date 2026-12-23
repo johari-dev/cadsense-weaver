@@ -1,0 +1,323 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- a TLS server and its certificate, outside the app
+/**
+ * A local Onshape for the CAD panel run: one bracket whose shape follows its sizes. The document, its
+ * branches and merges are the batch tests' stand-in, behind the desktop tests' TLS site.
+ */
+import * as NodeChildProcess from "node:child_process";
+import type * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
+
+import { type OnshapeCall, OnshapeFeature, OnshapeWorkspaceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import * as Site from "../../../apps/desktop/src/onshape/testing/standIn.ts";
+import * as Fake from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
+import { syntheticGlb } from "../../../apps/server/src/cad/models/syntheticTessellation.ts";
+import recordedFeatures from "../../../apps/web/src/cad/edit/fixtures/bracket-features.json" with { type: "json" };
+import bracket from "./bracket.json" with { type: "json" };
+
+const { DID, EID, WID } = Site;
+export const PART_STUDIO_LINK = `https://cad.onshape.com/documents/${DID}/w/${WID}/e/${EID}`;
+export const FEATURES = {
+  width: "FXgBGO8gfl9rvYX_0",
+  thickness: "F5AxEyxIiaK465S_0",
+  bore: "FXEi5JvwYdi27Gf_1",
+} as const;
+
+/** How long the local Onshape's limits last. */
+export const LIMIT_SECONDS = 2;
+
+const decodeFeatures = Schema.decodeSync(Schema.Array(OnshapeFeature));
+type Features = ReadonlyArray<OnshapeFeature>;
+type Point = readonly [x: number, y: number, z: number];
+
+/** Which input holds each size. */
+const PARAMETERS = {
+  width: "lengthValue",
+  thickness: "lengthValue",
+  bore: "holeDiameterV3",
+} as const satisfies Record<keyof typeof FEATURES, string>;
+
+/** A size in millimeters, in any feature list. */
+export const sizeOf = (features: Features, name: keyof typeof FEATURES) => {
+  const [featureId, parameterId] = [FEATURES[name], PARAMETERS[name]];
+  const feature = features.find((candidate) => candidate.featureId === featureId);
+  const size = Number.parseFloat(String(Fake.valueOf(feature, parameterId)));
+  if (!Number.isFinite(size)) throw new Error(`${featureId} has no size in ${parameterId}.`);
+  return size;
+};
+
+const SEGMENTS = 32;
+/** Holes that were added on top of the plate: where, how wide, and the feature that made them. */
+const newHoles = (features: Features) =>
+  features.flatMap((feature) => {
+    if (feature.featureType !== "hole" || feature.featureId === FEATURES.bore) return [];
+    const text = JSON.stringify(feature.parameters);
+    const sketchId = /makeId\(\\"([^"\\]+)\\"\)/.exec(text)?.[1];
+    const sketch = features.find(({ featureId }) => featureId === sketchId);
+    const { x, y } =
+      /"x":(?<x>[-\d.e]+),"y":(?<y>[-\d.e]+)/.exec(JSON.stringify(sketch))?.groups ?? {};
+    const radius = Number.parseFloat(String(Fake.valueOf(feature, "holeDiameterV3"))) / 2_000;
+    return [{ featureId: feature.featureId, x: Number(x), y: Number(y), radius }];
+  });
+
+/** The recorded bracket is 80 mm wide and 12 mm thick, with an 8 mm bore. This moves its points to match. */
+const shapeOf = (features: Features, sealsHoles: boolean) => {
+  const wider = (sizeOf(features, "width") - 80) / 2000;
+  const thicker = (sizeOf(features, "thickness") - 12) / 1000;
+  const bore = sizeOf(features, "bore") / 8;
+  const move = ([x, y, z]: Point): Point => {
+    const scale = Math.abs(Math.hypot(x, y) - 0.004) < 1e-4 ? bore : 1;
+    return [
+      x * scale + (Math.abs(x) > 0.0349 ? Math.sign(x) * wider : 0),
+      y * scale,
+      z > 0.006 ? z + thicker : z,
+    ];
+  };
+  const points = (bracket.points as unknown as ReadonlyArray<Point>).map(move);
+  const vector = ([x, y, z]: Point) => ({ x, y, z });
+  const faces = bracket.faces.map((face) => {
+    // Every recorded face is smooth, so a corner's normal is the average of the triangles around it.
+    const normals = new Map<number, [number, number, number]>();
+    for (const corners of face.triangles) {
+      const [a, b, c] = corners.map((corner) => points[corner]!) as [Point, Point, Point];
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+      const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as const;
+      const normal = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+      ] as const;
+      for (const corner of corners) {
+        const sum = normals.get(corner) ?? [0, 0, 0];
+        normals.set(corner, [sum[0] + normal[0], sum[1] + normal[1], sum[2] + normal[2]]);
+      }
+    }
+    const unit = (corner: number) => {
+      const [x, y, z] = normals.get(corner)!;
+      const length = Math.hypot(x, y, z);
+      return vector([x / length, y / length, z / length]);
+    };
+    const facets = face.triangles.map((indices) => ({ indices, normals: indices.map(unit) }));
+    return { id: face.id, appearance: null, facets };
+  });
+  for (const { featureId, x, y, radius } of newHoles(features)) {
+    // Only its wall, which is all that the app looks at. Onshape was seen to start one inside the part.
+    const top = sizeOf(features, "thickness") / (sealsHoles ? 2_000 : 1_000);
+    const first = points.length;
+    const angles = Array.from({ length: SEGMENTS }, (_, at) => (at / SEGMENTS) * Math.PI * 2);
+    for (const z of [top, 0]) {
+      for (const angle of angles) {
+        points.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, z]);
+      }
+    }
+    const inward = (at: number) =>
+      vector([-Math.cos(angles[at % SEGMENTS]!), -Math.sin(angles[at % SEGMENTS]!), 0]);
+    const facets = angles.flatMap((_, at) => {
+      const next = (at + 1) % SEGMENTS;
+      const corners = [
+        [at, next, next + SEGMENTS],
+        [at, next + SEGMENTS, at + SEGMENTS],
+      ];
+      return corners.map((indices) => ({
+        indices: indices.map((index) => index + first),
+        normals: indices.map(inward),
+      }));
+    });
+    faces.push({ id: `NEW${featureId}`, appearance: null, facets });
+  }
+  const body = { id: bracket.body, name: bracket.name, appearance: null, faces };
+  return {
+    glb: () => syntheticGlb({ facetPoints: points.map(vector), bodies: [body] }),
+    edges: {
+      errorEnum: "NO_ERROR",
+      bodies: [
+        {
+          id: bracket.body,
+          edges: bracket.edges.map((edge) => ({
+            id: edge.id,
+            vertices: (edge.points as unknown as ReadonlyArray<Point>).map(move).map(vector),
+          })),
+        },
+      ],
+    },
+  };
+};
+
+const faceMakers = (features: Features) => {
+  const facesOf = new Map<string, Array<string>>();
+  for (const { id, madeBy } of bracket.faces) {
+    for (const maker of madeBy) facesOf.set(maker, [...(facesOf.get(maker) ?? []), id]);
+  }
+  for (const { featureId } of newHoles(features)) facesOf.set(featureId, [`NEW${featureId}`]);
+  return {
+    result: {
+      value: [...facesOf].map(([featureId, ids]) => ({
+        key: { value: featureId },
+        value: { value: ids.map((value) => ({ value })) },
+      })),
+    },
+  };
+};
+
+const bodyOf = async (request: NodeHttp.IncomingMessage) => {
+  let text = "";
+  for await (const chunk of request) text += String(chunk);
+  return text === "" ? undefined : (JSON.parse(text) as Schema.Json);
+};
+
+export const makeCertificate = (folder: string) => {
+  const [key, cert] = [NodePath.join(folder, "key.pem"), NodePath.join(folder, "cert.pem")];
+  NodeChildProcess.execFileSync(
+    "openssl",
+    `req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=cad.onshape.com`
+      .split(" ")
+      .concat("-keyout", key, "-out", cert),
+    { stdio: "ignore" },
+  );
+  return { key, cert };
+};
+
+export const start = async (options: { readonly folder: string; readonly port: number }) => {
+  const fake = Fake.makeFakeOnshape(decodeFeatures(recordedFeatures));
+  /** Every state that ever was, since the app reads the model at a fixed one. */
+  const states = new Map<string, Features>();
+  const remember = () => {
+    for (const { microversion, studio } of [fake.main(), ...fake.branches()]) {
+      states.set(microversion, studio.features);
+    }
+  };
+  remember();
+  let person: Site.User | undefined;
+  let sealsHoles = false;
+  let refusesScripts = false;
+  let cutNextWrite: (() => void) | undefined;
+  /** What the app read directly, which the document's own log does not have. */
+  const reads: Array<string> = [];
+
+  const site = await Site.start({
+    port: options.port,
+    ...makeCertificate(options.folder),
+    sessionsFile: NodePath.join(options.folder, "sessions.json"),
+    // Refuses nothing here: a value only gets old when this server starts again, and only the app does.
+    refuseOldValues: true,
+    signInAs: () => person,
+    api: async (path, request, response) => {
+      const headers = { "set-cookie": site.cookiesFor(request) };
+      const body = await bodyOf(request);
+      const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
+      const features = pinned === undefined ? undefined : states.get(pinned);
+      const answer = (value: unknown) => site.json(response, 200, value, headers);
+      if (pinned !== undefined && features === undefined) {
+        return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
+      }
+      if (features !== undefined && !path.endsWith("/features")) {
+        reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
+        if (path.endsWith("/elements")) {
+          return answer([{ id: EID, name: "Bracket", elementType: "PARTSTUDIO" }]);
+        }
+        if (path.startsWith("/parts/")) {
+          const [red, green, blue] = Buffer.from(bracket.color, "base64");
+          const appearance = { color: { red, green, blue }, opacity: 255 };
+          return answer([{ partId: bracket.body, appearance }]);
+        }
+        if (path.endsWith("/tessellatededges")) return answer(shapeOf(features, sealsHoles).edges);
+        if (path.endsWith("/gltf")) {
+          response.writeHead(200, {
+            "content-type": "model/gltf-binary",
+            "x-api-version": "v17",
+            ...headers,
+          });
+          return void response.end(shapeOf(features, sealsHoles).glb());
+        }
+        if (path.endsWith("/featurescript")) {
+          if (!refusesScripts) return answer(faceMakers(features));
+          const limit = { ...headers, "retry-after": String(LIMIT_SECONDS) };
+          return site.json(response, 429, { message: "Too many requests.", status: 429 }, limit);
+        }
+      }
+      if (path.endsWith("/variables")) {
+        const variables = (["width", "thickness"] as const).map((name) => ({
+          name: name === "width" ? "width" : "thk",
+          type: "LENGTH",
+          description: "",
+          expression: `${sizeOf(fake.main().studio.features, name)} mm`,
+          value: `${sizeOf(fake.main().studio.features, name) / 1000} meter`,
+        }));
+        return answer([{ variableStudioReference: null, variables }]);
+      }
+      // The document's stand-in knows workspaces only, which is where a fixed state still is or was.
+      const holder = [fake.main(), ...fake.branches()].find((one) => one.microversion === pinned);
+      if (pinned !== undefined && holder === undefined) {
+        return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
+      }
+      const call = {
+        method: request.method,
+        path: holder === undefined ? path : path.replace(`/m/${pinned}/`, `/w/${holder.id}/`),
+        ...(body === undefined ? {} : { body }),
+      } as OnshapeCall;
+      const result = await Effect.runPromise(Effect.result(fake.call(call)));
+      remember();
+      if (cutNextWrite !== undefined && request.method !== "GET") {
+        cutNextWrite();
+        cutNextWrite = undefined;
+        return void request.socket.destroy();
+      }
+      if (Result.isFailure(result)) {
+        // Cut off inside the answer. Before it, Chromium would send the call again by itself.
+        response.writeHead(200, { "content-type": "application/json", "content-length": "1000" });
+        response.write("{");
+        return void setTimeout(() => request.socket.destroy(), 50);
+      }
+      const { status, body: value } = result.success;
+      const isList = Fake.isListRead(call) && status === 200;
+      return site.json(
+        response,
+        status,
+        isList
+          ? { ...(value as object), serializationVersion: "1.2.26", libraryVersion: 3149 }
+          : value,
+        {
+          ...headers,
+          ...result.success.headers,
+          ...(status === 429 ? { "retry-after": String(LIMIT_SECONDS) } : {}),
+        },
+      );
+    },
+  });
+
+  return {
+    site,
+    fake,
+    reads,
+    /** Who signs in on Onshape's page from now on. Nobody does until this is set. */
+    sitDown: (user: Site.User | undefined) => void (person = user),
+    /**
+     * Closes the connection after this write took effect and before its answer, which makes Chromium
+     * send it again by itself. `between` happens after the first and before the second.
+     */
+    repeatWrite: (on: Fake.Interference["on"], between = () => {}) =>
+      fake.interfere({ on, before: Effect.sync(() => void (cutNextWrite = between)) }),
+    /** From now on new holes start inside the part, and Onshape still says that they are fine. */
+    sealHoles: (seals: boolean) => void (sealsHoles = seals),
+    /** From now on Onshape does not say which feature made a face. */
+    refuseScripts: (refuses: boolean) => void (refusesScripts = refuses),
+    /** The size main has now, as someone looking at Onshape would see it. */
+    mainSize: (name: keyof typeof FEATURES) => sizeOf(fake.main().studio.features, name),
+    /** Someone else changes a size in main, in Onshape itself. */
+    editMain: (feature: keyof typeof FEATURES, expression: string) => {
+      const parameterId = PARAMETERS[feature];
+      fake.edit(OnshapeWorkspaceId.make(WID), `sets ${feature} to ${expression}`, (features) =>
+        features.map((one) =>
+          one.featureId === FEATURES[feature]
+            ? Fake.withParameter(one, parameterId, { expression })
+            : one,
+        ),
+      );
+      remember();
+    },
+  };
+};
+export type Onshape = Awaited<ReturnType<typeof start>>;

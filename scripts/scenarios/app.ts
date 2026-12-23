@@ -111,11 +111,14 @@ export const bearerToken = Effect.fn("scenario.bearerToken")(function* (origin: 
   return session.access_token;
 }, Effect.provide(FetchHttpClient.layer));
 
-/** The app's typed RPC client for the server at `origin`, signed in with the dev credential. */
-export const rpcClient = Effect.fn("scenario.rpcClient")(function* (origin: string) {
+/** The app's typed RPC client for the server at `origin`, signed in with the dev credential or `token`. */
+export const rpcClient = Effect.fn("scenario.rpcClient")(function* (
+  origin: string,
+  givenToken?: string,
+) {
   const { ticket } = yield* Effect.gen(function* () {
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-    const token = yield* bearerToken(origin);
+    const token = givenToken ?? (yield* bearerToken(origin));
     return yield* client.auth.webSocketTicket({
       headers: { authorization: `Bearer ${token}` },
     });

@@ -17,6 +17,9 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "scenarios/*.ts",
+        // Run by hand. The scenario reads its agent as text.
+        "scenarios/cad-panel/{run,measure}.ts",
+        "scenarios/cad-panel/agent.mjs",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",

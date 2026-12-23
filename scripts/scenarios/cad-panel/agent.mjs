@@ -1,0 +1,227 @@
+// A Codex app-server that needs no model. It speaks the real protocol to the app and calls the app's
+// own MCP server over HTTP, with the address and token the app gave it. writeFakeCli installs it.
+import * as NodeCrypto from "node:crypto";
+import * as NodeReadline from "node:readline";
+
+if (process.argv.includes("--version")) {
+  console.log("codex-cli 0.156.1");
+  process.exit(0);
+}
+
+const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const servers = new Map();
+const thread = (id, cwd) => ({
+  thread: {
+    id,
+    sessionId: id,
+    projectId: null,
+    preview: "",
+    ephemeral: false,
+    modelProvider: "openai",
+    createdAt: 1,
+    updatedAt: 1,
+    status: { type: "idle" },
+    cwd,
+    cliVersion: "0.156.1",
+    source: "appServer",
+    turns: [],
+  },
+  model: "scripted",
+  modelProvider: "openai",
+  cwd,
+  approvalPolicy: "never",
+  approvalsReviewer: "user",
+  sandbox: { type: "dangerFullAccess" },
+});
+
+/** One request to the app's MCP server, which answers in JSON or as a stream of events. */
+const mcpClient = ({ url, http_headers }) => {
+  let session;
+  const post = async (message) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...http_headers,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(session ? { "mcp-session-id": session } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+    });
+    session = response.headers.get("mcp-session-id") ?? session;
+    const text = await response.text();
+    if (!response.ok) throw new Error(`MCP answered ${response.status}: ${text}`);
+    const lines = text.startsWith("{")
+      ? [text]
+      : text.split("\n").flatMap((line) => (line.startsWith("data:") ? [line.slice(5)] : []));
+    return lines.map((line) => JSON.parse(line)).find((answer) => answer.id === message.id);
+  };
+  const ready = (async () => {
+    await post({
+      id: NodeCrypto.randomUUID(),
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "scripted", version: "1" },
+      },
+    });
+    await post({ method: "notifications/initialized" });
+  })();
+  return async (name, input) => {
+    await ready;
+    const answer = await post({
+      id: NodeCrypto.randomUUID(),
+      method: "tools/call",
+      params: { name, arguments: input },
+    });
+    if (answer?.error) throw new Error(answer.error.message);
+    return answer.result;
+  };
+};
+
+const runTurn = async (threadId, turnId, prompt) => {
+  const turn = { id: turnId, items: [], itemsView: "notLoaded", error: null, startedAt: 1 };
+  const notify = (method, params) => write({ jsonrpc: "2.0", method, params });
+  const item = (phase, value) =>
+    notify(`item/${phase}`, { threadId, turnId, item: value, [`${phase}AtMs`]: Date.now() });
+  const say = async (text, delay = 0) => {
+    const id = NodeCrypto.randomUUID();
+    item("started", { type: "agentMessage", id, text: "" });
+    for (const delta of text.match(/\S+\s*/g) ?? []) {
+      notify("item/agentMessage/delta", { threadId, turnId, itemId: id, delta });
+      if (delay > 0) await sleep(delay);
+    }
+    item("completed", { type: "agentMessage", id, text });
+  };
+  notify("turn/started", { threadId, turn: { ...turn, status: "inProgress", completedAt: null } });
+
+  const call = mcpClient(servers.get(threadId));
+  const use = async (tool, input) => {
+    const base = {
+      type: "mcpToolCall",
+      id: NodeCrypto.randomUUID(),
+      server: "t3-code",
+      tool,
+      arguments: input,
+    };
+    item("started", { ...base, status: "inProgress", result: null, error: null, durationMs: null });
+    const result = await call(tool, input);
+    item("completed", {
+      ...base,
+      status: result.isError ? "failed" : "completed",
+      result: { content: result.content, structuredContent: result.structuredContent ?? null },
+      error: null,
+      durationMs: 1,
+    });
+    if (result.isError) throw new Error(JSON.stringify(result.content));
+    return result.structuredContent ?? JSON.parse(result.content[0].text);
+  };
+
+  try {
+    // "Set #width to 100 mm": what a model does with the CAD tools for such a request.
+    const size = /set #(\w+) to ([\d.]+ mm)/i.exec(prompt);
+    const long = /write for (\d+) seconds/i.exec(prompt);
+    if (size) {
+      const [, name, value] = size;
+      const { revision, features } = await use("cad_read", { search: `#${name}` });
+      const featureId = /F\w+_\d/.exec(features.join("\n"))?.[0];
+      if (!featureId) throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
+      await use("cad_edit", {
+        revision,
+        edits: [
+          {
+            action: "update",
+            featureId,
+            changes: { parameters: [{ parameterId: "lengthValue", expression: value }] },
+          },
+        ],
+      });
+      const { problems } = await use("cad_check", {});
+      await say(
+        problems.length === 0
+          ? `I set #${name} to ${value} in the draft. Click Apply to rebuild it in Onshape.`
+          : `The check found: ${JSON.stringify(problems)}`,
+      );
+    } else if (long) {
+      const line = "The bracket carries the load through its base, so the thickness matters most. ";
+      const words = Number(long[1]) * 40;
+      const text = Array.from({ length: Math.ceil(words / 13) }, (_, index) =>
+        index % 6 === 5 ? `${line}\n\n- \`#thk\` and **#width** set most sizes.\n\n` : line,
+      ).join("");
+      await say(text, 25);
+    } else {
+      await say("Ready.");
+    }
+  } catch (error) {
+    await say(`The scripted agent stopped: ${error.message}`);
+  }
+  notify("turn/completed", {
+    threadId,
+    turn: { ...turn, status: "completed", completedAt: 2, durationMs: 1000 },
+  });
+};
+
+const answers = {
+  initialize: () => ({
+    userAgent: "codex/0.156.1",
+    codexHome: process.env.CODEX_HOME ?? process.cwd(),
+    platformFamily: "unix",
+    platformOs: "linux",
+  }),
+  "account/read": () => ({ account: { type: "apiKey" }, requiresOpenaiAuth: true }),
+  "config/read": () => ({ config: {}, origins: {} }),
+  "skills/list": () => ({ data: [] }),
+  "model/list": () => ({
+    data: [
+      {
+        id: "scripted",
+        model: "scripted",
+        displayName: "Scripted",
+        description: "Follows a script, for tests.",
+        hidden: false,
+        isDefault: true,
+        supportedReasoningEfforts: [],
+        defaultReasoningEffort: "medium",
+      },
+    ],
+  }),
+  "thread/start": ({ cwd, config }) => {
+    const id = NodeCrypto.randomUUID();
+    servers.set(id, config?.["mcp_servers.t3-code"]);
+    return thread(id, cwd ?? process.cwd());
+  },
+  "thread/resume": ({ threadId, cwd, config }) => {
+    if (config?.["mcp_servers.t3-code"]) servers.set(threadId, config["mcp_servers.t3-code"]);
+    return thread(threadId, cwd ?? process.cwd());
+  },
+  "thread/name/set": () => ({}),
+  "thread/unsubscribe": () => ({ status: "unsubscribed" }),
+  "thread/inject_items": () => ({}),
+};
+
+for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined || method === undefined) continue;
+  if (method === "turn/start") {
+    const turnId = NodeCrypto.randomUUID();
+    const turn = {
+      id: turnId,
+      items: [],
+      itemsView: "notLoaded",
+      status: "inProgress",
+      error: null,
+    };
+    write({ id, result: { turn } });
+    const prompt = params.input.map((part) => part.text ?? "").join("\n");
+    void runTurn(params.threadId, turnId, prompt);
+    continue;
+  }
+  const answer = answers[method];
+  write(
+    answer
+      ? { id, result: answer(params ?? {}) }
+      : { id, error: { code: -32601, message: `Method ${method} not found` } },
+  );
+}
