@@ -7198,5 +7198,110 @@
   "1774ab1bf4f8947d": "Delad panelbredd",
   "b782e83d7a9d58a7": "Använd samma bredd för högerpanelen i varje tråd. När avstängt behåller varje tråd sin egen bredd.",
   "73002d07c97d5cdf": "Återställ delad panelbredd till standard",
-  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd"
+  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
+  "9d55c447b94c16b5": "Modellverktyg",
+  "962ebe2c3cf5aa8c": ["Skapad av ", ["name"], ", som utkastet tar bort"],
+  "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
+  "54cc409f4767ddae": ["Ta bort ", ["name"], "?"],
+  "20db27d1b564c720": [
+    "De här funktionerna är beroende av den och kanske inte kan byggas om: ",
+    ["features"],
+    "."
+  ],
+  "19748a3fdcfba862": [
+    "Weaver kunde inte kontrollera dessa, så de kan också vara beroende av den: ",
+    ["features"],
+    "."
+  ],
+  "a34825bd640a422b": "Anslutningen bröts, så ändringen kanske inte sparades. Kontrollera den innan du försöker igen.",
+  "5c67841db9d3698a": "Utkastet ändrades just någon annanstans. Kontrollera det och försök igen.",
+  "3ce16d8258e56cfd": ["Inte sparat. ", ["reason"]],
+  "3fffa7ab4089a713": "Den här funktionen har inga mått att skriva in.",
+  "507903ff9c26a4c0": "Weaver känner inte till den här funktionstypen, så några av måtten kanske inte används.",
+  "070a97557729ad69": "Modellen visar fortfarande den gamla formen. Den uppdateras när du har tillämpat ändringarna.",
+  "a0508f4bffb5b320": "Okänt vilken funktion som skapade ytan",
+  "18f83bc13e9f8871": "Visa funktioner",
+  "06c6bebd20ef472a": "Funktioner som skapade ytan",
+  "f510356291976f4f": "Ångra",
+  "1316ecb961c016c8": "Gör om",
+  "7ade7f7aa688680a": "Ta bort ändå",
+  "116b16ff12126b05": "Funktioner",
+  "99f6fc8b8e56f3c1": ["Byt namn på ", ["from"], " till ", ["to"]],
+  "8bc2dbeec08944f3": "Vinkel",
+  "9f3692946513bd9d": "Försänkningsdjup (plan)",
+  "2b5793b88d32ea44": "Försänkningsdiameter (plan)",
+  "4768fbd604f9eff9": "Den här funktionen finns inte längre i utkastet.",
+  "3dd61805b15f2cee": [
+    "Värdet ändrades till ",
+    ["value"],
+    " medan du skrev. Tryck på Retur för att ersätta det."
+  ],
+  "844b2f4867170c58": "Versionen kunde inte läsas in. Försök igen.",
+  "4c57d46a8155ec7d": "Versionslistan lästes inte in. Försök igen.",
+  "b02192d62ed5bbfa": ["Upprepar ", ["name"]],
+  "a008cf3688c0ce49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " funktion"],
+        "other": [["count"], " funktioner"]
+      }
+    ]
+  ],
+  "667a73e7477529e9": "Djup",
+  "88a54204472d8332": "Diameter",
+  "c1038a7b871b9dfb": "Avstånd",
+  "23a1b257ed92c89d": "Släppningsvinkel",
+  "e0aedc71d2319b28": "Längd",
+  "14f56597e7d59816": "Magnitud",
+  "2442900a33d85f76": "Förskjutning",
+  "e29de70363534bf2": "Radie",
+  "8be0d36481877c23": "Rho",
+  "d658fe74e1f083f7": "Andra avståndet",
+  "7839611a4e77204b": "Andra vinkeln",
+  "60b58ea57f336c05": "Andra antalet",
+  "3081a6a3f0f908c1": "Andra djupet",
+  "5bd176fce40ede58": "Andra släppningsvinkeln",
+  "9ef8a609d009ca92": "Andra radien",
+  "0ca4ff1859987588": "Försänkningsvinkel (konisk)",
+  "9d9f77b3f499e94b": "Försänkningsdiameter (konisk)",
+  "12a4f11b01dd3f0a": "Gängdjup",
+  "56e2c46bfc9f8cd1": "Kärnhålsdiameter",
+  "f55fa827e19f0410": "Tjocklek",
+  "e2062cda800b521b": "Spetsvinkel",
+  "c0e127fe8a7e8a62": "Bredd",
+  "43fcfd1dcb02d09d": "Versioner",
+  "656faed94b002c0b": ["Återaktivera ", ["name"]],
+  "f839bad55d9b2c29": ["Inaktivera ", ["name"]],
+  "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "11f73890c3937756": "Funktioner och variabler",
+  "ed0e83be5c4c238b": "Visa",
+  "aafff7419638bdb2": "Du",
+  "a0ad371da6de2f3a": "Agent",
+  "ca87360de8c1c633": "Filredigering",
+  "069c84d48bb8efc7": "Den här Part Studion har inga variabler.",
+  "da1363a1797faec7": "Synkad från Onshape",
+  "97adda4c2a748675": "Läser in",
+  "344dfe1d70e3d0a2": "Ändringen kunde inte läsas in",
+  "d19e0dda0828003c": "Nu",
+  "4fc630d6b2bf647f": "Återställ",
+  "15205ed6a90130a8": ["#", ["name"], " är inte definierad ovanför den här funktionen."],
+  "deea8222b12544ac": [["size"], " sparades inte. ", ["reason"]],
+  "3122bcc2be6bb9c2": "Fältet stängdes innan du tryckte på Retur.",
+  "19dab8fbbe9b9e84": "Skriv ett mått eller tryck på Escape för att behålla det gamla.",
+  "387dffeecc0648ee": "Lägg till en enhet, till exempel 6 mm eller 0.25 in.",
+  "235da07186d2f9bd": "Före:",
+  "5e23ec9df03ed48a": "Inga ändringar",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ändring"],
+        "other": [["count"], " ändringar"]
+      }
+    ]
+  ],
+  "616ec985c9a18180": ["Lägg till ", ["name"]]
 }

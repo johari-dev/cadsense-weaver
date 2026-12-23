@@ -7252,5 +7252,110 @@
   "1774ab1bf4f8947d": "Largeur de panneau partagée",
   "b782e83d7a9d58a7": "Utilise la même largeur de panneau de droite dans chaque fil. Si désactivé, chaque fil conserve sa propre largeur.",
   "73002d07c97d5cdf": "Réinitialiser la largeur de panneau partagée à la valeur par défaut",
-  "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil"
+  "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil",
+  "9d55c447b94c16b5": "Outils du modèle",
+  "962ebe2c3cf5aa8c": ["Créée par ", ["name"], ", que le brouillon supprime"],
+  "7ac83c5d3de4625e": [["names"], " et ", ["count"], " de plus"],
+  "54cc409f4767ddae": ["Supprimer ", ["name"], " ?"],
+  "20db27d1b564c720": [
+    "Ces fonctions en dépendent et risquent de ne pas se reconstruire : ",
+    ["features"],
+    "."
+  ],
+  "19748a3fdcfba862": [
+    "Weaver n'a pas pu vérifier celles-ci, elles peuvent donc aussi en dépendre : ",
+    ["features"],
+    "."
+  ],
+  "a34825bd640a422b": "La connexion a été interrompue, cette modification n'est donc peut-être pas enregistrée. Vérifiez-la avant de réessayer.",
+  "5c67841db9d3698a": "Le brouillon vient d'être modifié ailleurs. Vérifiez-le, puis réessayez.",
+  "3ce16d8258e56cfd": ["Non enregistré. ", ["reason"]],
+  "3fffa7ab4089a713": "Cette fonction n'a aucune cote à saisir.",
+  "507903ff9c26a4c0": "Weaver ne connaît pas ce type de fonction, certaines de ces cotes ne sont donc peut-être pas utilisées.",
+  "070a97557729ad69": "Le modèle montre encore l'ancienne forme. Il se met à jour après l'application.",
+  "a0508f4bffb5b320": "On ne sait pas quelle fonction a créé cette face",
+  "18f83bc13e9f8871": "Afficher les fonctions",
+  "06c6bebd20ef472a": "Fonctions qui ont créé cette face",
+  "f510356291976f4f": "Annuler",
+  "1316ecb961c016c8": "Rétablir",
+  "7ade7f7aa688680a": "Supprimer quand même",
+  "116b16ff12126b05": "Fonctions",
+  "99f6fc8b8e56f3c1": ["Renommer ", ["from"], " en ", ["to"]],
+  "8bc2dbeec08944f3": "Angle",
+  "9f3692946513bd9d": "Profondeur du lamage",
+  "2b5793b88d32ea44": "Diamètre du lamage",
+  "4768fbd604f9eff9": "Cette fonction n'est plus dans le brouillon.",
+  "3dd61805b15f2cee": [
+    "La valeur est passée à ",
+    ["value"],
+    " pendant la saisie. Appuyez sur Entrée pour la remplacer."
+  ],
+  "844b2f4867170c58": "Impossible de charger cette version. Réessayez.",
+  "4c57d46a8155ec7d": "La liste des versions ne s'est pas chargée. Réessayez.",
+  "b02192d62ed5bbfa": ["Répète ", ["name"]],
+  "a008cf3688c0ce49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonction"],
+        "other": [["count"], " fonctions"]
+      }
+    ]
+  ],
+  "667a73e7477529e9": "Profondeur",
+  "88a54204472d8332": "Diamètre",
+  "c1038a7b871b9dfb": "Distance",
+  "23a1b257ed92c89d": "Angle de dépouille",
+  "e0aedc71d2319b28": "Longueur",
+  "14f56597e7d59816": "Magnitude",
+  "2442900a33d85f76": "Décalage",
+  "e29de70363534bf2": "Rayon",
+  "8be0d36481877c23": "Rho",
+  "d658fe74e1f083f7": "Seconde distance",
+  "7839611a4e77204b": "Second angle",
+  "60b58ea57f336c05": "Second nombre",
+  "3081a6a3f0f908c1": "Seconde profondeur",
+  "5bd176fce40ede58": "Second angle de dépouille",
+  "9ef8a609d009ca92": "Second rayon",
+  "0ca4ff1859987588": "Angle du fraisage",
+  "9d9f77b3f499e94b": "Diamètre du fraisage",
+  "12a4f11b01dd3f0a": "Profondeur du taraudage",
+  "56e2c46bfc9f8cd1": "Diamètre de perçage avant taraudage",
+  "f55fa827e19f0410": "Épaisseur",
+  "e2062cda800b521b": "Angle de pointe",
+  "c0e127fe8a7e8a62": "Largeur",
+  "43fcfd1dcb02d09d": "Versions",
+  "656faed94b002c0b": ["Réactiver ", ["name"]],
+  "f839bad55d9b2c29": ["Désactiver ", ["name"]],
+  "d810ec7c6078968a": ["Supprimer ", ["name"]],
+  "11f73890c3937756": "Fonctions et variables",
+  "ed0e83be5c4c238b": "Afficher",
+  "aafff7419638bdb2": "Vous",
+  "a0ad371da6de2f3a": "Agent",
+  "ca87360de8c1c633": "Modification de fichier",
+  "069c84d48bb8efc7": "Ce Part Studio n'a pas de variables.",
+  "da1363a1797faec7": "Synchronisé depuis Onshape",
+  "97adda4c2a748675": "Chargement",
+  "344dfe1d70e3d0a2": "Impossible de charger la modification",
+  "d19e0dda0828003c": "Maintenant",
+  "4fc630d6b2bf647f": "Restaurer",
+  "15205ed6a90130a8": ["#", ["name"], " n'est pas définie au-dessus de cette fonction."],
+  "deea8222b12544ac": [["size"], " : non enregistré. ", ["reason"]],
+  "3122bcc2be6bb9c2": "Le champ s'est fermé avant que vous n'appuyiez sur Entrée.",
+  "19dab8fbbe9b9e84": "Saisissez une cote ou appuyez sur Échap pour garder l'ancienne.",
+  "387dffeecc0648ee": "Ajoutez une unité, par exemple 6 mm ou 0.25 in.",
+  "235da07186d2f9bd": "Avant :",
+  "5e23ec9df03ed48a": "Aucune modification",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modification"],
+        "other": [["count"], " modifications"]
+      }
+    ]
+  ],
+  "616ec985c9a18180": ["Ajouter ", ["name"]]
 }

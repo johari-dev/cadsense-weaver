@@ -7252,5 +7252,110 @@
   "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
   "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
   "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
-  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
+  "9d55c447b94c16b5": "Modellwerkzeuge",
+  "962ebe2c3cf5aa8c": ["Erstellt von ", ["name"], ", das im Entwurf gelöscht wird"],
+  "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
+  "54cc409f4767ddae": [["name"], " löschen?"],
+  "20db27d1b564c720": [
+    "Diese Features hängen davon ab und lassen sich möglicherweise nicht neu aufbauen: ",
+    ["features"],
+    "."
+  ],
+  "19748a3fdcfba862": [
+    "Weaver konnte diese nicht prüfen, sie könnten also auch davon abhängen: ",
+    ["features"],
+    "."
+  ],
+  "a34825bd640a422b": "Die Verbindung wurde unterbrochen, daher ist diese Änderung möglicherweise nicht gespeichert. Prüfe sie, bevor du es erneut versuchst.",
+  "5c67841db9d3698a": "Der Entwurf wurde gerade an anderer Stelle geändert. Prüfe ihn und versuche es erneut.",
+  "3ce16d8258e56cfd": ["Nicht gespeichert. ", ["reason"]],
+  "3fffa7ab4089a713": "Dieses Feature hat keine Maße zum Eingeben.",
+  "507903ff9c26a4c0": "Weaver kennt diesen Feature-Typ nicht, daher werden einige davon möglicherweise nicht verwendet.",
+  "070a97557729ad69": "Das Modell zeigt noch die alte Form. Sie wird nach dem Anwenden aktualisiert.",
+  "a0508f4bffb5b320": "Unbekannt, welches Feature diese Fläche erstellt hat",
+  "18f83bc13e9f8871": "Features anzeigen",
+  "06c6bebd20ef472a": "Features, die diese Fläche erstellt haben",
+  "f510356291976f4f": "Rückgängig",
+  "1316ecb961c016c8": "Wiederholen",
+  "7ade7f7aa688680a": "Trotzdem löschen",
+  "116b16ff12126b05": "Features",
+  "99f6fc8b8e56f3c1": [["from"], " in ", ["to"], " umbenennen"],
+  "8bc2dbeec08944f3": "Winkel",
+  "9f3692946513bd9d": "Senkungstiefe",
+  "2b5793b88d32ea44": "Senkungsdurchmesser",
+  "4768fbd604f9eff9": "Dieses Feature ist nicht mehr im Entwurf.",
+  "3dd61805b15f2cee": [
+    "Der Wert wurde während der Eingabe auf ",
+    ["value"],
+    " geändert. Drücke die Eingabetaste, um ihn zu ersetzen."
+  ],
+  "844b2f4867170c58": "Diese Version konnte nicht geladen werden. Versuche es erneut.",
+  "4c57d46a8155ec7d": "Die Versionsliste wurde nicht geladen. Versuche es erneut.",
+  "b02192d62ed5bbfa": ["Wiederholt ", ["name"]],
+  "a008cf3688c0ce49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feature"],
+        "other": [["count"], " Features"]
+      }
+    ]
+  ],
+  "667a73e7477529e9": "Tiefe",
+  "88a54204472d8332": "Durchmesser",
+  "c1038a7b871b9dfb": "Abstand",
+  "23a1b257ed92c89d": "Formschräge",
+  "e0aedc71d2319b28": "Länge",
+  "14f56597e7d59816": "Stärke",
+  "2442900a33d85f76": "Versatz",
+  "e29de70363534bf2": "Radius",
+  "8be0d36481877c23": "Rho",
+  "d658fe74e1f083f7": "Zweiter Abstand",
+  "7839611a4e77204b": "Zweiter Winkel",
+  "60b58ea57f336c05": "Zweite Anzahl",
+  "3081a6a3f0f908c1": "Zweite Tiefe",
+  "5bd176fce40ede58": "Zweite Formschräge",
+  "9ef8a609d009ca92": "Zweiter Radius",
+  "0ca4ff1859987588": "Senkwinkel",
+  "9d9f77b3f499e94b": "Senkdurchmesser",
+  "12a4f11b01dd3f0a": "Gewindetiefe",
+  "56e2c46bfc9f8cd1": "Kernlochdurchmesser",
+  "f55fa827e19f0410": "Dicke",
+  "e2062cda800b521b": "Spitzenwinkel",
+  "c0e127fe8a7e8a62": "Breite",
+  "43fcfd1dcb02d09d": "Versionen",
+  "656faed94b002c0b": ["Unterdrückung von ", ["name"], " aufheben"],
+  "f839bad55d9b2c29": [["name"], " unterdrücken"],
+  "d810ec7c6078968a": [["name"], " löschen"],
+  "11f73890c3937756": "Features und Variablen",
+  "ed0e83be5c4c238b": "Anzeigen",
+  "aafff7419638bdb2": "Du",
+  "a0ad371da6de2f3a": "Agent",
+  "ca87360de8c1c633": "Dateibearbeitung",
+  "069c84d48bb8efc7": "Dieses Part Studio hat keine Variablen.",
+  "da1363a1797faec7": "Aus Onshape synchronisiert",
+  "97adda4c2a748675": "Wird geladen",
+  "344dfe1d70e3d0a2": "Änderung konnte nicht geladen werden",
+  "d19e0dda0828003c": "Jetzt",
+  "4fc630d6b2bf647f": "Wiederherstellen",
+  "15205ed6a90130a8": ["#", ["name"], " ist oberhalb dieses Features nicht definiert."],
+  "deea8222b12544ac": [["size"], " wurde nicht gespeichert. ", ["reason"]],
+  "3122bcc2be6bb9c2": "Das Feld wurde geschlossen, bevor du die Eingabetaste gedrückt hast.",
+  "19dab8fbbe9b9e84": "Gib ein Maß ein oder drücke Escape, um das alte zu behalten.",
+  "387dffeecc0648ee": "Füge eine Einheit hinzu, z. B. 6 mm oder 0.25 in.",
+  "235da07186d2f9bd": "Vorher:",
+  "5e23ec9df03ed48a": "Keine Änderungen",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung"],
+        "other": [["count"], " Änderungen"]
+      }
+    ]
+  ],
+  "616ec985c9a18180": [["name"], " hinzufügen"]
 }

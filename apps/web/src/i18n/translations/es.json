@@ -7226,5 +7226,110 @@
   "1774ab1bf4f8947d": "Ancho de panel compartido",
   "b782e83d7a9d58a7": "Usa un mismo ancho para el panel derecho en todos los hilos. Si está desactivado, cada hilo conserva su propio ancho.",
   "73002d07c97d5cdf": "Restablecer el ancho de panel compartido al valor predeterminado",
-  "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos"
+  "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos",
+  "9d55c447b94c16b5": "Herramientas del modelo",
+  "962ebe2c3cf5aa8c": ["Creado por ", ["name"], ", que el borrador elimina"],
+  "7ac83c5d3de4625e": [["names"], " y ", ["count"], " más"],
+  "54cc409f4767ddae": ["¿Eliminar ", ["name"], "?"],
+  "20db27d1b564c720": [
+    "Estas operaciones dependen de ella y podrían no regenerarse: ",
+    ["features"],
+    "."
+  ],
+  "19748a3fdcfba862": [
+    "Weaver no pudo comprobar estas, así que también podrían depender de ella: ",
+    ["features"],
+    "."
+  ],
+  "a34825bd640a422b": "Se perdió la conexión, así que puede que este cambio no se haya guardado. Compruébalo antes de volver a intentarlo.",
+  "5c67841db9d3698a": "El borrador acaba de cambiar en otro lugar. Revísalo e inténtalo de nuevo.",
+  "3ce16d8258e56cfd": ["No se guardó. ", ["reason"]],
+  "3fffa7ab4089a713": "Esta operación no tiene medidas que escribir.",
+  "507903ff9c26a4c0": "Weaver no conoce este tipo de operación, así que algunas de estas medidas podrían no usarse.",
+  "070a97557729ad69": "El modelo aún muestra la forma anterior. Se actualiza después de aplicar.",
+  "a0508f4bffb5b320": "No se sabe qué operación creó esta cara",
+  "18f83bc13e9f8871": "Mostrar operaciones",
+  "06c6bebd20ef472a": "Operaciones que crearon esta cara",
+  "f510356291976f4f": "Deshacer",
+  "1316ecb961c016c8": "Rehacer",
+  "7ade7f7aa688680a": "Eliminar de todos modos",
+  "116b16ff12126b05": "Operaciones",
+  "99f6fc8b8e56f3c1": ["Cambiar el nombre de ", ["from"], " a ", ["to"]],
+  "8bc2dbeec08944f3": "Ángulo",
+  "9f3692946513bd9d": "Profundidad del abocardado",
+  "2b5793b88d32ea44": "Diámetro del abocardado",
+  "4768fbd604f9eff9": "Esta operación ya no está en el borrador.",
+  "3dd61805b15f2cee": [
+    "Esto cambió a ",
+    ["value"],
+    " mientras escribías. Pulsa Intro para reemplazarlo."
+  ],
+  "844b2f4867170c58": "No se pudo cargar esa versión. Inténtalo de nuevo.",
+  "4c57d46a8155ec7d": "No se cargó la lista de versiones. Inténtalo de nuevo.",
+  "b02192d62ed5bbfa": ["Repite ", ["name"]],
+  "a008cf3688c0ce49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " operación"],
+        "other": [["count"], " operaciones"]
+      }
+    ]
+  ],
+  "667a73e7477529e9": "Profundidad",
+  "88a54204472d8332": "Diámetro",
+  "c1038a7b871b9dfb": "Distancia",
+  "23a1b257ed92c89d": "Ángulo de desmoldeo",
+  "e0aedc71d2319b28": "Longitud",
+  "14f56597e7d59816": "Magnitud",
+  "2442900a33d85f76": "Desfase",
+  "e29de70363534bf2": "Radio",
+  "8be0d36481877c23": "Rho",
+  "d658fe74e1f083f7": "Segunda distancia",
+  "7839611a4e77204b": "Segundo ángulo",
+  "60b58ea57f336c05": "Segunda cantidad",
+  "3081a6a3f0f908c1": "Segunda profundidad",
+  "5bd176fce40ede58": "Segundo ángulo de desmoldeo",
+  "9ef8a609d009ca92": "Segundo radio",
+  "0ca4ff1859987588": "Ángulo del avellanado",
+  "9d9f77b3f499e94b": "Diámetro del avellanado",
+  "12a4f11b01dd3f0a": "Profundidad de la rosca",
+  "56e2c46bfc9f8cd1": "Diámetro de broca para rosca",
+  "f55fa827e19f0410": "Grosor",
+  "e2062cda800b521b": "Ángulo de la punta",
+  "c0e127fe8a7e8a62": "Ancho",
+  "43fcfd1dcb02d09d": "Versiones",
+  "656faed94b002c0b": ["Reactivar ", ["name"]],
+  "f839bad55d9b2c29": ["Suprimir ", ["name"]],
+  "d810ec7c6078968a": ["Eliminar ", ["name"]],
+  "11f73890c3937756": "Operaciones y variables",
+  "ed0e83be5c4c238b": "Mostrar",
+  "aafff7419638bdb2": "Tú",
+  "a0ad371da6de2f3a": "Agente",
+  "ca87360de8c1c633": "Edición de archivo",
+  "069c84d48bb8efc7": "Este Part Studio no tiene variables.",
+  "da1363a1797faec7": "Sincronizado desde Onshape",
+  "97adda4c2a748675": "Cargando",
+  "344dfe1d70e3d0a2": "No se pudo cargar el cambio",
+  "d19e0dda0828003c": "Ahora",
+  "4fc630d6b2bf647f": "Restaurar",
+  "15205ed6a90130a8": ["#", ["name"], " no está definida por encima de esta operación."],
+  "deea8222b12544ac": ["No se guardó ", ["size"], ". ", ["reason"]],
+  "3122bcc2be6bb9c2": "El campo se cerró antes de que pulsaras Intro.",
+  "19dab8fbbe9b9e84": "Escribe una medida o pulsa Escape para conservar la anterior.",
+  "387dffeecc0648ee": "Añade una unidad, como 6 mm o 0.25 in.",
+  "235da07186d2f9bd": "Antes:",
+  "5e23ec9df03ed48a": "Sin cambios",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cambio"],
+        "other": [["count"], " cambios"]
+      }
+    ]
+  ],
+  "616ec985c9a18180": ["Añadir ", ["name"]]
 }
