@@ -310,7 +310,7 @@ export const planSteps = (input: {
 };
 
 /** Where a new feature goes: before the next draft feature that already exists, or at the end. */
-const insertionIndex = (input: {
+export const insertionIndex = (input: {
   readonly working: ReadonlyArray<OnshapeFeature>;
   readonly current: ReadonlyArray<OnshapeFeatureId>;
   readonly featureIds: FeatureIds;
@@ -350,19 +350,20 @@ interface BarMoves {
 }
 
 /**
- * Where to put the bar for each step, starting and finishing at the end. A new feature goes in at the
+ * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature goes in at the
  * bar. `there-and-back` returns to the end after each one, which is two moves. `one-pass` only moves
  * down the list: neighbors share a move, and an edit waits until the bar is below its feature.
  */
 export const planBar = (input: {
-  readonly start: ReadonlyArray<OnshapeFeature>;
+  readonly order: ReadonlyArray<OnshapeFeatureId>;
+  readonly bar: number;
   readonly working: ReadonlyArray<OnshapeFeature>;
   readonly steps: ReadonlyArray<BatchStep>;
   readonly way: "there-and-back" | "one-pass";
 }): ReadonlyArray<BarMoves> => {
   const { working, steps } = input;
-  let current: ReadonlyArray<OnshapeFeatureId> = input.start.map(({ featureId }) => featureId);
-  let bar = current.length;
+  let current = input.order;
+  let bar = input.bar;
   const placeOf = (step: BatchStep & { readonly _tag: "add" }) =>
     insertionIndex({ working, current, featureIds: {}, placeholder: step.feature.featureId });
   /** Where the next new feature goes, or the end. An edit can be made there if it is further up. */
@@ -558,8 +559,12 @@ const mismatchIn = (
 /** What Onshape answered to each write: the feature as it stored it, by its id there. */
 type Answers = Readonly<Record<OnshapeFeatureId, OnshapeFeature>>;
 
-/** The first of the `count` steps whose answer does not hold what was sent, or null. */
+/**
+ * The first of the `count` steps whose answer does not hold what was sent, or null. Those in `lost` are
+ * known to have lost a pick, which says more.
+ */
 export const findUnstored = (input: {
+  readonly lost: ReadonlySet<OnshapeFeatureId>;
   readonly steps: ReadonlyArray<BatchStep>;
   readonly count: number;
   readonly featureIds: FeatureIds;
@@ -569,6 +574,7 @@ export const findUnstored = (input: {
     if (step._tag === "delete") continue;
     const sent = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
     const from = step._tag === "add" ? null : step.from;
+    if (input.lost.has(sent.featureId)) continue;
     const answer = input.answers[sent.featureId];
     if (answer === undefined) return mismatchIn(sent, null);
     const oldNodeIds = new Set(from === null ? [] : nodesOf(from).keys());

@@ -90,8 +90,8 @@ export const CadFeatureProblem = Schema.Struct({
   name: Schema.String,
   featureType: Schema.String,
   /**
-   * As Onshape reports it, except that a new feature which silently lost a pick is an `ERROR` here
-   * and `OK` there.
+   * As Onshape reports it. Also `ERROR` for a feature that silently lost a pick, for a change Onshape
+   * refused, and for one that was left out because it needs a refused one.
    */
   status: OnshapeFeatureStatus,
   /** Readable, null when Onshape gives no reason. */
@@ -102,6 +102,11 @@ export const CadFeatureProblem = Schema.Struct({
   operationIndex: Schema.NullOr(NonNegativeInt),
   /** It was already failing on the base, so the batch is not to blame. */
   brokenBefore: Schema.Boolean,
+  /**
+   * The feature that has to be fixed first, never a link in between. Null or absent when this is a
+   * first cause itself, as far as Weaver can tell. First causes come first in a list of problems.
+   */
+  causedBy: Schema.optionalKey(Schema.NullOr(OnshapeFeatureId)),
 });
 export type CadFeatureProblem = typeof CadFeatureProblem.Type;
 
@@ -142,6 +147,7 @@ export const CadMismatch = Schema.Struct({
 export type CadMismatch = typeof CadMismatch.Type;
 
 export const CadBatchFailure = Schema.Union([
+  /** Some changes failed or were refused. Such a branch is never offered for merge. */
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
   /** Onshape answered, and refused. */
   Schema.TaggedStruct("rejected", {
