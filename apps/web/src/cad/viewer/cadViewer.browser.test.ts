@@ -131,8 +131,8 @@ const FRONT_CAMERA: CadCamera = {
 };
 const PIXELS_PER_METER = 300 / 0.05;
 
-/** Software rendering, which tests use, can take a second to bring the camera to rest. */
-const SLOW = { timeout: 5_000 };
+/** Without a GPU, as on CI, one frame can take longer than the second that `vi.waitFor` allows. */
+const until = <Result>(check: () => Result) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
 
 function open() {
   const viewer = createCadViewer();
@@ -205,7 +205,7 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
   using opened = await openCubes();
   const { viewer, picks } = opened;
   await click(viewer, 210, 145);
-  await vi.waitFor(() =>
+  await until(() =>
     expect(picks.select).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "face", id: `near-face${FRONT}`, partId: "near" }),
     ),
@@ -219,7 +219,7 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
   // The second cube shares the first one's mesh. Its left side is 25 mm from the center.
   await click(viewer, 200 + 0.025 * PIXELS_PER_METER + 2, 150);
   const leftFrontEdge = EDGES.findIndex(([a, b]) => a === 0 && b === 4);
-  await vi.waitFor(() =>
+  await until(() =>
     expect(picks.select).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "edge", id: `beside-edge${leftFrontEdge}` }),
     ),
@@ -230,40 +230,40 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
 
   viewer.setPickMode("part");
   await click(viewer, 210, 145);
-  await vi.waitFor(() =>
+  await until(() =>
     expect(picks.select).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "part", id: "near" }),
     ),
   );
   await click(viewer, 60, 40);
-  await vi.waitFor(() => expect(picks.select).toHaveBeenLastCalledWith(null));
+  await until(() => expect(picks.select).toHaveBeenLastCalledWith(null));
 });
 
 it("reports what the pointer enters and leaves", async () => {
   using opened = await openCubes();
   const { viewer, picks } = opened;
   await userEvent.hover(viewer.canvas, { position: { x: 200, y: 150 } });
-  await vi.waitFor(() =>
+  await until(() =>
     expect(picks.hover).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: `near-face${FRONT}` }),
     ),
   );
   await userEvent.hover(viewer.canvas, { position: { x: 60, y: 40 } });
-  await vi.waitFor(() => expect(picks.hover).toHaveBeenLastCalledWith(null));
+  await until(() => expect(picks.hover).toHaveBeenLastCalledWith(null));
 });
 
 it("highlights selected ids, ignores unknown ones, and leaves highlights out of a capture", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
   viewer.select(["near", "consumed-by-a-later-feature"]);
-  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
   const { image, camera } = (await viewer.capture())!;
   expect(camera).toEqual(FRONT_CAMERA);
   expect([image.width, image.height]).toEqual([viewer.canvas.width, viewer.canvas.height]);
   const captured = pixels(image, image.width, image.height);
 
   viewer.select([]);
-  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
   expect(changed(captured, pixels(viewer.canvas, image.width, image.height))).toBeLessThan(
     SAME_PICTURE,
   );
@@ -274,12 +274,12 @@ it("moves parts apart and still reports points of the assembled model", async ()
   const { viewer, picks } = opened;
   expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green");
   viewer.setExplode(0.3);
-  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBeNull());
+  await until(() => expect(hueAt(viewer, 200, 150)).toBeNull());
   expect(await viewer.capture()).toBeNull();
   // The first cube moved left: 15 mm from the center of the pair, plus a share of the pair's size.
   const moved = 0.3 * (0.8 * 0.015 + 0.2 * Math.hypot(0.04, 0.01, 0.01));
   await click(viewer, 200 - moved * PIXELS_PER_METER, 150);
-  await vi.waitFor(() =>
+  await until(() =>
     expect(picks.select).toHaveBeenLastCalledWith(expect.objectContaining({ partId: "near" })),
   );
   expect(picks.select.mock.lastCall![0]!.point[0]).toBeCloseTo(0, 4);
@@ -292,9 +292,9 @@ it("measures one pick, and the distance between two", async () => {
   viewer.onMeasure(measured);
   viewer.setMeasuring(true);
   await click(viewer, 200, 150);
-  await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.area).toBeCloseTo(1e-4, 8));
+  await until(() => expect(measured.mock.lastCall?.[0]?.area).toBeCloseTo(1e-4, 8));
   await click(viewer, 200 + 0.03 * PIXELS_PER_METER, 150);
-  await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(2));
+  await until(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(2));
   expect(measured.mock.lastCall![0]!.distance!.value).toBeCloseTo(0.02, 7);
 
   // From above, both cubes show the circle on their tops.
@@ -307,7 +307,7 @@ it("measures one pick, and the distance between two", async () => {
   const pickCircle = async (x: number, count: number) => {
     const spot = viewer.project([x, 0.003, 0.005])!;
     await click(viewer, spot.x, spot.y);
-    await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(count));
+    await until(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(count));
     return measured.mock.lastCall![0]!;
   };
   expect((await pickCircle(0, 1)).radius).toBeCloseTo(0.003, 6);
@@ -324,7 +324,7 @@ it("orbits by dragging and comes back to a captured camera", async () => {
     sourcePosition: { x: 200, y: 150 },
     targetPosition: { x: 260, y: 190 },
   });
-  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  await until(() => expect(settled).toHaveBeenCalled());
   const turned = (await viewer.capture())!.camera;
   expect(turned.azimuth).toBeLessThan(FRONT_CAMERA.azimuth - 0.1);
   expect(turned.elevation).toBeGreaterThan(0.1);
@@ -333,7 +333,7 @@ it("orbits by dragging and comes back to a captured camera", async () => {
   await viewer.show("cubes", JSON.parse(JSON.stringify(FRONT_CAMERA)));
   // Away from the pointer, which highlights what it rests on.
   await commands.resetPointer();
-  await vi.waitFor(() =>
+  await until(() =>
     expect(
       changed(before, pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height)),
     ).toBeLessThan(SAME_PICTURE),
@@ -352,7 +352,7 @@ it("goes to standard views that fit the whole model", async () => {
   ] as const) {
     settled.mockClear();
     viewer.setView(view);
-    await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+    await until(() => expect(settled).toHaveBeenCalled());
     for (const { at } of THREE_CUBES) {
       const { x, y } = viewer.project(at)!;
       expect(x > 0 && x < 400 && y > 0 && y < 300).toBe(true);
@@ -360,7 +360,7 @@ it("goes to standard views that fit the whole model", async () => {
     const { at, id } = THREE_CUBES[view === "right" ? 1 : 0]!;
     const center = viewer.project(at)!;
     await click(viewer, center.x, center.y);
-    await vi.waitFor(() =>
+    await until(() =>
       expect(picks.select).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: `${id}-face${side}` }),
       ),
@@ -397,7 +397,7 @@ it("shows the model asked for last, exactly when show resolves", async () => {
   expect(hueAt(viewer, 200, 150)).toBe("green");
 
   viewer.release("green");
-  await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBeNull());
+  await until(() => expect(hueAt(viewer, 200, 150)).toBeNull());
   expect(viewer.project([0, 0, 0])).toBeNull();
   await expect(viewer.show("green", null)).rejects.toMatchObject({ reason: "not-loaded" });
   await viewer.show("cubes", FRONT_CAMERA);
@@ -416,7 +416,7 @@ it("keeps still while suspended and catches up when resumed", async () => {
   await viewer.load("other", cubes(THREE_CUBES));
   expect(shown).not.toHaveBeenCalled();
   viewer.resume();
-  await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+  await until(() => expect(shown).toHaveBeenCalled());
   expect(hueAt(viewer, 200, 150)).toBe("blue");
 });
 
@@ -430,7 +430,7 @@ it("waits for the canvas to have a size before it reports a picture", async () =
   expect(await viewer.capture()).toBeNull();
   expect(shown).not.toHaveBeenCalled();
   host.style.display = "block";
-  await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+  await until(() => expect(shown).toHaveBeenCalled());
   expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
@@ -452,9 +452,8 @@ it("draws the camera asked for before a later command moves it", async () => {
     150 - (0.005 * PIXELS_PER_METER * FRONT_CAMERA.distance) / (FRONT_CAMERA.distance + 0.005),
     0,
   );
-  await vi.waitFor(
-    () => expect(viewer.project([0, 0, 0])!.y).toBeCloseTo(viewer.project([0, 0, 0.005])!.y, 1),
-    SLOW,
+  await until(() =>
+    expect(viewer.project([0, 0, 0])!.y).toBeCloseTo(viewer.project([0, 0, 0.005])!.y, 1),
   );
 });
 
@@ -462,7 +461,7 @@ it("keeps what it is told while the canvas is hidden or has no height", async ()
   using opened = await openCubes();
   const { viewer, host } = opened;
   host.style.height = "0";
-  await vi.waitFor(async () => expect(await viewer.capture()).toBeNull());
+  await until(async () => expect(await viewer.capture()).toBeNull());
   const shown = vi.fn<() => void>();
   void viewer.show("cubes", null).then(shown);
   viewer.select(["near", "beside", "behind"]);
@@ -470,7 +469,7 @@ it("keeps what it is told while the canvas is hidden or has no height", async ()
   expect(shown).not.toHaveBeenCalled();
   // Narrower than any fit made before the canvas had a shape would allow.
   host.style.cssText += ";width:120px;height:300px";
-  await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+  await until(() => expect(shown).toHaveBeenCalled());
   for (const { at } of THREE_CUBES) {
     const { x, y } = viewer.project(at)!;
     expect(x > 0 && x < 120 && y > 0 && y < 300).toBe(true);
@@ -491,7 +490,7 @@ it("shows the front of a long model seen end on", async () => {
   ]);
   const { viewer } = opened;
   viewer.setView("front");
-  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull(), SLOW);
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
   expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
@@ -518,18 +517,15 @@ it("switches to another version of a model without moving the view or going blan
   expect(viewer.camera()).toEqual(FRONT_CAMERA);
   // Moves the first cube off the middle, to where nothing was.
   viewer.setExplode(0.3);
-  await vi.waitFor(() => expect(hueAt(viewer, 165, 150)).toBe("red"));
+  await until(() => expect(hueAt(viewer, 165, 150)).toBe("red"));
 
   const shown = vi.fn<() => void>();
   const hues = new Set<ReturnType<typeof hueAt>>();
   void viewer.show("rebuilt", "current").then(shown);
-  await vi.waitFor(
-    () => {
-      hues.add(hueAt(viewer, 165, 150));
-      expect(shown).toHaveBeenCalled();
-    },
-    { interval: 1 },
-  );
+  await until(() => {
+    hues.add(hueAt(viewer, 165, 150));
+    expect(shown).toHaveBeenCalled();
+  });
   expect(hueAt(viewer, 165, 150)).toBe("green");
   expect(hues).not.toContain(null);
   // Assembled, the first cube would be here.
@@ -545,7 +541,7 @@ it("carries a movement on into the other version", async () => {
   viewer.onCameraSettled(settled);
   viewer.setView("top");
   await viewer.show("rebuilt", "current");
-  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  await until(() => expect(settled).toHaveBeenCalled());
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
 });
 
@@ -555,7 +551,7 @@ it("draws the camera asked for while hidden, then goes to the view asked for aft
   const settled = vi.fn<() => void>();
   viewer.onCameraSettled(settled);
   host.style.height = "0";
-  await vi.waitFor(async () => expect(await viewer.capture()).toBeNull());
+  await until(async () => expect(await viewer.capture()).toBeNull());
   const { distance } = FRONT_CAMERA;
   const shown = viewer.show("cubes", FRONT_CAMERA);
   viewer.setView("bottom");
@@ -565,7 +561,7 @@ it("draws the camera asked for while hidden, then goes to the view asked for aft
   host.style.height = "300px";
   await shown;
   expect(drawn[0]).toBe(distance);
-  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  await until(() => expect(settled).toHaveBeenCalled());
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
 });
 
@@ -587,7 +583,7 @@ it("keeps the picture when the model that would replace it is released", async (
   viewer.suspend();
   const shown = viewer.show("green", FRONT_CAMERA);
   viewer.release("cubes");
-  await vi.waitFor(() => expect(viewer.camera()).toBeNull());
+  await until(() => expect(viewer.camera()).toBeNull());
   viewer.resume();
   await shown;
   expect(hueAt(viewer, 200, 150)).toBe("green");
@@ -606,9 +602,9 @@ it("goes back to everything the first model had when its replacement is released
   viewer.release("green");
   viewer.resume();
   // Exploding was never drawn before the other model was asked for.
-  await vi.waitFor(() => expect(hueAt(viewer, 165, 150)).toBe("red"));
+  await until(() => expect(hueAt(viewer, 165, 150)).toBe("red"));
   await click(viewer, 165, 150);
-  await vi.waitFor(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(1));
+  await until(() => expect(measured.mock.lastCall?.[0]?.picks).toHaveLength(1));
 });
 
 it("finishes a movement that a model never drawn interrupted", async () => {
@@ -620,7 +616,7 @@ it("finishes a movement that a model never drawn interrupted", async () => {
   viewer.setView("top");
   viewer.show("green", null).catch(() => {});
   viewer.release("green");
-  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  await until(() => expect(settled).toHaveBeenCalled());
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
 });
 
@@ -657,7 +653,7 @@ it("picks the edge in sight of a thin part, not the one hidden behind it", async
   for (const inside of [1, 2, 3, 4]) {
     picks.select.mockClear();
     await click(viewer, x + inside, y);
-    await vi.waitFor(() => expect(picks.select).toHaveBeenCalled());
+    await until(() => expect(picks.select).toHaveBeenCalled());
     expect(picks.select.mock.lastCall![0]!.point[2]).toBeCloseTo(0.005, 6);
   }
 });
@@ -666,8 +662,8 @@ it("keeps a painted face's own color under a highlight", async () => {
   using opened = await openCubes([{ ...THREE_CUBES[0]!, paint: [{ face: FRONT!, color: GREEN }] }]);
   const { viewer } = opened;
   await userEvent.hover(viewer.canvas, { position: { x: 200, y: 150 } });
-  await vi.waitFor(() => expect(opened.picks.hover).toHaveBeenCalled());
-  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull());
+  await until(() => expect(opened.picks.hover).toHaveBeenCalled());
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
   expect(hueAt(viewer, 200, 150)).toBe("green");
 });
 
