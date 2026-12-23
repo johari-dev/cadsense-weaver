@@ -55,6 +55,7 @@ const FeatureList = Schema.Struct({
   featureStates: Schema.Record(Schema.String, Schema.Struct({ featureStatus: Schema.String })),
   serializationVersion: Schema.String,
   libraryVersion: Schema.Int,
+  rollbackIndex: Schema.optionalKey(Schema.Int),
 });
 const FeatureStatuses = CadManifest.fields.featureStatuses;
 const decodeFeatureStatuses = Schema.decodeUnknownEffect(FeatureStatuses);
@@ -177,6 +178,7 @@ export const make = (
     return {
       features: list.features,
       featureStatuses,
+      ...(list.rollbackIndex === list.features.length ? { isRolledToEnd: true as const } : {}),
       serializationVersion: list.serializationVersion,
       libraryVersion: list.libraryVersion,
       apiVersion: headers["x-api-version"] ?? OnshapeApiVersion.literal,

@@ -76,6 +76,11 @@ export const CadManifest = Schema.Struct({
   /** Shows which features were already failing before any edit. */
   featureStatuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
   /**
+   * Main's rollback bar stood after the last feature. Absent when it did not, and in older copies. Features
+   * below the bar are not built, so Apply reads main before it moves the bar on its branch.
+   */
+  isRolledToEnd: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * Onshape's list came without any ids, as it sometimes does. So the base may still show what a sketch was
    * attached to before, and a sync reads main again although its version is the same.
    */

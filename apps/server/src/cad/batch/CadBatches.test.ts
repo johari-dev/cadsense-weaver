@@ -307,6 +307,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       serializationVersion: "1.2.26",
       libraryVersion: 3149,
       featureStatuses: target.reportedStatuses(),
+      ...(target.isMainRolledToEnd() ? { isRolledToEnd: true } : {}),
       syncedAt: "2026-12-23T00:00:00.000Z",
     };
     draft = {
@@ -493,6 +494,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       };
     },
     sync: () => importMain(draft.revision + 1),
+    /** As an older version saved it. */
+    forgetBar: () => {
+      const { isRolledToEnd: _, ...manifest } = draft.manifest!;
+      draft = { ...draft, manifest };
+    },
     /** The draft becomes a part that was started here, with these features. */
     startPart: (workingFeatures: ReadonlyArray<OnshapeFeature>) => {
       const revision = draft.revision + 1;
@@ -3169,6 +3175,36 @@ scenario("R7 a rollback bar that does not move is caught by reading the branch",
     const { state } = yield* world.settled;
     assert.strictEqual(state._tag, "failed");
     assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+
+for (const isOldCopy of [false, true]) {
+  scenario(
+    `M10 main's rollback bar is not at the end, and a new feature goes in the middle${isOldCopy ? ", with a copy from before Weaver kept that" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.setRollback(onshape.mainId, 2);
+        world.sync();
+        if (isOldCopy) world.forgetBar();
+        world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+        yield* world.apply;
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "rolled-back" },
+        });
+        assert.isFalse(onshape.calls.some((call) => isAdd(call) || isBarMove(call)));
+      }),
+  );
+}
+
+scenario("M10 a copy from before Weaver kept where the bar was costs one more list", (world) =>
+  Effect.gen(function* () {
+    world.forgetBar();
+    world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.strictEqual(world.onshape.calls.filter(isListRead).length, 2);
   }),
 );
 

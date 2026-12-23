@@ -602,6 +602,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     /** Main as a sync reads it. */
     readMain: () =>
       workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),
+    isMainRolledToEnd: () => {
+      const { features, rollbackIndex } = workspaces.get(mainId)!.studio;
+      return rollbackIndex === features.length;
+    },
     /** What a sync would save about main. */
     reportedStatuses: () =>
       Object.fromEntries(

@@ -683,6 +683,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           name: "Part Studio 1",
           accountId: ACCOUNT,
           apiVersion: "v17",
+          isRolledToEnd: true,
           serializationVersion: recordedFeatures.serializationVersion,
           libraryVersion: recordedFeatures.libraryVersion,
           source: { workspaceId: WORKSPACE, microversionId: version(1) },
