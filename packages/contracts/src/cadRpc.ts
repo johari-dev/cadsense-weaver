@@ -33,7 +33,7 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
   }
 }
 
-/** The request does not fit the thread's current local copy or batch. Nothing was changed. */
+/** The request could not be carried out for this thread. Nothing was changed. */
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
   reason: Schema.Literals([
     "not-a-part-studio",
@@ -41,6 +41,9 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "draft-has-edits",
     "draft-changed",
     "unknown-feature",
+    "invalid-edit",
+    "main-keeps-changing",
+    "storage-failed",
     "nothing-to-apply",
     "batch-in-progress",
     "batch-not-ready",
@@ -58,6 +61,12 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The draft changed since you last read it. Read it again and retry.";
       case "unknown-feature":
         return "The edit names a feature the draft does not have.";
+      case "invalid-edit":
+        return "The edit does not fit the draft's feature list.";
+      case "main-keeps-changing":
+        return "The Part Studio kept changing while it was being read. Try again.";
+      case "storage-failed":
+        return "The local copy could not be read or saved on this computer.";
       case "nothing-to-apply":
         return "The draft has no changes to apply.";
       case "batch-in-progress":
@@ -120,6 +129,7 @@ export const CadLocalCopyStatus = Schema.Struct({
       syncedAt: CadManifest.fields.syncedAt,
       draftRevision: NonNegativeInt,
       operationCount: NonNegativeInt,
+      workingFilesProblem: CadDraft.fields.workingFilesProblem,
     }),
   ),
   /** An import or sync is running. */

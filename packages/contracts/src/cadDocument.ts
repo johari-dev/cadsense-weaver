@@ -61,7 +61,7 @@ export type OnshapeVariable = typeof OnshapeVariable.Type;
 export const OnshapeVariableTable = onshapeJson({ variables: Schema.Array(OnshapeVariable) });
 export type OnshapeVariableTable = typeof OnshapeVariableTable.Type;
 
-/** Describes a thread's local copy. Written last, so a copy without one is an unfinished import. */
+/** Describes a thread's local copy. A copy without one is an unfinished import. */
 export const CadManifest = Schema.Struct({
   formatVersion: Schema.Literal(1),
   name: Schema.String,

@@ -42,6 +42,8 @@ export const CadDraft = Schema.Struct({
   revision: NonNegativeInt,
   /** The difference between the two feature lists, in the order Apply would send it. */
   operations: Schema.Array(CadOperation),
+  /** Why direct edits to the working files are not in this draft, which is the last valid one. */
+  workingFilesProblem: Schema.NullOr(Schema.String),
 });
 export type CadDraft = typeof CadDraft.Type;
 
