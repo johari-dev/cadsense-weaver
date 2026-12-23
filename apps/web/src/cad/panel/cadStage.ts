@@ -54,7 +54,12 @@ export function shownBatch(
       return movedOn || dismissalOf(batch) === dismissed ? null : batch;
     }
     case "discarded":
-      return null;
+      // Once the local copy is newer than what was applied, it shows what main really holds.
+      return batch.state.mayBeInMain &&
+        isCopyBehind(batch, draft) &&
+        dismissalOf(batch) !== dismissed
+        ? batch
+        : null;
   }
 }
 

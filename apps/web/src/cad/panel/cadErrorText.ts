@@ -20,8 +20,13 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-feature":
       return resolve(msg("This edit is for a feature the draft no longer has."));
     case "invalid-edit":
-    case "reordered":
       return resolve(msg("This edit does not fit the draft's features."));
+    case "reordered":
+      return resolve(
+        msg(
+          "The draft moves a feature, which Weaver cannot apply. Move it back, or delete it and add a new one.",
+        ),
+      );
     case "unknown-version":
       return resolve(msg("That version of the draft is no longer available."));
     case "main-keeps-changing":
@@ -35,10 +40,19 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "batch-in-progress":
       return resolve(msg("Merge or discard the changes you already applied first."));
     case "batch-not-ready":
-    case "batch-changed":
-    case "already-merged":
-    case "edited-since-merge":
       return resolve(msg("These changes have moved on, so this can no longer be done."));
+    case "batch-changed":
+      return resolve(
+        msg("These changes have moved on since you last saw them. Look again before you decide."),
+      );
+    case "already-merged":
+      return resolve(msg("These changes are already in Onshape. Sync before you apply again."));
+    case "edited-since-merge":
+      return resolve(
+        msg(
+          "Your earlier changes are in Onshape, and the draft was edited after you applied them. Syncing drops the newer edits.",
+        ),
+      );
   }
 }
 

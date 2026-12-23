@@ -15,8 +15,15 @@ export function CadSyncButton(props: {
   readonly actions: CadActions;
   /** When it was last synced, null where that does not matter. */
   readonly syncedAt: string | null;
-  /** The draft that was merged. Nothing is lost with it, unless the merge was `mixed` with other edits. */
-  readonly merged?: { readonly revision: number; readonly mixed: boolean };
+  /**
+   * The draft that was merged. Nothing is lost with it, unless main may not have all of it: `mixed`,
+   * and `savedMeanwhile` when that is known to be because of someone else's save.
+   */
+  readonly merged?: {
+    readonly revision: number;
+    readonly mixed: boolean;
+    readonly savedMeanwhile: boolean;
+  };
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
 }) {
@@ -88,18 +95,24 @@ export function CadSyncButton(props: {
                     )}`
           }
           description={[
-            merged?.mixed
-              ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
-              : editedSinceMerge
-                ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
-                : merged
-                  ? gt`The merged changes are safe in Onshape.`
-                  : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
+            merged?.mixed && !merged.savedMeanwhile
+              ? gt`Onshape may not have your version of everything you merged. Your draft still has it, and syncing drops it.`
+              : merged?.mixed
+                ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
+                : editedSinceMerge
+                  ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
+                  : merged
+                    ? gt`The merged changes are safe in Onshape.`
+                    : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
             ...(merged?.mixed && editedSinceMerge
               ? [gt`Changes made to the draft since you applied are lost too.`]
               : []),
             ...(props.unreadableEdits
-              ? [gt`Edits to the working files that could not be read are lost too.`]
+              ? [
+                  merged && !merged.mixed && !editedSinceMerge
+                    ? gt`Edits to the working files that could not be read are lost.`
+                    : gt`Edits to the working files that could not be read are lost too.`,
+                ]
               : []),
           ].join(" ")}
           confirmLabel={gt`Drop changes and sync`}

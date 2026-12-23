@@ -165,7 +165,19 @@ const during = (state: CadBatchState, fields = {}): Partial<CadWorld> => ({
 const failed = (failure: CadBatchFailure) => during({ _tag: "failed", failure });
 const merge = { mergedInto: SYNCED, microversionId: MOVED, unchecked: false };
 const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
+/** Onshape has the merge, but its answer never came. */
+const lost = { mergedInto: null, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
+
+/** What the user reads for each reason the server stopped. */
+const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], string> = {
+  "rolled-back": "Move it to the end of the feature list in Onshape",
+  "branch-missing": "Someone deleted it in Onshape.",
+  "branch-changed": "Someone changed it in Onshape",
+  "unexpected-result": "the temporary branch came out different",
+  "picks-unreadable": "Trying again often helps.",
+  "pick-missing": "pick it again",
+};
 
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
 const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
@@ -279,6 +291,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Sync",
     },
     {
+      name: "merged-answer-lost",
+      show: during({ _tag: "merged", ...lost }),
+      says: "Your main workspace may have more or less than what was checked.",
+      next: "Sync",
+    },
+    {
       name: "merged-branch-left",
       show: {
         ...during({ _tag: "merged", ...merge }),
@@ -339,16 +357,29 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Try again",
     },
     {
-      name: "failed-stopped",
-      show: failed({ _tag: "stopped", reason: "branch-changed" }),
-      says: "The changes were not applied",
-      next: "Back to draft",
-    },
-    {
-      name: "failed-unreadable",
-      show: failed({ _tag: "stopped", reason: "picks-unreadable" }),
-      says: "The changes were not applied",
+      name: "failed-check",
+      show: failed({
+        _tag: "onshape",
+        error: new OnshapeUnavailableError({ maybeSent: false }),
+        during: "checking",
+      }),
+      says: "trying again goes on from there",
       next: "Try again",
+    },
+    ...Object.entries(STOPPED).map(([reason, says]) => ({
+      name: `failed-${reason}`,
+      show: failed({ _tag: "stopped", reason: reason as keyof typeof STOPPED }),
+      says,
+      next: reason === "picks-unreadable" ? "Try again" : "Back to draft",
+    })),
+    {
+      name: "failed-on-newer-main",
+      show: during(
+        { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
+        { checkedAgainst: MOVED },
+      ),
+      says: "your changes were put on its current version.",
+      next: "Ask agent",
     },
   ],
   interrupted: [
@@ -366,6 +397,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   ],
   discarded: [
     { show: during({ _tag: "discarded", mayBeInMain: false }), says: "3 changes", next: "Apply" },
+    {
+      name: "discarded-maybe-merged",
+      show: during({ _tag: "discarded", mayBeInMain: true }, cleared),
+      says: "Some of these changes may be in your main workspace.",
+      next: "Sync",
+    },
   ],
 };
 
@@ -657,6 +694,58 @@ it("asks before a sync drops a version that another save may have replaced", asy
     .toMatchTextContent(/their version may have replaced yours/);
   await userEvent.keyboard("{Enter}");
   expect(cad.calls).toEqual([]);
+});
+
+it("claims nothing about main that nobody knows, after a merge whose answer was lost", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...lost }));
+  await using _app = await openPanel(WIDE);
+  const dialog = page.getByRole("alertdialog");
+  await button("Sync").click();
+  await expect
+    .element(dialog)
+    .toMatchTextContent(/Onshape may not have your version of everything you merged/);
+  await expect.element(dialog).not.toMatchTextContent(/Someone saved/);
+  await userEvent.keyboard("{Enter}");
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "interrupted", during: "merging" }) }));
+  await button("Back to draft").click();
+  await expect
+    .element(dialog)
+    .toMatchTextContent(/Weaver first looks whether the merge reached Onshape/);
+  await dialog.getByRole("button", { name: "Delete branch" }).click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "discard", input: { seen: { state: "interrupted" } } },
+    ]),
+  );
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: true }, cleared) }));
+  await expect
+    .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
+    .toBeVisible();
+  // The local copy now shows what main holds, so there is nothing left to warn about.
+  await act(() => cad.set({ draft: synced }));
+  await expect
+    .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
+    .not.toBeInTheDocument();
+});
+
+it("counts only unreadable edits as lost when everything else was merged", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({
+    ...during({ _tag: "merged", ...merge }),
+    draft: { ...draft, workingFilesProblem: "features[2] has no name." },
+  });
+  await using _app = await openPanel(WIDE);
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(
+      /The merged changes are safe in Onshape\. Edits to the working files that could not be read are lost\./,
+    );
 });
 
 it("confirms the branch the user was asked about, even if a newer one passes its check meanwhile", async () => {
