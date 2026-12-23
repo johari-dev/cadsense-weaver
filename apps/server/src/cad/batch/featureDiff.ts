@@ -744,6 +744,13 @@ export const lostPicks = (feature: OnshapeFeature, edit: FeatureEdit | null) => 
   });
 };
 
+/**
+ * Whether a feature has references that are nothing but ids, as sketches do. A synced copy is no proof of
+ * them: a sync whose list came without ids keeps the old ones, or leaves those of one feature out.
+ */
+export const restsOnIds = (feature: OnshapeFeature) =>
+  picksOf(feature).some(({ node }) => !hasQuery(node));
+
 /** True when a list has picks but no ids at all, so it says nothing about any of them. */
 export const lacksIds = (features: ReadonlyArray<OnshapeFeature>) => {
   const picks = features.flatMap(picksOf);
