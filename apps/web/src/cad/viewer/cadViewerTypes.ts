@@ -122,8 +122,9 @@ export interface CadViewer {
    */
   select(ids: ReadonlyArray<string>): void;
   /**
-   * The box around the faces a feature made, in the assembled model asked for last. Null if it made
-   * none. Curved faces are as wide as their triangles.
+   * The box around the faces a feature made, as the model is assembled. Null if it made none. Asks the
+   * model given to the last `show` that did not fail, so await `show` first. Curved faces are as wide
+   * as their triangles.
    */
   boundsOf(featureId: string): Promise<{ readonly min: Vec3; readonly max: Vec3 } | null>;
   /** From 0, assembled, to 1. */
@@ -136,7 +137,7 @@ export interface CadViewer {
    * canvas's top left corner. Null behind the camera, while exploded, and before the first picture.
    */
   project(point: Vec3): { readonly x: number; readonly y: number } | null;
-  /** The answers of `project` changed. At most once per picture, and when the model on screen is released. */
+  /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
   /** The camera came to rest after the user or `setView` moved it. */
   onCameraSettled(listener: () => void): Unsubscribe;

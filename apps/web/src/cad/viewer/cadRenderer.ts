@@ -512,7 +512,23 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { geometry } = model;
     const { hovered, selected, measured } = highlights;
     const states = new Float32Array(geometry.header.parts.length);
-    const faces: Array<{ entity: CadEntity; state: number; paint: CadColor | null }> = [];
+    /** Runs of a part's neighboring faces, because a feature can make thousands. Counted in indices. */
+    const faces: Array<{
+      part: number;
+      state: number;
+      paint: CadColor | null;
+      start: number;
+      end: number;
+    }> = [];
+    const paints = new Map<number, ReadonlyMap<number, CadColor>>();
+    const paintOf = ({ part, index }: CadEntity) => {
+      let painted = paints.get(part);
+      if (!painted) {
+        const { faceColors } = geometry.header.parts[part]!;
+        paints.set(part, (painted = new Map(faceColors.map(({ face, color }) => [face, color]))));
+      }
+      return painted.get(index) ?? null;
+    };
     const segments: Array<number> = [];
     const lines: Array<{ start: number; count: number; color: string; width: number }> = [];
     const moved = (point: Vec3, part: number) =>
@@ -528,9 +544,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     ]) {
       if (entity.kind === "part") states[model.instanceOf[entity.part]!] = state;
       else if (entity.kind === "face") {
-        const { faceColors } = geometry.header.parts[entity.part]!;
-        const paint = faceColors.find(({ face }) => face === entity.index)?.color ?? null;
-        faces.push({ entity, state, paint });
+        const { part } = entity;
+        const { start, end } = entityRange(geometry, entity);
+        const paint = paintOf(entity);
+        const last = faces.at(-1);
+        const joins =
+          last?.part === part &&
+          last.state === state &&
+          last.end === start &&
+          last.paint?.join() === paint?.join();
+        if (joins) last.end = end;
+        else faces.push({ part, state, paint, start, end });
       } else {
         const flat = entityPoints(geometry, entity);
         const points = Array.from({ length: flat.length / 3 }, (_, i) =>
@@ -613,12 +637,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { faces } = highlighted;
     const drawFaces = (seeThrough: boolean) => {
       gl.bindVertexArray(model.partArray);
-      for (const { entity, state, paint } of faces) {
-        const { mesh, color } = model.geometry.header.parts[entity.part]!;
+      let pointed: number | null = null;
+      for (const { part, state, paint, start, end } of faces) {
+        const { mesh, color } = model.geometry.header.parts[part]!;
         if ((paint ?? color)[3] < 255 !== seeThrough) continue;
-        const { start, end } = entityRange(model.geometry, entity);
         gl.uniform4fv(surface("faceColor"), paint?.map((channel) => channel / 255) ?? [0, 0, 0, 0]);
-        model.pointAt(mesh, model.instanceOf[entity.part]!, false);
+        if (part !== pointed) model.pointAt(mesh, model.instanceOf[part]!, false);
+        pointed = part;
         gl.uniform1f(surface("faceState"), state);
         const first = model.geometry.header.meshes[mesh]!.indices.start + start;
         gl.drawElementsInstanced(gl.TRIANGLES, end - start, gl.UNSIGNED_INT, first * 4, 1);

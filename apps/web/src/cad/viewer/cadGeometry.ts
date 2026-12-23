@@ -486,7 +486,8 @@ function flatNormal(geometry: CadGeometry, meshIndex: number, face: number): Vec
     return [normals[at]!, normals[at + 1]!, normals[at + 2]!];
   };
   const first = stored(from);
-  let normal: Vec3 | null = add([0, 0, 0], first, 1 / Math.hypot(...first));
+  const length = Math.hypot(...first);
+  let normal: Vec3 | null = length > 0 ? add([0, 0, 0], first, 1 / length) : null;
   for (let corner = from + 1; corner < to && normal; corner++)
     if (Math.hypot(...subtract(stored(corner), first)) > NORMAL_ROUNDING) normal = null;
   flatNormals.set(key, normal);

@@ -266,6 +266,7 @@ it("says which features made a picked face, and which way it faces if it is flat
     // Its left side is now in front.
     { ...THREE_CUBES[1]!, turned: true, makers: [["cut"]] },
   ]);
+  const rounded = (pick: CadPick) => pick.normal!.map((v) => Math.round(v * 1e6) / 1e6 + 0);
   const { viewer, picks } = opened;
   const pickAt = async (x: number, y: number) => {
     picks.select.mockClear();
@@ -275,12 +276,20 @@ it("says which features made a picked face, and which way it faces if it is flat
   };
   const front = await pickAt(210, 145);
   expect(front).toMatchObject({ kind: "face", featureIds: ["extrude", "pattern"] });
-  expect(front.normal!.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, -1, 0]);
+  expect(rounded(front)).toEqual([0, -1, 0]);
 
   const beside = 200 + 0.03 * PIXELS_PER_METER;
   const turned = await pickAt(beside, 150);
   expect(turned).toMatchObject({ id: `beside-face${LEFT}`, featureIds: ["cut"] });
-  expect(turned.normal!.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, -1, 0]);
+  expect(rounded(turned)).toEqual([0, -1, 0]);
+  // The turned cube's front is the mesh's front too, but it points another way.
+  viewer.setView("right");
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
+  const spot = viewer.project([0.035, 0, 0])!;
+  const right = await pickAt(spot.x, spot.y);
+  expect(right.id).toBe(`beside-face${FRONT}`);
+  expect(rounded(right)).toEqual([1, 0, 0]);
+  await viewer.show("cubes", FRONT_CAMERA);
 
   expect(await pickAt(beside, 121)).toMatchObject({ kind: "edge", featureIds: [], normal: null });
   viewer.setPickMode("part");
