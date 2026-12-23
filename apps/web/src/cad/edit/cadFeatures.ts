@@ -354,14 +354,10 @@ export const typedExpression = (
     UNITLESS.has(size.parameterId)
   ) {
     return { expression };
-  return size.label === null ? { expression } : { problem: "needs-unit" };
-};
   }
   const unit = NUMBER_WITH_UNIT.exec(size.expression.trim())?.[1];
   if (unit !== undefined) return { expression: `${expression} ${unit}` };
-  return size.label === null || UNITLESS.has(size.parameterId)
-    ? { expression }
-    : { problem: "needs-unit" };
+  return size.label === null ? { expression } : { problem: "needs-unit" };
 };
 
 const variableName = (feature: OnshapeFeature) => {
