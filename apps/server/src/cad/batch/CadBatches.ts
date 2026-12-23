@@ -1658,7 +1658,12 @@ const make = Effect.gen(function* () {
         checked: null,
         creatingBranch: false,
         retiredBranches: [],
-        createdFeatureIds: [],
+        // While the draft holds nothing from main, all that a batch ever added there is this part's own.
+        createdFeatureIds:
+          draft.baseFeatures.length === 0 &&
+          previous?.batch.plan.source.elementId === source.elementId
+            ? previous.createdFeatureIds
+            : [],
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);

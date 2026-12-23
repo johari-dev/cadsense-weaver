@@ -5142,6 +5142,33 @@ firstSend("a merge is remembered although a sync moved the draft on before it la
   }),
 );
 
+/** The part landed in the first place, and the draft does not know. Applying again must not hide it. */
+const applyAgainAfterLanding = Effect.fn(function* (world: World) {
+  assert.deepEqual(world.draft().baseFeatures, []);
+  yield* world.apply;
+  const { state } = yield* world.settled;
+  assert.strictEqual(state._tag, "merged-unverified", describeState(state));
+  assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+  yield* world.discard;
+  assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+  assert.deepEqual(world.elsewhere.calls, []);
+});
+
+firstSend("another Apply does not make Weaver forget a merge the draft was too new for", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    yield* world.apply;
+    yield* world.settled;
+    world.syncOtherTab();
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    yield* applyAgainAfterLanding(world);
+  }),
+);
+
 /** The merge's request is on its way for so long that Discard finds nothing of it in main. */
 const discardBeforeTheMergeArrives = Effect.fn(function* (world: World, arrives: boolean) {
   const { onshape } = world;
@@ -5170,6 +5197,15 @@ firstSend("a merge that landed while Discard ran keeps the part from a second pl
     yield* world.refreshed;
     assert.deepEqual(summary(world.draft().baseFeatures), summary(plate));
   }),
+);
+
+firstSend(
+  "another Apply does not make Weaver forget a merge that landed while Discard ran",
+  (world) =>
+    Effect.gen(function* () {
+      yield* discardBeforeTheMergeArrives(world, true);
+      yield* applyAgainAfterLanding(world);
+    }),
 );
 
 firstSend("a merge that never arrived keeps the part from nothing", (world) =>
