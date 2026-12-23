@@ -7511,5 +7511,10 @@
   "abd7e5797df77309": "Füge der Tiefe eine Einheit hinzu, z. B. 6 mm oder 0.25 in.",
   "cd57d97b9a421de8": "Bohrungstiefe",
   "e2a0dc8c92ec9567": "Extrudieren",
-  "2f92ba9f7c892152": "Hat ein Problem"
+  "2f92ba9f7c892152": "Hat ein Problem",
+  "374d10688171304c": [
+    "Onshape versteht ",
+    ["value"],
+    " möglicherweise nicht. Drücke die Eingabetaste, um es trotzdem zu speichern."
+  ]
 }

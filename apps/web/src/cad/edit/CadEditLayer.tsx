@@ -59,7 +59,7 @@ import {
   undefinedVariable,
   unknownVariable,
 } from "./cadFeatures";
-import { CadSizeField } from "./CadSizeField";
+import { CadSizeField, doubtAbout } from "./CadSizeField";
 import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
 import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
 import {
@@ -363,6 +363,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const addFeature = async (adding: OpenTool) => {
     // Enter can repeat before the button is disabled.
     if (adding.saving || latestOpen.current?.saving) return;
+    const { tool: using } = adding;
+    const texts = [using.size, ...(using.kind === "hole" && !using.through ? [using.depth] : [])];
+    const doubt = texts
+      .filter((text) => text.trim() !== "")
+      .map((text) => doubtAbout(gt, text.trim()))
+      .find((each) => each !== null);
+    // Typing clears the question, so seeing it still there means that this Enter is the answer.
+    if (doubt !== undefined && adding.problem !== doubt) return changeTool({ problem: doubt });
     latestOpen.current = { ...adding, saving: true };
     changeTool({ saving: true });
     let added: OnshapeFeatureId | null = null;

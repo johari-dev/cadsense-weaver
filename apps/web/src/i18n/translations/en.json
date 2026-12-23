@@ -7404,5 +7404,6 @@
   "abd7e5797df77309": "Add a unit to the depth, such as 6 mm or 0.25 in.",
   "cd57d97b9a421de8": "Hole depth",
   "e2a0dc8c92ec9567": "Extrude",
-  "2f92ba9f7c892152": "Has a problem"
+  "2f92ba9f7c892152": "Has a problem",
+  "374d10688171304c": ["Onshape may not understand ", ["value"], ". Press Enter to save it anyway."]
 }

@@ -7453,5 +7453,10 @@
   "abd7e5797df77309": "Lägg till en enhet till djupet, till exempel 6 mm eller 0.25 in.",
   "cd57d97b9a421de8": "Håldjup",
   "e2a0dc8c92ec9567": "Extrudera",
-  "2f92ba9f7c892152": "Har ett problem"
+  "2f92ba9f7c892152": "Har ett problem",
+  "374d10688171304c": [
+    "Onshape kanske inte förstår ",
+    ["value"],
+    ". Tryck på Retur för att spara ändå."
+  ]
 }

@@ -4,7 +4,13 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 
 import type { EditProblem } from "./cadEditing";
-import { type FeatureSize, amountLength, SIZE_LABELS, typedExpression } from "./cadFeatures";
+import { type FeatureSize, isReadable, SIZE_LABELS, typedExpression } from "./cadFeatures";
+
+/** What to ask before saving `value`, null when it reads as a size. */
+export const doubtAbout = (gt: ReturnType<typeof useGT>, value: string): string | null =>
+  isReadable(value)
+    ? null
+    : gt`Onshape may not understand ${{ value }}. Press Enter to save it anyway.`;
 
 /** Short marks for sizes that drawings mark the same way everywhere. */
 export const SIZE_SYMBOLS: Readonly<Record<string, string>> = { diameter: "⌀", radius: "R" };
@@ -34,6 +40,8 @@ export function CadSizeField(props: {
   const queued = useRef<{ readonly expression: string } | null>(null);
   /** Set while the field warns that the size changed. Only Enter may then replace it. */
   const warned = useRef(false);
+  /** The text the field asked about. Only Enter may then save it. */
+  const doubted = useRef<string | null>(null);
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -82,6 +90,12 @@ export function CadSizeField(props: {
     const { expression } = next;
     // Enter and leaving the field both save.
     if (queued.current?.expression === expression) return;
+    const doubt = doubtAbout(gt, expression);
+    if (doubt !== null && (by === "blur" || doubted.current !== expression)) {
+      doubted.current = expression;
+      setProblem(doubt);
+      return;
+    }
     if (queued.current === null && typed.seen !== size.expression) {
       warned.current = true;
       setTyped({ ...typed, seen: size.expression });
@@ -147,9 +161,8 @@ export function CadSizeField(props: {
               setProblem(null);
             }}
             onFocus={(event) => {
-              // Typing replaces the number and keeps its unit.
-              if (typed === null)
-                event.target.setSelectionRange(0, amountLength(event.target.value));
+              // All of it, so that nothing old is left behind what is typed. A bare number gets its unit back.
+              if (typed === null) event.target.select();
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;

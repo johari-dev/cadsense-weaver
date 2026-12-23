@@ -7511,5 +7511,10 @@
   "abd7e5797df77309": "Ajoutez une unité à la profondeur, par exemple 6 mm ou 0.25 in.",
   "cd57d97b9a421de8": "Profondeur du perçage",
   "e2a0dc8c92ec9567": "Extruder",
-  "2f92ba9f7c892152": "A un problème"
+  "2f92ba9f7c892152": "A un problème",
+  "374d10688171304c": [
+    "Onshape risque de ne pas comprendre ",
+    ["value"],
+    ". Appuyez sur Entrée pour l'enregistrer quand même."
+  ]
 }

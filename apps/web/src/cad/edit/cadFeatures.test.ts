@@ -4,10 +4,10 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  amountLength,
   dependentsOf,
   draftOperations,
   draftStep,
+  isReadable,
   setSize,
   sizesOf,
   typedExpression,
@@ -155,12 +155,34 @@ describe("sizes", () => {
     expect(typedExpression("0.5", variable("anyValue", "(3/8) in"))).toEqual({
       expression: "0.5 in",
     });
-    expect(["0.25 in", "(3/8) in", "#thk + 1 mm", "12"].map(amountLength)).toEqual([4, 5, 11, 2]);
     expect(typedExpression("7", variable("numberValue", "2*PI"))).toEqual({ expression: "7" });
     expect(typed(bore, "  ")).toEqual({ problem: "empty" });
     expect(typed(named(bracket, "Base"), "12")).toEqual({ problem: "needs-unit" });
     const count = sizesOf(named(bracket, "Drill pattern")).sizes[1]!;
     expect(typedExpression("3", { ...count, expression: "#holes" })).toEqual({ expression: "3" });
+  });
+
+  it("reads every recorded size, and doubts what Onshape would refuse", () => {
+    const recorded = [...bracket, ...drawn].flatMap((feature) =>
+      sizesOf(feature).sizes.map(({ expression }) => expression),
+    );
+    const more = [
+      "9",
+      "-9 mm",
+      "9mm",
+      ".5 in",
+      "1e3 mm",
+      "9*mm",
+      "2 * (#a + 1 mm)",
+      "#thk + 9 mm",
+      "sqrt(#a ^ 2 + #b ^ 2)",
+      "max(1 mm, #a)",
+      "2*PI",
+      "#a / mm",
+    ];
+    expect([...recorded, ...more].filter((text) => !isReadable(text))).toEqual([]);
+    const wrong = ["9 mm mm", "9 in mm", "9 mmm", "9 mm 9", "#thk mm mm", "9 9", "abc", "9 mm +"];
+    expect([...wrong, "* 9", "(9 mm", "9 mm)", "9, 5", "", "#"].filter(isReadable)).toEqual([]);
   });
 });
 

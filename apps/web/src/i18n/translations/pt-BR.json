@@ -7508,5 +7508,10 @@
   "abd7e5797df77309": "Adicione uma unidade à profundidade, como 6 mm ou 0.25 in.",
   "cd57d97b9a421de8": "Profundidade do furo",
   "e2a0dc8c92ec9567": "Extrudar",
-  "2f92ba9f7c892152": "Tem um problema"
+  "2f92ba9f7c892152": "Tem um problema",
+  "374d10688171304c": [
+    "O Onshape pode não entender ",
+    ["value"],
+    ". Pressione Enter para salvar mesmo assim."
+  ]
 }

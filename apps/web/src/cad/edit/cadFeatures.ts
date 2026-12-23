@@ -340,9 +340,47 @@ const splitUnit = (expression: string) => {
     : null;
 };
 
-/** How much of `expression` typing should replace: everything but its unit. */
-export const amountLength = (expression: string): number =>
-  splitUnit(expression)?.amount.length ?? expression.length;
+const TOKEN = new RegExp(
+  String.raw`\s*(?:(?<number>${NUMBER})|(?<unit>${UNIT}(?!\w))|(?<value>#\w+|PI(?!\w))|(?<open>[a-z]\w*\s*\(|\()|(?<other>[-+*/^%),]))\s*`,
+  "iy",
+);
+
+/**
+ * Whether `expression` has the form of a size, as far as anyone but Onshape can tell. False for `9 mm mm`,
+ * and for rarer things that Onshape does know, so ask the user instead of refusing.
+ */
+export const isReadable = (expression: string): boolean => {
+  let last: "operator" | "times" | "amount" | "value" = "operator";
+  let depth = 0;
+  TOKEN.lastIndex = 0;
+  while (TOKEN.lastIndex < expression.length) {
+    const { number, unit, value, open, other } = TOKEN.exec(expression)?.groups ?? {};
+    const isAwaited = last === "operator" || last === "times";
+    if (unit !== undefined) {
+      if (last !== "amount" && last !== "times") return false;
+      last = "value";
+    } else if (number !== undefined || value !== undefined) {
+      if (!isAwaited) return false;
+      last = number === undefined ? "value" : "amount";
+    } else if (open !== undefined) {
+      if (!isAwaited) return false;
+      last = "operator";
+      depth += 1;
+    } else if (other === "-" || other === "+") {
+      last = "operator";
+    } else if (other === undefined || isAwaited) {
+      return false;
+    } else if (other === ")") {
+      last = "amount";
+      depth -= 1;
+      if (depth < 0) return false;
+    } else {
+      if (other === "," && depth === 0) return false;
+      last = other === "*" || other === "/" ? "times" : "operator";
+    }
+  }
+  return depth === 0 && (last === "amount" || last === "value");
+};
 
 /** Known inputs that take a plain number. */
 const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "rho", "magnitude"]);
@@ -355,7 +393,8 @@ export const typedExpression = (
   typed: string,
   size: FeatureSize,
 ): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" | "comma" } => {
-  let expression = typed.trim();
+  // Text copied from a page can hold spaces that Onshape does not know.
+  let expression = typed.trim().replace(/\s+/g, " ");
   if (expression === "") return { problem: "empty" };
   const [, whole, decimals, unitAfter = ""] = COMMA_NUMBER.exec(expression) ?? [];
   if (whole !== undefined && decimals !== undefined) {

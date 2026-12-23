@@ -313,6 +313,77 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
   await expect.element(size).toHaveValue("#thk + 15 mm");
 });
 
+it("saves exactly the size that was typed or pasted over the old one", async () => {
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const cases = [
+    ["8 mm", "9", "9 mm"],
+    ["8 mm", "9 mm", "9 mm"],
+    ["8 mm", "0.25 in", "0.25 in"],
+    ["8mm", "9mm", "9mm"],
+    ["0.25 in", "3/8", "(3/8) in"],
+    ["45 deg", "30 deg", "30 deg"],
+    ["45 deg", "30", "30 deg"],
+    ["8 mm", "#thk", "#thk"],
+    ["8 mm", "#thk + 9 mm", "#thk + 9 mm"],
+    ["#thk + 1 mm", "9 mm", "9 mm"],
+    // Copied from a page, with a space that Onshape does not know.
+    ["8 mm", "9\u00a0mm", "9 mm"],
+  ] as const;
+  for (const by of ["model", "mouse", "paste"] as const) {
+    for (const [old, typed, expected] of cases) {
+      await act(() =>
+        panel.server.save("user", change(panel.server.features, BORE, "holeDiameterV3", old)),
+      );
+      await panel.viewer.clickFace([BORE]);
+      await expect.element(size).toHaveFocus();
+      if (by === "mouse") {
+        await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+        await size.click();
+      }
+      if (by === "paste") await act(() => document.execCommand("insertText", false, typed));
+      else await userEvent.keyboard(typed);
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => [by, old, typed, saved()]).toEqual([by, old, typed, expected]);
+      await panel.viewer.click(null);
+    }
+  }
+});
+
+it("asks before it saves something that does not read as a size", async () => {
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const doubt = (text: string) =>
+    panel.screen.getByText(`Onshape may not understand ${text}. Press Enter to save it anyway.`);
+  for (const text of ["9 mm mm", "(9 mm", "9 mm +", "9 bananas"]) {
+    const before = saved();
+    await panel.viewer.clickFace([BORE]);
+    await userEvent.keyboard(text);
+    // Leaving the field asks too, and is no answer.
+    await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+    await expect.element(doubt(text)).toBeVisible();
+    await size.click();
+    await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+    expect(saved()).toBe(before);
+    await size.click();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(saved).toBe(text);
+    await panel.viewer.click(null);
+  }
+
+  // A new feature asks the same way.
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  await panel.screen.getByRole("textbox", { name: "Radius" }).fill("3 mm mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(doubt("3 mm mm")).toBeVisible();
+  expect(addedNames(panel.server)).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Fillet 1"]);
+});
+
 it("replaces a size the agent changed only after Enter confirms it", async () => {
   await using panel = await open();
   await panel.viewer.clickFace([BORE]);

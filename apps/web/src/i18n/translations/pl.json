@@ -7895,5 +7895,10 @@
   "abd7e5797df77309": "Dodaj jednostkę do głębokości, na przykład 6 mm lub 0.25 in.",
   "cd57d97b9a421de8": "Głębokość otworu",
   "e2a0dc8c92ec9567": "Wyciągnij",
-  "2f92ba9f7c892152": "Ma problem"
+  "2f92ba9f7c892152": "Ma problem",
+  "374d10688171304c": [
+    "Onshape może nie rozumieć ",
+    ["value"],
+    ". Naciśnij Enter, aby mimo to zapisać."
+  ]
 }
