@@ -2153,6 +2153,75 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(why(replay([...moved, rounded("Round_1", "1 mm", pick)]))).toMatch(
         /Which edges are still \w+'s isn't certain/,
       );
+    // A shell's walls outside the block take its rim's edges over.
+    const shelled = [
+      ...block,
+      feature("Shell_1", "shell", [
+        written("entities", 'qCapEntity(makeId("Block_2"), CapType.END, EntityType.FACE)'),
+        amount("thickness", "1 mm"),
+        flag("oppositeDirection", true),
+        flag("isHollow", false),
+      ]),
+    ];
+    const outside = replay(shelled);
+    expect(outside.last.status, why(outside)).toBe("OK");
+    expect(outside.volumes[0]).toBeCloseTo(42 * 22 * 11 - 8000, 6);
+    expect(
+      why(
+        replay([
+          ...shelled,
+          rounded(
+            "Round_1",
+            "0.3 mm",
+            'qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 0, 0))',
+          ),
+        ]),
+      ),
+    ).toMatch(/Which edges are still Block_2's isn't certain/);
+    // An id that covers an edit and more: a pattern of a boss and a moved face.
+    const repeated = [
+      ...block,
+      rectangle("Boss_1", TOP, [5, 5], [10, 15]),
+      extrude("Boss_2", regionsOf("Boss_1"), "15 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+      set(
+        moved.at(-1)!,
+        written(
+          "moveFaces",
+          'qFarthestAlong(qParallelPlanes(qCreatedBy(makeId("Block_2"), EntityType.FACE), vector(1, 0, 0), true), vector(1, 0, 0))',
+        ),
+      ),
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["Boss_2", "Move_1"],
+        },
+        picks("directionOne", curve("Block_1", "s1")),
+        amount("distance", "8 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        flag("fullFeaturePattern", true),
+      ]),
+    ];
+    const row = replay(repeated);
+    expect(row.last.status, why(row)).toBe("OK");
+    expect(
+      why(
+        replay([
+          ...repeated,
+          rounded(
+            "Round_1",
+            "0.5 mm",
+            'qParallelEdges(qCreatedBy(makeId("Row_1"), EntityType.EDGE), vector(0, 0, 1))',
+          ),
+        ]),
+      ),
+    ).toMatch(/Which edges are still Row_1's isn't certain/);
     // The origin has no edges to lose, and most sketches are tied to it.
     const tied = replay([
       ...moved,
@@ -2183,6 +2252,31 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ]);
     expect(top.last.status, why(top)).toBe("OK");
     expect(top.volumes[0]).toBeCloseTo(43 * 20 * 10 - 4 * 10 * off(1), 6);
+
+    // A quarter of a cylinder: the edge on its axis is on both ends.
+    const quarter = (cap: string) =>
+      why(
+        replay([
+          sketch("Ax_1", made("DUMMY", "FACE", "Front/planeOp"), [line("axis", [0, -5], [0, 25])]),
+          rectangle("Rev_1", made("DUMMY", "FACE", "Front/planeOp"), [0, 0], [20, 10]),
+          feature("Rev_2", "revolve", [
+            choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+            choice("operationType", "NewBodyOperationType", "NEW"),
+            regionsOf("Rev_1"),
+            written("axis", 'sketchEntityQuery(makeId("Ax_1"), EntityType.EDGE, "axis")'),
+            flag("fullRevolve", false),
+            choice("endBound", "RevolveBoundingType", "BLIND"),
+            amount("angle", "90 deg"),
+          ]),
+          rounded(
+            "Round_1",
+            "1 mm",
+            `qParallelEdges(qCapEntity(makeId("Rev_2"), CapType.${cap}, EntityType.EDGE), vector(0, 0, 1))`,
+          ),
+        ]),
+      );
+    for (const cap of ["START", "END"])
+      expect(quarter(cap)).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
 
     // Half a ring whose two ends a block between them joins into one face.
     const FRONT = made("DUMMY", "FACE", "Front/planeOp");

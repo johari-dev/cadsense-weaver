@@ -64,7 +64,7 @@ export interface NamedOperations {
   readonly id: readonly string[];
   /** Whether the feature ran others too. */
   readonly partly: boolean;
-  /** Whether faces were edited since, so that not all their edges are known to be theirs. */
+  /** Whether faces were edited by them or since, so that not all their edges are known. */
   readonly losesEdges: boolean;
   /** Their builtins, with `opBoolean` told apart as `union` and `cut`. */
   readonly builtins: readonly string[];
@@ -212,8 +212,8 @@ const BY_ID = new Set([
   "OP_HOLE_PROFILE",
 ]);
 /**
- * Whether a pick of a feature's ends says for certain which they are: the ends of an extrude or
- * revolve that made a new part, or the end faces of one added to a part. For others it isn't known
+ * Whether a pick of a feature's ends says for certain which they are: the ends of an extrude that
+ * made a new part, or the end faces of an extrude or revolve, also of one added to a part. For others it isn't known
  * what Onshape counts as their ends (a cut's floor that joined another's, the edges along a boss's
  * foot), or not recorded here (a loft's). An end that merged with a face it lies flush with is one
  * `found` misses: something is left that was made as an end. One joined with the other end is both.
@@ -221,7 +221,8 @@ const BY_ID = new Set([
 function endsCertain(env: QueryEnv, map: FsMap, found: readonly Entity[]): boolean {
   const named = env.named?.(env.locate(idOf(map.getField("featureId"))));
   const type = text(map.getField("entityType"));
-  const known = type === "FACE" ? ["opExtrude", "opRevolve", "union"] : ["opExtrude", "opRevolve"];
+  // Both ends of a revolve have the edges on its axis.
+  const known = type === "FACE" ? ["opExtrude", "opRevolve", "union"] : ["opExtrude"];
   if (!named?.builtins.length || !named.builtins.every((name) => known.includes(name)))
     return false;
   const cap = text(map.getField("capType"));
@@ -281,7 +282,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     const wanted = text(map.getField("entityType"));
     if (wanted !== "FACE" && wanted !== "BODY" && env.named?.(env.locate(id.split("."))).losesEdges)
       return env.unsupported(
-        `Which edges are still ${id}'s isn't certain once a feature has moved, replaced or deleted faces. Pick them from its faces.`,
+        `Which edges are still ${id}'s isn't certain once a feature has moved, replaced, deleted or shelled faces. Pick them from its faces.`,
       );
     const says = `${env.pick}, ${type} of ${id}`;
     const key = `${env.pick} ${formatValue(map)}`;

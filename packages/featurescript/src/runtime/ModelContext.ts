@@ -100,6 +100,7 @@ const EDITS_FACES = new Set([
   "opMoveFace",
   "opOffsetFace",
   "opReplaceFace",
+  "opShell",
 ]);
 
 const sameId = (a: readonly string[], b: readonly string[]) =>
@@ -333,14 +334,10 @@ export class ModelContext {
     const apart = covered.every(({ builtin }) => APART.has(builtin));
     const all = [...this.state.operations.values()];
     const since = covered.length ? all.slice(all.indexOf(covered[0]!)) : [];
-    const edited = (operation: OperationRecord) => EDITS_FACES.has(operation.builtin);
     return {
       id: named,
       partly: covered.length < ofFeature.length,
-      losesEdges:
-        !apart &&
-        (since.some((operation) => edited(operation) && !covered.includes(operation)) ||
-          covered.every(edited)),
+      losesEdges: !apart && since.some(({ builtin }) => EDITS_FACES.has(builtin)),
       builtins: covered.map(({ builtin, definition }) => {
         const fields = untag(definition);
         if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;
