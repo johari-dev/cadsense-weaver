@@ -389,8 +389,7 @@ function OpenedPartStudio(props: {
       {draft === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          // Measuring takes the clicks, so what was open for editing on the model closes.
-          viewer={toolbar && measuring ? null : viewer}
+          viewer={viewer}
           draft={draft}
           batch={latest}
           history={history ?? []}

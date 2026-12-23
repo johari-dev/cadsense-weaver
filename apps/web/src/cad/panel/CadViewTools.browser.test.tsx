@@ -1,6 +1,12 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { CAD_WS_METHODS, type CadModelFile, type CadReadModelInput } from "@t3tools/contracts";
+import {
+  CAD_WS_METHODS,
+  CadBatchId,
+  type CadModelFile,
+  type CadReadModelInput,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -29,7 +35,8 @@ import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 // Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
 // unit, or stay after their model is gone; a click that measures also edits; measuring goes on where
 // nothing can turn it off; editing is not connected, so a size typed on the model never reaches the
-// draft; the panel and the editing layer lie over each other's buttons; undo ignores the model.
+// draft; the panel and the editing layer lie over each other's buttons; undo ignores the model;
+// nothing warns about a hole that landed elsewhere.
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
@@ -78,8 +85,7 @@ async function openBlock(width: number, revision = 1) {
   const { EditLayer } = shipped;
   Object.assign(cadPanelSlots, {
     EditLayer: (props: CadEditSlotProps) => {
-      // The layer gets none while the user measures.
-      shown.viewer = props.viewer ?? shown.viewer;
+      shown.viewer = props.viewer;
       return <EditLayer {...props} />;
     },
   });
@@ -232,6 +238,39 @@ it.each([
     expect(app.cad.calls).toEqual([]);
   },
 );
+
+it("warns before Merge about a new hole that is not where the user clicked", async () => {
+  await using app = await openBlock(760);
+  // The block stands in for what the hole's feature made, so a click at its middle was right.
+  const clicked = (x: number) =>
+    localStorage.setItem(
+      "t3code:cad-hole-spots",
+      JSON.stringify({ "hole-4": { point: [x, 0, 0.015], normal: [0, 0, 1] } }),
+    );
+  using _spots = { [Symbol.dispose]: () => localStorage.removeItem("t3code:cad-hole-spots") };
+  const ready = (batchId: string) => ({
+    draft: draftOf(CHANGES, 3),
+    batch: batchOf(
+      { _tag: "ready-to-merge", problems: [] },
+      {
+        batchId: CadBatchId.make(batchId),
+        featureIds: { "hole-4": OnshapeFeatureId.make("plate") },
+      },
+    ),
+  });
+  const warning = page.getByText("Not where you clicked: Hole 4. Check before merging.");
+
+  clicked(0.03);
+  await act(() => app.cad.set(ready("misplaced")));
+  await expect.element(button("Merge 3 changes")).toBeVisible();
+  await expect.element(warning, SLOW).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-misplaced-hole-wide.png" });
+
+  clicked(0);
+  await act(() => app.cad.set(ready("well-placed")));
+  await expect.element(warning, SLOW).not.toBeInTheDocument();
+  await expect.element(button("Merge 3 changes")).toBeVisible();
+});
 
 it("stops measuring while the toolbar is away", async () => {
   await using app = await openBlock(760);

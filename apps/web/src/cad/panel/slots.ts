@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ComponentType, ReactNode } from "react";
 
+import { CadBatchChecks } from "../edit/CadBatchChecks";
 import { CadEditLayer } from "../edit/CadEditLayer";
 import { isElectron } from "../../env";
 import { openOnshapeSignIn } from "../../state/onshape";
@@ -82,6 +83,6 @@ export interface CadPanelSlots {
 export const cadPanelSlots: CadPanelSlots = {
   Model: CadModelView,
   EditLayer: CadEditLayer,
-  BatchChecks: () => null,
+  BatchChecks: CadBatchChecks,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

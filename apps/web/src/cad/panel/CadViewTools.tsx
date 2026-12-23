@@ -135,7 +135,7 @@ function BesideMeasurement(props: {
     point: distance === null ? picks[0].point : MIDDLE(distance.from, distance.to),
   };
   return (
-    <ModelAnchor viewer={props.viewer} pick={pick} passive>
+    <ModelAnchor viewer={props.viewer} click={pick} pick={pick} passive>
       {props.children}
     </ModelAnchor>
   );
