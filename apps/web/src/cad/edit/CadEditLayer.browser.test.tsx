@@ -645,6 +645,25 @@ it("never undoes into another thread's version", async () => {
   await expect.poll(() => second.features).toEqual(bracket.slice(0, 9));
 });
 
+it("lights nothing up in the next thread, and its own selection again when the model returns", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  expect(viewer.selected).toEqual(["JUC"]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  expect(viewer.selected).toEqual([]);
+
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  expect(viewer.selected).toEqual([BORE]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={null} />);
+  expect(viewer.selected).toEqual([]);
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  expect(viewer.selected).toEqual([BORE]);
+});
+
 it("restores an earlier version as a step of its own", async () => {
   await using panel = await open();
   await act(() => {

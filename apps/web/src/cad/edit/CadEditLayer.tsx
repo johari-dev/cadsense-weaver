@@ -120,11 +120,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, syncedAt },
     );
   });
+  const showSelection = useEffectEvent(() => {
+    if (selection?.from === "list") viewer?.select([selection.featureId]);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     const stop = viewer?.onSelect((pick) => onPick(pick));
+    showSelection();
     return () => {
       stop?.();
+      // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
+      viewer?.select([]);
       // The pick belongs to the model that is going away.
       setSelection((last) => (last?.from === "model" ? null : last));
     };
