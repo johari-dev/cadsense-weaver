@@ -1,0 +1,126 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  type CadLocalError,
+  type CadOperation,
+  OnshapeFeature,
+  OnshapeUserId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as CadModels from "../../../cad/models/CadModels.ts";
+import * as OnshapeBridge from "../../../cad/OnshapeBridge.ts";
+import * as ServerConfig from "../../../config.ts";
+
+const hexId = (index: number) => index.toString(16).padStart(24, "0");
+const accountId = OnshapeUserId.make(hexId(4));
+const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
+
+/**
+ * The real local copies, on disk in a folder of their own, each imported from a part given as the
+ * feature list Onshape would answer with. Only Onshape and the model files are stood in for.
+ */
+export const importParts = Effect.fn("importParts")(function* (
+  parts: ReadonlyMap<ThreadId, unknown>,
+) {
+  const lists = [...parts.values()];
+  const calls: Array<string> = [];
+  const answer = (path: string): unknown => {
+    const element = /\/e\/([0-9a-f]{24})/.exec(path)?.[1];
+    if (path.endsWith("/currentmicroversion")) return { microversion: hexId(3) };
+    if (path.endsWith("/elements"))
+      return lists.map((_, index) => ({
+        id: hexId(index),
+        name: "Sample part",
+        elementType: "PARTSTUDIO",
+      }));
+    if (path.endsWith("/features"))
+      return {
+        features: lists.find((_, index) => hexId(index) === element),
+        featureStates: {},
+        serializationVersion: "1.2.26",
+        libraryVersion: 3149,
+      };
+    return [];
+  };
+  const context = yield* Layer.build(
+    CadMirror.layer.pipe(
+      Layer.provide(
+        Layer.succeed(OnshapeBridge.OnshapeBridge)({
+          call: (call) =>
+            Effect.sync(() => {
+              calls.push(call.path);
+              return "accept" in call
+                ? { status: 200, headers: {}, bytes: new Uint8Array() }
+                : { status: 200, headers: { "x-api-version": "v17" }, body: answer(call.path) };
+            }),
+          session: Stream.succeed({ _tag: "signed-in", accountId, name: "Someone" }),
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(CadModels.CadModels)({
+          read: () => Effect.die("The agent tools have no use for models."),
+          save: ({ microversionId, source }) =>
+            Effect.succeed({
+              modelId: "model",
+              source,
+              microversionId,
+              relativeUrl: "/model",
+              byteLength: 1,
+            }),
+          dropBatch: () => Effect.void,
+        }),
+      ),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
+      Layer.provide(NodeServices.layer),
+    ),
+  );
+  const real = Context.get(context, CadMirror.CadMirror);
+  for (const [index, threadId] of [...parts.keys()].entries())
+    yield* real.importPartStudio({
+      threadId,
+      url: `https://cad.onshape.com/documents/${hexId(1)}/w/${hexId(2)}/e/${hexId(index)}`,
+    });
+
+  /** What the user does in the panel, on the draft as it is now. */
+  const editAsUser = Effect.fn("editAsUser")(function* (
+    threadId: ThreadId,
+    operations: ReadonlyArray<CadOperation>,
+  ) {
+    const { revision } = yield* real.readDraft({ threadId });
+    yield* real.updateDraft({ threadId, revision, operations }, "user");
+  });
+  let afterAgentSaves: Effect.Effect<void, CadLocalError> = Effect.void;
+  const mirror = CadMirror.CadMirror.of({
+    ...real,
+    updateDraft: (input, author) =>
+      real.updateDraft(input, author).pipe(Effect.tap(() => afterAgentSaves.pipe(Effect.orDie))),
+  });
+  return {
+    mirror,
+    /** Paths asked of Onshape so far. */
+    calls,
+    editAsUser,
+    /** Adds every feature as the user, for a draft whose base has none of them. */
+    drawAsUser: (threadId: ThreadId, features: unknown) => {
+      const list = decodeFeatures(features);
+      return editAsUser(
+        threadId,
+        list.map((feature, index) => ({
+          _tag: "add-feature",
+          feature,
+          afterFeatureId: list[index - 1]?.featureId ?? null,
+        })),
+      );
+    },
+    /** Runs between an agent's save and whatever the tool does next. */
+    afterAgentSaves: (effect: Effect.Effect<void, CadLocalError>) => {
+      afterAgentSaves = effect;
+    },
+  };
+});

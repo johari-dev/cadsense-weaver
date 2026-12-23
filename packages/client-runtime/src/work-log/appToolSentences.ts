@@ -490,6 +490,57 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, AppToolSentence> = new Map<string, 
     },
   ],
   [
+    "Read\nReading\nRead\nthe CAD draft",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading the CAD draft",
+            completed: "Read the CAD draft",
+            failed: "Failed to read the CAD draft",
+            declined: "Declined to read the CAD draft",
+            stopped: "Stopped reading the CAD draft",
+            other: "Reading the CAD draft",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Edit\nEditing\nEdited\nthe CAD draft",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Editing the CAD draft",
+            completed: "Edited the CAD draft",
+            failed: "Failed to edit the CAD draft",
+            declined: "Declined to edit the CAD draft",
+            stopped: "Stopped editing the CAD draft",
+            other: "Editing the CAD draft",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Check\nChecking\nChecked\nthe CAD draft",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Checking the CAD draft",
+            completed: "Checked the CAD draft",
+            failed: "Failed to check the CAD draft",
+            declined: "Declined to check the CAD draft",
+            stopped: "Stopped checking the CAD draft",
+            other: "Checking the CAD draft",
+          },
+        )}`,
+    },
+  ],
+  [
     "Send\nSending\nSent\na message",
     {
       detail: ({ status }: { status: string }) =>

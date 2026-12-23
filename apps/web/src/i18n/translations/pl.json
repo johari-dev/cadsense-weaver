@@ -179,6 +179,30 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Użyto szkicu CAD ", ["count"], " razy"],
+        "many": ["Użyto szkicu CAD ", ["count"], " razy"],
+        "one": ["Użyto szkicu CAD ", ["count"], " raz"],
+        "other": ["Użyto szkicu CAD ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano użyć szkicu CAD ", ["count"], " razy"],
+        "many": ["Próbowano użyć szkicu CAD ", ["count"], " razy"],
+        "one": ["Próbowano użyć szkicu CAD ", ["count"], " raz"],
+        "other": ["Próbowano użyć szkicu CAD ", ["count"], " razy"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1470,6 +1494,48 @@
         "inProgress": "Renderowanie strony HTML",
         "other": "Renderowanie strony HTML",
         "stopped": "Zatrzymano renderowanie strony HTML"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeczytano szkic CAD",
+        "declined": "Odrzucono czytanie szkicu CAD",
+        "failed": "Nie udało się przeczytać szkicu CAD",
+        "inProgress": "Czytanie szkicu CAD",
+        "other": "Czytanie szkicu CAD",
+        "stopped": "Zatrzymano czytanie szkicu CAD"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Edytowano szkic CAD",
+        "declined": "Odrzucono edycję szkicu CAD",
+        "failed": "Nie udało się edytować szkicu CAD",
+        "inProgress": "Edytowanie szkicu CAD",
+        "other": "Edytowanie szkicu CAD",
+        "stopped": "Zatrzymano edycję szkicu CAD"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono szkic CAD",
+        "declined": "Odrzucono sprawdzanie szkicu CAD",
+        "failed": "Nie udało się sprawdzić szkicu CAD",
+        "inProgress": "Sprawdzanie szkicu CAD",
+        "other": "Sprawdzanie szkicu CAD",
+        "stopped": "Zatrzymano sprawdzanie szkicu CAD"
       }
     ]
   ],

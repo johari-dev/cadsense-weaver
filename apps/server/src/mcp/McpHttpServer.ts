@@ -18,6 +18,7 @@ import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contrac
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import { CAD_ENABLED } from "../cad/enabled.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -34,6 +35,8 @@ import {
 import { resolveAppMcpToolId, type AppMcpToolId } from "@t3tools/shared/appMcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import { CadToolkit } from "./toolkits/cad/tools.ts";
+import * as CadHandlers from "./toolkits/cad/handlers.ts";
 import { McpServersToolkit } from "./toolkits/mcpServers/tools.ts";
 import * as McpServersHandlers from "./toolkits/mcpServers/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -981,6 +984,8 @@ const layerMcpServersToolkit = servedToolkitRegistration(
   McpServersHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
+export const layerCadToolkit = servedToolkitRegistration(CadToolkit, CadHandlers.layer);
+
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
     name: "Cadsense Weaver",
@@ -998,6 +1003,7 @@ export const layerTools = Layer.mergeAll(
   layerMcpServersToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  CAD_ENABLED ? layerCadToolkit : Layer.empty,
 );
 
 /**

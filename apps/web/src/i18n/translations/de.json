@@ -164,6 +164,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["CAD-Entwurf ", ["count"], "-mal bearbeitet"],
+        "other": ["CAD-Entwurf ", ["count"], "-mal bearbeitet"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, den CAD-Entwurf ", ["count"], "-mal zu bearbeiten"],
+        "other": ["Versucht, den CAD-Entwurf ", ["count"], "-mal zu bearbeiten"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1362,6 +1382,48 @@
         "inProgress": "HTML-Seite wird gerendert",
         "other": "HTML-Seite wird gerendert",
         "stopped": "Rendern einer HTML-Seite abgebrochen"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD-Entwurf gelesen",
+        "declined": "Lesen des CAD-Entwurfs abgelehnt",
+        "failed": "CAD-Entwurf konnte nicht gelesen werden",
+        "inProgress": "CAD-Entwurf wird gelesen",
+        "other": "CAD-Entwurf wird gelesen",
+        "stopped": "Lesen des CAD-Entwurfs abgebrochen"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD-Entwurf bearbeitet",
+        "declined": "Bearbeiten des CAD-Entwurfs abgelehnt",
+        "failed": "CAD-Entwurf konnte nicht bearbeitet werden",
+        "inProgress": "CAD-Entwurf wird bearbeitet",
+        "other": "CAD-Entwurf wird bearbeitet",
+        "stopped": "Bearbeiten des CAD-Entwurfs abgebrochen"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD-Entwurf geprüft",
+        "declined": "Prüfen des CAD-Entwurfs abgelehnt",
+        "failed": "CAD-Entwurf konnte nicht geprüft werden",
+        "inProgress": "CAD-Entwurf wird geprüft",
+        "other": "CAD-Entwurf wird geprüft",
+        "stopped": "Prüfen des CAD-Entwurfs abgebrochen"
       }
     ]
   ],

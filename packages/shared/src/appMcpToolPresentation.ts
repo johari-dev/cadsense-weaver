@@ -8,6 +8,7 @@ export interface AppMcpToolPresentation {
 export type AppMcpToolSummaryAction =
   | "background-wait"
   | "browser"
+  | "cad"
   | "html-preview"
   | "html-render"
   | "mcp-server-list"
@@ -140,6 +141,9 @@ const APP_MCP_TOOL_DEFINITIONS = {
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  cad_read: tool(["Read", "Reading", "Read", "the CAD draft"], "cad"),
+  cad_edit: tool(["Edit", "Editing", "Edited", "the CAD draft"], "cad"),
+  cad_check: tool(["Check", "Checking", "Checked", "the CAD draft"], "cad"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   tool_search: tool(["Search", "Searching", "Searched", "app tools"], "tool-search"),
 } satisfies Record<string, AppMcpToolDefinition>;

@@ -167,6 +167,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se trabajó en el borrador CAD ", ["count"], " vez"],
+        "other": ["Se trabajó en el borrador CAD ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó trabajar en el borrador CAD ", ["count"], " vez"],
+        "other": ["Intentó trabajar en el borrador CAD ", ["count"], " veces"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1365,6 +1385,48 @@
         "inProgress": "Renderizando una página HTML",
         "other": "Renderizando una página HTML",
         "stopped": "Se dejó de renderizar una página HTML"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leyó el borrador CAD",
+        "declined": "Se rechazó leer el borrador CAD",
+        "failed": "No se pudo leer el borrador CAD",
+        "inProgress": "Leyendo el borrador CAD",
+        "other": "Leyendo el borrador CAD",
+        "stopped": "Se dejó de leer el borrador CAD"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Editó el borrador CAD",
+        "declined": "Se rechazó editar el borrador CAD",
+        "failed": "No se pudo editar el borrador CAD",
+        "inProgress": "Editando el borrador CAD",
+        "other": "Editando el borrador CAD",
+        "stopped": "Se dejó de editar el borrador CAD"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Revisó el borrador CAD",
+        "declined": "Se rechazó revisar el borrador CAD",
+        "failed": "No se pudo revisar el borrador CAD",
+        "inProgress": "Revisando el borrador CAD",
+        "other": "Revisando el borrador CAD",
+        "stopped": "Se dejó de revisar el borrador CAD"
       }
     ]
   ],

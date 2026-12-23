@@ -155,6 +155,24 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已处理 CAD 草稿 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试处理 CAD 草稿 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1271,6 +1289,48 @@
         "inProgress": "正在渲染 HTML 页面",
         "other": "正在渲染 HTML 页面",
         "stopped": "已停止渲染 HTML 页面"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取 CAD 草稿",
+        "declined": "已拒绝读取 CAD 草稿",
+        "failed": "读取 CAD 草稿失败",
+        "inProgress": "正在读取 CAD 草稿",
+        "other": "正在读取 CAD 草稿",
+        "stopped": "已停止读取 CAD 草稿"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已编辑 CAD 草稿",
+        "declined": "已拒绝编辑 CAD 草稿",
+        "failed": "编辑 CAD 草稿失败",
+        "inProgress": "正在编辑 CAD 草稿",
+        "other": "正在编辑 CAD 草稿",
+        "stopped": "已停止编辑 CAD 草稿"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已检查 CAD 草稿",
+        "declined": "已拒绝检查 CAD 草稿",
+        "failed": "检查 CAD 草稿失败",
+        "inProgress": "正在检查 CAD 草稿",
+        "other": "正在检查 CAD 草稿",
+        "stopped": "已停止检查 CAD 草稿"
       }
     ]
   ],

@@ -167,6 +167,26 @@
       }
     ]
   ],
+  "a4ef3e6854f136dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trabalhou no rascunho CAD ", ["count"], " vez"],
+        "other": ["Trabalhou no rascunho CAD ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b223e0430e33a3c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou trabalhar no rascunho CAD ", ["count"], " vez"],
+        "other": ["Tentou trabalhar no rascunho CAD ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -1377,6 +1397,48 @@
         "inProgress": "Renderizando uma página HTML",
         "other": "Renderizando uma página HTML",
         "stopped": "Parou de renderizar uma página HTML"
+      }
+    ]
+  ],
+  "676146d698b91ff9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leu o rascunho CAD",
+        "declined": "Recusou-se a ler o rascunho CAD",
+        "failed": "Falha ao ler o rascunho CAD",
+        "inProgress": "Lendo o rascunho CAD",
+        "other": "Lendo o rascunho CAD",
+        "stopped": "Parou de ler o rascunho CAD"
+      }
+    ]
+  ],
+  "a880449e7c14e1ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Editou o rascunho CAD",
+        "declined": "Recusou-se a editar o rascunho CAD",
+        "failed": "Falha ao editar o rascunho CAD",
+        "inProgress": "Editando o rascunho CAD",
+        "other": "Editando o rascunho CAD",
+        "stopped": "Parou de editar o rascunho CAD"
+      }
+    ]
+  ],
+  "b3c52503b05e284c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Verificou o rascunho CAD",
+        "declined": "Recusou-se a verificar o rascunho CAD",
+        "failed": "Falha ao verificar o rascunho CAD",
+        "inProgress": "Verificando o rascunho CAD",
+        "other": "Verificando o rascunho CAD",
+        "stopped": "Parou de verificar o rascunho CAD"
       }
     ]
   ],

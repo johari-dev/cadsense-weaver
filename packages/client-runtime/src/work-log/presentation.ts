@@ -707,6 +707,7 @@ function summaryActionPriority(action: ToolGroupAction | AppMcpToolSummaryAction
     case "command":
     case "edit":
     case "background-wait":
+    case "cad":
     case "mcp-server-update":
     case "mcp-server-remove":
       return 0;
