@@ -34,7 +34,7 @@ const sizes = (feature: OnshapeFeature) =>
   sizesOf(feature).sizes.map(({ key, expression }) => [key, expression]);
 const names = (features: ReadonlyArray<OnshapeFeature>) => features.map(({ name }) => name);
 
-/** What the server does with a draft update. */
+/** What the server does with a draft update, written apart from the code under test. */
 const run = (features: ReadonlyArray<OnshapeFeature>, operations: ReadonlyArray<CadOperation>) => {
   const next = [...features];
   const at = (id: string) => {
@@ -70,6 +70,35 @@ describe("sizes", () => {
       ["holeDepth", "12.6 mm"],
       ["cBoreDiameter", "7.95 mm"],
       ["cBoreDepth", "2.65 mm"],
+    ]);
+    // Settings a feature no longer uses stay saved in it.
+    const extrude = (values: Record<string, unknown>) =>
+      sizes(
+        decodeFeature({
+          featureId: "e",
+          featureType: "extrude",
+          name: "Extrude",
+          parameters: [
+            ...Object.entries(values).map(([parameterId, value]) => ({
+              parameterId,
+              value: value as string,
+            })),
+            ...["depth", "offsetDistance", "draftAngle", "secondDirectionDepth"].map(
+              (parameterId) => ({
+                btType: "BTMParameterQuantity-147",
+                parameterId,
+                expression: "1 mm",
+              }),
+            ),
+          ],
+        }),
+      ).map(([key]) => key);
+    const stale = { hasOffset: true, hasDraft: true, symmetric: true, hasSecondDirection: true };
+    expect(extrude({ ...stale, endBound: "BLIND", bodyType: "SURFACE" })).toEqual(["depth"]);
+    expect(extrude({ ...stale, endBound: "UP_TO_NEXT", bodyType: "SOLID" })).toEqual([
+      "offsetDistance",
+      "draftAngle",
+      "secondDirectionDepth",
     ]);
     expect(sizes(named(bracket, "Bore"))).toEqual([["holeDiameterV3", "8 mm"]]);
     expect(sizes(named(bracket, "Boss"))).toEqual([["depth", "#thk + 15 mm"]]);
@@ -171,6 +200,11 @@ describe("dependents", () => {
     );
     expect(names(dependents)).toEqual(["Bore point", "Bore"]);
     expect(names(unreadable)).toEqual(["Root fillet"]);
+    // Sketches pick the Part Studio's own origin by id alone, which no delete can affect.
+    const [sketch] = drawn;
+    expect(JSON.stringify(sketch)).toContain('"deterministicIds":["IB"]');
+    const base = { ...bracket[0]!, featureId: named(bracket, "Bore").featureId };
+    expect((await dependentsOf([base, sketch!], base.featureId)).unreadable).toEqual([]);
   });
 });
 
@@ -252,6 +286,31 @@ describe("versions", () => {
     expect(after("abcba")).toEqual({ undo: null, redo: 2 });
     expect(after("abcbab")).toEqual({ undo: 1, redo: 3 });
     expect(after("abcbd")).toEqual({ undo: 2, redo: null });
+    // Old versions are gone. Undo stops at the oldest one left instead of crossing to the synced one.
+    const trimmed = (kept: ReadonlyArray<readonly [number, string]>) =>
+      undoRedo(
+        kept.map(([revision, contentId]) => ({
+          revision,
+          author: "user",
+          savedAt: "2026-12-23T00:00:00.000Z",
+          contentId,
+        })),
+      );
+    expect(
+      trimmed([
+        [9, "i"],
+        [8, "h"],
+        [1, "a"],
+      ]),
+    ).toEqual({ undo: 8, redo: null });
+    expect(
+      trimmed([
+        [10, "h"],
+        [9, "i"],
+        [8, "h"],
+        [1, "a"],
+      ]),
+    ).toEqual({ undo: null, redo: 9 });
     // Restoring an older version is a step of its own, so undo returns to where it was.
     expect(after("abca")).toEqual({ undo: 3, redo: null });
   });

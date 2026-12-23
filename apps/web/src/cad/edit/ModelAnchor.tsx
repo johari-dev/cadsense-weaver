@@ -47,10 +47,13 @@ export function ModelAnchor(props: {
   useLayoutEffect(() => place());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the viewer's camera, which lives outside React
   useEffect(() => props.viewer.onViewChange(() => place()), [props.viewer]);
+  const { pick } = props;
   // Only a click on the model may take focus. A size that appears later, when a batch ends or the
   // agent edits the feature, must not catch what the user is typing somewhere else.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus from the model, outside React, to the size to type
-  useEffect(() => box.current?.querySelector("input")?.focus(), [props.pick]);
+  useEffect(() => {
+    if (pick.kind === "face") box.current?.querySelector("input")?.focus();
+  }, [pick]);
 
   return (
     <>

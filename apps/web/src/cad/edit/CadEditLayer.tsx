@@ -126,8 +126,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
     options?: { readonly historyProblem: string },
-  ) => {
-    return writer.run(
+  ) =>
+    writer.run(
       {
         threadId: props.threadRef.threadId,
         updateDraft,
@@ -136,8 +136,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       build,
     );
+  const editOrNotify = async (...input: Parameters<typeof edit>) => {
+    setNotice(null);
+    setNotice(await edit(...input));
   };
-  const editOrNotify = async (...input: Parameters<typeof edit>) => setNotice(await edit(...input));
+  // A toast, because the field is gone and maybe this whole layer with it.
+  const reportLost = (problem: string) =>
+    void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
 
   const gone = () => ({
     problem: gt`This feature is no longer in the draft.`,

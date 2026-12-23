@@ -628,12 +628,9 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
 };
 
 /**
- * Where undo and redo lead, worked out from the saved versions alone so that a reload or another
- * window agrees. A version equal to the one before the current step was an undo, and one equal to
- * the last undone step was a redo. `history` is newest first.
- *
- * The server drops old versions but keeps the synced one, which leaves a gap in the revisions. Undo
- * stops there, because crossing it would drop every edit in between at once.
+ * Where undo and redo lead, from the saved versions alone, newest first, so that a reload agrees. A
+ * version equal to the one before was an undo, one equal to the last undone was a redo. Trimming
+ * leaves a gap above the synced version. Undo stops there instead of dropping the edits in between.
  */
 export const undoRedo = (
   history: ReadonlyArray<CadDraftVersionSummary>,

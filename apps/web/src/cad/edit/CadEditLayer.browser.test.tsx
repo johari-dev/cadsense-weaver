@@ -10,11 +10,13 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useState, useSyncExternalStore } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import { act, render } from "../../../test/render";
+import { toastManager } from "~/components/ui/toast";
+
 import type { CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
@@ -39,6 +41,8 @@ class StandInServer {
   ];
   /** Set to hold saves until the test lets them through. */
   gate: Promise<void> | null = null;
+  /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
+  late = false;
   state = this.#read();
 
   #read() {
@@ -76,13 +80,25 @@ class StandInServer {
 
   save(author: Author, features: Features) {
     this.#versions.push({ author, features });
-    this.state = this.#read();
+    if (!this.late) this.deliver("draft", "history");
+  }
+
+  deliver(...parts: ReadonlyArray<"draft" | "history">) {
+    const { draft, history } = this.#read();
+    this.state = {
+      draft: parts.includes("draft") ? draft : this.state.draft,
+      history: parts.includes("history") ? history : this.state.history,
+    };
     for (const listener of this.#listeners) listener();
+  }
+
+  get revision() {
+    return this.#versions.length;
   }
 
   /** A fresh page: nothing is left but what the server saved. */
   get features(): Features {
-    return this.state.draft.workingFeatures;
+    return this.#versions.at(-1)!.features;
   }
 
   readonly subscribe = (listener: () => void) => {
@@ -94,11 +110,11 @@ class StandInServer {
 
   readonly updateDraft: UpdateDraft = async ({ revision, operations }) => {
     await this.gate;
-    if (revision !== this.state.draft.revision) {
+    if (revision !== this.revision) {
       return AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" })));
     }
     this.save("user", operations.reduce(applyOne, this.features));
-    return AsyncResult.success({ revision: this.state.draft.revision });
+    return AsyncResult.success({ revision: this.revision });
   };
 }
 
@@ -294,7 +310,9 @@ it("undoes your edit and the agent's by name, also after a reload", async () => 
     .element(screen.getByRole("button", { name: "Redo: Base Depth = 14 mm" }))
     .toBeEnabled();
   await screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
-  await expect.element(screen.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: "Undo", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
   expect(server.features).toEqual(bracket);
 
   // Two quick presses are two steps.
@@ -329,27 +347,118 @@ it("undoes a size that was just saved while its field still has focus", async ()
   await expect.poll(() => panel.server.features).toEqual(bracket);
 });
 
-it("says what was not saved when another face is clicked", async () => {
+it("says what was not saved when its field goes away", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
   await using panel = await open();
   await panel.viewer.clickFace([BASE]);
   await userEvent.keyboard("{Control>}a{/Control}12{Enter}");
   await panel.viewer.clickFace([BORE]);
   await expect
-    .element(
-      panel.screen.getByText("Base Depth was not saved. Add a unit, such as 6 mm or 0.25 in."),
-    )
-    .toBeVisible();
+    .poll(lost)
+    .toEqual(["Base Depth was not saved. Add a unit, such as 6 mm or 0.25 in."]);
 
-  // The same when the server refuses it after the field is gone.
+  // The agent deletes the feature under a half-typed size.
+  await userEvent.keyboard("9");
+  await act(() =>
+    panel.server.save(
+      "agent",
+      bracket.filter(({ featureId }) => featureId !== BORE),
+    ),
+  );
+  await expect
+    .poll(() => lost().at(-1))
+    .toBe("Bore Diameter was not saved. The field closed before you pressed Enter.");
+
+  // The server refuses it after the field is gone.
+  await panel.viewer.clickFace([BASE]);
   let letThrough = () => {};
   panel.server.gate = new Promise((resolve) => {
     letThrough = resolve;
   });
-  await userEvent.keyboard("9{Enter}");
+  await userEvent.keyboard("{Control>}a{/Control}9 mm{Enter}");
   await panel.viewer.clickFace([BOSS]);
-  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  await act(() =>
+    panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm")),
+  );
   letThrough();
-  await expect.element(panel.screen.getByText(/^Bore Diameter was not saved\./)).toBeVisible();
+  await expect
+    .poll(() => lost().at(-1))
+    .toBe(
+      "Base Depth was not saved. The draft just changed somewhere else. Check it, then try again.",
+    );
+});
+
+it("takes focus only for a click on the model", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel readOnly server={server} viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  const chat = screen.getByRole("textbox", { name: "Chat" });
+  await chat.click();
+  await userEvent.keyboard("make it ");
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await userEvent.keyboard("25 wide");
+  await expect.element(chat).toHaveValue("make it 25 wide");
+  expect(server.features).toEqual(bracket);
+});
+
+it("saves a second size typed while the first is still being saved", async () => {
+  await using panel = await open();
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await panel.viewer.clickFace([BORE]);
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await userEvent.fill(size, "9 mm");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.fill(size, "12 mm");
+  await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+  letThrough();
+  await expect
+    .poll(() => expressionIn(panel.server.features, BORE, "holeDiameterV3"))
+    .toBe("12 mm");
+  expect(panel.server.revision).toBe(3);
+  await expect.element(size).toHaveValue("12 mm");
+  await expect.element(panel.screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("builds on its own last save while the screen is still behind", async () => {
+  await using panel = await open();
+  panel.server.late = true;
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9{Enter}");
+  await expect.poll(() => panel.server.revision).toBe(2);
+  // Nothing has been delivered. Saving a size and then deleting is still two edits that both land.
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => panel.server.revision).toBe(3);
+  const bore = panel.server.features.find(({ featureId }) => featureId === BORE);
+  expect(bore?.suppressed).toBe(true);
+  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("undoes only once the version list has caught up, then keeps focus for the next undo", async () => {
+  await using panel = await open();
+  await act(() => {
+    panel.server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm"));
+    panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm"));
+  });
+  panel.server.late = true;
+  const undo = panel.screen.getByRole("button", { name: /^Undo/ });
+  await expect.element(undo).toHaveTextContent("Undo: Base Depth = 14 mm");
+  (undo.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => panel.server.revision).toBe(4);
+  await act(() => panel.server.deliver("draft"));
+  await userEvent.keyboard("{Enter}");
+  expect(panel.server.revision).toBe(4);
+  await act(() => panel.server.deliver("history"));
+  await expect.poll(() => panel.server.revision).toBe(5);
+  expect(panel.server.features).toEqual(bracket);
+  await expect.element(undo).toHaveFocus();
 });
 
 it("never undoes into another thread's version", async () => {
@@ -439,6 +548,6 @@ it("allows no edits while a batch is running", async () => {
   await expect.element(panel.screen.getByRole("button", { name: "Delete Bore" })).toBeDisabled();
   await expect
     .element(panel.screen.getByRole("button", { name: "Undo", exact: true }))
-    .toBeDisabled();
+    .toHaveAttribute("aria-disabled", "true");
   expect(panel.screen.container.querySelector("input")).toBeNull();
 });
