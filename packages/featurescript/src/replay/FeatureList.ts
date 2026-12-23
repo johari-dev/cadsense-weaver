@@ -86,10 +86,12 @@ function onlyQueries(expression: Expression): boolean {
       return onlyQueries(expression.left) && onlyQueries(expression.right);
     case "Member":
       return onlyQueries(expression.object);
+    case "Unary":
+      return onlyQueries(expression.operand);
     case "Call":
       return (
         expression.callee.kind === "Identifier" &&
-        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery)$/.test(expression.callee.name) &&
+        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector)$/.test(expression.callee.name) &&
         expression.args.every(onlyQueries)
       );
     default:
@@ -205,27 +207,33 @@ const UNITS: Readonly<Record<string, string>> = {
   rad: "radian",
 };
 const UNIT_NAMES = new Set(Object.values(UNITS));
+/** Functions a dialog accepts that FeatureScript has under the same name. */
+const FUNCTIONS = new Set(
+  "sin cos tan asin acos atan atan2 sqrt abs min max floor ceil round".split(" "),
+);
 
 /**
  * An input's expression as Onshape's dialogs take it, in FeatureScript: a unit may follow its number
  * (`2.5 mm`, `(32/2) mm`), units have short names, and `#name` reads a variable. Anything else a dialog accepts
- * (functions, `1 1/2 in`) stops the feature rather than being read as something it isn't.
+ * (`1 1/2 in`) stops the feature rather than being read as something it isn't.
  */
 function quantity(expression: string): string {
   const tokens = [
     ...expression.matchAll(
-      /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^()]))\s*/gy,
+      /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^(),]))\s*/gy,
     ),
   ];
   if (tokens.length === 0 || tokens.map((token) => token[0]).join("") !== expression)
     return unreplayable(`The expression ${literal(expression)}`);
   /** Whether the last token ended a value a unit can follow: a number, `#name` or `(32/2)`. */
   let afterValue = false;
-  const parts = tokens.map(({ groups }) => {
+  const parts = tokens.map(({ groups }, index) => {
     const { number, variable, word, sign } = groups!;
     const follows = afterValue;
     afterValue = number !== undefined || variable !== undefined || sign === ")";
     if (sign) return sign;
+    if (word && FUNCTIONS.has(word) && !follows && tokens[index + 1]?.groups?.["sign"] === "(")
+      return word;
     if (word) {
       const unit = UNITS[word] ?? (UNIT_NAMES.has(word) ? word : undefined);
       if (!unit) return unreplayable(`${word} in the expression ${literal(expression)}`);
