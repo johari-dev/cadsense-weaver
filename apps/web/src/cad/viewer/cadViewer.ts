@@ -140,8 +140,10 @@ export function createCadViewer(): CadViewer {
   });
   const release = (event: PointerEvent) => {
     if (event.pointerId !== press?.id) return;
-    if (press.dragging) send({ type: "dragEnd" });
-    else if (event.type === "pointerup" && event.button === 0)
+    if (press.dragging) {
+      send({ type: "dragEnd" });
+      send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    } else if (event.type === "pointerup" && event.button === 0)
       send({ type: "click", at: [event.offsetX, event.offsetY] });
     press = null;
   };

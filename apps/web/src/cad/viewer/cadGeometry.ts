@@ -71,7 +71,7 @@ const middle = ({ min, max }: CadModelHeader["bounds"]): Vec3 => [
 ];
 
 /** From a mesh's own space to the Part Studio's. */
-export function place({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 {
+function place({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 {
   return [
     m[0]! * x + m[4]! * y + m[8]! * z + m[12]!,
     m[1]! * x + m[5]! * y + m[9]! * z + m[13]!,
