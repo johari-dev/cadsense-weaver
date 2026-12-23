@@ -42,7 +42,6 @@ import {
   repeatedFeatureIds,
   setSize,
   sizesOf,
-  undoRedo,
   unknownVariable,
 } from "./cadFeatures";
 import { CadSizeField } from "./CadSizeField";
@@ -221,10 +220,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       { historyProblem: gt`The version list did not load. Try again.` },
     );
-  const steps = undoRedo(history);
-  const current = history[0]?.revision;
-  const undo = () => goTo((shown) => undoRedo(shown).undo);
-  const redo = () => goTo((shown) => undoRedo(shown).redo);
+  const current = history[0];
+  const undoTo = current?.undoTo ?? null;
+  const redoTo = current?.redoTo ?? null;
+  const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
+  const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent, inside: boolean) => {
     const mac = isMacPlatform(navigator.platform);
@@ -417,23 +417,23 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               </>
             )}
             <StepButton
-              disabled={readOnly || steps.undo === null}
+              disabled={readOnly || undoTo === null}
               kind="undo"
               onClick={undo}
               step={
-                current === undefined || steps.undo === null
+                current === undefined || undoTo === null
                   ? null
-                  : versions.step(steps.undo, current, readVersion)
+                  : versions.step(undoTo, current.revision, readVersion)
               }
             />
             <StepButton
-              disabled={readOnly || steps.redo === null}
+              disabled={readOnly || redoTo === null}
               kind="redo"
               onClick={redo}
               step={
-                current === undefined || steps.redo === null
+                current === undefined || redoTo === null
                   ? null
-                  : versions.step(current, steps.redo, readVersion)
+                  : versions.step(current.revision, redoTo, readVersion)
               }
             />
           </div>

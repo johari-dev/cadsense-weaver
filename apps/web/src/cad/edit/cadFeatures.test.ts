@@ -1,4 +1,4 @@
-import type { CadDraftVersionSummary, CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { OnshapeFeature as OnshapeFeatureSchema } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,7 +11,6 @@ import {
   setSize,
   sizesOf,
   typedExpression,
-  undoRedo,
   unknownVariable,
   variablesOf,
 } from "./cadFeatures";
@@ -19,7 +18,7 @@ import recordedBracket from "./fixtures/bracket-features.json";
 import recordedDrawn from "./fixtures/drawn-features.json";
 
 // Failures these guard against: a size edit damages other fields, a stored input that Onshape ignores
-// is offered as a size, undo loops or misnames a step, a restore sends operations the server cannot
+// is offered as a size, a step is misnamed, a restore sends operations the server cannot
 // run, or a delete misses a feature that refers to it.
 
 const decodeFeatures = Schema.decodeSync(Schema.Array(OnshapeFeatureSchema));
@@ -302,53 +301,5 @@ describe("versions", () => {
     // A size changed together with an input we do not show.
     const both = setSize({ ...bore, returnAfterSubfeatures: true }, "holeDiameterV3", "9 mm");
     expect(step(replace(bracket, both))).toEqual({ kind: "edit", name: "Bore" });
-  });
-
-  it("finds undo and redo from the saved versions alone", () => {
-    // Each letter is a feature list. Revisions count up from 1, oldest first.
-    const after = (contents: string) =>
-      undoRedo(
-        [...contents]
-          .map((contentId, index): CadDraftVersionSummary => ({
-            revision: index + 1,
-            author: "user",
-            savedAt: "2026-12-23T00:00:00.000Z",
-            contentId,
-          }))
-          .toReversed(),
-      );
-    expect(after("a")).toEqual({ undo: null, redo: null });
-    expect(after("abc")).toEqual({ undo: 2, redo: null });
-    expect(after("abcb")).toEqual({ undo: 1, redo: 3 });
-    expect(after("abcba")).toEqual({ undo: null, redo: 2 });
-    expect(after("abcbab")).toEqual({ undo: 1, redo: 3 });
-    expect(after("abcbd")).toEqual({ undo: 2, redo: null });
-    // Old versions are gone. Undo stops at the oldest one left instead of crossing to the synced one.
-    const trimmed = (kept: ReadonlyArray<readonly [number, string]>) =>
-      undoRedo(
-        kept.map(([revision, contentId]) => ({
-          revision,
-          author: "user",
-          savedAt: "2026-12-23T00:00:00.000Z",
-          contentId,
-        })),
-      );
-    expect(
-      trimmed([
-        [9, "i"],
-        [8, "h"],
-        [1, "a"],
-      ]),
-    ).toEqual({ undo: 8, redo: null });
-    expect(
-      trimmed([
-        [10, "h"],
-        [9, "i"],
-        [8, "h"],
-        [1, "a"],
-      ]),
-    ).toEqual({ undo: null, redo: 9 });
-    // Restoring an older version is a step of its own, so undo returns to where it was.
-    expect(after("abca")).toEqual({ undo: 3, redo: null });
   });
 });

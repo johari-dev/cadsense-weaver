@@ -1,10 +1,4 @@
-import type {
-  CadDraft,
-  CadDraftVersionSummary,
-  CadOperation,
-  OnshapeFeature,
-  OnshapeFeatureId,
-} from "@t3tools/contracts";
+import type { CadDraft, CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import type * as Schema from "effect/Schema";
@@ -649,30 +643,4 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
   const [step] = changed.values();
   if (step === undefined) return { kind: "none" };
   return changed.size === 1 ? step : { kind: "several", count: changed.size };
-};
-
-/**
- * Where undo and redo lead, from the saved versions alone, newest first, so that a reload agrees. A
- * version equal to the one before was an undo, one equal to the last undone was a redo. Trimming
- * leaves a gap above the synced version. Undo stops there instead of dropping the edits in between.
- */
-export const undoRedo = (
-  history: ReadonlyArray<CadDraftVersionSummary>,
-): { readonly undo: number | null; readonly redo: number | null } => {
-  const past: Array<CadDraftVersionSummary> = [];
-  const undone: Array<CadDraftVersionSummary> = [];
-  const synced = history.at(-1);
-  const next = history.at(-2);
-  const isTrimmed = synced && next && next.revision - synced.revision > 1;
-  for (const version of (isTrimmed ? history.slice(0, -1) : history).toReversed()) {
-    const { contentId } = version;
-    if (contentId === past.at(-1)?.contentId) continue;
-    if (contentId === past.at(-2)?.contentId) undone.push(past.pop()!);
-    else if (contentId === undone.at(-1)?.contentId) past.push(undone.pop()!);
-    else {
-      past.push(version);
-      undone.length = 0;
-    }
-  }
-  return { undo: past.at(-2)?.revision ?? null, redo: undone.at(-1)?.revision ?? null };
 };

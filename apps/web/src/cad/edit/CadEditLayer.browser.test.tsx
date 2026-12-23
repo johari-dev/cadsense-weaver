@@ -1,5 +1,6 @@
 import {
   CadDraft,
+  type CadDraftVersionSummary,
   type CadOperation,
   CadRequestError,
   OnshapeFeature,
@@ -31,6 +32,7 @@ type Features = ReadonlyArray<OnshapeFeature>;
 type Author = "user" | "agent";
 
 const id = "0123456789abcdef01234567";
+const savedAt = "2026-12-23T06:00:00.000Z";
 const makeDraft = Schema.decodeUnknownSync(CadDraft);
 
 /** The server's side of the draft: one list, a revision that goes up, and every version kept. */
@@ -40,6 +42,8 @@ class StandInServer {
     { features: bracket, author: "user" },
   ];
   #historyStart = 1;
+  /** The server drops old versions, except the synced one. */
+  oldestKept = 1;
   /** Set to hold saves until the test lets them through. */
   gate: Promise<void> | null = null;
   /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
@@ -59,7 +63,7 @@ class StandInServer {
           serializationVersion: "1.2.26",
           libraryVersion: 3149,
           featureStatuses: {},
-          syncedAt: "2026-12-23T06:00:00.000Z",
+          syncedAt: savedAt,
         },
         baseFeatures: bracket,
         workingFeatures: features,
@@ -68,16 +72,43 @@ class StandInServer {
         operations: [],
         workingFilesProblem: null,
       }),
-      history: this.#versions
-        .map((version, index) => ({
-          revision: index + 1,
-          author: version.author,
-          savedAt: "2026-12-23T06:00:00.000Z",
-          contentId: JSON.stringify(version.features),
-        }))
-        .slice(this.#historyStart - 1)
-        .toReversed(),
+      history: this.#history(),
     };
+  }
+
+  /** Undo pointers by the server's own rule: each follows from the entry before. */
+  #history(): ReadonlyArray<CadDraftVersionSummary> {
+    const entries: Array<CadDraftVersionSummary> = [];
+    const at = (revision: number | null) => entries.find((entry) => entry.revision === revision);
+    for (const [index, { features, author }] of this.#versions.entries()) {
+      const revision = index + 1;
+      if (revision < this.#historyStart) continue;
+      const contentId = JSON.stringify(features);
+      const last = entries.at(-1);
+      const undone = at(last?.undoTo ?? null);
+      const redone = at(last?.redoTo ?? null);
+      const pointers =
+        last === undefined
+          ? { undoTo: null, redoTo: null }
+          : contentId === last.contentId
+            ? { undoTo: last.undoTo, redoTo: last.redoTo }
+            : contentId === undone?.contentId
+              ? { undoTo: undone.undoTo, redoTo: last.revision }
+              : contentId === redone?.contentId
+                ? { undoTo: last.revision, redoTo: redone.redoTo }
+                : { undoTo: last.revision, redoTo: null };
+      entries.push({ revision, author, savedAt, contentId, ...pointers });
+    }
+    const isKept = (revision: number | null) =>
+      revision === this.#historyStart || (revision ?? 0) >= this.oldestKept;
+    return entries
+      .filter(({ revision }) => isKept(revision))
+      .map((entry) => ({
+        ...entry,
+        undoTo: isKept(entry.undoTo) ? entry.undoTo : null,
+        redoTo: isKept(entry.redoTo) ? entry.redoTo : null,
+      }))
+      .toReversed();
   }
 
   save(author: Author, features: Features) {
@@ -417,6 +448,26 @@ it("undoes your edit and the agent's by name, also after a reload", async () => 
   );
   await expect.poll(() => expressionIn(server.features, BASE, "depth")).toBe("14 mm");
   expect(expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("stops undo where the kept history ends, and still offers the synced version", async () => {
+  await using panel = await open();
+  panel.server.oldestKept = 4;
+  await act(() => {
+    for (const size of ["9 mm", "10 mm", "11 mm", "12 mm"]) {
+      panel.server.save("user", change(bracket, BORE, "holeDiameterV3", size));
+    }
+  });
+  const undo = panel.screen.getByRole("button", { name: /^Undo/ });
+  await expect.element(undo).toHaveTextContent("Undo: Bore Diameter = 12 mm");
+  await undo.click();
+  await expect.element(undo).toHaveAttribute("aria-disabled", "true");
+  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("11 mm");
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(panel.screen.getByText("Earlier edits")).toBeVisible();
+  await panel.screen.getByRole("button", { name: "Restore" }).last().click();
+  await expect.poll(() => panel.server.features).toEqual(bracket);
 });
 
 it("leaves undo in a text box to the text box", async () => {
