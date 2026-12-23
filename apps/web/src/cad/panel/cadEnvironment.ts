@@ -23,7 +23,7 @@ const rereadOnNewRevision = {
     ),
 };
 
-/** The CAD calls a client makes. Only `importPartStudio`, `sync`, `apply`, `merge`, `checkMerge` and `discard` reach Onshape. */
+/** The CAD calls a client makes. Only `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge` and `discard` reach Onshape. */
 export const cadEnvironment = {
   session: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:session",
@@ -79,6 +79,14 @@ export const cadEnvironment = {
   importPartStudio: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:import",
     tag: CAD_WS_METHODS.importPartStudio,
+  }),
+  startPart: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:start-part",
+    tag: CAD_WS_METHODS.startPart,
+  }),
+  setTarget: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:set-target",
+    tag: CAD_WS_METHODS.setTarget,
   }),
   sync: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:sync",

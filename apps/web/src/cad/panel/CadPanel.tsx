@@ -1,6 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import {
   type CadBatch,
+  type CadBatchId,
   type CadLocalCopyStatus,
   type CadLocalResult,
   type CadModelSource,
@@ -8,11 +10,10 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, LinkIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import {
   type EnvironmentQueryView,
@@ -32,6 +33,7 @@ import {
   type CadShape,
   dismissalOf,
   hasBranches,
+  isOfOtherPart,
   isOfPart,
   locksDraft,
   modelRevision,
@@ -39,11 +41,14 @@ import {
   shapesOf,
   shownBatch,
 } from "./cadStage";
+import { CadFirstSend } from "./CadFirstSend";
+import { CadLinkField } from "./CadLinkField";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton } from "./CadSyncButton";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
@@ -80,7 +85,25 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly source: CadModelSource;
     readonly result: CadLocalResult | null;
   } | null>(null);
+  /** The user wants to say where the part goes, as soon as the batch in the old place is discarded. */
+  const [asking, setAsking] = useState<{
+    readonly threadKey: string;
+    readonly after: CadBatchId | null;
+  } | null>(null);
+  const root = useRef<HTMLElement>(null);
+  const holdsFocus = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
+  useEffect(() => {
+    if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
+      root.current.focus({ preventScroll: true });
+    }
+  });
   const threadKey = scopedThreadKey(threadRef);
+  /** With a batch, only if the question waits for that one. */
+  const stopAsking = (after?: CadBatchId) =>
+    setAsking((now) =>
+      now?.threadKey === threadKey && (after === undefined || now.after === after) ? null : now,
+    );
 
   const content = () => {
     if (localCopy.data === null) {
@@ -105,7 +128,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const batch = batchQuery.data;
+    const latest = batchQuery.data;
+    const batch = latest !== null && isOfOtherPart(latest, copy) ? null : latest;
     const shapes = shapesOf(copy, batch, rebuild);
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
@@ -135,6 +159,19 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
+    const isSending = batch !== null && batch.state._tag !== "discarded";
+    // The answer to a send can be lost, and then only its batch tells that it arrived.
+    if (asking?.threadKey === threadKey && isSending && batch.batchId !== asking.after) {
+      setAsking(null);
+    }
+    const isAsking =
+      asking?.threadKey === threadKey &&
+      !isSending &&
+      (asking.after === null ||
+        // Of another part as soon as this one is linked elsewhere, so not only among its own.
+        (latest?.batchId === asking.after &&
+          latest.state._tag === "discarded" &&
+          !hasBranches(latest)));
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const row =
@@ -187,6 +224,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             localResult={result}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
+            isAskingForLink={isAsking}
+            onAskForLink={(after) => setAsking({ threadKey, after: after ?? null })}
+            onStopAsking={stopAsking}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
@@ -196,18 +236,33 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       <div className="flex h-full flex-col">
         <div className="relative min-h-0 flex-1">{model}</div>
         {row}
+        {copy.onshape !== null && !isAsking ? null : (
+          <CadFirstSend
+            key={threadKey}
+            threadRef={threadRef}
+            copy={copy}
+            syncing={syncing}
+            isAsking={isAsking}
+            onAsk={() => setAsking({ threadKey, after: null })}
+            onClose={() => stopAsking()}
+          />
+        )}
       </div>
     );
   };
 
   return (
     <section
+      ref={root}
+      tabIndex={-1}
       aria-label={
         localCopy.data?.copy?.onshape
           ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
           : gt`CAD`
       }
-      className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs"
+      className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
+      onFocus={() => (holdsFocus.current = true)}
+      onBlur={() => (holdsFocus.current = false)}
     >
       {content()}
     </section>
@@ -241,19 +296,45 @@ const RetryButton = (props: { readonly onClick: () => void }) => (
   </Button>
 );
 
-const SignInButton = (props: { readonly signIn: () => void }) => (
-  <Button size="xs" onClick={props.signIn}>
-    <T>Sign in to Onshape</T>
-  </Button>
-);
+/** The other way to begin, which needs neither a link nor Onshape. */
+function NewPart({
+  actions,
+  syncing,
+}: {
+  readonly actions: CadActions;
+  readonly syncing: boolean;
+}) {
+  if (!cadPanelSlots.canStartPart) return null;
+  return (
+    <>
+      <div className="flex w-full items-center gap-2 text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+        <T>or</T>
+      </div>
+      <div className="flex flex-col items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={syncing || actions.pending !== null}
+          onClick={() => void actions.startPart()}
+        >
+          <PlusIcon aria-hidden />
+          <T>New part</T>
+        </Button>
+        <p className="text-muted-foreground">
+          <T>Starts empty on this computer. No link needed.</T>
+        </p>
+      </div>
+    </>
+  );
+}
 
-/** Before the first import: sign in, then paste a link. */
+/** Before there is a part: sign in and paste a link, or start a new one. */
 function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly syncing: boolean }) {
   const session = useOnshapeSession(props.threadRef);
   const actions = useCadActions(props.threadRef, session.data?._tag ?? "");
-  const { signIn } = cadPanelSlots;
   const gt = useGT();
   const messages = useMessages();
+  const newPart = <NewPart actions={actions} syncing={props.syncing} />;
   if (session.data === null) {
     return session.error === null ? (
       <Centered title={gt`Loading`} />
@@ -263,6 +344,8 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
         text={cadFailureText(session.failure, messages)}
       >
         <RetryButton onClick={session.refresh} />
+        {newPart}
+        <ActionFailure actions={actions} />
       </Centered>
     );
   }
@@ -273,20 +356,31 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
           title={gt`Sign in to open a Part Studio`}
           text={gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`}
         >
-          {signIn === null ? null : <SignInButton signIn={signIn} />}
+          <SignInButton />
+          {newPart}
+          <ActionFailure actions={actions} />
         </Centered>
       );
     case "signed-in":
-      return <ImportForm syncing={props.syncing} actions={actions} />;
+      return (
+        <ImportForm syncing={props.syncing} actions={actions}>
+          {newPart}
+        </ImportForm>
+      );
   }
 }
 
-function ImportForm(props: { readonly syncing: boolean; readonly actions: CadActions }) {
+function ImportForm(props: {
+  readonly syncing: boolean;
+  readonly actions: CadActions;
+  readonly children: ReactNode;
+}) {
   const { actions } = props;
   const gt = useGT();
   const [url, setUrl] = useState("");
   const errorId = useId();
   const busy = props.syncing || actions.pending !== null;
+  if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
     <Centered
       title={busy ? gt`Opening the Part Studio` : gt`Open a Part Studio`}
@@ -303,34 +397,26 @@ function ImportForm(props: { readonly syncing: boolean; readonly actions: CadAct
           if (!busy && url.trim() !== "") void actions.importPartStudio(url.trim());
         }}
       >
-        <InputGroup className="min-w-0 flex-1">
-          <InputGroupAddon>
-            <LinkIcon aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput
-            size="sm"
-            type="url"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            readOnly={busy}
-            maxLength={2048}
-            aria-label={gt`Onshape Part Studio link`}
-            aria-invalid={actions.failed !== null}
-            aria-describedby={actions.failed === null ? undefined : errorId}
-            placeholder={gt`Paste an Onshape Part Studio link`}
-          />
-        </InputGroup>
+        <CadLinkField
+          url={url}
+          onChange={setUrl}
+          readOnly={busy}
+          errorId={actions.failed === null ? null : errorId}
+        />
         <Button type="submit" size="sm" disabled={busy || url.trim() === ""}>
           <T>Open</T>
         </Button>
       </form>
       <ActionFailure id={errorId} actions={actions} />
+      {busy ? null : props.children}
     </Centered>
   );
 }
 
 const FAILED_TITLES = {
   import: msg("Could not open the Part Studio."),
+  start: msg("Could not start a new part."),
+  send: msg("Could not send."),
   sync: msg("Could not sync."),
   apply: msg("Could not apply."),
   merge: msg("Could not merge."),
@@ -374,6 +460,11 @@ function OpenedPartStudio(props: {
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly onMerging: (isMerging: boolean) => void;
+  /** The user is choosing a place, so nothing may go to the one saved before. */
+  readonly isAskingForLink: boolean;
+  /** At once, or when this batch is discarded. */
+  readonly onAskForLink: (after?: CadBatchId) => void;
+  readonly onStopAsking: (after: CadBatchId) => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -423,17 +514,26 @@ function OpenedPartStudio(props: {
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   const shows = source._tag === "local" ? props.localResult : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
+  const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
+  // A batch of another part stays out of the way of this one.
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = batch === null && !isLoading(phase);
-  const { signIn, EditLayer } = cadPanelSlots;
+  const toolbar = (batch === null || isOther) && !isLoading(phase);
+  const { EditLayer } = cadPanelSlots;
+  // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
+  const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
   const notices = (
     <>
-      {signedOut ? (
+      {isOther ? (
+        <p className="text-warning-foreground">
+          <T>These changes are for another Part Studio, not for the part you have open.</T>
+        </p>
+      ) : null}
+      {needsSignIn ? (
         <p className="flex flex-wrap items-center gap-2">
           <T>You are signed out of Onshape.</T>
-          {signIn === null ? null : <SignInButton signIn={signIn} />}
+          <SignInButton />
         </p>
       ) : null}
       <ActionFailure actions={actions} />
@@ -468,7 +568,11 @@ function OpenedPartStudio(props: {
   const notesAboveToolbar = toolbar && draft !== null;
   const notes = (
     <>
-      <ModelNote phase={phase} source={source} />
+      <ModelNote
+        phase={phase}
+        source={source}
+        isUnbuilt={props.syncedAt === null && draft?.workingFeatures.length === 0}
+      />
       {toolbar && measuring && viewer !== null ? (
         <p role="status" className={NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
@@ -491,7 +595,36 @@ function OpenedPartStudio(props: {
   // Comparing with the synced model does not end the wait for the rebuilt one.
   const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
   const hasNotices =
-    signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
+    needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
+
+  const discard = async (asked: CadBatch, asksForLink: boolean) => {
+    // An earlier wish ends here too: whoever goes back to the draft does not want another link.
+    if (asksForLink) props.onAskForLink(asked.batchId);
+    else props.onStopAsking(asked.batchId);
+    const result = await actions.discard(asked);
+    // The branch may still be there after an answer. Without one, the batch will say so itself.
+    const isKept =
+      result._tag === "Success"
+        ? result.value.state._tag !== "discarded"
+        : !isAtomCommandOutcomeUnknown(result);
+    if (asksForLink && isKept) props.onStopAsking(asked.batchId);
+  };
+  const card =
+    batch === null ? null : (
+      <CadBatchCard
+        key={batch.batchId}
+        batch={batch}
+        draft={isOther ? null : draft}
+        isOfOtherPart={isOther}
+        syncing={syncing}
+        actions={actions}
+        onDiscard={discard}
+        unreadableEdits={unreadableEdits}
+        notices={notices}
+        rebuiltModel={rebuiltModel}
+        onDismiss={() => setDismissed(dismissalOf(batch))}
+      />
+    );
 
   return (
     <div
@@ -506,14 +639,14 @@ function OpenedPartStudio(props: {
           threadRef={threadRef}
           viewer={viewer}
           draft={draft}
-          batch={latest}
+          batch={isOther ? null : latest}
           shows={shows}
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
-          readOnly={batch !== null && (isMerging || locksDraft(batch, draft))}
+          readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={
             <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />
@@ -537,6 +670,8 @@ function OpenedPartStudio(props: {
             syncing={syncing}
             syncedAt={props.syncedAt}
             signedOut={signedOut}
+            canApply={!props.isAskingForLink}
+            onAskForLink={() => props.onAskForLink()}
             unreadableEdits={unreadableEdits}
             actions={actions}
           />
@@ -555,6 +690,10 @@ function OpenedPartStudio(props: {
             {notices}
           </div>
         ) : null}
+        {/* Clear of this part's toolbar at the bottom, and of its feature list. */}
+        {isOther ? (
+          <div className="flex min-h-0 w-full @max-2xl:mt-10 @2xl:w-auto">{card}</div>
+        ) : null}
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
@@ -563,19 +702,9 @@ function OpenedPartStudio(props: {
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
-        {batch === null ? null : (
+        {card === null || isOther ? null : (
           <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
-            <CadBatchCard
-              key={batch.batchId}
-              batch={batch}
-              draft={draft}
-              syncing={syncing}
-              actions={actions}
-              unreadableEdits={unreadableEdits}
-              notices={notices}
-              rebuiltModel={rebuiltModel}
-              onDismiss={() => setDismissed(dismissalOf(batch))}
-            />
+            {card}
           </div>
         )}
       </div>
@@ -607,6 +736,8 @@ function DraftControls(props: {
    */
   readonly syncedAt: string | null;
   readonly signedOut: boolean;
+  readonly canApply: boolean;
+  readonly onAskForLink: () => void;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
@@ -642,7 +773,7 @@ function DraftControls(props: {
           )}`}
           <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
         </Button>
-        {!canSend ? null : (
+        {!canSend || !props.canApply ? null : (
           <Button
             size="xs"
             disabled={syncing || unreadableEdits || actions.pending !== null}
@@ -658,7 +789,15 @@ function DraftControls(props: {
           className={cn(CAD_SURFACE_CLASS, "z-20 flex w-75 max-w-full flex-col gap-1 py-1.5")}
         >
           <CadChangeList operations={draft.operations} baseFeatures={draft.baseFeatures} />
-          <div className="flex justify-end border-t border-border/60 px-1.5 pt-1.5">{sync}</div>
+          <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
+            {/* Until its first merge, a part can still go elsewhere. */}
+            {syncedAt !== null && draft.baseFeatures.length === 0 && props.canApply ? (
+              <Button size="xs" variant="ghost-muted" onClick={props.onAskForLink}>
+                <T>Use another link</T>
+              </Button>
+            ) : null}
+            {sync}
+          </div>
         </div>
       ) : null}
     </>
@@ -680,7 +819,12 @@ function isLoading(phase: CadModelPhase): boolean {
 const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");
 
 /** Says so whenever the model on screen is not live. */
-function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadModelSource }) {
+function ModelNote(props: {
+  readonly phase: CadModelPhase;
+  readonly source: CadModelSource;
+  /** A new part without a single feature. */
+  readonly isUnbuilt: boolean;
+}) {
   switch (props.phase) {
     case "loading":
       return (
@@ -705,6 +849,11 @@ function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadM
         <p role="status" className={NOTE_CLASS}>
           {props.source._tag === "batch" ? (
             <T>There is no model of your changes to show. The check still counts.</T>
+          ) : props.isUnbuilt ? (
+            <T>
+              Nothing built yet. Tell the agent what to make. The model appears here once there is
+              something to see.
+            </T>
           ) : (
             <T>There is no model to show yet.</T>
           )}

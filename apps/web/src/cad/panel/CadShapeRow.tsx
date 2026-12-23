@@ -101,7 +101,7 @@ export function CadShapeRow(props: {
     rebuild.result.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
-  const tabStop = shapes.some(({ _tag }) => _tag === shown) ? shown : "synced";
+  const tabStop = shapes.some(({ _tag }) => _tag === shown) ? shown : shapes[0]?._tag;
 
   const tile = (shape: CadShape, name: string, label: string, badge?: ReactNode) => {
     const source = shapes.find(({ _tag }) => _tag === shape);
@@ -156,9 +156,11 @@ export function CadShapeRow(props: {
             onKeyDown={moveAlong}
             className="flex shrink-0 gap-2 overflow-x-auto p-0.5"
           >
-            <Place name={gt`Onshape`}>{tile("synced", gt`Main`, gt`Main, from Onshape`)}</Place>
+            {copy.onshape === null ? null : (
+              <Place name={gt`Onshape`}>{tile("synced", gt`Main`, gt`Main, from Onshape`)}</Place>
+            )}
             <Place name={gt`This computer`} icon={LaptopIcon}>
-              {milestones.map((milestone) => {
+              {milestones.map((milestone, index) => {
                 const { milestoneId } = milestone;
                 const name = milestoneName(milestone);
                 return (
@@ -168,7 +170,7 @@ export function CadShapeRow(props: {
                     aria-label={gt`${{ name }}, a milestone`}
                     // Not pressed, like the shape on screen: the model does not show it.
                     aria-expanded={milestoneId === open}
-                    tabIndex={-1}
+                    tabIndex={tabStop === undefined && index === 0 ? 0 : -1}
                     onClick={() => setOpen(milestoneId === open ? null : milestoneId)}
                     className={TILE_CLASS}
                   >

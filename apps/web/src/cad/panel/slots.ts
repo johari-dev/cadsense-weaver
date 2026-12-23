@@ -81,6 +81,8 @@ export interface CadPanelSlots {
   readonly EditLayer: ComponentType<CadEditSlotProps>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
   readonly signIn: (() => void) | null;
+  /** Whether to offer a part that starts empty on this computer. */
+  readonly canStartPart: boolean;
 }
 
 export const cadPanelSlots: CadPanelSlots = {
@@ -88,4 +90,6 @@ export const cadPanelSlots: CadPanelSlots = {
   Picture: CadModelPicture,
   EditLayer: CadEditLayer,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
+  // Off until servers can rebuild a draft themselves. Without that nobody can see what they made.
+  canStartPart: false,
 };

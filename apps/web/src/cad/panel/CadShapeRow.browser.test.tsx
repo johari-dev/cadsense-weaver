@@ -368,6 +368,32 @@ it("says how far the changes are on their way to the branch", async () => {
   await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
 });
 
+it("has no place for main while Onshape has never seen the part", async () => {
+  const newPart = { ...draftOf(CHANGES, 90), manifest: null, baseFeatures: [] };
+  // The branch is of the part that was open before.
+  await using app = await openPanel(
+    { draft: newPart, batch: ready, ...rebuilt(null, 90) },
+    { width: 420 },
+  );
+  await expect.element(now).toBeDisabled();
+  await expect.element(main).not.toBeInTheDocument();
+  await expect.element(branch).not.toBeInTheDocument();
+  // Its card leaves the toolbar and the feature list of the open part free, however narrow the panel is.
+  await act(() => app.cad.set(rebuilt(rebuiltHere(90))));
+  await expect.element(button("Undo")).toBeInViewport({ ratio: 1 });
+  const card = app.panel.getByRole("region", { name: "Ready to merge" }).element();
+  const tools = button("Undo").element().getBoundingClientRect();
+  expect(card.getBoundingClientRect().bottom).toBeLessThan(tools.top);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-other-part.png" });
+  await act(() => app.cad.set({ batch: null }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toHaveAttribute("tabindex", "0");
+  await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
+  await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-new-part.png" });
+});
+
 it("stays on the shape the user chose until Onshape has a new one", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
   await main.click();

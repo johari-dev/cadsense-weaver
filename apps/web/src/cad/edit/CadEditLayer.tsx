@@ -267,7 +267,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   const refuseOnLocal = () =>
     setNotice(
-      gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`,
+      draft.manifest === null
+        ? gt`This tool needs a shape from Onshape. You can use it once this part has been merged there.`
+        : gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`,
     );
   const chooseTool = (kind: FeatureToolKind | null) => {
     if (kind !== null && local !== null) return refuseOnLocal();
@@ -531,7 +533,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         if (revision === null) return [];
         // A sync starts the history over, and the version chosen before it would undo that sync.
         const isKept = shown.history.some((version) => version.revision === revision);
-        if (!isKept) return { problem: gt`That version is from before the last sync.` };
+        if (!isKept) return { problem: gt`That version is no longer in the history.` };
         const features = await versions.load(revision, readVersion);
         if (features === null) return { problem: gt`That version could not be loaded. Try again.` };
         return draftOperations(shown.draft.workingFeatures, features);
