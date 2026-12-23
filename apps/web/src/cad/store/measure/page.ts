@@ -1,9 +1,9 @@
-// The page half of apps/server/src/cad/models/measure/measureSwitching.ts, which says how to run it.
+// The page half of measure.ts beside it, which says how to run it.
 // Threads are switched with the real store, stills and viewer. Only the thread's text is a stand-in.
 import { type CadModelFile, EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { createCadViewer } from "../../viewer/cadViewer";
-import { type CadModelState, createCadModelStore } from "../cadModelStore";
+import { type CadModelState, createCadModelStore, type OpenCadModel } from "../cadModelStore";
 import { createCadStills } from "../cadStills";
 import { downloadModel } from "../downloadModel";
 
@@ -91,6 +91,8 @@ export interface Switch {
   readonly upload: number;
 }
 
+let opened: OpenCadModel | null = null;
+
 const switchTo = (id: string) =>
   new Promise<Switch>((resolve, reject) => {
     spent = { download: 0, upload: 0, blocked: 0 };
@@ -129,7 +131,9 @@ const switchTo = (id: string) =>
         ...spent,
       });
     };
-    store.open(refOf(id), host, (state) => void onState(state)).show(synced, "");
+    opened?.close();
+    opened = store.open(refOf(id), host, (state) => void onState(state));
+    opened.show(synced, "");
   });
 
 /** Long enough for the still to be captured, encoded and saved. */
@@ -143,6 +147,8 @@ const page = {
   },
   /** Starts with an empty graphics card, and with whatever stills the browser has saved. */
   restart: async (gpuLimitBytes: number, warm: boolean) => {
+    opened?.close();
+    opened = null;
     store = createStore(gpuLimitBytes);
     host.replaceChildren();
     if (warm) await store.readStills();

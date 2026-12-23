@@ -30,29 +30,15 @@ const readModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 const isNotAvailable = Schema.is(CadNotAvailableError);
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
-const isLost = Schema.is(CadServerLostError);
 const isRequestError = Schema.is(CadRequestError);
-
-/** Repeats `ask` while the server is away. Nobody waits on it without a signal, so then it just fails. */
-async function untilConnected<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  while (true) {
-    try {
-      return await ask();
-    } catch (error) {
-      if (!signal || signal.aborted || !(isUnavailable(error) || isLost(error))) throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
-    signal.throwIfAborted();
-  }
-}
 
 const stills = createCadStills();
 void stills.warmUp();
 
 const cadModels = createCadModelStore({
   createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
-  readModel: ({ environmentId, threadId }, source, signal) =>
-    untilConnected(async () => {
+  readModel: async ({ environmentId, threadId }, source, signal) => {
+    while (true) {
       const result = await runAtomCommand(
         appAtomRegistry,
         readModelCommand,
@@ -64,15 +50,18 @@ const cadModels = createCadModelStore({
       if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model")) {
         return null;
       }
-      throw isAtomCommandOutcomeUnknown(result) ? new CadServerLostError() : error;
-    }, signal),
-  download: ({ environmentId }, file, signal) =>
-    untilConnected(async () => {
-      const connection = readPreparedConnection(environmentId);
-      const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
-      if (!url) throw new CadServerLostError();
-      return downloadModel(url, file.byteLength, signal);
-    }, signal),
+      const isDisconnected = isUnavailable(error) || isAtomCommandOutcomeUnknown(result);
+      if (!isDisconnected || !signal || signal.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
+      signal.throwIfAborted();
+    }
+  },
+  download: async ({ environmentId }, file, signal) => {
+    const connection = readPreparedConnection(environmentId);
+    const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
+    if (!url) throw new CadServerLostError();
+    return downloadModel(url, file.byteLength, signal);
+  },
   stills,
   gpuLimitBytes: GPU_LIMIT_BYTES,
 });

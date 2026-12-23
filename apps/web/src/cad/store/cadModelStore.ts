@@ -1,7 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { CadModelFile, CadModelSource, ScopedThreadRef } from "@t3tools/contracts";
 
+import * as Schema from "effect/Schema";
+
 import type { CadStill, CadStills } from "./cadStills";
+import { CadServerLostError } from "./downloadModel";
 import { createGpuModels } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
@@ -24,6 +27,7 @@ export interface CadModelStoreInput {
     source: CadModelSource,
     signal?: AbortSignal,
   ) => Promise<CadModelFile | null>;
+  /** Rejects with `CadServerLostError` when the connection failed, and is then asked again. */
   readonly download: (
     thread: ScopedThreadRef,
     file: CadModelFile,
@@ -33,8 +37,16 @@ export interface CadModelStoreInput {
   readonly gpuLimitBytes: number;
 }
 
+/** Between tries while the server is away or a download was cut off. */
+const RETRY_MS = 500;
+/** After this many in a row it is not the connection: the question before each download waits for that. */
+const MAX_LOST_DOWNLOADS = 3;
+/** Viewers lost in a row before any showed a model. Another would go the same way. */
+const MAX_LOST_VIEWERS = 2;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
+
+const isServerLost = Schema.is(CadServerLostError);
 
 /** A batch replaces the one before it, so a thread needs room for one still of each kind. */
 const stillKey = (thread: ScopedThreadRef, source: CadModelSource) =>
@@ -67,7 +79,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
    * The panels open now, a popped-out thread's beside the main one. There is one viewer, so the last
    * one opened has the live model, and gives it back when it closes. The others show their stills.
    */
-  const panels: Array<{ readonly resume: () => void; readonly pause: () => void }> = [];
+  const panels: Array<{
+    readonly resume: () => void;
+    readonly pause: () => void;
+    readonly fail: (error: unknown) => void;
+  }> = [];
+  let lostViewers = 0;
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -82,7 +99,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
         loadedViewer = null;
         viewer.dispose();
         viewer.canvas.remove();
-        panels.at(-1)?.resume();
+        const panel = panels.at(-1);
+        if (!panel) return;
+        lostViewers += 1;
+        if (lostViewers < MAX_LOST_VIEWERS) panel.resume();
+        else panel.fail(new Error("The CAD viewer keeps stopping."));
       });
       return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
     });
@@ -113,7 +134,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
     if ((await stills.get(stillKey(thread, source))) !== null) await ask(thread, source, revision);
   };
 
-  /** Shows a thread's models in `host`, which must be positioned, until `close`. */
+  /**
+   * Shows a thread's models in `host`, which must be positioned, until `close`. A thread can be open
+   * only once at a time, because its still is one element.
+   */
   const open = (
     thread: ScopedThreadRef,
     host: HTMLElement,
@@ -122,6 +146,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.at(-1)?.pause();
     let attempt = new AbortController();
     let asked: { readonly source: CadModelSource; readonly revision: string } | null = null;
+    let lostDownloads = 0;
     let still: CadStill | null = null;
     /** What the canvas shows, while it is visible. */
     let live: { readonly viewer: CadViewer; readonly modelId: string } | null = null;
@@ -192,13 +217,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
-      const from = canHandOver ? "current" : (view ?? last?.camera ?? null);
+      const from = canHandOver ? "current" : (still?.camera ?? view ?? last?.camera ?? null);
       drawn = null;
       await viewer.show(file.modelId, from);
       if (signal.aborted) return;
       viewer.canvas.style.visibility = "";
       setStill(null);
       live = { viewer, modelId: file.modelId };
+      view = null;
+      lostDownloads = 0;
+      lostViewers = 0;
       drawn = { viewer, key, modelId: file.modelId };
       signal.addEventListener(
         "abort",
@@ -209,34 +237,42 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (!hasStill || from !== last.camera) await capture();
     };
 
-    /** Shows what the server has already said is current, and nothing else. */
-    const showKnownStill = () => {
-      onState({ phase: "loading" });
-      if (live !== null || asked === null) return;
+    /** Shows what the server has already said about this version, and nothing else. */
+    const showKnown = () => {
+      if (live !== null || asked === null) return onState({ phase: "loading" });
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
+      const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
       const recent = stills.peek(key);
-      const isCurrent =
-        answer?.version === versionOf(asked.source, asked.revision) &&
-        answer.modelId === recent?.modelId;
+      const isCurrent = isAnswered && recent !== null && answer.modelId === recent.modelId;
+      onState({ phase: isAnswered && answer.modelId === null ? "empty" : "loading" });
       setStill(isCurrent ? recent : null);
+    };
+    const fail = (error: unknown) => {
+      attempt.abort();
+      hideLive();
+      setStill(null);
+      onState({ phase: "failed", error });
     };
     const run = () => {
       attempt.abort();
       const { signal } = (attempt = new AbortController());
-      showKnownStill();
+      showKnown();
       if (asked === null) return;
       start(asked.source, asked.revision, signal).catch((error: unknown) => {
         if (signal.aborted) return;
-        hideLive();
-        setStill(null);
-        onState({ phase: "failed", error });
+        lostDownloads += 1;
+        if (!isServerLost(error) || lostDownloads >= MAX_LOST_DOWNLOADS) return fail(error);
+        // From the start, for an address that has not expired and a model that may have changed.
+        setTimeout(() => {
+          if (!signal.aborted) run();
+        }, RETRY_MS);
       });
     };
     const pause = () => {
       attempt.abort();
       hideLive();
-      showKnownStill();
+      showKnown();
     };
 
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -247,6 +283,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     const panel = {
       pause,
+      fail,
       resume: () => {
         // The viewer may be another one now.
         hideLive();
@@ -259,6 +296,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       show: (source, revision) => {
         if (!panels.includes(panel)) return;
         asked = { source, revision };
+        lostDownloads = 0;
         if (isCurrent()) run();
         else pause();
       },

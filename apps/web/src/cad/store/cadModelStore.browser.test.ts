@@ -9,6 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
+import { CadServerLostError } from "./downloadModel";
 
 // Failures these guard against: any frame showing another thread's model, or an old one after a sync;
 // the picture jumping when the live model replaces its still; more on the graphics card than the
@@ -39,7 +40,7 @@ const view = (azimuth: number): CadCamera => ({
 });
 
 /** Paints each model as one color. A download's bytes are the color's name. */
-function createFakeViewer(sizes: ReadonlyMap<string, number>) {
+function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => boolean) {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "display:block;width:100%;height:100%";
   [canvas.width, canvas.height] = [40, 30];
@@ -80,6 +81,10 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>) {
     canvas,
     load: async (modelId, bytes) => {
       uploads.add(modelId);
+      if (diesOnLoad()) {
+        queueMicrotask(fake.lose);
+        throw new Error("lost");
+      }
       for (let frames = 0; frames < 4; frames += 1) await frame();
       const color = new TextDecoder().decode(bytes).trim() as Color;
       const gpuBytes = sizes.get(modelId) ?? bytes.byteLength;
@@ -153,13 +158,15 @@ async function setUp(options: { readonly limit?: number } = {}) {
   document.body.append(host);
   const viewers: Array<ReturnType<typeof createFakeViewer>> = [];
   const fakeSizes = new Map<string, number>();
+  /** What goes wrong: every viewer dies on its first model, or this many downloads lose the server. */
+  const broken = { viewer: false, downloads: 0 };
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
   let holdDownloads: Promise<void> = Promise.resolve();
   const createStore = () =>
     createCadModelStore({
       createViewer: async () => {
-        const fake = createFakeViewer(fakeSizes);
+        const fake = createFakeViewer(fakeSizes, () => broken.viewer);
         viewers.push(fake);
         return fake.viewer;
       },
@@ -171,6 +178,10 @@ async function setUp(options: { readonly limit?: number } = {}) {
       },
       download: async (_thread, file, signal) => {
         downloads.push(file.modelId);
+        if (broken.downloads > 0) {
+          broken.downloads -= 1;
+          throw new CadServerLostError();
+        }
         await holdDownloads;
         await frame();
         signal.throwIfAborted();
@@ -189,6 +200,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
     host,
     models,
     fakeSizes,
+    broken,
+    viewers,
     downloads,
     uploading: async (modelId: string) => {
       while (!viewers.at(-1)?.uploads.has(modelId)) await frame();
@@ -544,4 +557,60 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   popout.close();
   await app.until("live");
   expect(app.seen()).toBe("green");
+});
+
+it("comes back at the last view after another panel had the viewer", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(1);
+  // A sync that finds the same model, after which the user turns it further.
+  app.show(synced, "2");
+  await app.until("live");
+  app.fake.orbit(5);
+  await app.saved();
+  const popout = app.openBeside("b");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  popout.close();
+  await app.until("live");
+  expect(app.fake.viewer.camera()).toEqual(view(5));
+});
+
+it("keeps saying a thread has no model while another panel has the viewer", async () => {
+  await using app = await setUp();
+  app.models.set("b", "blue");
+  app.open("a");
+  await app.until("empty");
+  const popout = app.openBeside("b");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  expect(app.states.at(-1)).toBe("empty");
+  popout.close();
+});
+
+it("gives up on viewers that keep dying, and tries again when asked", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.broken.viewer = true;
+  app.open("a");
+  await app.until("failed");
+  expect(app.viewers.length).toBe(2);
+  app.broken.viewer = false;
+  app.open("a");
+  await app.until("live");
+  expect(app.seen()).toBe("red");
+});
+
+it("repeats a download the server dropped, but not forever", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.broken.downloads = 2;
+  app.open("a");
+  await app.until("live");
+  expect(app.states).not.toContain("failed");
+  expect(app.downloads).toEqual(["red", "red", "red"]);
+  app.broken.downloads = 100;
+  app.open("b");
+  await app.until("failed");
+  expect(app.downloads.length).toBe(6);
 });
