@@ -659,6 +659,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         const at = use("lines", through ? null : section);
         if (through) gl.disable(gl.DEPTH_TEST);
         gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
+        gl.uniform3f(at("eye"), ...eye);
         gl.uniform2f(at("viewport"), width, height);
         gl.uniform1f(at("width"), line.width * ratio);
         gl.uniform3f(at("color"), ...hexToRgb(line.color));

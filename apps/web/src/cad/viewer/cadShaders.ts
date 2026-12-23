@@ -198,6 +198,7 @@ void main() { cut(); result = vec4(toSrgb(${color(look.edges.color)}), strength 
 layout(location = 0) in vec3 from;
 layout(location = 1) in vec3 to;
 uniform mat4 viewProjection;
+uniform vec3 eye;
 uniform vec2 viewport;
 uniform float width;
 out vec3 world;
@@ -205,7 +206,10 @@ void main() {
   // The six corners of a box around the segment, half a width longer at each end to fill the joints.
   float end = float(gl_VertexID == 1 || gl_VertexID == 3 || gl_VertexID == 4);
   float side = float(gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) * 2.0 - 1.0;
-  vec4 a = viewProjection * vec4(from, 1.0), b = viewProjection * vec4(to, 1.0);
+  // Slightly toward the eye, which does not move it on screen, so the line does not sink into the
+  // curved surfaces beside it.
+  vec4 a = viewProjection * vec4(mix(from, eye, 0.002), 1.0);
+  vec4 b = viewProjection * vec4(mix(to, eye, 0.002), 1.0);
   // Points behind the eye have no place on screen, so shorten the segment to end in front of it.
   float least = 1e-5;
   if (a.w < least && b.w > least) a = mix(a, b, (least - a.w) / (b.w - a.w));
@@ -215,8 +219,6 @@ void main() {
   world = mix(from, to, end);
   vec4 p = mix(a, b, end);
   p.xy += (vec2(-along.y, along.x) * side + along * (end * 2.0 - 1.0)) * width / viewport * p.w;
-  // Slightly toward the eye, so a line on a surface wins over it.
-  p.z -= 1e-4 * p.w;
   gl_Position = p;
 }`,
       `${HEAD}${CUT}
