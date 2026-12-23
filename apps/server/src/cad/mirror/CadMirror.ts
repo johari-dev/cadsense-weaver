@@ -161,6 +161,8 @@ const make = Effect.gen(function* () {
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
+    /** The version whose model is stored already. Its shape cannot have changed, and asking costs a lot. */
+    readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
     const { threadId, studio, discardRevision } = input;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
@@ -195,19 +197,25 @@ const make = Effect.gen(function* () {
     });
     yield* nextDraft(input.opened);
 
-    const geometry = yield* reads.geometry(microversionId);
-    const faceFeatureIds = yield* reads.faceMakers(microversionId, features);
+    const shape =
+      input.shapeKnownAt === microversionId
+        ? null
+        : {
+            geometry: yield* reads.geometry(microversionId),
+            faceFeatureIds: yield* reads.faceMakers(microversionId, features),
+          };
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
-      yield* models.save({
-        threadId,
-        source: { _tag: "synced" },
-        microversionId,
-        ...geometry,
-        faceFeatureIds: faceFeatureIds ?? new Map(),
-      });
+      if (shape !== null)
+        yield* models.save({
+          threadId,
+          source: { _tag: "synced" },
+          microversionId,
+          ...shape.geometry,
+          faceFeatureIds: shape.faceFeatureIds ?? new Map(),
+        });
       yield* copies.save(
         threadId,
         latest,
@@ -224,7 +232,8 @@ const make = Effect.gen(function* () {
           baseFeatures,
           workingFeatures,
           variableTables,
-          faceMakersKnown: faceFeatureIds !== null,
+          faceMakersKnown:
+            shape === null ? (latest?.faceMakersKnown ?? false) : shape.faceFeatureIds !== null,
         },
         { author: "user", history },
       );
@@ -271,6 +280,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
+          shapeKnownAt: microversionId,
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);

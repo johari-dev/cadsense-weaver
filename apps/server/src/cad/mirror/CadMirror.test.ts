@@ -796,6 +796,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const unseen = yield* world.draft;
         expect(unseen.baseFeatures.at(-1)).toEqual(picking("Picked", "JHB"));
 
+        // Asking again brings nothing yet, and costs no more than the list.
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect((yield* world.draft).baseFeatures).toEqual(unseen.baseFeatures);
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(
+          1,
+        );
+        expect(world.onshape.calls.filter(({ path }) => /tessellated|script/.test(path))).toEqual(
+          [],
+        );
+
         world.onshape.losesIds = false;
         yield* world.sync();
         const seen = yield* world.draft;
