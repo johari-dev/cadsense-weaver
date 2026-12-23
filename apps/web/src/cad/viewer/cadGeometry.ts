@@ -193,7 +193,7 @@ export function* partCorners(geometry: CadGeometry, explode: number): Generator<
 }
 
 /** Whether a section shows the inside of a part as solid, in the part's own color. */
-export const hasCutFace = ({ isSolid, color }: CadPart) => isSolid === true && color[3] > 0;
+const hasCutFace = ({ isSolid, color }: CadPart) => isSolid === true && color[3] > 0;
 
 /** A part that a section goes through, and the rectangle on the plane around its cut face. */
 export interface CadCut {
