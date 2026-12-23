@@ -70,7 +70,7 @@ const createStore = (gpuLimitBytes: number) => {
     stills,
     gpuLimitBytes,
   });
-  return { ...store, warmUp: stills.warmUp };
+  return { ...store, readStills: stills.warmUp };
 };
 let store = createStore(1024 ** 3);
 
@@ -145,8 +145,10 @@ const page = {
   restart: async (gpuLimitBytes: number, warm: boolean) => {
     store = createStore(gpuLimitBytes);
     host.replaceChildren();
-    if (warm) await store.warmUp();
+    if (warm) await store.readStills();
   },
+  /** What the app does when it is idle after startup. */
+  createViewer: () => store.warmUp(),
   switchTo,
   settle,
   prepare: (id: string) => store.prepare(refOf(id), synced, ""),

@@ -96,6 +96,13 @@ async function runCases(page: Page, size: Size, repeats: number) {
     await page.reload();
     await record("has a still, app just started", first);
   }
+  // The same once the app has been idle, which is when it creates the viewer.
+  for (let run = 0; run < Math.min(repeats, 4); run += 1) {
+    await page.reload();
+    await page.evaluate(() => measure.createViewer());
+    await settle();
+    await record("has a still, app started a moment ago", first);
+  }
   return cases;
 }
 
