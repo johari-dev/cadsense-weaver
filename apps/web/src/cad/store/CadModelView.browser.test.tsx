@@ -120,7 +120,8 @@ async function openApp(first: string) {
     answerRpc(CAD_WS_METHODS.readModel, ({ threadId, source }: CadReadModelInput) => {
       asked.push(threadId);
       const modelId = models.get(threadId);
-      if (!modelId) return Effect.fail(new CadRequestError({ reason: "no-model" }));
+      if (!modelId || source._tag === "local")
+        return Effect.fail(new CadRequestError({ reason: "no-model" }));
       return Effect.succeed({
         modelId,
         source,
