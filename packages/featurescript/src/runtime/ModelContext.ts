@@ -36,6 +36,24 @@ const operationsAt = new WeakMap<GeometryState, ReadonlyMap<string, OperationRec
 export const hasRun = (state: GeometryState, id: FsValue): boolean =>
   operationsAt.get(state)?.has(keyOf(untag(id))) === true;
 
+/** The geometry operation `id` started from, or undefined if it hadn't run by `state`. */
+export const stateBefore = (
+  state: GeometryState,
+  id: readonly string[],
+): GeometryState | undefined => operationsAt.get(state)?.get(keyOf(id))?.before;
+
+/** The geometry operation `id` left behind, or undefined if it hadn't run by `state`. */
+export function stateAfter(state: GeometryState, id: readonly string[]): GeometryState | undefined {
+  let after: GeometryState | undefined;
+  for (
+    let step = lineages.get(state);
+    step && hasRun(step.state, id);
+    step = step.previous ?? undefined
+  )
+    after = step.state;
+  return after;
+}
+
 /**
  * The operation that made an entity created by `createdBy`: the recorded operation whose id is
  * the longest prefix of it (a pattern's copies are created by its id plus an instance name).
@@ -217,6 +235,11 @@ export class ModelContext {
   }
   restore(snapshot: ContextState) {
     this.state = snapshot;
+  }
+  /** Undoes a top-level feature that stopped partway, with everything still open inside it. */
+  undoFeature(snapshot: ContextState) {
+    this.state = snapshot;
+    this.transactions.clear();
   }
 
   /**

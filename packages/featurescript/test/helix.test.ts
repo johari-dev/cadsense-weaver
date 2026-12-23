@@ -17,8 +17,8 @@ import { untag } from "../src/runtime/Value.ts";
  *   cap on its size silently coarsens long helices (one point per turn on a 20000-turn coil).
  * - A start point on the axis, or a spiral that crosses the axis, builds garbage instead of failing.
  * - std's Helix feature measures the start angle from a different x axis than Onshape's, so the
- *   helix starts somewhere else around the circle. Only the default planes' x axes are known, so
- *   alignCanonically refuses other normals rather than guess.
+ *   helix starts somewhere else around the circle, or alignCanonically picks another axis where
+ *   the normal leans or two of its components are equal.
  * - A sweep along the helix twists or self-intersects, losing volume (a tube's volume is its
  *   section area times the path length).
  */
@@ -80,7 +80,7 @@ const measure = (name: string) =>
   ].join("\n");
 const helix = (fields: string) =>
   `opHelix(context, id + "helix", { "direction" : vector(0, 0, 1), "axisStart" : vector(0, 0, 0) * millimeter, "startPoint" : vector(10, 0, 0) * millimeter, ${fields} });`;
-const close = (actual: number[], expected: number[], digits = 6) =>
+const close = (actual: number[], expected: readonly number[], digits = 6) =>
   expected.forEach((value, i) => expect(actual[i]).toBeCloseTo(value, digits));
 
 describe("opHelix", () => {
@@ -301,35 +301,95 @@ describe("std's Helix feature", () => {
     close(r.numbers("end"), [10, 0, 18]);
   });
 
-  it("stops when its axis faces a way whose canonical x axis isn't known (opposite direction)", () => {
-    // Blocked until Onshape's frame for a -z plane is confirmed.
+  it("runs the other way down with the same start", () => {
+    // The start plane faces -Z, whose x axis is +X too.
     const r = stdHelix(
       '"pathType" : PathType.TURNS_PITCH, "revolutions" : 3, "helicalPitch" : 6 * millimeter, "handedness" : Direction.CW, "startAngle" : 0 * degree, "oppositeDirection" : true',
     );
-    expect(r.status).toBe("ERROR");
-    expect(r.fault?.message).toMatch(/alignCanonically/);
+    expect(r.status, r.why).toBe("OK");
+    close(r.numbers("end"), [10, 0, -18]);
   });
 });
 
 describe("alignCanonically", () => {
-  it("gives the default planes their x axes and refuses other normals", () => {
-    const x = (normal: string) =>
-      `alignCanonically(context, plane(vector(1, 2, 3) * millimeter, vector(${normal}), vector(0.6, 0.8, 0) - dot(vector(0.6, 0.8, 0), vector(${normal})) * vector(${normal})))`;
+  it("gives each normal the x axis Onshape does", () => {
+    // Recorded from Onshape: normals along every axis, leaning ones, and ties.
+    const recorded = [
+      [
+        [0, 0, 1],
+        [1, 0, 0],
+      ],
+      [
+        [0, 0, -1],
+        [1, 0, 0],
+      ],
+      [
+        [0, 1, 0],
+        [-1, 0, 0],
+      ],
+      [
+        [0, -1, 0],
+        [1, 0, 0],
+      ],
+      [
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+      [
+        [-1, 0, 0],
+        [0, -1, 0],
+      ],
+      [
+        [1, 2, 0],
+        [-0.8944272, 0.4472136, 0],
+      ],
+      [
+        [-3, 1, 0],
+        [-0.3162278, -0.9486833, 0],
+      ],
+      [
+        [1, 0, 1],
+        [0, 1, 0],
+      ],
+      [
+        [0, 1, 1],
+        [-1, 0, 0],
+      ],
+      [
+        [1, 1, 1],
+        [-0.8164966, 0.4082483, 0.4082483],
+      ],
+      [
+        [-1, 2, 3],
+        [0.9636241, 0.1482499, 0.2223748],
+      ],
+      [
+        [1, -2, -3],
+        [0.9636241, 0.1482499, 0.2223748],
+      ],
+      [
+        [0, -1, 2],
+        [1, 0, 0],
+      ],
+      [
+        [0.001, 0, 1],
+        [0.9999995, 0, -0.001],
+      ],
+      [
+        [2, 1, -0.5],
+        [-0.4234049, 0.8997354, 0.1058512],
+      ],
+    ] as const;
+    const x = (normal: readonly number[]) =>
+      `alignCanonically(context, plane(vector(1, 2, 3) * millimeter, normalize(vector(${normal.join(", ")})), perpendicularVector(normalize(vector(${normal.join(", ")})))))`;
     const r = run(
       [
-        `setVariable(context, "top", ${x("0, 0, 1")}.x);`,
-        `setVariable(context, "front", ${x("0, -1, 0")}.x);`,
-        `setVariable(context, "right", ${x("1, 0, 0")}.x);`,
-        `setVariable(context, "origin", ${x("0, 0, 1")}.origin / millimeter);`,
+        ...recorded.map(([normal], i) => `setVariable(context, "x${i}", ${x(normal)}.x);`),
+        `setVariable(context, "origin", ${x([0, 0, 1])}.origin / millimeter);`,
       ].join("\n"),
     );
     expect(r.status, r.why).toBe("OK");
-    close(r.numbers("top"), [1, 0, 0]);
-    close(r.numbers("front"), [1, 0, 0]);
-    close(r.numbers("right"), [0, 1, 0]);
+    for (const [i, [, axis]] of recorded.entries()) close(r.numbers(`x${i}`), axis);
     close(r.numbers("origin"), [1, 2, 3]);
-    const tilted = run(`${x("0, 0.6, 0.8")};`);
-    expect(tilted.status).toBe("ERROR");
-    expect(tilted.fault?.message).toMatch(/alignCanonically/);
   });
 });

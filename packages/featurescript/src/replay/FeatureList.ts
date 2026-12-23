@@ -1,0 +1,415 @@
+import type { Expression } from "../syntax/Ast.ts";
+import { parseExpression, parseModule } from "../syntax/Parser.ts";
+import { sourceFile } from "../syntax/Source.ts";
+
+/**
+ * A Part Studio's feature list, as Onshape's `/features` returns it, turned into FeatureScript this
+ * runtime can run. Only the fields used here are typed; `btType` ends in a version number, so
+ * types are told apart by the name before it.
+ */
+export interface FeatureListJson {
+  readonly features: readonly FeatureJson[];
+}
+export interface FeatureJson {
+  readonly btType: string;
+  readonly featureId: string;
+  readonly featureType: string;
+  readonly name: string;
+  readonly namespace: string;
+  readonly suppressed: boolean;
+  readonly parameters: readonly ParameterJson[];
+  readonly entities?: readonly SketchEntityJson[];
+  readonly constraints?: readonly SketchConstraintJson[];
+}
+export interface ParameterJson {
+  readonly btType: string;
+  readonly parameterId: string;
+  readonly namespace?: string;
+  readonly enumName?: string;
+  readonly value?: unknown;
+  readonly expression?: string;
+  readonly isInteger?: boolean;
+  readonly queries?: readonly QueryJson[];
+  readonly items?: readonly { readonly parameters: readonly ParameterJson[] }[];
+  readonly featureIds?: readonly string[];
+}
+export interface QueryJson {
+  readonly btType: string;
+  readonly queryString?: string | null;
+  readonly deterministicIds?: readonly string[];
+}
+interface SketchEntityJson {
+  readonly btType: string;
+  readonly entityId: string;
+  readonly isConstruction: boolean;
+  readonly x?: number;
+  readonly y?: number;
+  readonly startParam?: number;
+  readonly endParam?: number;
+  readonly geometry?: { readonly btType: string } & Readonly<Record<string, unknown>>;
+}
+interface SketchConstraintJson {
+  readonly entityId: string;
+  readonly constraintType: string;
+  readonly parameters: readonly ParameterJson[];
+}
+
+/** Something in the feature list this can't turn into FeatureScript, so the feature can't replay. */
+// oxlint-disable-next-line effecttsgo/extends-native-error -- thrown and caught inside this synchronous module.
+class UnreplayableError extends Error {}
+const unreplayable = (what: string): never => {
+  throw new UnreplayableError(`${what} is not supported locally yet.`);
+};
+
+/** `BTMParameterEnum-145` is a `ParameterEnum`; `BTPExpressionCall-240` an `ExpressionCall`. */
+const kindOf = (node: { readonly btType: string }) => node.btType.replace(/^BT[MP]?|-\d+$/g, "");
+const literal = (text: string) => JSON.stringify(text);
+/** A name from the list, going into the source as code. */
+const identifier = (name: unknown): string =>
+  typeof name === "string" && /^[A-Za-z_]\w*$/.test(name)
+    ? name
+    : unreplayable(`The name ${literal(String(name))}`);
+
+/** Whether an expression only names geometry: queries, ids and plain values. */
+function onlyQueries(expression: Expression): boolean {
+  switch (expression.kind) {
+    case "Number":
+    case "String":
+    case "Boolean":
+    case "Identifier":
+      return true;
+    case "Array":
+      return expression.elements.every(onlyQueries);
+    case "Binary":
+      return onlyQueries(expression.left) && onlyQueries(expression.right);
+    case "Member":
+      return onlyQueries(expression.object);
+    case "Call":
+      return (
+        expression.callee.kind === "Identifier" &&
+        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery)$/.test(expression.callee.name) &&
+        expression.args.every(onlyQueries)
+      );
+    default:
+      return false;
+  }
+}
+/** A query from the list, going into the source as code: one expression that can't do anything. */
+function safeQuery(text: string): string {
+  const { expression, diagnostics } = parseExpression(sourceFile("pick", text));
+  return expression && diagnostics.length === 0 && onlyQueries(expression)
+    ? text
+    : unreplayable("A pick written this way");
+}
+
+// ------------------------------------------------------------------ sketch references
+
+/**
+ * The queries behind a sketch's references to other geometry, by `referenceKey`. The feature list
+ * holds only transient ids for those; the queries are in the Part Studio's FeatureScript
+ * representation, recorded with it.
+ */
+export type SketchReferences = ReadonlyMap<string, string>;
+const referenceKey = (featureId: string, constraintId: string, parameterId: string) =>
+  `${featureId}/${constraintId}/${parameterId}`;
+
+/** A node of the FeatureScript representation, a syntax tree. */
+type Tree = { readonly btType: string } & Readonly<Record<string, unknown>>;
+const isTree = (value: unknown): value is Tree =>
+  typeof value === "object" && value !== null && "btType" in value;
+const children = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : isTree(value) ? Object.values(value) : [];
+const nameOf = (value: unknown): string => {
+  if (!isTree(value)) return "";
+  if (kindOf(value) === "Identifier") return String(value["identifier"]);
+  return nameOf(value["name"] ?? value["identifier"]);
+};
+
+/** Reads `skConstraint`'s `external*` queries out of a FeatureScript representation. */
+export function sketchReferences(representation: unknown): SketchReferences {
+  const references = new Map<string, string>();
+  /** Saved picks by the variable the representation assigns each to. */
+  const picks = new Map<string, string>();
+  const print = (node: unknown): string => {
+    if (!isTree(node)) return unreplayable("A sketch reference written this way");
+    switch (kindOf(node)) {
+      case "ExpressionCall":
+        return `${nameOf(node["functionExpression"])}(${children(node["arguments"]).map(print).join(", ")})`;
+      case "ExpressionVarReference":
+        return picks.get(nameOf(node)) ?? nameOf(node);
+      case "ExpressionAccess":
+        return `${print(node["base"])}.${nameOf(node["accessor"])}`;
+      case "ExpressionGroup":
+        return `(${print(node["content"])})`;
+      case "ExpressionOperator":
+        return node["operator"] === "PLUS"
+          ? `(${print(node["operand1"])} + ${print(node["operand2"])})`
+          : unreplayable(`A sketch reference with ${String(node["operator"])}`);
+      case "LiteralArray":
+        return `[${children(node["value"]).map(print).join(", ")}]`;
+      case "LiteralString":
+        return String(node["text"]);
+      case "LiteralNumber":
+        return String(node["text"] || node["value"]);
+      case "LiteralBoolean":
+        return String(node["value"] === true);
+      default:
+        return unreplayable(`A sketch reference holding ${kindOf(node)}`);
+    }
+  };
+  const text = (node: unknown): string | undefined =>
+    isTree(node) && kindOf(node) === "LiteralString"
+      ? (JSON.parse(String(node["text"])) as string)
+      : undefined;
+  const visit = (node: unknown, featureId: string): void => {
+    let inside = featureId;
+    if (isTree(node)) {
+      const kind = kindOf(node);
+      if (kind === "StatementCompressedQuery") {
+        const saved = /^\s*(\w+)\s*=\s*(.*?);?\s*$/s.exec(String(node["query"]));
+        if (saved) picks.set(saved[1]!, saved[2]!);
+      } else if (kind === "StatementAssignment" && isTree(node["lvalue"]))
+        // features.<feature id> = function(id) { ... }
+        inside = nameOf(node["lvalue"]["accessor"]) || featureId;
+      else if (kind === "ExpressionCall" && nameOf(node["functionExpression"]) === "skConstraint") {
+        const [, id, definition] = children(node["arguments"]);
+        for (const entry of isTree(definition) ? children(definition["entries"]) : []) {
+          if (!isTree(entry)) continue;
+          const parameterId = text(entry["key"]);
+          if (parameterId?.startsWith("external"))
+            references.set(
+              referenceKey(featureId, text(id) ?? "", parameterId),
+              print(entry["value"]),
+            );
+        }
+      }
+    }
+    for (const child of children(node)) visit(child, inside);
+  };
+  visit(representation, "");
+  return references;
+}
+
+// ------------------------------------------------------------------ parameters
+
+const UNITS: Readonly<Record<string, string>> = {
+  mm: "millimeter",
+  cm: "centimeter",
+  m: "meter",
+  in: "inch",
+  ft: "foot",
+  yd: "yard",
+  deg: "degree",
+  rad: "radian",
+};
+const UNIT_NAMES = new Set(Object.values(UNITS));
+
+/**
+ * An input's expression as Onshape's dialogs take it, in FeatureScript: a unit may follow its number
+ * (`2.5 mm`, `(32/2) mm`), units have short names, and `#name` reads a variable. Anything else a dialog accepts
+ * (functions, `1 1/2 in`) stops the feature rather than being read as something it isn't.
+ */
+function quantity(expression: string): string {
+  const tokens = [
+    ...expression.matchAll(
+      /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^()]))\s*/gy,
+    ),
+  ];
+  if (tokens.length === 0 || tokens.map((token) => token[0]).join("") !== expression)
+    return unreplayable(`The expression ${literal(expression)}`);
+  /** Whether the last token ended a value a unit can follow: a number, `#name` or `(32/2)`. */
+  let afterValue = false;
+  const parts = tokens.map(({ groups }) => {
+    const { number, variable, word, sign } = groups!;
+    const follows = afterValue;
+    afterValue = number !== undefined || variable !== undefined || sign === ")";
+    if (sign) return sign;
+    if (word) {
+      const unit = UNITS[word] ?? (UNIT_NAMES.has(word) ? word : undefined);
+      if (!unit) return unreplayable(`${word} in the expression ${literal(expression)}`);
+      return follows ? ` * ${unit}` : unit;
+    }
+    if (follows) return unreplayable(`The expression ${literal(expression)}`);
+    return variable ? `getVariable(context, ${literal(variable)})` : number!;
+  });
+  return `(${parts.join("")})`;
+}
+
+const query = (json: QueryJson): string => {
+  const given = json.queryString?.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+  return given ? safeQuery(given) : unreplayable("A pick saved only as a transient id");
+};
+
+function parameterValue(
+  parameter: ParameterJson,
+  reference: (parameterId: string) => string | undefined = () => undefined,
+): string {
+  switch (kindOf(parameter)) {
+    case "ParameterEnum":
+      return parameter.namespace
+        ? unreplayable("An input from another document")
+        : `${identifier(parameter.enumName)}.${identifier(parameter.value)}`;
+    case "ParameterBoolean":
+      return String(parameter.value === true);
+    case "ParameterString":
+      return literal(String(parameter.value));
+    case "ParameterQuantity": {
+      const value = quantity(parameter.expression ?? "");
+      return parameter.isInteger ? `roundWithinTolerance(${value})` : value;
+    }
+    case "ParameterQueryList": {
+      const given = reference(parameter.parameterId);
+      return given === undefined
+        ? `qUnion([${(parameter.queries ?? []).map(query).join(", ")}])`
+        : safeQuery(given);
+    }
+    case "ParameterArray":
+      return `[${(parameter.items ?? []).map((item) => definition(item.parameters)).join(", ")}]`;
+    case "ParameterLookupTablePath":
+      return `lookupTablePath({${Object.entries(parameter.value ?? {})
+        .map(([key, value]) => `${literal(key)} : ${literal(String(value))}`)
+        .join(", ")}})`;
+    case "ParameterFeatureList":
+      return `featureList({${(parameter.featureIds ?? [])
+        .map((id) => `(id + ${literal(id)}) : function(id) { ${functionName(id)}(context, id); }`)
+        .join(", ")}})`;
+    default:
+      return unreplayable(`An input of type ${kindOf(parameter)}`);
+  }
+}
+const definition = (
+  parameters: readonly ParameterJson[],
+  reference?: (parameterId: string) => string | undefined,
+  extra: readonly string[] = [],
+) =>
+  `{${[
+    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, reference)}`),
+    ...extra,
+  ].join(", ")}}`;
+
+// ------------------------------------------------------------------ sketches
+
+/** The call that draws one sketch entity where the feature list has it. */
+function sketchEntity(entity: SketchEntityJson): string {
+  const id = literal(entity.entityId);
+  const construction = `"construction" : ${entity.isConstruction === true}`;
+  const at = (x: unknown, y: unknown) =>
+    Number.isFinite(x) && Number.isFinite(y)
+      ? `vector(${String(x)}, ${String(y)}) * meter`
+      : unreplayable("A sketch entity without a position");
+  if (kindOf(entity) === "SketchPoint")
+    return `skPoint(sketch, ${id}, {"position" : ${at(entity.x, entity.y)}, ${construction}});`;
+  const geometry = entity.geometry;
+  if (!geometry) return unreplayable(`A sketch entity of type ${kindOf(entity)}`);
+  const n = (field: string): number => {
+    const value = geometry[field];
+    return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
+  };
+  const [start, end] = [entity.startParam ?? 0, entity.endParam ?? 0];
+  const whole = kindOf(entity) === "SketchCurve";
+  switch (kindOf(geometry)) {
+    case "CurveGeometryLine": {
+      const point = (t: number) => at(n("pntX") + t * n("dirX"), n("pntY") + t * n("dirY"));
+      return `skLineSegment(sketch, ${id}, {"start" : ${point(start)}, "end" : ${point(end)}, ${construction}});`;
+    }
+    case "CurveGeometryCircle": {
+      if (whole && geometry["clockwise"] === true) return unreplayable("A clockwise sketch circle");
+      if (whole)
+        return `skCircle(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "radius" : ${n("radius")} * meter, ${construction}});`;
+      if (geometry["clockwise"] === true) return unreplayable("A clockwise sketch arc");
+      const point = (t: number) => {
+        const [c, s] = [Math.cos(t) * n("radius"), Math.sin(t) * n("radius")];
+        return at(
+          n("xCenter") + c * n("xDir") - s * n("yDir"),
+          n("yCenter") + c * n("yDir") + s * n("xDir"),
+        );
+      };
+      return `skArc(sketch, ${id}, {"start" : ${point(start)}, "mid" : ${point((start + end) / 2)}, "end" : ${point(end)}, ${construction}});`;
+    }
+    case "CurveGeometryEllipse":
+      if (!whole) return unreplayable("Part of a sketch ellipse");
+      return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}});`;
+    default:
+      return unreplayable(
+        `A sketch ${kindOf(geometry).replace("CurveGeometry", "").toLowerCase()}`,
+      );
+  }
+}
+
+function sketchBody(feature: FeatureJson, references: SketchReferences): string {
+  const lines = [
+    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters)});`,
+    ...(feature.entities ?? []).map(sketchEntity),
+    ...(feature.constraints ?? []).map((constraint) => {
+      const reference = (parameterId: string) =>
+        references.get(referenceKey(feature.featureId, constraint.entityId, parameterId));
+      const type = `"constraintType" : ConstraintType.${identifier(constraint.constraintType)}`;
+      return `skConstraint(sketch, ${literal(constraint.entityId)}, ${definition(constraint.parameters, reference, [type])});`;
+    }),
+    "skSolve(sketch);",
+  ];
+  return lines.join("\n    ");
+}
+
+// ------------------------------------------------------------------ features
+
+const HEADER = `FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n\n`;
+
+/** The generated function that runs a feature. */
+export const functionName = (featureId: string) => `run_${featureId.replace(/\W/g, "_")}`;
+
+/** One feature of the list: the function that runs it in the generated module, or why there's none. */
+export interface ReplayFeature {
+  readonly featureId: string;
+  readonly name: string;
+  readonly featureType: string;
+  readonly unreplayable: string | null;
+}
+
+/**
+ * The module that replays a feature list: one function per feature, each taking the context and the
+ * id the Part Studio's features go under. Suppressed features are left out, as in Onshape.
+ *
+ * `isEnum` tells whether std has an enum. A feature list keeps inputs that std has since replaced
+ * (a revolve's `RevolveType`, next to the `fullRevolve` it reads now); those are left out.
+ */
+export function featureListModule(
+  list: FeatureListJson,
+  isEnum: (name: string) => boolean,
+  references: SketchReferences = new Map(),
+): { readonly source: string; readonly features: readonly ReplayFeature[] } {
+  const functions: string[] = [];
+  const current = (parameters: readonly ParameterJson[]) =>
+    parameters.filter(
+      (parameter) => kindOf(parameter) !== "ParameterEnum" || isEnum(parameter.enumName ?? ""),
+    );
+  const features = list.features
+    .filter((feature) => !feature.suppressed)
+    .map((feature): ReplayFeature => {
+      const { featureId, name, featureType } = feature;
+      const written = (body: string) =>
+        `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
+      let body: string;
+      let problem: string | null = null;
+      try {
+        if (feature.namespace) unreplayable("A custom feature from another document");
+        body =
+          kindOf(feature) === "Sketch"
+            ? sketchBody(feature, references)
+            : `${identifier(featureType)}(context, id + ${literal(featureId)}, ${definition(current(feature.parameters))});`;
+        // A syntax error stops this feature; in the module it would stop them all.
+        const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
+        if (diagnostics.length) unreplayable("An input written this way");
+      } catch (error) {
+        if (!(error instanceof UnreplayableError)) throw error;
+        problem = error.message;
+        body = `throw ${literal(problem)};`;
+      }
+      functions.push(written(body));
+      return { featureId, name, featureType, unreplayable: problem };
+    });
+  return {
+    source: `${HEADER}${functions.join("\n\n")}\n`,
+    features,
+  };
+}

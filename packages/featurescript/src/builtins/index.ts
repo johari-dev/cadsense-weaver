@@ -21,6 +21,7 @@ import { PROBE_BUILTINS } from "./probes.ts";
 import { TOPOLOGY_BUILTINS } from "./topology.ts";
 import { HOLE_BUILTINS } from "./hole.ts";
 import { SURFACE_BUILTINS } from "./surfaces.ts";
+import { SAVED_PICK_BUILTINS } from "./savedPicks.ts";
 import { SKETCH_BUILTINS } from "./sketch.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -69,7 +70,6 @@ export const UNSUPPORTED = [
   "skSpline",
   "skSplineSegment",
   "skText",
-  "unpackQuery",
   "updateSheetMetalGeometry",
   "validateToleranceSchema",
 ] as const satisfies readonly StdBuiltinName[];
@@ -138,6 +138,7 @@ export const createBuiltins = (oc: Oc | null): BuiltinTable =>
     ...BSPLINE_BUILTINS,
     ...SURFACE_BUILTINS,
     ...SKETCH_BUILTINS,
+    ...SAVED_PICK_BUILTINS,
   } satisfies Record<StdBuiltinName, BuiltinImpl | "unsupported">);
 
 /** Names with an implementation, for the test that nothing is both implemented and unsupported. */
@@ -162,4 +163,5 @@ export const IMPLEMENTED: readonly string[] = [
   ...Object.keys(BSPLINE_BUILTINS),
   ...Object.keys(SURFACE_BUILTINS),
   ...Object.keys(SKETCH_BUILTINS),
+  ...Object.keys(SAVED_PICK_BUILTINS),
 ];

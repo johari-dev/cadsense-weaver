@@ -1863,23 +1863,55 @@ describe("sketch constraints", () => {
     );
     expect(invalid.statusEnum).toBe("SKETCH_PARALLEL_INPUT_ERROR");
 
-    const projected = run(
-      sketch([line("l", [0, 0], [10, 1]), constrain("p", "PROJECTED", '"localFirst" : "l"')]),
+    // Outside geometry is found by a query: none there is an error, several stop the run.
+    const outside = (query: string) =>
+      run(
+        sketch([
+          line("l", [0, 0], [10, 1]),
+          constrain("on", "COINCIDENT", `"localFirst" : "l.start", "externalSecond" : ${query}`),
+        ]),
+      );
+    expect(outside("qNothing()").statusEnum).toBe("SKETCH_MISSING_ENTITY");
+    expect(outside('qCreatedBy(makeId("Top"), EntityType.EDGE)').fault).toMatch(
+      /several outside entities/,
     );
-    expect(projected.status).toBe("ERROR");
-    expect(projected.fault).toMatch(/PROJECTED/);
+  });
 
-    const external = run(
-      sketch([
-        line("l", [0, 0], [10, 1]),
-        constrain(
-          "on",
-          "COINCIDENT",
-          '"localFirst" : "l.start", "externalSecond" : qCreatedBy(makeId("Origin"), EntityType.VERTEX)',
-        ),
-      ]),
+  it("holds curves to outside geometry as the sketch sees it", () => {
+    // A 10 mm bore (radius 5) down through a plate from z = 0 to 8, its axis at (20, 10). The line's
+    // start is held where the plate's corner edge (at x = 40, y = 0, along z) pierces the sketch,
+    // its end on the bore's circle, and the circle to the bore's rim. Drawn off all three.
+    // Ways this goes wrong: the reference moves instead of the sketch, or lands off the plane.
+    const plate = [
+      `fCuboid(context, id + "plate", { "corner1" : vector(0, 0, 0) * millimeter, "corner2" : vector(40, 30, 8) * millimeter });`,
+      `fCylinder(context, id + "bore", { "bottomCenter" : vector(20, 10, -1) * millimeter, "topCenter" : vector(20, 10, 9) * millimeter, "radius" : 5 * millimeter });`,
+      `opBoolean(context, id + "cut", { "tools" : qCreatedBy(id + "bore", EntityType.BODY), "targets" : qCreatedBy(id + "plate", EntityType.BODY), "operationType" : BooleanOperationType.SUBTRACTION });`,
+    ].join("\n");
+    const edge = (x: number, y: number, z: number) =>
+      `qContainsPoint(qOwnedByBody(qCreatedBy(id + "plate", EntityType.BODY), EntityType.EDGE), vector(${x}, ${y}, ${z}) * millimeter)`;
+    const r = run(
+      [
+        plate,
+        sketch([
+          line("l", [39, 1], [26, 9]),
+          `skCircle(sketch, "c", { "center" : ${mm(19, 11)}, "radius" : 4 * millimeter });`,
+          constrain("p", "PIERCE", `"localEntity" : "l.start", "externalEdge" : ${edge(40, 0, 4)}`),
+          constrain("r", "PROJECTED", `"localFirst" : "c", "externalSecond" : ${edge(25, 10, 8)}`),
+          constrain("on", "COINCIDENT", '"localFirst" : "l.end", "localSecond" : "c"'),
+        ]),
+        at("start", "l", 0),
+        at("end", "l", 1),
+        circleOf("c", "c"),
+      ].join("\n"),
     );
-    expect(external.fault).toMatch(/external/i);
+    expect(r.status, r.exceptions).toBe("OK");
+    const [start, end, center] = [r.vector("start"), r.vector("end"), r.vector("cCenter")];
+    expect(start[0]).toBeCloseTo(40, 6);
+    expect(start[1]).toBeCloseTo(0, 6);
+    expect(center[0]).toBeCloseTo(20, 6);
+    expect(center[1]).toBeCloseTo(10, 6);
+    expect(r.number("cRadius")).toBeCloseTo(5, 6);
+    expect(Math.hypot(end[0]! - 20, end[1]! - 10)).toBeCloseTo(5, 6);
   });
 });
 
@@ -2442,8 +2474,8 @@ describe("sketch entities", () => {
     // skConstraint narrows the type and dimension value where FeatureScript hands them over.
     const constrained = (type: string, fields = '"localFirst" : "l"') =>
       run(sketch([line("l", [0, 0], [10, 1]), constrain("c", type, fields)]));
-    expect(constrained("OFFSET").fault).toMatch(
-      /Sketch constraint OFFSET is not supported locally/,
+    expect(constrained("FREEZE").fault).toMatch(
+      /Sketch constraint FREEZE is not supported locally/,
     );
     expect(constrained("NONE").statusEnum).toBe("SKETCH_CONSTRAINT_UNKNOWN");
     expect(constrained("LENGTH").statusEnum).toBe("SKETCH_DIMENSION_DIST_ERROR");

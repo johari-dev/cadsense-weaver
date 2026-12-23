@@ -1,6 +1,6 @@
 import type { Entity } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { curveKind, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import { planeFacing, curveKind, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { FsMap, untag, type FsArray } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
@@ -74,7 +74,7 @@ function inferred(call: BuiltinCall, oc: Oc, entity: Entity, type: string): Fram
       );
     const props = properties(oc, entity.shape, 2, call.unsupported);
     const position = surface.Plane().Position();
-    const normal = xyz(position.Direction());
+    const normal = planeFacing(surface.Plane());
     return {
       origin: xyz(props.CentreOfMass()),
       x: xyz(position.XDirection()),
@@ -150,7 +150,7 @@ function axisOf(call: BuiltinCall, oc: Oc, entity: Entity | undefined): Vec3 {
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
     const kind = surfaceKind(surface);
     if (kind === "Plane") {
-      const normal = xyz(surface.Plane().Axis().Direction());
+      const normal = planeFacing(surface.Plane());
       return isReversed(entity.shape) ? scaled(normal, -1) : normal;
     }
     if (kind === "Cylinder") return xyz(surface.Cylinder().Axis().Direction());

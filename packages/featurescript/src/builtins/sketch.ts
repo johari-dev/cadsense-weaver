@@ -8,16 +8,25 @@ import {
   type SketchConstraint,
   type SketchEntity,
   type SketchPlane,
+  type SketchRef,
   type Vec2,
 } from "../geometry/Sketch.ts";
 import { checkConstraint, solveConstraints } from "../geometry/SketchSolver.ts";
 import type { Entity } from "../geometry/Model.ts";
-import { ShapeSet, type Oc } from "../geometry/occt.ts";
+import { ShapeSet, subShapes, type Oc, type Shape } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsBuiltin, FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map, number } from "./args.ts";
 import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
+import {
+  gap,
+  piercings,
+  projected,
+  projectedEnds,
+  sections,
+  type Drawn,
+} from "./sketchReferences.ts";
 import { regenError, stdPlane } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -192,6 +201,20 @@ export function ownerPlane(
   return null;
 }
 
+/** The edges, by entity id, of the solid or surface face a sketch is drawn on; none on a plane. */
+function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): ReadonlyMap<string, Shape> {
+  const outline = new Map<string, Shape>();
+  for (const face of on) {
+    if (face.type !== "FACE" || face.construction) continue;
+    const edges = new ShapeSet<true>(oc);
+    for (const edge of subShapes(oc, face.shape, "EDGE")) edges.set(edge, true);
+    for (const entity of model.geometry.entities.values())
+      if (entity.type === "EDGE" && entity.body === face.body && edges.has(entity.shape))
+        outline.set(entity.id, entity.shape);
+  }
+  return outline;
+}
+
 /** Planes that are the same plane, whichever way their normals and axes point. */
 function coplanar(p: SketchPlane, q: SketchPlane): boolean {
   const [a, b] = [p.normal, q.normal];
@@ -219,83 +242,190 @@ function recordOwnerPlane(
 
 const DIRECTIONS = ["MINIMUM", "HORIZONTAL", "VERTICAL"] as const;
 const ALIGNMENTS = ["UNSPECIFIED", "ALIGNED", "ANTI_ALIGNED"] as const;
-/** References `skConstraint` resolves; any other `local*` or `external*` field stops the run. */
-const REFERENCE_FIELDS = ["localFirst", "localSecond", "localMirror"] as const;
+/** Constraint fields holding what it relates, first and second; others stop the run. */
+const FIRST = ["localFirst", "localEntity1", "localOffset", "localCurve", "localEntity"] as const;
+const SECOND = ["localSecond", "localEntity2", "localMaster"] as const;
+const EXTERNAL_FIRST = ["externalFirst", "externalEntity1"] as const;
+const EXTERNAL_SECOND = [
+  "externalSecond",
+  "externalEntity2",
+  "externalVertex",
+  "externalEdge",
+  "externalFace",
+] as const;
+const REFERENCE_FIELDS: readonly string[] = [
+  ...FIRST,
+  ...SECOND,
+  ...EXTERNAL_FIRST,
+  ...EXTERNAL_SECOND,
+  "localMirror",
+  // The edge an `externalVertex` ends; the vertex says it all.
+  "externalVertexEdge",
+];
+
+/** How far a reference may be from the drawing and still be the one it was drawn to, in meters. */
+const ON_DRAWING = 1e-7;
+
+/**
+ * What a constraint's reference to outside geometry is in the sketch, added to its `externals`.
+ * `drawn` is the sketch's side of the constraint: where a reference could mean several things (an
+ * edge's two ends, the two sides of a cylinder), it's the one the sketch was drawn on, and the run
+ * stops when it was drawn on none.
+ */
+function externalRef(
+  call: BuiltinCall,
+  { sketch, model }: SketchHandle,
+  type: string,
+  query: FsValue,
+  drawn: SketchRef | null,
+): SketchRef {
+  const oc = model.oc!;
+  const [entity, ...others] = resolve(call, model, oc, query);
+  if (!entity) return regenError(call, "SKETCH_MISSING_ENTITY");
+  if (others.length)
+    return call.unsupported(
+      "A sketch constraint on several outside entities is not supported locally yet.",
+    );
+  const own = sketch.entities.find((candidate) => candidate.id === drawn?.entity) ?? null;
+  const point = own && drawn ? partOf(own, drawn.part) : null;
+  const nearestOf = (choices: readonly Drawn[]): Drawn => {
+    const target: SketchEntity | Drawn | null = point ? { kind: "point", position: point } : own;
+    const [first] = choices;
+    if (choices.length === 1) return first!;
+    const on = choices.filter((choice) => target && gap(choice, target) < ON_DRAWING);
+    return on.length === 1
+      ? on[0]!
+      : call.unsupported(
+          `A sketch ${type} constraint could mean ${choices.length} places on the outside geometry, and the sketch isn't drawn on one of them.`,
+        );
+  };
+  const asPoints = (positions: readonly Vec2[] | null) =>
+    positions?.length
+      ? nearestOf(positions.map((position) => ({ kind: "point" as const, position })))
+      : null;
+  const seen =
+    type === "PIERCE"
+      ? asPoints(piercings(oc, sketch.plane, entity))
+      : type === "INTERSECTED"
+        ? ((cuts) => cuts && nearestOf(cuts))(sections(oc, sketch.plane, entity))
+        : type === "PROJECTED" && point && entity.type === "EDGE"
+          ? asPoints(projectedEnds(oc, sketch.plane, entity))
+          : projected(oc, sketch.plane, entity);
+  if (!seen)
+    return call.unsupported(
+      `A sketch ${type} constraint on this outside ${entity.type.toLowerCase()} is not supported locally yet.`,
+    );
+  const id = `external ${sketch.externals.length}`;
+  sketch.externals.push({ ...seen, id, construction: true });
+  sketch.constraints.push({
+    id,
+    type: "FIX",
+    first: { entity: id, part: null },
+    second: null,
+    mirror: null,
+    direction: "MINIMUM",
+    alignment: "UNSPECIFIED",
+  });
+  return { entity: id, part: null };
+}
+/** Where a sketch point is drawn: a point entity, or the named end or center of a curve. */
+function partOf(entity: SketchEntity, part: SketchRef["part"]): Vec2 | null {
+  if (entity.kind === "point") return entity.position;
+  if (part === "start" && "start" in entity) return entity.start;
+  if (part === "end" && "end" in entity) return entity.end;
+  return part === "center" && "center" in entity ? entity.center : null;
+}
+
+/** Types that relate a sketch curve or point to outside geometry it lies on. */
+const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
 /**
  * Reads an `skConstraint` definition, resolving its references against the sketch's entities and
- * narrowing its type to one the solver handles.
+ * the model, and narrowing its type to one the solver handles.
  */
 function constraintOf(
   call: BuiltinCall,
-  sketch: Sketch,
+  handle: SketchHandle,
   id: string,
   definition: FsMap,
 ): SketchConstraint {
+  const { sketch } = handle;
+  const given = String(untag(definition.getField("constraintType")));
   for (const [key] of definition.entries()) {
     const name = String(untag(key));
-    if (name.startsWith("external"))
-      return call.unsupported(
-        `Sketch constraints on external references (${name}) are not supported locally yet.`,
-      );
-    if (name.startsWith("local") && !REFERENCE_FIELDS.some((field) => field === name))
+    if (/^(local|external)/.test(name) && !REFERENCE_FIELDS.includes(name))
       return call.unsupported(`The sketch constraint field ${name} is not supported locally yet.`);
   }
-  const ref = (field: (typeof REFERENCE_FIELDS)[number]) => {
+  const ref = (field: string) => {
     const name = untag(definition.getField(field));
     if (name === undefined) return null;
     return sketch.ref(String(name)) ?? regenError(call, "SKETCH_MISSING_ENTITY");
   };
+  const anyOf = (fields: readonly string[]) =>
+    fields.reduce<SketchRef | null>((found, field) => found ?? ref(field), null);
+  const outside = (fields: readonly string[], drawn: SketchRef | null) => {
+    const field = fields.find((name) => definition.getField(name) !== undefined);
+    return field === undefined
+      ? null
+      : externalRef(call, handle, given, definition.getField(field), drawn);
+  };
   const value = (field: string) => {
-    const given = definition.getField(field);
-    return given === undefined ? null : magnitude(call, given, field);
+    const held = definition.getField(field);
+    return held === undefined ? null : magnitude(call, held, field);
   };
   const choice = <T extends string>(field: string, options: readonly T[]): T => {
-    const given = untag(definition.getField(field)) ?? options[0];
-    const known = options.find((option) => option === given);
+    const held = untag(definition.getField(field)) ?? options[0];
+    const known = options.find((option) => option === held);
     return known ?? call.fail(`${field} must be one of ${options.join(", ")}.`);
   };
-  const [first, second, mirror] = [ref("localFirst"), ref("localSecond"), ref("localMirror")];
+  const [localFirst, localSecond] = [anyOf(FIRST), anyOf(SECOND)];
   // Std leaves a dimension's value undefined when its units are wrong.
   const [length, angle] = [value("length"), value("angle")];
   const fields = {
     id,
-    first,
-    second,
-    mirror,
+    first: localFirst ?? outside(EXTERNAL_FIRST, localSecond),
+    second: localSecond ?? outside(EXTERNAL_SECOND, localFirst),
+    mirror: ref("localMirror"),
     direction: choice("direction", DIRECTIONS),
     alignment: choice("alignment", ALIGNMENTS),
   };
-  const type = String(untag(definition.getField("constraintType")));
-  const geometric = GEOMETRIC_CONSTRAINT_TYPES.find((known) => known === type);
+  if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
+  // A diameter measured from a centerline: the point or line is half of it away.
+  if (given === "CENTERLINE_DIMENSION") {
+    if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
+    return { ...fields, type: "DISTANCE", length: length / 2 };
+  }
+  const geometric = GEOMETRIC_CONSTRAINT_TYPES.find((known) => known === given);
   if (geometric) return { ...fields, type: geometric };
-  if (type === "ANGLE") {
+  if (given === "ANGLE") {
     if (angle === null) return regenError(call, "SKETCH_DIMENSION_FAILED");
     if (!Number.isFinite(angle)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
-    return { ...fields, type, angle };
+    return { ...fields, type: given, angle };
   }
-  const dimension = DIMENSION_TYPES.find((known) => known === type);
+  const dimension = DIMENSION_TYPES.find((known) => known === given);
   if (dimension) {
     if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
     if (!Number.isFinite(length)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
     return { ...fields, type: dimension, length };
   }
-  if (type === "NONE") return regenError(call, "SKETCH_CONSTRAINT_UNKNOWN");
-  return call.unsupported(`Sketch constraint ${type} is not supported locally yet.`);
+  if (given === "NONE") return regenError(call, "SKETCH_CONSTRAINT_UNKNOWN");
+  return call.unsupported(`Sketch constraint ${given} is not supported locally yet.`);
 }
 
 export const SKETCH_BUILTINS = {
   newSketch: ([ctx, id, value], call) => {
-    const { model } = kernel(call, ctx);
-    const plane = map(call, value, "value").getField("sketchPlane");
+    const { model, oc } = kernel(call, ctx);
+    const definition = map(call, value, "value");
+    const plane = definition.getField("sketchPlane");
     if (untag(plane) instanceof FsMap === false)
       return call.unsupported(
         "Sketching on a face query is not supported locally yet; pass a Plane (e.g. from evPlane).",
       );
-    return new FsBuiltin<SketchHandle>({
-      sketch: new Sketch(idOf(id), sketchPlane(call, plane)),
-      model,
-    });
+    const sketch = new Sketch(idOf(id), sketchPlane(call, plane));
+    const on = definition.getField("planeReference");
+    if (on !== undefined && untag(definition.getField("disableImprinting")) !== true)
+      sketch.outline = outlineOf(oc, model, resolve(call, model, oc, on));
+    return new FsBuiltin<SketchHandle>({ sketch, model });
   },
   isSketch: ([value]) =>
     value instanceof FsBuiltin &&
@@ -362,9 +492,10 @@ export const SKETCH_BUILTINS = {
     return undefined;
   },
   skConstraint: ([sketch, id, value], call) => {
-    const { sketch: target } = sketchOf(call, sketch);
-    const constraint = constraintOf(call, target, String(untag(id)), map(call, value, "value"));
-    const problem = checkConstraint(target.entities, constraint);
+    const handle = sketchOf(call, sketch);
+    const { sketch: target } = handle;
+    const constraint = constraintOf(call, handle, String(untag(id)), map(call, value, "value"));
+    const problem = checkConstraint([...target.entities, ...target.externals], constraint);
     if (problem)
       return "error" in problem
         ? regenError(call, problem.error)
@@ -379,8 +510,13 @@ export const SKETCH_BUILTINS = {
       const placed = guess ? withGuess(entity, guess) : entity;
       return typeof placed === "string" ? call.unsupported(placed) : placed;
     });
-    const solved = solveConstraints(entities, target.constraints, call.unsupported);
-    if (!solved) return regenError(call, "SKETCH_SOLVE_FAILED");
+    const settled = solveConstraints(
+      [...entities, ...target.externals],
+      target.constraints,
+      call.unsupported,
+    );
+    if (!settled) return regenError(call, "SKETCH_SOLVE_FAILED");
+    const solved = settled.slice(0, entities.length);
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");
     const oc = model.oc!;

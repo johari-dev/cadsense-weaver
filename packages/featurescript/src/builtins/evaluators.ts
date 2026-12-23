@@ -4,7 +4,15 @@ import { faceSurfaceDefinition } from "./surfaces.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import { faceRegion, filletRadius, onFace, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import {
+  planeFacing,
+  curveKind,
+  subShapes,
+  surfaceKind,
+  xyz,
+  type Oc,
+  type Shape,
+} from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, FsTagged, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
@@ -938,7 +946,7 @@ export const EVALUATOR_BUILTINS = {
       );
     if (kind === "Plane") {
       const position = surface.Plane().Position();
-      const normal = xyz(position.Direction());
+      const normal = planeFacing(surface.Plane());
       return stdPlane(
         call,
         xyz(position.Location()),

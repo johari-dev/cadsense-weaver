@@ -428,6 +428,8 @@ function compile(
   const lines = a?.kind === "line" && b?.kind === "line";
   const aligns =
     type === "PARALLEL" ||
+    // A line's length is the same whichever way it's measured.
+    (type === "LENGTH" && constraint.direction === "MINIMUM") ||
     (type === "COINCIDENT" && lines) ||
     (type === "DISTANCE" &&
       (lines ||
@@ -670,6 +672,38 @@ function compile(
       const mirror = constraint.mirror ? layout.resolve(constraint.mirror) : undefined;
       if (mirror?.kind !== "line") return error("SKETCH_MIRROR_CONSTRAINT_FAILED");
       return mirrored(a, b, mirror) ?? error("SKETCH_MIRROR_CONSTRAINT_FAILED");
+    }
+    case "QUADRANT": {
+      // A point on a circle straight above, below or beside its center, whichever it's drawn nearest.
+      const onCircle = pair(a, b, "point", "circle");
+      if (!onCircle)
+        return {
+          unsupported:
+            "A QUADRANT constraint on anything but a circle is not supported locally yet.",
+        };
+      const [{ point }, circle] = onCircle;
+      return nearest(
+        [0, 1].flatMap((axis) =>
+          [1, -1].map((sign) => {
+            const off = [0, 1].map((k) => (x: Vars) => {
+              const reach = k === axis ? sign * x[circle.radius]! : 0;
+              return point.at(x)[k]! - circle.center.at(x)[k]! - reach;
+            });
+            return {
+              residuals: off.map((f) => residual([point, ...circleParts(circle)], f)),
+              off: Math.hypot(...off.map((f) => f(x0))),
+            };
+          }),
+        ),
+      );
+    }
+    case "OFFSET": {
+      // An offset curve keeps its original's direction or center; a dimension sets how far it is.
+      const lines = pair(a, b, "line", "line");
+      if (lines) return nearest(angleBetween(...lines, ALIGNMENTS.UNSPECIFIED, x0), ZERO_ANGLE);
+      const circles = pair(a, b, "circle", "circle");
+      if (circles) return only(...coincide(circles[0].center, circles[1].center));
+      return { unsupported: "Offsets of this sketch curve are not supported locally yet." };
     }
     case "NORMAL": {
       // A line normal to a circle or arc passes through its center.

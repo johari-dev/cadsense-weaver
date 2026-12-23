@@ -122,6 +122,12 @@ export interface FeatureStep {
   readonly module: ModuleInstance;
   readonly feature: string;
   readonly definition?: FsMap;
+  /**
+   * The feature's own id, for a replayed feature: `feature` is then a function that takes the
+   * context and the Part Studio's id and runs the feature under it (see `featureListModule`).
+   * Without one the step runs as `Feature1`, `Feature2`, ...
+   */
+  readonly id?: string;
 }
 
 /** Several features run in order in one context, like a Part Studio's feature list. */
@@ -217,6 +223,10 @@ export class FeatureScriptRuntime {
     options: {
       readonly base?: Uint8Array;
       readonly connectors?: readonly PickedConnector[];
+      /** Called with the context after each step, before the next one runs. */
+      readonly after?: (context: FsValue, index: number) => void;
+      /** Leave out a step that faults and go on, to see what else would; otherwise the run ends. */
+      readonly skipFaults?: boolean;
     } = {},
   ): PartStudioRun {
     const context = this.callStd("context.fs", "newContext");
@@ -244,13 +254,19 @@ export class FeatureScriptRuntime {
     let geometryBeforeLast = model.geometry;
     for (const [index, step] of steps.entries()) {
       geometryBeforeLast = model.geometry;
+      const before = model.snapshot();
       const consoleStart = this.interpreter.console.length;
       const noticesStart = this.interpreter.notices.length;
-      const id = this.callStd("context.fs", "makeId", [`Feature${index + 1}`]);
+      const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
       let fault: RunFault | null = null;
       try {
         const feature = this.interpreter.topLevelValue(step.module, step.feature);
-        this.interpreter.callFunction(feature, [context, id, step.definition ?? FsMap.empty]);
+        this.interpreter.callFunction(
+          feature,
+          step.id === undefined
+            ? [context, id, step.definition ?? FsMap.empty]
+            : [context, this.callStd("context.fs", "newId")],
+        );
       } catch (error) {
         if (error instanceof FsFault)
           fault = { reason: error.reason, message: error.message, stack: error.fsStack };
@@ -299,10 +315,11 @@ export class FeatureScriptRuntime {
           })),
       });
       if (fault) {
-        // A fault skips std's own rollback; undo the feature's partial geometry the same way.
-        model.geometry = geometryBeforeLast;
-        break;
+        // A fault skips std's own rollback; undo what the feature got done the same way.
+        model.undoFeature(before);
+        if (!options.skipFaults) break;
       }
+      options.after?.(context, index);
     }
     return {
       features: results,

@@ -14,6 +14,7 @@ import {
 import { distance } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  planeFacing,
   curveKind,
   ShapeSet,
   subShapes,
@@ -50,6 +51,7 @@ import {
   touchesSeam,
 } from "./faceEdit.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
+import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError } from "./std.ts";
 import { requireValid } from "./validity.ts";
 import {
@@ -326,7 +328,7 @@ function facesOf(model: ModelContext, entities: readonly Entity[]): Entity[] {
 function planarNormal(oc: Oc, face: Shape): Vec3 | null {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
   if (surfaceKind(surface) !== "Plane") return null;
-  const normal = xyz(surface.Plane().Axis().Direction());
+  const normal = planeFacing(surface.Plane());
   return String(face.Orientation()) === "TopAbs_REVERSED"
     ? [-normal[0], -normal[1], -normal[2]]
     : normal;
@@ -1219,27 +1221,31 @@ export const OPERATION_BUILTINS = {
       if (Math.min(...offsets) < -1e-9 && Math.max(...offsets) > 1e-9)
         return regenError(call, "REVOLVE_FAILED");
     }
-    const solids = faces.map((face) => {
+    const profiles = profilesOf(oc, model.geometry, faces);
+    if (!profiles) return regenError(call, "REVOLVE_FAILED");
+    const solids = profiles.map((profile) => {
       const start = new oc.gp_Trsf();
       start.SetRotation(ax1, -back);
-      const base = back
-        ? new oc.BRepBuilderAPI_Transform(face.shape, start, true, false).Shape()
-        : face.shape;
+      const placed = new oc.BRepBuilderAPI_Transform(profile.face, start, true, false);
       return attempt(call, "REVOLVE_FAILED", () => {
-        const revol = new oc.BRepPrimAPI_MakeRevol(base, ax1, total, true);
+        // Sweeping `placed` itself, not another copy of it, keeps its parts the ones it's asked about.
+        const revol = new oc.BRepPrimAPI_MakeRevol(placed.Shape(), ax1, total, false);
         const shape = revol.Shape();
         if (!full) {
           for (const cap of subShapes(oc, revol.FirstShape(), "FACE")) caps.set(cap, "START");
           for (const cap of subShapes(oc, revol.LastShape(), "FACE")) caps.set(cap, "END");
         }
-        return shape;
+        const origin = sweptOrigins(oc, profile, (part) => placed.ModifiedShape(part), revol, {
+          closed: full,
+        });
+        return { shape, origin };
       });
     });
     model.geometry = addBodies(
       oc,
       model.geometry,
-      solids.map((shape) => ({
-        shape,
+      solids.map((solid) => ({
+        ...solid,
         bodyType: "SOLID" as const,
         createdBy: idOf(id),
         annotate: (s: Shape) => ({ cap: caps.get(s) ?? null }),

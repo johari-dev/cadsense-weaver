@@ -66,6 +66,33 @@ export interface Entity {
   readonly frame?: Frame;
 }
 
+/**
+ * How an operation made an entity, in the terms Onshape's saved picks describe one:
+ * - `SWEPT`: swept from a profile's face (a body), edge (a face) or vertex (an edge);
+ * - `START`, `END`: a copy of the profile's face, edge or vertex on the first or last cap;
+ * - `IMPRINT`: part of a sketch's regions, cut from sketch curves;
+ * - `COPY`: a pattern's copy of another entity, its seed;
+ * - `INTERSECT`: an edge between two faces that didn't meet before: a new one, or one between faces
+ *   of different bodies.
+ */
+export interface Origin {
+  readonly kind: "SWEPT" | "START" | "END" | "IMPRINT" | "INTERSECT" | "COPY";
+  readonly type: EntityType;
+  /** The operation's id. */
+  readonly operation: readonly string[];
+  /**
+   * What it was made from: the profile's vertex or edges (every one of them for a cap or body), the
+   * sketch curves (those meeting at a region's corner), or the two faces an edge lies between, as
+   * the operation left them.
+   */
+  readonly from: readonly string[];
+  /**
+   * For a sketch region where the edges of the sketch's face cut in too: which of the regions the
+   * sketch's own curves make it's part of, or null for the rest of the face.
+   */
+  readonly loop?: number | null;
+}
+
 /** Everything geometric in a context. Immutable, so rolling back a feature is keeping a reference. */
 export interface GeometryState {
   readonly entities: ReadonlyMap<string, Entity>;
@@ -77,9 +104,27 @@ export interface GeometryState {
    * outlive their entities, so a chain of operations can be followed back.
    */
   readonly lineage: ReadonlyMap<string, readonly string[]>;
+  /**
+   * The part of `lineage` that is the same thing going on: a split's pieces and the whole, a merge
+   * and what went into it, always of one type. A fillet's face isn't its edge, a cut body isn't its
+   * tool, a copy isn't its seed. Saved picks follow this, so one never lands on something else.
+   */
+  readonly continued: ReadonlyMap<string, readonly string[]>;
+  /**
+   * For each entity id, how it was made, where the operation says, first way first (a tool's edge is
+   * also where a boolean put it on its target's face). Entries outlive their entities, so a saved
+   * pick can name one that later operations changed.
+   */
+  readonly origins: ReadonlyMap<string, readonly Origin[]>;
 }
 
-export const emptyGeometry: GeometryState = { entities: new Map(), next: 1, lineage: new Map() };
+export const emptyGeometry: GeometryState = {
+  entities: new Map(),
+  next: 1,
+  lineage: new Map(),
+  continued: new Map(),
+  origins: new Map(),
+};
 
 /** `lineage` with `id` also coming from `sources` (never from itself). */
 function descend(
@@ -220,6 +265,11 @@ interface NewBody {
   readonly frame?: Frame;
   /** Ids of existing entities a new entity copies (a pattern's copy names its seed's entities). */
   readonly sources?: (shape: Shape, type: EntityType) => readonly string[];
+  /** How the operation made a new entity (see {@link Origin}), if it can tell. */
+  readonly origin?: (
+    shape: Shape,
+    type: EntityType,
+  ) => Omit<Origin, "type" | "operation"> | undefined;
 }
 
 /** Adds brand-new bodies (and their topology), created by one operation. */
@@ -230,13 +280,24 @@ export function addBodies(
 ): { state: GeometryState; ids: string[] } {
   const entities = new Map(state.entities);
   const lineage = new Map(state.lineage);
+  const origins = new Map(state.origins);
   let next = state.next;
   const ids: string[] = [];
   for (const body of bodies) {
     assertValid(oc, body.shape, body.bodyType, body.createdBy);
     const bodyId = `T${next++}`;
     ids.push(bodyId);
-    if (body.sources) descend(lineage, bodyId, body.sources(body.shape, "BODY"));
+    const recordOrigin = (id: string, shape: Shape, type: EntityType) => {
+      const origin = body.origin?.(shape, type);
+      if (origin) origins.set(id, [{ ...origin, type, operation: body.createdBy }]);
+    };
+    recordOrigin(bodyId, body.shape, "BODY");
+    const copyOf = (id: string, shape: Shape, type: EntityType) => {
+      const from = body.sources?.(shape, type) ?? [];
+      descend(lineage, id, from);
+      if (from.length) origins.set(id, [{ kind: "COPY", type, operation: body.createdBy, from }]);
+    };
+    copyOf(bodyId, body.shape, "BODY");
     const make = (shape: Shape, type: EntityType, id: string): Entity => ({
       id,
       type,
@@ -263,10 +324,11 @@ export function addBodies(
       for (const shape of shapes) {
         const id = `T${next++}`;
         entities.set(id, make(shape, type, id));
-        if (body.sources) descend(lineage, id, body.sources(shape, type));
+        recordOrigin(id, shape, type);
+        copyOf(id, shape, type);
       }
   }
-  return { state: { entities, next, lineage }, ids };
+  return { state: { entities, next, lineage, continued: state.continued, origins }, ids };
 }
 
 /** Removes bodies and everything they own. */
@@ -276,6 +338,8 @@ export function removeBodies(state: GeometryState, bodyIds: readonly string[]): 
     entities: new Map([...state.entities].filter(([, entity]) => !gone.has(entity.body))),
     next: state.next,
     lineage: state.lineage,
+    continued: state.continued,
+    origins: state.origins,
   };
 }
 
@@ -289,6 +353,12 @@ interface Replacement {
    * identity), or the earliest in `keepIds` that contributes at all (union keeps the first tool's).
    */
   readonly keepIdBy?: "most" | "earliest";
+  /**
+   * For a cut: which of `keepIds` a result is a piece of. Without it that's worked out from the faces
+   * they share, which can't tell a target the cut removed from the neighbour it stood on; so it is
+   * where this can't tell and returns undefined.
+   */
+  readonly pieceOf?: (result: Shape) => readonly string[] | undefined;
   /** Result body shapes; a moved mate connector brings its moved frame. */
   readonly results: readonly {
     readonly shape: Shape;
@@ -317,12 +387,16 @@ export function replaceBodies(
 ): { state: GeometryState; ids: string[] } {
   const consumed = new Set(replacement.consumed);
   // In creation order, so when entities merge into one shape the oldest keeps its id, however
-  // earlier operations happened to reinsert them.
+  // earlier operations happened to reinsert them. A cut's targets come before its tools: a tool's
+  // face lying against a target's doesn't take that one over.
+  const kept = (body: string) => replacement.keepIds.includes(body);
   const old = [...state.entities.values()]
     .filter((entity) => consumed.has(entity.body) && entity.type !== "BODY")
-    .sort((a, b) => a.order - b.order);
+    .sort((a, b) => Number(kept(b.body)) - Number(kept(a.body)) || a.order - b.order);
   const entities = new Map([...state.entities].filter(([, entity]) => !consumed.has(entity.body)));
   const lineage = new Map(state.lineage);
+  const continued = new Map(state.continued);
+  const madeAs = new Map(state.origins);
   let next = state.next;
   const ids: string[] = [];
   const usedBodyIds = new Set<string>();
@@ -377,13 +451,24 @@ export function replaceBodies(
   // pieces continue in every piece).
   const ownedElsewhere = (body: string, index: number) =>
     ownSources.some((set, other) => other !== index && set.has(body));
-  const sourceBodies = ownSources.map((set) => new Set(set));
+  const pieces = replacement.results.map(({ shape }) => {
+    const found = replacement.pieceOf?.(shape);
+    return found && new Set(found);
+  });
+  /** Whether a body that could go on in this result isn't in it, only against it. */
+  const onlyTouches = (body: string, index: number) => {
+    const piece = pieces[index];
+    return piece
+      ? kept(body) && !piece.has(body)
+      : !ownSources[index]!.has(body) && ownedElsewhere(body, index);
+  };
+  const sourceBodies = ownSources.map((set, index) => new Set(pieces[index] ?? set));
   for (const image of images) {
     const bodies = [...imageBodies.get(image)!];
     const holders = holdersOf(image);
     if (bodies.length < 2 || holders.length !== 1) continue;
     const index = holders[0]!;
-    if (bodies.some((body) => ownedElsewhere(body, index))) continue;
+    if (pieces[index] || bodies.some((body) => ownedElsewhere(body, index))) continue;
     for (const body of bodies) sourceBodies[index]!.add(body);
   }
   /**
@@ -462,7 +547,7 @@ export function replaceBodies(
     };
     // New sub-shape -> the old entities it continues (itself or modified, not generated).
     const continues = new ShapeSet<Entity[]>(oc);
-    const continued = (shape: Shape, entity: Entity) => {
+    const carryOn = (shape: Shape, entity: Entity) => {
       if (present.has(shape)) continues.set(shape, [...(continues.get(shape) ?? []), entity]);
     };
     for (const entity of old) {
@@ -476,10 +561,11 @@ export function replaceBodies(
       const modified = allModified.filter((shape) => present.has(shape));
       for (const shape of modified.length ? modified : [entity.shape]) {
         cameFrom(shape, entity);
-        continued(shape, entity);
+        carryOn(shape, entity);
       }
       // An entity an earlier body continued can't continue here too; another may claim the shape.
-      if (usedIds.has(entity.id)) continue;
+      // Nor can one of a body that only touches this result: the face they share has its own there.
+      if (usedIds.has(entity.id) || onlyTouches(entity.body, index)) continue;
       if (modified.length === 0 && present.has(entity.shape) && !assigned.has(entity.shape))
         assigned.set(entity.shape, { id: entity.id, from: entity });
       for (const shape of modified)
@@ -513,6 +599,12 @@ export function replaceBodies(
         shapes.flatMap((shape) => (origins.get(shape) ?? []).map((origin) => origin.body)),
       ),
     );
+    // Not the tools a body was cut with, nor another body it only touches.
+    descend(
+      continued,
+      bodyId,
+      replacement.keepIds.filter((body) => sourceBodies[index]!.has(body)),
+    );
     const bodyCreatedBy = keptEntity?.createdBy ?? replacement.createdBy;
     const sources = [...sourceBodies[index]!].flatMap((body) => state.entities.get(body) ?? []);
     entities.set(bodyId, {
@@ -539,6 +631,8 @@ export function replaceBodies(
       order: keptEntity?.order ?? next,
       ...(result.frame ? { frame: result.frame } : {}),
     });
+    /** The ids of the result's faces along each of its edges; faces come first in the loop below. */
+    const facesAlong = new ShapeSet<{ id: string; from: Entity | null }[]>(oc);
     for (const [type, shapes] of [
       ["FACE", faces],
       ["EDGE", edges],
@@ -548,13 +642,46 @@ export function replaceBodies(
         const link = assigned.get(shape);
         const id = link?.id && !usedIds.has(link.id) ? link.id : `T${next++}`;
         usedIds.add(id);
-        descend(lineage, id, [
-          ...(origins.get(shape) ?? []).map((origin) => origin.id),
-          ...(replacement.sources?.(shape, type) ?? []),
-        ]);
+        const copied = replacement.sources?.(shape, type) ?? [];
+        descend(lineage, id, [...(origins.get(shape) ?? []).map((origin) => origin.id), ...copied]);
+        if (type === "FACE")
+          for (const edge of subShapes(oc, shape, "EDGE"))
+            facesAlong.set(edge, [
+              ...(facesAlong.get(edge) ?? []),
+              { id, from: link?.from ?? null },
+            ]);
+        // A piece of a split entity was made the way the whole was.
+        const whole = link?.from && link.from.id !== id ? madeAs.get(link.from.id) : undefined;
+        if (whole) madeAs.set(id, whole);
+        if (copied.length)
+          madeAs.set(id, [
+            ...(madeAs.get(id) ?? []),
+            { kind: "COPY", type, operation: replacement.createdBy, from: copied },
+          ]);
+        const [one, other, ...more] = (type === "EDGE" && facesAlong.get(shape)) || [];
+        const newlyMet = !link || (one?.from && other?.from && one.from.body !== other.from.body);
+        if (one && other && !more.length && newlyMet)
+          madeAs.set(id, [
+            ...(madeAs.get(id) ?? []),
+            {
+              kind: "INTERSECT",
+              type,
+              operation: replacement.createdBy,
+              from: [one.id, other.id],
+            },
+          ]);
         const createdBy = link?.from?.createdBy ?? replacement.createdBy;
         const from = (continues.get(shape) ?? []).filter((source) =>
           sourceBodies[index]!.has(source.body),
+        );
+        // A cut's walls are its tools' faces; where one lay against a target's, that's the target's.
+        const goesOn = from.length
+          ? from
+          : (continues.get(shape) ?? []).filter((source) => !kept(source.body));
+        descend(
+          continued,
+          id,
+          goesOn.map((source) => source.id),
         );
         entities.set(id, {
           id,
@@ -585,7 +712,7 @@ export function replaceBodies(
           for (const name of topologyNamesOf(oc, link.from.shape)) nameTopology(oc, shape, name);
       }
   });
-  return { state: { entities, next, lineage }, ids };
+  return { state: { entities, next, lineage, continued, origins: madeAs }, ids };
 }
 
 /** A copy of `state` with `update` applied to the entities in `ids`, e.g. to set attributes. */
@@ -599,7 +726,7 @@ export function updateEntities(
     const entity = entities.get(id);
     if (entity) entities.set(id, update(entity));
   }
-  return { entities, next: state.next, lineage: state.lineage };
+  return { ...state, entities };
 }
 
 /** Entities in creation order. */

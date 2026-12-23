@@ -164,21 +164,21 @@ describe("default features", () => {
     close(numbers(variables, "faceMax"), [10, 20, 15]);
   });
 
-  it("stops a sketch on a face whose canonical axes aren't known locally", () => {
-    // A cube's bottom face faces -Z. Onshape doesn't document which x axis it gets.
-    const result = runtime.runFeatures([
-      {
-        module: feature(
-          [
-            cube,
-            'newSketch(context, id + "sketch", { "sketchPlane" : qContainsPoint(qCreatedBy(id + "cube", EntityType.FACE), vector(5, 5, 0) * millimeter) });',
-          ].join("\n"),
-        ),
-        feature: "test",
-      },
-    ]);
-    expect(result.features[0]?.status).toBe("ERROR");
-    expect(result.features[0]?.fault?.message).toMatch(/alignCanonically.*\(0, 0, -1\)/);
+  it("orient a sketch on a face looking down with +X as its x axis", () => {
+    // A cube's bottom face faces -Z: x stays +X, so the sketch's y runs along -Y.
+    const { variables } = run(
+      [
+        'fCuboid(context, id + "cube", { "corner1" : vector(-50, -50, 0) * millimeter, "corner2" : vector(-40, -40, 10) * millimeter });',
+        'const s = newSketch(context, id + "s", { "sketchPlane" : qContainsPoint(qCreatedBy(id + "cube", EntityType.FACE), vector(-45, -45, 0) * millimeter) });',
+        'skRectangle(s, "r", { "firstCorner" : vector(0, 0) * millimeter, "secondCorner" : vector(10, 20) * millimeter });',
+        "skSolve(s);",
+        'const bounds = evBox3d(context, { "topology" : qSketchRegion(id + "s") });',
+        'setVariable(context, "min", bounds.minCorner / millimeter);',
+        'setVariable(context, "max", bounds.maxCorner / millimeter);',
+      ].join("\n"),
+    );
+    close(numbers(variables, "min"), [0, -20, 0]);
+    close(numbers(variables, "max"), [10, 0, 0]);
   });
 
   it("aren't solids, don't change volumes, and aren't drawn or picked", () => {
