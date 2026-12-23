@@ -225,6 +225,9 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
     ),
   );
 
+  // On the edge itself, not where the pointer was beside it.
+  expect(picks.select.mock.lastCall![0]!.point[0]).toBeCloseTo(0.025, 7);
+
   viewer.setPickMode("part");
   await click(viewer, 210, 145);
   await vi.waitFor(() =>
@@ -416,6 +419,7 @@ it("shows the model asked for last, exactly when show resolves", async () => {
 
   viewer.release("green");
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBeNull());
+  expect(viewer.project([0, 0, 0])).toBeNull();
   await expect(viewer.show("green", null)).rejects.toMatchObject({ reason: "not-loaded" });
   await viewer.show("cubes", FRONT_CAMERA);
   expect(hueAt(viewer, 200, 150)).toBe("red");
@@ -448,6 +452,66 @@ it("waits for the canvas to have a size before it reports a picture", async () =
   expect(shown).not.toHaveBeenCalled();
   host.style.display = "block";
   await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+});
+
+it("draws the camera asked for before a later command moves it", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  viewer.suspend();
+  const shown = viewer.show("green", FRONT_CAMERA);
+  viewer.setView("top");
+  // The canvas still has the first model, which is not what would be captured.
+  expect(await viewer.capture()).toBeNull();
+  const drawn: Array<number> = [];
+  viewer.onViewChange(() => drawn.push(viewer.project([0, 0, 0.005])!.y));
+  viewer.resume();
+  await shown;
+  // The top of the cube, seen from the front.
+  expect(drawn[0]).toBeCloseTo(
+    150 - (0.005 * PIXELS_PER_METER * FRONT_CAMERA.distance) / (FRONT_CAMERA.distance + 0.005),
+    0,
+  );
+  await vi.waitFor(
+    () => expect(viewer.project([0, 0, 0])!.y).toBeCloseTo(viewer.project([0, 0, 0.005])!.y, 1),
+    SLOW,
+  );
+});
+
+it("keeps what it is told while the canvas is hidden or has no height", async () => {
+  using opened = await openCubes();
+  const { viewer, host } = opened;
+  host.style.height = "0";
+  const shown = vi.fn<() => void>();
+  void viewer.show("cubes", null).then(shown);
+  viewer.select(["near", "beside", "behind"]);
+  expect(await viewer.capture()).toBeNull();
+  expect(shown).not.toHaveBeenCalled();
+  // Narrower than any fit made before the canvas had a shape would allow.
+  host.style.cssText += ";width:120px;height:300px";
+  await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+  for (const { at } of THREE_CUBES) {
+    const { x, y } = viewer.project(at)!;
+    expect(x > 0 && x < 120 && y > 0 && y < 300).toBe(true);
+  }
+  const { image } = (await viewer.capture())!;
+  expect(
+    changed(
+      pixels(viewer.canvas, image.width, image.height),
+      pixels(image, image.width, image.height),
+    ),
+  ).toBeGreaterThan(SAME_PICTURE);
+});
+
+it("shows the front of a long model seen end on", async () => {
+  using opened = await openCubes([
+    { id: "front", at: [0, 0, 0], color: RED },
+    { id: "back", at: [0, 1, 0], color: GREEN },
+  ]);
+  const { viewer } = opened;
+  viewer.setView("front");
+  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull(), SLOW);
   expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
