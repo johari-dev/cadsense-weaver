@@ -31,6 +31,8 @@ export function CadSizeField(props: {
   readonly unknownVariable: (expression: string) => string | null;
   /** `expected` is the value the user was replacing, so a change by anyone else is not overwritten. */
   readonly onSave: (expression: string, expected: string) => Promise<EditProblem>;
+  /** What the field holds now, null while it is empty, unfinished or as saved. */
+  readonly onSizeChange: (expression: string | null) => void;
   /** The field closed with text that was not saved, so its own message is gone. */
   readonly onLost: (problem: string) => void;
   /** The user started typing. Call what it returns once the text is saved or gone. */
@@ -50,6 +52,17 @@ export function CadSizeField(props: {
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+
+  const read = typed === null ? null : typedExpression(typed.text, size);
+  const holds =
+    read && "expression" in read && isReadable(read.expression) ? read.expression : null;
+  const tell = useEffectEvent((next: string | null) => props.onSizeChange(next));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the model shows what is typed, and forgets it when the field closes
+  useEffect(() => {
+    if (holds === null) return;
+    tell(holds);
+    return () => tell(null);
+  }, [holds]);
 
   const label = size.label === null ? size.parameterId : m(SIZE_LABELS[size.label]);
   const missing = typed === null ? null : props.unknownVariable(typed.text);

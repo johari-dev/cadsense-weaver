@@ -7679,5 +7679,11 @@
   "fa13284ae5a66891": "Zone entourée",
   "6bcf2e97107cda93": "Arête",
   "41a15a3f3ace67e2": "Face",
-  "75dae04e146e622c": ["Face de ", ["name"]]
+  "75dae04e146e622c": ["Face de ", ["name"]],
+  "f0ae4920e3a47f38": "Le vert est ajouté",
+  "4b5942b66ecd9ce1": "Le rouge est enlevé, de part en part",
+  "228052e3752217a5": "Le rouge est enlevé",
+  "b1de97cb6e284eac": "Pas d'aperçu pour un congé. Vous le verrez une fois reconstruit.",
+  "1f2f723d0e2f45f0": "Pas d'aperçu pour un chanfrein. Vous le verrez une fois reconstruit.",
+  "e15df13f77603ecd": "Pas d'aperçu pour cette modification. Vous la verrez une fois reconstruite."
 }
