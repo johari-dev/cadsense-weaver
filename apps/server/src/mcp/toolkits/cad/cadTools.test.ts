@@ -365,6 +365,11 @@ live("an agent keeps a milestone of what it saw, and cannot go back to one", () 
     ).toContain("Use cad_read again");
     yield* agent.refusal("cad_milestone", { revision: 2, name: "  " });
     expect(yield* milestones).toHaveLength(1);
+
+    // Its own edits in the working file are not in the milestone, so it must hear of it.
+    yield* agent.copies.overwriteWorkingFile(mine, "{}");
+    const { warning } = yield* agent.call("cad_milestone", { revision: 2, name: "No bore" });
+    expect(warning).toContain("features.json");
   }),
 );
 
