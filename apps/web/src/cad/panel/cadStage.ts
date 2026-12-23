@@ -165,6 +165,8 @@ export const modelRevision = (
         : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
     case "local":
       return String(source.draftRevision);
+    case "milestone":
+      return source.milestoneId;
     case "batch":
       return batch?.checkedBranch ?? source.batchId;
   }

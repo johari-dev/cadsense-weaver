@@ -61,6 +61,7 @@ const COLORS = {
   synced: [230, 20, 20, 255],
   local: [20, 200, 20, 255],
   batch: [20, 40, 230, 255],
+  milestone: [200, 200, 20, 255],
 } satisfies Record<CadModelSource["_tag"], ReadonlyArray<number>>;
 
 const thread = threadWithHistory("thread-shapes", 1);

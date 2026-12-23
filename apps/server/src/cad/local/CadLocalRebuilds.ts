@@ -6,6 +6,8 @@ import {
   type CadLocalResult,
   type CadLocalStop,
   CadRequestError,
+  type CadModelSource,
+  type CadReadMilestoneInput,
   type CadThreadInput,
   type OnshapeFeature,
   type OnshapeFeatureId,
@@ -20,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -46,6 +49,10 @@ export class CadLocalRebuilds extends Context.Service<
     readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** Of the draft that going back to it would give. Ending the call ends the rebuild. */
+    readonly rebuildMilestone: (
+      input: CadReadMilestoneInput,
+    ) => Effect.Effect<CadLocalResult, CadLocalError>;
   }
 >()("t3/cad/local/CadLocalRebuilds") {}
 
@@ -115,6 +122,16 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
   });
 };
 
+const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
+  featureId,
+  status: "NOT_BUILT",
+  message: null,
+  parameterId: null,
+});
+
+const OLDER_BASE =
+  "The part has changed in Onshape since this milestone, or another part was opened. So this computer cannot check whether it builds the milestone right.";
+
 const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   "out-of-time": "This took too long to build on this computer, so it was stopped.",
   "out-of-memory": "This needs more memory than a rebuild on this computer may use.",
@@ -172,6 +189,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   /** Two that ask at once, such as the panel and an agent, start one rebuild. */
   const starting = yield* KeyedLock.make<ThreadId>();
+  const buildingMilestone = yield* KeyedLock.make<ThreadId>();
   const threads = new Map<ThreadId, Rebuilding>();
   const entryOf = Effect.fnUntraced(function* (threadId: ThreadId) {
     const known = threads.get(threadId);
@@ -222,15 +240,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (first.type === "built") return first;
     const { reason, featureId } = first;
     const ended: CadLocalStop = { featureId, reason, message: ENDED[reason] };
-    const notBuilt = (from: number) =>
-      features.slice(from).map((feature): CadLocalFeature => ({
-        featureId: feature.featureId,
-        status: "NOT_BUILT",
-        message: null,
-        parameterId: null,
-      }));
+    const notBuiltFrom = (from: number) =>
+      features.slice(from).map(({ featureId: id }) => notBuilt(id));
     const nothing = {
-      features: notBuilt(0),
+      features: notBuiltFrom(0),
       stop: { ...ended, featureId: features[0]?.featureId ?? null },
       modelId: null,
     };
@@ -241,15 +254,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (before.type === "ended") return { ...nothing, stop: { ...ended, featureId: null } };
     return {
       ...before,
-      features: [...before.features, ...notBuilt(at)],
+      features: [...before.features, ...notBuiltFrom(at)],
       stop: before.stop ?? ended,
     };
   });
 
-  /** Rebuilds what `draft` holds. The unedited part is checked against Onshape's shape first. */
-  const rebuildDraft = Effect.fn("CadLocalRebuilds.rebuildDraft")(function* (
+  /**
+   * Rebuilds what `draft` holds, and keeps its shape as `source` if it may be shown. The unedited part
+   * is checked against Onshape's shape first.
+   */
+  const rebuildAs = Effect.fn("CadLocalRebuilds.rebuildAs")(function* (
     threadId: ThreadId,
-    { modelPath, state }: Rebuilding,
+    source: Extract<CadModelSource, { readonly _tag: "local" | "milestone" }>,
+    modelPath: string,
     base: Base,
     draft: CadDraft,
   ) {
@@ -286,11 +303,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Only a part that is known to be built here as in Onshape has a shape to show.
     let isTrusted = base.comparison?.result === "same";
     const modelId = isTrusted ? built.modelId : null;
-    if (modelId === null) yield* models.dropLocal(threadId);
+    if (modelId === null) yield* models.dropLocal(threadId, source._tag);
     else
       isTrusted = yield* models.saveLocal({
         threadId,
-        draftRevision: revision,
+        source,
         modelPath,
         modelId,
         comparedWith: onshape.path,
@@ -301,15 +318,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
       ),
     );
-    const result: CadLocalResult = {
+    return {
       draftRevision: revision,
       features: built.features,
       stop,
       // Without a feature to blame, nothing that was built can be relied on.
       leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
       hasModel: isTrusted && modelId !== null,
-    };
-    yield* SubscriptionRef.set(state, { rebuilding: null, result });
+    } satisfies CadLocalResult;
   });
 
   const baseRequest = Effect.fnUntraced(function* (
@@ -329,6 +345,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  /** What is known of the draft's base, or a new one when that is another. */
+  const baseOf = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { base: known }: Rebuilding,
+    draft: CadDraft,
+    onshapePath: string | null,
+  ) {
+    const request = yield* baseRequest(threadId, draft, onshapePath);
+    return known !== null && sameJson(known.request, request)
+      ? known
+      : ({ request, comparison: null, endedAt: undefined, isInVain: false } satisfies Base);
+  });
+
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
   const take = Effect.fn("CadLocalRebuilds.take")(function* (
     threadId: ThreadId,
@@ -337,12 +366,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   ) {
     const { revision } = draft;
     const { onshapePath, localRevision } = yield* models.shapesOf(threadId);
-    const request = yield* baseRequest(threadId, draft, onshapePath);
-    const known = entry.base;
-    const isSameBase = known !== null && sameJson(known.request, request);
-    const base: Base = isSameBase
-      ? known
-      : { request, comparison: null, endedAt: undefined, isInVain: false };
+    const base: Base = yield* baseOf(threadId, entry, draft, onshapePath);
+    const isSameBase = base === entry.base;
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
     // Before anything is changed for the new one, or the older could still have the last word.
@@ -358,7 +383,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       rebuilding: revision,
       result,
     });
-    const work = rebuildDraft(threadId, entry, base, draft).pipe(
+    const source = { _tag: "local", draftRevision: revision } as const;
+    const work = rebuildAs(threadId, source, entry.modelPath, base, draft).pipe(
+      Effect.flatMap((built) =>
+        SubscriptionRef.set(entry.state, { rebuilding: null, result: built }),
+      ),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
@@ -422,7 +451,59 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     },
   );
 
-  return CadLocalRebuilds.of({ watch, rebuild });
+  const milestoneNow = Effect.fn("CadLocalRebuilds.milestoneNow")(function* (
+    input: CadReadMilestoneInput,
+  ) {
+    const { draft, canRestore } = yield* mirror.milestoneDraft(input);
+    const entry = yield* entryOf(input.threadId);
+    const { onshapePath } = yield* models.shapesOf(input.threadId);
+    return {
+      entry,
+      draft,
+      canRestore,
+      base: yield* baseOf(input.threadId, entry, draft, onshapePath),
+    };
+  });
+
+  const buildMilestone = Effect.fn("CadLocalRebuilds.buildMilestone")(function* (
+    input: CadReadMilestoneInput,
+  ): Effect.fn.Return<CadLocalResult, CadLocalError | PlatformError.PlatformError> {
+    const { threadId, milestoneId } = input;
+    const { entry, draft, canRestore, base } = yield* milestoneNow(input);
+    if (!canRestore) {
+      yield* models.dropLocal(threadId, "milestone");
+      return {
+        draftRevision: draft.revision,
+        features: draft.workingFeatures.map(({ featureId }) => notBuilt(featureId)),
+        stop: { featureId: null, reason: "not-compared", message: OLDER_BASE },
+        leftOut: leftOutOf(draft, new Set(), false),
+        hasModel: false,
+      };
+    }
+    const source = { _tag: "milestone", milestoneId } as const;
+    const modelPath = `${entry.modelPath}.milestone`;
+    const result = yield* rebuildAs(threadId, source, modelPath, base, draft);
+    // A sync or an import meanwhile puts it on another base, or on none.
+    const now = yield* milestoneNow(input);
+    const isSame =
+      now.canRestore &&
+      sameJson(now.base.request, base.request) &&
+      sameJson(now.draft.workingFeatures, draft.workingFeatures);
+    return isSame ? result : yield* buildMilestone(input);
+  });
+
+  const rebuildMilestone: CadLocalRebuilds["Service"]["rebuildMilestone"] = (input) =>
+    // They write to one file, and the panel shows one at a time.
+    buildingMilestone.withLock(input.threadId, buildMilestone(input)).pipe(
+      Effect.catchTags({
+        PlatformError: (error) =>
+          Effect.logError("Could not rebuild a CAD milestone on this computer.", { error }).pipe(
+            Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+          ),
+      }),
+    );
+
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>

@@ -2194,6 +2194,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         revision: draft.revision,
       });
       expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+      expect(yield* mirror.milestoneDraft({ threadId, milestoneId })).toMatchObject({
+        draft: { revision, manifest: null, operations: [{ _tag: "add-feature" }] },
+        canRestore: false,
+      });
       expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
       const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
       expect(namesIn(workingFeatures)).toEqual(["First", ...namesIn(base)]);
@@ -2349,8 +2353,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* importFrom(mirror, URL);
 
       const now = yield* mirror.readDraft({ threadId });
+      const shown = yield* mirror.readMilestone({ threadId, milestoneId });
+      const rebuilt = yield* mirror.milestoneDraft({ threadId, milestoneId });
       yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
-      const { operations } = yield* mirror.readDraft({ threadId });
+      const draft = yield* mirror.readDraft({ threadId });
+      const { operations, baseFeatures, workingFeatures } = draft;
+      // What the panel compares and what this computer builds is what going back gives.
+      expect(shown).toEqual({ baseFeatures, workingFeatures });
+      expect(rebuilt).toEqual({ draft: { ...draft, revision }, canRestore: true });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
     }),
   );

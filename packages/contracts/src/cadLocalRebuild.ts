@@ -45,7 +45,7 @@ export type CadLocalStop = typeof CadLocalStop.Type;
  * temporary branch says what Onshape makes of the draft.
  */
 export const CadLocalResult = Schema.Struct({
-  /** The draft it was built from. Any other revision has edits that are not in here. */
+  /** The draft it was built from, or that the milestone was. Any other revision has other edits. */
   draftRevision: NonNegativeInt,
   /** Every feature of that draft, in build order. */
   features: Schema.Array(CadLocalFeature),

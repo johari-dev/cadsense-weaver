@@ -143,6 +143,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
                       source,
                     })
                   : noModel;
+              if (source._tag === "milestone") return noModel;
               const version = source._tag === "synced" ? world.synced : world.branch;
               return version === null
                 ? noModel
@@ -157,6 +158,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
+            rebuildMilestone: () => Effect.die("Looking shows the draft, never a milestone."),
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;

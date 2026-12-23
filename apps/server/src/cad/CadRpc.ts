@@ -56,6 +56,7 @@ export const layer = Layer.mergeAll(
     Effect.map(CadLocalRebuilds.CadLocalRebuilds, (rebuilds) =>
       CadLocalRpcGroup.of({
         [CAD_WS_METHODS.subscribeLocalRebuild]: (input) => rebuilds.watch(input),
+        [CAD_WS_METHODS.rebuildMilestone]: (input) => rebuilds.rebuildMilestone(input),
       }),
     ),
   ),

@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatchId } from "./cadBatch.ts";
+import { CadMilestoneId } from "./cadMilestone.ts";
 import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
 const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
@@ -98,12 +99,19 @@ export type CadModelHeader = typeof CadModelHeader.Type;
 const SyncedSource = Schema.TaggedStruct("synced", {});
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt });
+const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId });
 
 /**
  * Which of a thread's models: the local copy as last synced, what a batch rebuilt on its branch, or
- * the draft as rebuilt on this computer, which Onshape has not seen (see `CadLocalRebuild`).
+ * what this computer rebuilt and Onshape has not seen: the draft (see `CadLocalRebuild`), or the
+ * milestone last given to `rebuildMilestone`.
  */
-export const CadModelSource = Schema.Union([SyncedSource, BatchSource, LocalSource]);
+export const CadModelSource = Schema.Union([
+  SyncedSource,
+  BatchSource,
+  LocalSource,
+  MilestoneSource,
+]);
 export type CadModelSource = typeof CadModelSource.Type;
 
 const fileFields = {
@@ -125,6 +133,6 @@ export type CadOnshapeModelFile = typeof CadOnshapeModelFile.Type;
 /** Where to download a model file. The bytes never pass through the RPC socket. */
 export const CadModelFile = Schema.Union([
   CadOnshapeModelFile,
-  Schema.Struct({ ...fileFields, source: LocalSource }),
+  Schema.Struct({ ...fileFields, source: Schema.Union([LocalSource, MilestoneSource]) }),
 ]);
 export type CadModelFile = typeof CadModelFile.Type;

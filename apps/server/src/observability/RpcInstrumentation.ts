@@ -132,6 +132,7 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.subscribeMilestones]: "cad",
   [CAD_WS_METHODS.subscribeLocalCopy]: "cad",
   [CAD_WS_METHODS.subscribeLocalRebuild]: "cad",
+  [CAD_WS_METHODS.rebuildMilestone]: "cad",
   [CAD_WS_METHODS.apply]: "cad",
   [CAD_WS_METHODS.merge]: "cad",
   [CAD_WS_METHODS.checkMerge]: "cad",

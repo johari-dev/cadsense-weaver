@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   CadBatchId,
+  CadMilestoneId,
   type CadLocalError,
   CadModelHeader,
   CadRequestError,
@@ -603,17 +604,32 @@ it.layer(layerTest)("CadModels", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const threadId = thread("started here");
       const source = { _tag: "local", draftRevision: 3 } as const;
-      const saveLocal = Effect.fn("saveLocal")(function* (comparedWith: string | null) {
+      const milestone = { _tag: "milestone", milestoneId: CadMilestoneId.make("kept") } as const;
+      const saveLocal = Effect.fn("saveLocal")(function* (
+        comparedWith: string | null,
+        of: typeof source | typeof milestone = source,
+      ) {
         const modelPath = yield* fs.makeTempFileScoped();
         yield* fs.writeFileString(modelPath, "shape");
         const modelId = "a".repeat(64);
-        const input = { threadId, draftRevision: 3, modelPath, modelId, comparedWith };
+        const input = { threadId, source: of, modelPath, modelId, comparedWith };
         return yield* models.saveLocal(input);
       });
       expect(yield* saveLocal(null)).toBe(true);
       expect((yield* read("started here", source)).byteLength).toBe(5);
+      // A milestone's has a place of its own, and is of that milestone alone.
+      expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
+      expect(yield* saveLocal(null, milestone)).toBe(true);
+      expect((yield* read("started here", milestone)).source).toEqual(milestone);
+      const another = { ...milestone, milestoneId: CadMilestoneId.make("another") };
+      expect(yield* reasonOf(read("started here", another))).toBe("no-model");
+      yield* models.dropLocal(threadId, "local");
+      expect(yield* reasonOf(read("started here", source))).toBe("no-model");
+      expect((yield* read("started here", milestone)).byteLength).toBe(5);
+      expect(yield* saveLocal(null)).toBe(true);
 
       yield* saveRecorded("started here");
+      expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect(yield* saveLocal(null)).toBe(false);
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");

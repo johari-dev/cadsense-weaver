@@ -101,6 +101,10 @@ export class CadMirror extends Context.Service<
     readonly readMilestone: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<CadMilestoneDraft, CadLocalError>;
+    /** The same as a draft, with the milestone's own revision. */
+    readonly milestoneDraft: (
+      input: CadReadMilestoneInput,
+    ) => Effect.Effect<{ readonly draft: CadDraft; readonly canRestore: boolean }, CadLocalError>;
     /** For the user alone. Keeps the present as a milestone first. */
     readonly restoreMilestone: (
       input: CadRestoreMilestoneInput,
@@ -133,7 +137,7 @@ const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionI
     ? Effect.void
     : Effect.fail(refuse("main-keeps-changing"));
 
-const operationsOf = (copy: LocalCopies.OpenCopy) =>
+const operationsOf = (copy: CadMilestoneDraft) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
 
 /** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
@@ -651,11 +655,40 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const readMilestone: CadMirror["Service"]["readMilestone"] = Effect.fn("CadMirror.readMilestone")(
-    function* (input) {
-      return (yield* copyLock.withLock(input.threadId, findMilestone(input))).draft;
-    },
-  );
+  const milestoneDraft: CadMirror["Service"]["milestoneDraft"] = Effect.fn(
+    "CadMirror.milestoneDraft",
+  )(function* (input) {
+    return yield* Effect.gen(function* () {
+      const found = yield* findMilestone(input);
+      // Milestones outlive a damaged copy.
+      const copy = yield* open(input.threadId).pipe(Effect.orElseSucceed(() => null));
+      const now = copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? copy : null;
+      const features =
+        now === null
+          ? found.draft
+          : {
+              baseFeatures: now.baseFeatures,
+              workingFeatures: Milestones.draftOn(found, baseOf(now)),
+            };
+      return {
+        draft: {
+          ...features,
+          manifest: now?.manifest ?? null,
+          variableTables: now?.variableTables ?? [],
+          revision: found.milestone.draftRevision,
+          operations: operationsOf(features),
+          workingFilesProblem: null,
+        },
+        canRestore: now !== null,
+      };
+    }).pipe((read) => copyLock.withLock(input.threadId, read));
+  });
+
+  const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
+    Effect.map(milestoneDraft(input), ({ draft: { baseFeatures, workingFeatures } }) => ({
+      baseFeatures,
+      workingFeatures,
+    }));
 
   const restoreMilestone: CadMirror["Service"]["restoreMilestone"] = Effect.fn(
     "CadMirror.restoreMilestone",
@@ -732,6 +765,7 @@ const make = Effect.gen(function* () {
   return CadMirror.of({
     saveMilestone,
     readMilestone,
+    milestoneDraft,
     restoreMilestone,
     milestones,
     sketchText,
