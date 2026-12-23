@@ -57,7 +57,7 @@ const outline = sketchOn("Plate_1", TOP, [
 ]);
 const plate = extrude("Plate_2", "Plate_1", "NEW", "#thk");
 const round = sketchOn("Boss_1", 'qCapEntity(makeId("Plate_2"), CapType.END, EntityType.FACE)', [
-  circle("boss", [30, 20], 8),
+  circle("boss", [30, 28], 8),
 ]);
 const boss = extrude("Boss_2", "Boss_1", "ADD", "5 mm");
 const dot = sketchOn("Hole_1", TOP, [circle("hole", [10, 10], 2)]);
@@ -174,7 +174,8 @@ describe("rebuilding a Part Studio", () => {
     const ahead = [thick, outline, plate, dot, row, round, boss, hole];
     rebuild(studio, ahead);
     const shallow = extrude("Hole_2", "Hole_1", "REMOVE", "4 mm");
-    expect(rebuild(studio, replaced(shallow, ahead)).ran).toEqual(idsFrom(row, ahead));
+    // It ends there both times, as a pattern can't come before what it repeats.
+    expect(rebuild(studio, replaced(shallow, ahead)).ran).toEqual(["Row_1"]);
   });
 
   it("ends at a stop or an error, keeps what's before it, and goes on once it's fixed", () => {
@@ -191,15 +192,24 @@ describe("rebuilding a Part Studio", () => {
     expect(again.complete).toBe(false);
     expect(rebuild(studio, all).ran).toEqual(idsFrom(dot));
 
-    // A cut that misses the plate is an error, in Onshape too.
-    const beside = sketchOn("Hole_1", TOP, [circle("hole", [200, 10], 2)]);
-    const missing = without(row, replaced(beside)).concat(
+    // An extrude without a pick is an error, in Onshape too.
+    const empty = {
+      ...hole,
+      parameters: hole.parameters.map((old) =>
+        old.parameterId === "entities" ? { ...old, queries: [] } : old,
+      ),
+    };
+    const missing = without(row, replaced(empty)).concat(
       sketchOn("Last_1", TOP, [circle("last", [100, 0], 5)]),
       extrude("Last_2", "Last_1", "NEW", "1 mm"),
     );
     const error = rebuild(studio, missing);
     expect(error.complete).toBe(false);
-    expect(error.features.at(-1)).toMatchObject({ featureId: "Hole_2", fault: null });
+    expect(error.features.at(-1)).toMatchObject({
+      featureId: "Hole_2",
+      status: "ERROR",
+      fault: null,
+    });
     const mayFail = new Set(["Hole_2"]);
     const past = rebuild(studio, missing, { mayFail });
     expect(past.complete).toBe(true);
