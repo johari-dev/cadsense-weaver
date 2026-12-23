@@ -26,8 +26,10 @@ export function CadSyncButton(props: {
   const [open, setOpen] = useState(false);
   const count = draft.operations.length;
   const catchingUp = draft.revision === props.mergedRevision;
+  const editedSinceMerge = props.mergedRevision !== undefined && !catchingUp;
   // After a merge the time says nothing useful: the copy is behind whenever it was made.
-  const time = synced.status === "relative" && !catchingUp ? synced.label : null;
+  const time =
+    synced.status === "relative" && props.mergedRevision === undefined ? synced.label : null;
 
   const onClick = () => {
     if (!props.unreadableEdits) {
@@ -72,20 +74,24 @@ export function CadSyncButton(props: {
           open={open}
           onOpenChange={setOpen}
           title={
-            asked.count === 0
-              ? gt`Drop your edits and sync?`
-              : gt`${plural(
-                  { count: asked.count },
-                  {
-                    one: part`Drop ${{ count: asked.count }} change and sync?`,
-                    other: part`Drop ${{ count: asked.count }} changes and sync?`,
-                  },
-                )}`
+            editedSinceMerge
+              ? gt`Drop your newer changes and sync?`
+              : asked.count === 0
+                ? gt`Drop your edits and sync?`
+                : gt`${plural(
+                    { count: asked.count },
+                    {
+                      one: part`Drop ${{ count: asked.count }} change and sync?`,
+                      other: part`Drop ${{ count: asked.count }} changes and sync?`,
+                    },
+                  )}`
           }
           description={
             props.unreadableEdits
               ? gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost, and so are the edits to the working files that could not be read.`
-              : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`
+              : editedSinceMerge
+                ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
+                : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`
           }
           confirmLabel={gt`Drop changes and sync`}
           variant="destructive"

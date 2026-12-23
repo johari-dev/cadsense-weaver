@@ -2552,7 +2552,10 @@
     " no Onshape."
   ],
   "f47b3a43fabab92a": "Perguntar ao agente",
+  "c247046823a09042": "Seu rascunho tem alterações mais recentes que não fazem parte disto.",
+  "bb999959a731c504": "As edições feitas agora no rascunho não farão parte disto.",
   "c288675224089d43": "O rascunho mudou depois desta verificação. A mesclagem não inclui essas alterações mais recentes, e sua próxima sincronização as descarta. Para mantê-las, descarte e aplique de novo.",
+  "4980b06457cbc3b8": "Verificar o que aconteceu",
   "5c2718d4f7ef8bb4": "Falha na autenticação.",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "min ", ["seconds"], "s"],
@@ -4024,7 +4027,6 @@
   "7eee6d4e65d04cca": "Seu espaço de trabalho principal tem as alterações, e nada quebrou.",
   "c202af51b821f212": "Alguém salvou no Onshape logo antes da mesclagem, então as edições dessa pessoa e as suas foram combinadas. Confira no Onshape.",
   "bf7fe2c2c97f3549": "Seu espaço de trabalho principal tem as alterações. Corrija-as aqui e aplique de novo, ou restaure a versão anterior pelo histórico do documento no Onshape.",
-  "5f0ddf16edc515d0": "Verificar o Onshape",
   "b40eb841c52ffd48": "Seu espaço de trabalho principal pode ou não ter as alterações. Verifique antes de fazer qualquer outra coisa.",
   "d16debbaee65e143": "Algumas alterações podem estar na ramificação temporária.",
   "0da81292839ee215": "Sua cópia local é de antes da mesclagem. Sincronize para atualizá-la.",
@@ -4081,6 +4083,7 @@
   "e6a5d291a38344f1": "Sem suas alterações",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "97aa021f60c451e1": "Descartar suas alterações mais recentes e sincronizar?",
   "ac6dea871fbb98e0": "Descartar suas edições e sincronizar?",
   "a06b930b2948b089": [
     [
@@ -4093,6 +4096,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas, assim como as edições nos arquivos de trabalho que não puderam ser lidas.",
+  "36a6af9bad36aae5": "As alterações mescladas estão seguras no Onshape. Tudo o que você ou um agente alterou no rascunho desde que aplicou será perdido.",
   "683dc366889aea12": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas.",
   "8a578eea54700f6e": "Descartar alterações e sincronizar",
   "42faa3833abdafcd": "Sincronizando",

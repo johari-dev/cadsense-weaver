@@ -2531,7 +2531,10 @@
     " i Onshape."
   ],
   "f47b3a43fabab92a": "Fråga agenten",
+  "c247046823a09042": "Ditt utkast har nyare ändringar som inte ingår i det här.",
+  "bb999959a731c504": "Ändringar som görs i utkastet nu ingår inte i det här.",
   "c288675224089d43": "Utkastet ändrades efter den här kontrollen. Sammanslagningen tar inte med de nyare ändringarna, och nästa synkronisering tar bort dem. Behåll dem genom att kassera och tillämpa igen.",
+  "4980b06457cbc3b8": "Kontrollera vad som hände",
   "5c2718d4f7ef8bb4": "Autentiseringen misslyckades.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -3999,7 +4002,6 @@
   "7eee6d4e65d04cca": "Din huvudarbetsyta har ändringarna, och inget gick sönder.",
   "c202af51b821f212": "Någon sparade i Onshape precis före sammanslagningen, så deras ändringar och dina kombinerades. Granska resultatet i Onshape.",
   "bf7fe2c2c97f3549": "Din huvudarbetsyta har ändringarna. Rätta dem här och tillämpa igen, eller återställ den tidigare versionen från dokumentets historik i Onshape.",
-  "5f0ddf16edc515d0": "Kontrollera Onshape",
   "b40eb841c52ffd48": "Din huvudarbetsyta kanske har ändringarna, kanske inte. Kontrollera innan du gör något annat.",
   "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
   "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
@@ -4056,6 +4058,7 @@
   "e6a5d291a38344f1": "Utan dina ändringar",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "97aa021f60c451e1": "Kassera dina nyare ändringar och synkronisera?",
   "ac6dea871fbb98e0": "Kassera dina ändringar och synkronisera?",
   "a06b930b2948b089": [
     [
@@ -4068,6 +4071,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade, liksom de ändringar i arbetsfilerna som inte kunde läsas.",
+  "36a6af9bad36aae5": "De sammanslagna ändringarna finns säkert i Onshape. Allt som du eller en agent har ändrat i utkastet sedan du tillämpade går förlorat.",
   "683dc366889aea12": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade.",
   "8a578eea54700f6e": "Kassera ändringar och synkronisera",
   "42faa3833abdafcd": "Synkroniserar",

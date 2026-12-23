@@ -2526,7 +2526,10 @@
     " in Onshape."
   ],
   "f47b3a43fabab92a": "Ask agent",
+  "c247046823a09042": "Your draft has newer changes that are not part of this.",
+  "bb999959a731c504": "Edits made to the draft now will not be part of this.",
   "c288675224089d43": "The draft changed after this check. Merging leaves those newer changes out, and your next sync drops them. To keep them, discard and apply again.",
+  "4980b06457cbc3b8": "Check what happened",
   "5c2718d4f7ef8bb4": "Authentication failed.",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
@@ -3967,7 +3970,6 @@
   "7eee6d4e65d04cca": "Your main workspace has the changes, and nothing broke.",
   "c202af51b821f212": "Someone saved to Onshape just before the merge, so their edits and yours were combined. Look it over in Onshape.",
   "bf7fe2c2c97f3549": "Your main workspace has the changes. Fix them here and apply again, or restore the earlier version from the document's history in Onshape.",
-  "5f0ddf16edc515d0": "Check Onshape",
   "b40eb841c52ffd48": "Your main workspace may or may not have the changes. Check before you do anything else.",
   "d16debbaee65e143": "Some changes may be on the temporary branch.",
   "0da81292839ee215": "Your local copy is from before the merge. Sync to catch it up.",
@@ -4024,6 +4026,7 @@
   "e6a5d291a38344f1": "Without your changes",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
+  "97aa021f60c451e1": "Drop your newer changes and sync?",
   "ac6dea871fbb98e0": "Drop your edits and sync?",
   "a06b930b2948b089": [
     [
@@ -4036,6 +4039,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "This replaces your draft with the current version from Onshape. Changes you have not merged are lost, and so are the edits to the working files that could not be read.",
+  "36a6af9bad36aae5": "The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.",
   "683dc366889aea12": "This replaces your draft with the current version from Onshape. Changes you have not merged are lost.",
   "8a578eea54700f6e": "Drop changes and sync",
   "42faa3833abdafcd": "Syncing",

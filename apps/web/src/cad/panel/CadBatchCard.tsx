@@ -323,6 +323,19 @@ function DiscardButton(props: {
 const hasNewerChanges = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.revision !== batch.plan.draftRevision;
 
+/** A batch is fixed when the user applies, while the draft stays open to an agent and to other windows. */
+function LaterEdits({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
+  return hasNewerChanges(batch, draft) ? (
+    <p className="text-warning-foreground">
+      <T>Your draft has newer changes that are not part of this.</T>
+    </p>
+  ) : (
+    <p>
+      <T>Edits made to the draft now will not be part of this.</T>
+    </p>
+  );
+}
+
 const NewerLeftOut = () => (
   <T>
     The draft changed after this check. Merging leaves those newer changes out, and your next sync
@@ -382,14 +395,14 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
 }
 
 /** Finds out what became of a merge. The server only reads Onshape for it and never merges twice. */
-function CheckOnshapeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "actions">) {
+function CheckMergeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "actions">) {
   return (
     <Button
       size="xs"
       disabled={actions.pending !== null}
       onClick={() => void actions.merge(batch.batchId)}
     >
-      <T>Check Onshape</T>
+      <T>Check what happened</T>
     </Button>
   );
 }
@@ -512,6 +525,7 @@ export function CadBatchCard(props: BatchCardProps) {
             <MainUnchanged /> <T>You can discard these changes when this finishes.</T>
           </p>
           <ApplySteps batch={batch} />
+          <LaterEdits batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -578,7 +592,9 @@ export function CadBatchCard(props: BatchCardProps) {
             <p className="text-warning-foreground">
               <NewerLeftOut />
             </p>
-          ) : null}
+          ) : (
+            <LaterEdits batch={batch} draft={draft} />
+          )}
           {notices}
         </Card>
       );
@@ -588,6 +604,7 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>This cannot be cancelled.</T>
           </p>
+          <LaterEdits batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -598,7 +615,7 @@ export function CadBatchCard(props: BatchCardProps) {
           title={title}
           buttons={
             <>
-              <CheckOnshapeButton batch={batch} actions={actions} />
+              <CheckMergeButton batch={batch} actions={actions} />
               <AfterMergeButtons {...props} />
             </>
           }
@@ -659,7 +676,7 @@ export function CadBatchCard(props: BatchCardProps) {
         <Card
           tone="warning"
           title={title}
-          buttons={<CheckOnshapeButton batch={batch} actions={actions} />}
+          buttons={<CheckMergeButton batch={batch} actions={actions} />}
         >
           <p>
             <T>
@@ -667,6 +684,7 @@ export function CadBatchCard(props: BatchCardProps) {
               else.
             </T>
           </p>
+          <LaterEdits batch={batch} draft={draft} />
           {notices}
         </Card>
       ) : (

@@ -158,7 +158,10 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
   ],
   applying: [
-    { show: during({ _tag: "applying", appliedOperations: 1 }), says: "Send changes, 1 of 3" },
+    {
+      show: during({ _tag: "applying", appliedOperations: 1 }),
+      says: "Edits made to the draft now will not be part of this.",
+    },
   ],
   checking: [{ show: during({ _tag: "checking" }), says: "Rebuild every feature" }],
   conflicted: [
@@ -287,7 +290,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "interrupted-merge",
       show: during({ _tag: "interrupted", during: "merging" }),
       says: "Lost contact while merging",
-      next: "Check Onshape",
+      next: "Check what happened",
     },
   ],
   discarded: [{ show: during({ _tag: "discarded" }), says: "3 changes", next: "Apply" }],
@@ -514,6 +517,30 @@ it("does not offer merged changes again before the local copy has caught up", as
   await act(() => useRightPanelStore.getState().open(CAD_THREAD, "cad"));
   await expect.element(button(/Sync$/)).toBeVisible();
   await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+});
+
+it("asks before a sync drops what changed in the draft since the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    ...during({ _tag: "merged", ...merge }),
+    draft: draftOf(CHANGES, 5),
+  });
+  await using _app = await openPanel(WIDE);
+  await expect
+    .element(
+      page.getByText("Your draft has newer changes that are not in Onshape. Syncing drops them."),
+    )
+    .toBeVisible();
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/Drop your newer changes and sync/);
+  expect(cad.calls).toEqual([]);
+  await button("Drop changes and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 5 } }]),
+  );
 });
 
 it("lets the user agree to lose edits the draft does not have", async () => {

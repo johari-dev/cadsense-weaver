@@ -2708,7 +2708,10 @@
     "."
   ],
   "f47b3a43fabab92a": "Zapytaj agenta",
+  "c247046823a09042": "Wersja robocza zawiera nowsze zmiany, których to nie obejmuje.",
+  "bb999959a731c504": "Zmiany wprowadzone teraz w wersji roboczej nie zostaną tu uwzględnione.",
   "c288675224089d43": "Wersja robocza zmieniła się po tym sprawdzeniu. Scalenie nie obejmie tych nowszych zmian, a następna synchronizacja je usunie. Aby je zachować, odrzuć i zastosuj ponownie.",
+  "4980b06457cbc3b8": "Sprawdź, co się stało",
   "5c2718d4f7ef8bb4": "Uwierzytelnianie nie powiodło się.",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
@@ -4250,7 +4253,6 @@
   "7eee6d4e65d04cca": "Główny obszar roboczy zawiera zmiany i nic się nie zepsuło.",
   "c202af51b821f212": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, więc połączono je z Twoimi. Obejrzyj wynik w Onshape.",
   "bf7fe2c2c97f3549": "Główny obszar roboczy zawiera zmiany. Popraw je tutaj i zastosuj ponownie albo przywróć wcześniejszą wersję z historii dokumentu w Onshape.",
-  "5f0ddf16edc515d0": "Sprawdź Onshape",
   "b40eb841c52ffd48": "Główny obszar roboczy może zawierać zmiany, ale nie musi. Sprawdź to, zanim zrobisz cokolwiek innego.",
   "d16debbaee65e143": "Niektóre zmiany mogą być na tymczasowej gałęzi.",
   "0da81292839ee215": "Kopia lokalna pochodzi sprzed scalenia. Zsynchronizuj ją, aby była aktualna.",
@@ -4309,6 +4311,7 @@
   "e6a5d291a38344f1": "Bez Twoich zmian",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
+  "97aa021f60c451e1": "Odrzucić nowsze zmiany i zsynchronizować?",
   "ac6dea871fbb98e0": "Odrzucić Twoje zmiany i zsynchronizować?",
   "a06b930b2948b089": [
     [
@@ -4323,6 +4326,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone, podobnie jak zmiany w plikach roboczych, których nie udało się odczytać.",
+  "36a6af9bad36aae5": "Scalone zmiany są bezpieczne w Onshape. Wszystko, co Ty lub agent zmieniliście w wersji roboczej od czasu zastosowania, zostanie utracone.",
   "683dc366889aea12": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone.",
   "8a578eea54700f6e": "Odrzuć zmiany i zsynchronizuj",
   "42faa3833abdafcd": "Synchronizowanie",

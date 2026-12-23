@@ -2531,7 +2531,10 @@
     " en Onshape."
   ],
   "f47b3a43fabab92a": "Preguntar al agente",
+  "c247046823a09042": "Tu borrador tiene cambios más recientes que no forman parte de esto.",
+  "bb999959a731c504": "Las ediciones que se hagan ahora en el borrador no formarán parte de esto.",
   "c288675224089d43": "El borrador cambió después de esta comprobación. La fusión no incluye esos cambios más recientes y tu próxima sincronización los elimina. Para conservarlos, descarta y vuelve a aplicar.",
+  "4980b06457cbc3b8": "Comprobar qué pasó",
   "5c2718d4f7ef8bb4": "Falló la autenticación.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -4003,7 +4006,6 @@
   "7eee6d4e65d04cca": "Tu espacio de trabajo principal tiene los cambios y nada se rompió.",
   "c202af51b821f212": "Alguien guardó en Onshape justo antes de la fusión, así que se combinaron sus ediciones y las tuyas. Revísalo en Onshape.",
   "bf7fe2c2c97f3549": "Tu espacio de trabajo principal tiene los cambios. Corrígelos aquí y vuelve a aplicar, o restaura la versión anterior desde el historial del documento en Onshape.",
-  "5f0ddf16edc515d0": "Comprobar Onshape",
   "b40eb841c52ffd48": "Puede que tu espacio de trabajo principal tenga los cambios o puede que no. Compruébalo antes de hacer cualquier otra cosa.",
   "d16debbaee65e143": "Es posible que algunos cambios estén en la rama temporal.",
   "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",
@@ -4060,6 +4062,7 @@
   "e6a5d291a38344f1": "Sin tus cambios",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",
   "ac6dea871fbb98e0": "¿Descartar tus ediciones y sincronizar?",
   "a06b930b2948b089": [
     [
@@ -4072,6 +4075,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado y también las ediciones de los archivos de trabajo que no se pudieron leer.",
+  "36a6af9bad36aae5": "Los cambios fusionados están a salvo en Onshape. Se pierde todo lo que tú o un agente hayáis cambiado en el borrador desde que lo aplicaste.",
   "683dc366889aea12": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado.",
   "8a578eea54700f6e": "Descartar cambios y sincronizar",
   "42faa3833abdafcd": "Sincronizando",
