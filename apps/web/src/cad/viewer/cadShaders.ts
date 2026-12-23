@@ -203,10 +203,13 @@ void main() { result = number; }`,
       `${HEAD}
 layout(location = 0) in vec3 from;
 layout(location = 1) in vec3 to;
+/** How far along its line each end is. Only dashed lines give it. */
+layout(location = 2) in vec2 travelled;
 uniform mat4 viewProjection;
 uniform vec3 eye;
 uniform vec2 viewport;
 uniform float width;
+out float travel;
 void main() {
   // The six corners of a box around the segment, half a width longer at each end to fill the joints.
   float end = float(gl_VertexID == 1 || gl_VertexID == 3 || gl_VertexID == 4);
@@ -221,14 +224,35 @@ void main() {
   if (b.w < least && a.w > least) b = mix(b, a, (least - b.w) / (a.w - b.w));
   vec2 along = (b.xy / b.w - a.xy / a.w) * viewport;
   along = length(along) > 1e-6 ? normalize(along) : vec2(1.0, 0.0);
+  travel = mix(travelled.x, travelled.y, end);
   vec4 p = mix(a, b, end);
   p.xy += (vec2(-along.y, along.x) * side + along * (end * 2.0 - 1.0)) * width / viewport * p.w;
   gl_Position = p;
 }`,
       `${HEAD}
 uniform vec3 color;
+/** The length of a dash and the gap after it, or zero for a solid line. */
+uniform float dash;
+in float travel;
 out vec4 result;
-void main() { result = vec4(color, 1.0); }`,
+void main() {
+  if (dash > 0.0 && fract(travel / dash) > 0.6) discard;
+  result = vec4(color, 1.0);
+}`,
+    ],
+    /** One color over the picture. */
+    tint: [
+      `${HEAD}
+layout(location = 0) in vec3 position;
+uniform mat4 viewProjection;
+uniform vec3 eye;
+/** What share of its way to the eye a point moves, so that a face it lies on does not hide it. */
+uniform float nearer;
+void main() { gl_Position = viewProjection * vec4(mix(position, eye, nearer), 1.0); }`,
+      `${HEAD}
+uniform vec4 color;
+out vec4 result;
+void main() { result = color; }`,
     ],
     floor: [
       `${HEAD}

@@ -1,6 +1,12 @@
 import type { CadColor } from "@t3tools/contracts";
 
-import { CadViewerError, isCadViewerError, type CadCamera, type Vec3 } from "./cadViewerTypes";
+import {
+  CadViewerError,
+  isCadViewerError,
+  type CadCamera,
+  type CadHintVolume,
+  type Vec3,
+} from "./cadViewerTypes";
 import { add, cameraFrame, dot, subtract, TAN_HALF_FOV, viewProjection } from "./cadCamera";
 import {
   entityPoints,
@@ -10,6 +16,7 @@ import {
   type CadEntity,
   type CadGeometry,
 } from "./cadGeometry";
+import { outlineHint, shapeHint } from "./cadHint";
 import { CAD_LOOK } from "./cadLook";
 import { CONTACT_SIZE, shaders, SHADOW_SIZE, type CadProgramName } from "./cadShaders";
 
@@ -45,8 +52,14 @@ export interface CadHighlights {
   readonly selected: ReadonlyArray<CadEntity>;
   /** A line between two points of the assembled model, each on the part it moves with. */
   readonly measured: readonly [CadAnchor, CadAnchor] | null;
+  readonly hint: ReadonlyArray<CadHintVolume> | null;
 }
-export const NO_HIGHLIGHTS: CadHighlights = { hovered: null, selected: [], measured: null };
+export const NO_HIGHLIGHTS: CadHighlights = {
+  hovered: null,
+  selected: [],
+  measured: null,
+  hint: null,
+};
 
 export interface CadScene {
   readonly camera: CadCamera;
@@ -150,13 +163,16 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         throw new CadViewerError({ reason: "out-of-memory" });
       } else if (error === gl.CONTEXT_LOST_WEBGL) return;
   }
-  function framebuffer(color: WebGLTexture | null, depth: WebGLTexture | null) {
+  function framebuffer(
+    color: WebGLTexture | null,
+    depth: WebGLTexture | null,
+    depthAttachment: number = gl.DEPTH_STENCIL_ATTACHMENT,
+  ) {
     const created = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, created);
     if (color)
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
-    if (depth)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+    if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, depthAttachment, gl.TEXTURE_2D, depth, 0);
     return created;
   }
   const bindTexture = (unit: number, bound: WebGLTexture, at: WebGLUniformLocation | null) => {
@@ -170,7 +186,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const [size, contactSize] = [SHADOW_SIZE * share, CONTACT_SIZE * share];
     const shadowMap = texture(size, size, gl.DEPTH_COMPONENT16, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-    const shadowBuffer = framebuffer(null, shadowMap);
+    const shadowBuffer = framebuffer(null, shadowMap, gl.DEPTH_ATTACHMENT);
     const contacts = [0, 1].map(() => texture(contactSize, contactSize, gl.R8, gl.LINEAR));
     const contactBuffers = contacts.map((each) => framebuffer(each, null));
     const free = () => {
@@ -198,7 +214,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       [
         [gl.RGBA8, gl.COLOR_ATTACHMENT0],
         [gl.RG8, gl.COLOR_ATTACHMENT1],
-        [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT],
+        [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT],
       ] as const
     ).map(([format, attachment]) => {
       const buffer = gl.createRenderbuffer();
@@ -210,7 +226,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     const picture = texture(width, height, gl.RGBA8);
     const darkness = texture(width, height, gl.RG8);
-    const depth = texture(width, height, gl.DEPTH_COMPONENT24);
+    const depth = texture(width, height, gl.DEPTH24_STENCIL8);
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
     const flat = framebuffer(picture, depth);
     const flatDarkness = framebuffer(darkness, null);
@@ -494,16 +510,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
 
   /** The box around a model as exploded, and the height of the floor under it. */
   function measureModel({ geometry }: CadGpuModel, explode: number) {
-    const min: [number, number, number] = [Infinity, Infinity, Infinity];
-    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    for (const corner of partCorners(geometry, explode))
-      for (const axis of [0, 1, 2] as const) {
-        min[axis] = Math.min(min[axis], corner[axis]);
-        max[axis] = Math.max(max[axis], corner[axis]);
-      }
-    const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-    const radius = Math.max(1e-6, Math.hypot(...subtract(max, min)) / 2);
-    return { min, max, center, radius, floor: min[2] - radius * 0.003 };
+    const box = boxAround(partCorners(geometry, explode));
+    return { ...box, floor: box.min[2] - box.radius * 0.003 };
   }
 
   // What the shadow textures currently hold, and where.
@@ -654,6 +662,103 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return { model, explode, highlights, faces, lines, occluded };
   }
 
+  const tintArray = gl.createVertexArray();
+  const tintBuffer = gl.createBuffer();
+  const outlineArray = gl.createVertexArray();
+  const outlineBuffer = gl.createBuffer();
+  /** Two points and how far along the line they are. */
+  const OUTLINE_VALUES = 8;
+  gl.bindVertexArray(tintArray);
+  gl.bindBuffer(gl.ARRAY_BUFFER, tintBuffer);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+  gl.bindVertexArray(outlineArray);
+  gl.bindBuffer(gl.ARRAY_BUFFER, outlineBuffer);
+  for (const [index, size, before] of [
+    [0, 3, 0],
+    [1, 3, 3],
+    [2, 2, 6],
+  ] as const) {
+    gl.enableVertexAttribArray(index);
+    gl.vertexAttribPointer(index, size, gl.FLOAT, false, OUTLINE_VALUES * 4, before * 4);
+    gl.vertexAttribDivisor(index, 1);
+  }
+  gl.bindVertexArray(null);
+
+  // What the tint buffer currently holds.
+  let hinted: ReturnType<typeof writeHint> | null = null;
+  function writeHint(volumes: ReadonlyArray<CadHintVolume>) {
+    let first = 0;
+    const shapes = volumes.map((volume) => {
+      const shape = shapeHint(volume);
+      const run = { shape, first, count: shape.triangles.length };
+      first += run.count;
+      return run;
+    });
+    const corners = shapes.flatMap(({ shape }) => shape.triangles.flat());
+    gl.bindBuffer(gl.ARRAY_BUFFER, tintBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.DYNAMIC_DRAW);
+    return { volumes, shapes };
+  }
+
+  /**
+   * Draws volumes over the finished model, fainter where it hides them. The stencil buffer keeps a
+   * pixel from being tinted twice, where one side of a volume is behind another.
+   */
+  function drawHint(
+    { shapes }: ReturnType<typeof writeHint>,
+    camera: CadCamera,
+    eye: Vec3,
+    matrix: Float32Array,
+    { width, height, ratio }: { width: number; height: number; ratio: number },
+  ) {
+    const tint = use("tint");
+    gl.uniformMatrix4fv(tint("viewProjection"), false, matrix);
+    gl.uniform3f(tint("eye"), ...eye);
+    // Rounding grows with the distance from the origin, and a share of the way to the eye shrinks close up.
+    const nearer = (2e-5 * Math.hypot(...eye)) / camera.distance;
+    gl.uniform1f(tint("nearer"), Math.min(2e-3, Math.max(1e-4, nearer)));
+    gl.bindVertexArray(tintArray);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.EQUAL, 0, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    for (const inSight of [true, false]) {
+      gl.depthFunc(inSight ? gl.LEQUAL : gl.GREATER);
+      for (const { shape, first, count } of shapes) {
+        const look = CAD_LOOK.hint[shape.effect];
+        gl.uniform4f(tint("color"), ...hexToRgb(look.color), inSight ? look.inSight : look.hidden);
+        gl.drawArrays(gl.TRIANGLES, first, count);
+      }
+    }
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.CULL_FACE);
+
+    const lines = use("lines");
+    gl.uniformMatrix4fv(lines("viewProjection"), false, matrix);
+    gl.uniform3f(lines("eye"), ...eye);
+    gl.uniform2f(lines("viewport"), width, height);
+    gl.uniform1f(lines("width"), CAD_LOOK.hint.width * ratio);
+    gl.bindVertexArray(outlineArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, outlineBuffer);
+    for (const { shape } of shapes) {
+      const look = CAD_LOOK.hint[shape.effect];
+      const segments = outlineHint(shape, eye);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(segments), gl.DYNAMIC_DRAW);
+      gl.uniform3f(lines("color"), ...hexToRgb(look.color));
+      // How long a pixel is as far away as the volume's middle, which can also be behind the eye.
+      const away = Math.hypot(...subtract(eye, shape.center));
+      const pixel = (2 * TAN_HALF_FOV * away * ratio) / height;
+      for (const inSight of [true, false]) {
+        gl.depthFunc(inSight ? gl.LEQUAL : gl.GREATER);
+        gl.uniform1f(lines("dash"), inSight ? 0 : look.dash * pixel);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, segments.length / OUTLINE_VALUES);
+      }
+    }
+    gl.depthFunc(gl.LEQUAL);
+  }
+
   /** How a camera sees a model with these bounds. */
   function lookAt(
     { geometry }: CadGpuModel,
@@ -715,9 +820,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const rounding = (ROUNDING * 2 * near * far) / (far - near);
     const numbers = texture(wide, tall, gl.RG32UI);
     const depth = texture(wide, tall, gl.DEPTH24_STENCIL8);
-    const buffer = framebuffer(numbers, null);
-    const both = gl.DEPTH_STENCIL_ATTACHMENT;
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, both, gl.TEXTURE_2D, depth, 0);
+    const buffer = framebuffer(numbers, depth);
     const free = () => {
       gl.deleteTexture(numbers);
       gl.deleteTexture(depth);
@@ -839,7 +942,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       shadows = drawShadows(model, explode);
     const { bounds } = shadows;
     const aspect = width / height;
-    const { eye, floorRadius, near, far, matrix } = lookAt(model, bounds, camera, aspect);
+    const { hint } = highlights;
+    if (hint && explode === 0 && hinted?.volumes !== hint) hinted = writeHint(hint);
+    const tinted = hint && explode === 0 ? hinted : null;
+    // A volume can stick out of the model, and the depth range must not cut it off.
+    const corners = tinted?.shapes.flatMap(({ shape }) => shape.triangles) ?? [];
+    const seen = { ...bounds, ...boxAround([bounds.min, bounds.max, ...corners]) };
+    const { eye, floorRadius, near, far, matrix } = lookAt(model, seen, camera, aspect);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
     // Only solid surfaces say how dark they are.
@@ -847,7 +956,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.depthMask(true);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     // Lets a highlighted face draw again exactly where it already is.
     gl.depthFunc(gl.LEQUAL);
@@ -913,8 +1022,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       drawBatches(model.translucent, gl.TRIANGLES, surface("faceColor"));
       drawFaces(true);
     }
-    gl.disable(gl.BLEND);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (tinted) {
+      gl.depthMask(false);
+      drawHint(tinted, camera, eye, matrix, { width, height, ratio });
+    }
+    gl.disable(gl.BLEND);
 
     if (highlighted.lines.length > 0) {
       gl.bindVertexArray(lineArray);
@@ -929,6 +1042,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         gl.uniform2f(at("viewport"), width, height);
         gl.uniform1f(at("width"), line.width * ratio);
         gl.uniform3f(at("color"), ...hexToRgb(line.color));
+        gl.uniform1f(at("dash"), 0);
         for (const point of [0, 1])
           gl.vertexAttribPointer(point, 3, gl.FLOAT, false, 24, line.start * 24 + point * 12);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, line.count);
@@ -1015,7 +1129,23 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       {
         camera: { target: [0, 0, 0], azimuth: 0, elevation: 1, distance: 3 },
         explode: 0,
-        highlights: { ...NO_HIGHLIGHTS, selected: [{ kind: "edge", part: 0, index: 0 }] },
+        highlights: {
+          ...NO_HIGHLIGHTS,
+          selected: [{ kind: "edge", part: 0, index: 0 }],
+          hint: [
+            {
+              effect: "cut",
+              loops: [
+                [
+                  [0, 0, 0],
+                  [1, 0, 0],
+                  [0, 1, 0],
+                ],
+              ],
+              along: [0, 0, 1],
+            },
+          ],
+        },
       },
       { width: 1, height: 1, ratio: 1 },
     );
@@ -1029,6 +1159,18 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   renderer.freeTargets();
   renderer.clear();
   return renderer;
+}
+
+function boxAround(points: Iterable<Vec3>) {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const point of points)
+    for (const axis of [0, 1, 2] as const) {
+      min[axis] = Math.min(min[axis], point[axis]);
+      max[axis] = Math.max(max[axis], point[axis]);
+    }
+  const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  return { min, max, center, radius: Math.max(1e-6, Math.hypot(...subtract(max, min)) / 2) };
 }
 
 /** Runs every step that is left, and returns the result. */

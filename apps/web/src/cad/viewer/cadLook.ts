@@ -1,4 +1,4 @@
-import type { Vec3 } from "./cadViewerTypes";
+import type { CadHintVolume, Vec3 } from "./cadViewerTypes";
 
 /**
  * Everything about how a model looks. Replace this file to change the look; nothing else holds a
@@ -38,6 +38,19 @@ export interface CadLook {
   readonly selection: CadHighlight;
   /** The casing keeps the line visible on light parts and in a light theme. */
   readonly measure: { readonly color: string; readonly width: number; readonly casing: string };
+  /** What an edit would cut away or add. Lengths are in CSS pixels. */
+  readonly hint: Readonly<Record<CadHintVolume["effect"], CadHintLook>> & {
+    readonly width: number;
+  };
+}
+
+interface CadHintLook {
+  readonly color: string;
+  /** How much of what is behind it the color covers, where it is in sight and where it is not. */
+  readonly inSight: number;
+  readonly hidden: number;
+  /** Of the hidden outline. Zero for a solid one. Tells the two apart without their colors. */
+  readonly dash: number;
 }
 
 interface CadLight {
@@ -95,4 +108,9 @@ export const CAD_LOOK: CadLook = {
   hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
   selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
   measure: { color: "#ffffff", width: 1.5, casing: "#05070a" },
+  hint: {
+    cut: { color: "#e5484d", inSight: 0.6, hidden: 0.2, dash: 7 },
+    add: { color: "#30a46c", inSight: 0.4, hidden: 0.2, dash: 0 },
+    width: 1.5,
+  },
 };

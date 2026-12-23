@@ -177,6 +177,8 @@ export function createCadViewer(): CadViewer {
     camera: () => drawn && drawn.camera,
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
+    crossings: (partId, rays) =>
+      call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
@@ -194,7 +196,13 @@ export function createCadViewer(): CadViewer {
         animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
+    outlineOf: (faceId) => call("outlineOf", { faceId }),
     select: (ids) => send({ type: "select", ids }),
+    setHint: (volumes) =>
+      send({
+        type: "hint",
+        volumes: volumes?.map(({ effect, loops, along }) => ({ effect, loops, along })) ?? null,
+      }),
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
     project: (point, partId) => {

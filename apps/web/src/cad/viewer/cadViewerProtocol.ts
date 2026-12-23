@@ -1,6 +1,9 @@
 import type {
   CadCamera,
+  CadCrossing,
+  CadFeatureBounds,
   CadFound,
+  CadHintVolume,
   CadMeasurement,
   CadPick,
   CadPickMode,
@@ -17,7 +20,12 @@ export interface CadViewerCalls {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadFound>;
   };
-  boundsOf: { input: { featureId: string }; output: { min: Vec3; max: Vec3 } | null };
+  boundsOf: { input: { featureId: string }; output: CadFeatureBounds | null };
+  crossings: {
+    input: { partId: string; rays: ReadonlyArray<{ from: Vec3; toward: Vec3 }> };
+    output: ReadonlyArray<ReadonlyArray<CadCrossing>> | null;
+  };
+  outlineOf: { input: { faceId: string }; output: ReadonlyArray<ReadonlyArray<Vec3>> | null };
   capture: { input: null; output: { image: ImageBitmap; camera: CadCamera } | null };
 }
 export type CadViewerCall = {
@@ -41,6 +49,7 @@ export type CadViewerMessage =
   | { type: "view"; view: CadStandardView | "fit"; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "select"; ids: ReadonlyArray<string> }
+  | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
   | { type: "explode"; amount: number }
   | { type: "measuring"; on: boolean }
   /** Null when the pointer left. */
