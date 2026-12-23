@@ -1,4 +1,11 @@
-import type { CadBatch, CadDraft, CadModelFile, CadOperation, ThreadId } from "@t3tools/contracts";
+import type {
+  CadBatch,
+  CadDraft,
+  CadModelFile,
+  CadModelSource,
+  CadOperation,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -34,11 +41,15 @@ const checkedVersion = ({ state, checkedBranch }: CadBatch) =>
 const versionOf = (file: CadModelFile) => ("microversionId" in file ? file.microversionId : null);
 
 /** What the branch's checked shape no longer says for sure. */
-const branchDoubts = ({ state, checkedAgainst }: CadBatch, draft: CadDraft) => [
-  ...(state._tag === "applying" || state._tag === "checking"
+const branchDoubts = ({ state, checkedAgainst, mayBeInMain }: CadBatch, draft: CadDraft) => [
+  ...(state._tag === "applying" ||
+  state._tag === "checking" ||
+  (state._tag === "interrupted" && state.during === "applying")
     ? ["The branch is being worked on again now, and this is its shape from before that."]
     : []),
-  ...(state._tag === "merging" || state._tag === "interrupted"
+  ...(mayBeInMain ||
+  state._tag === "merging" ||
+  (state._tag === "interrupted" && state.during === "merging")
     ? ["A merge of this branch was sent and its result is not known, so main may have it already."]
     : []),
   ...(state._tag === "failed"
@@ -50,6 +61,7 @@ const branchDoubts = ({ state, checkedAgainst }: CadBatch, draft: CadDraft) => [
     : ["The branch started from another version of main than this draft, so more may differ."]),
 ];
 
+/** Null while Onshape has built no part for this thread. */
 export const latestShape = Effect.fn("cad.latestShape")(function* (
   threadId: ThreadId,
   draft: CadDraft,
@@ -66,15 +78,16 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
   // Saved files that the draft refused hold edits that nothing else here can list.
   const refused = draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem];
 
+  const readShape = (shape: CadModelSource) =>
+    models.read({ threadId, source: shape }).pipe(
+      Effect.catchTags({
+        CadRequestError: (error) =>
+          error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
+      }),
+    );
+
   if (batch && checked !== null) {
-    const branch = yield* models
-      .read({ threadId, source: { _tag: "batch", batchId: batch.batchId } })
-      .pipe(
-        Effect.catchTags({
-          CadRequestError: (error) =>
-            error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
-        }),
-      );
+    const branch = yield* readShape({ _tag: "batch", batchId: batch.batchId });
     if (branch && versionOf(branch) === checked) {
       const { operations } = batch.plan;
       const has = (list: ReadonlyArray<CadOperation>, wanted: CadOperation) =>
@@ -94,7 +107,9 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     }
   }
 
-  const synced = yield* models.read({ threadId, source: { _tag: "synced" } });
+  const synced = yield* readShape({ _tag: "synced" });
+  // A Part Studio without parts has no model.
+  if (synced === null) return null;
   return {
     modelId: synced.modelId,
     source: "synced",

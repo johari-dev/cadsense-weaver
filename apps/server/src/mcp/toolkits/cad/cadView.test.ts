@@ -78,7 +78,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
   const world = {
     /** The branch's model, as `CadModels` would keep it. */
     branch: null as OnshapeMicroversionId | null,
-    synced: manifest.source.microversionId,
+    synced: manifest.source.microversionId as OnshapeMicroversionId | null,
     batch: null as CadBatch | null,
     /** Why saved working files were refused. */
     problem: null as string | null,
@@ -119,6 +119,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
             },
             save: () => Effect.die("unused"),
             dropBatch: () => Effect.die("unused"),
+            dropSynced: () => Effect.die("unused"),
           }),
           Layer.succeed(CadBatches.CadBatches)({
             latest: () => Stream.make(world.batch),
@@ -350,6 +351,8 @@ live("says what is not sure about a branch whose merge or start went differently
       [{ state: { _tag: "interrupted", during: "merging" } }, "result is not known"],
       [{ state: { _tag: "failed", failure } }, "may have changed or be gone"],
       [{ state: { _tag: "applying", appliedOperations: 0 } }, "from before that"],
+      [{ state: { _tag: "interrupted", during: "applying" } }, "from before that"],
+      [{ mayBeInMain: true }, "result is not known"],
       [{ checkedAgainst: EARLIER }, "another version of main"],
     ] as const) {
       world.batch = { ...checked, ...change };
@@ -475,6 +478,18 @@ live("says which names meant nothing, and which views were left out", () =>
       expect.stringContaining("no part or feature Shaft"),
       expect.stringContaining("Drew 1 of 4 views"),
     ]);
+  }),
+);
+
+live("says that there is no shape yet, and what the draft would add", () =>
+  Effect.gen(function* () {
+    const { call, edit, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.synced = null;
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("had no parts when it was synced");
+    expect(result.content[0]?.text).toContain('Edited "Plate"');
   }),
 );
 

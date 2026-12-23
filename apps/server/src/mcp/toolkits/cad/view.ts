@@ -19,7 +19,7 @@ import { latestShape } from "../../../cad/pictures/latestShape.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
-import { toFailure } from "./failures.ts";
+import { invalid, toFailure } from "./failures.ts";
 
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
 const Lines = Schema.Array(Schema.String);
@@ -118,6 +118,14 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           .readDraft({ threadId: thread.threadId })
           .pipe(Effect.mapError(toFailure));
         const shape = yield* latestShape(thread.threadId, draft).pipe(Effect.mapError(toFailure));
+        if (shape === null)
+          return yield* invalid(
+            [
+              `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and Onshape has not built the draft's changes.`,
+              ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
+              ...firstOf(linesFor(draft, draft.operations)),
+            ].join("\n"),
+          );
 
         const notShown = linesFor(draft, shape.missing);
         const outdated = linesFor(draft, shape.outdated);
