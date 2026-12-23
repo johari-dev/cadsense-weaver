@@ -1,4 +1,6 @@
-import { useRightPanelStore } from "../../rightPanelStore";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+
+import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 
 type CadPanel = typeof import("../panel/CadPanel").default;
 
@@ -16,6 +18,26 @@ export async function loadCadPanel() {
  * fallback for 300 ms, in which the thread would have its text and no model.
  */
 export const loadedCadPanel = () => loaded;
+
+/** Readies a thread's CAD panel if that is what the thread opens on, until the returned release. */
+export function prefetchOpenCadPanel(threadRef: ScopedThreadRef): () => void {
+  if (selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) !== "cad") {
+    return () => {};
+  }
+  let released = false;
+  let release = () => {};
+  Promise.all([import("./prefetchCadPanel"), loadCadPanel()]).then(
+    ([{ prefetchCadPanel }]) => {
+      if (!released) release = prefetchCadPanel(threadRef);
+    },
+    // Opening the panel loads it again and reports why.
+    () => {},
+  );
+  return () => {
+    released = true;
+    release();
+  };
+}
 
 async function preload() {
   const [{ warmUpCadViewer }] = await Promise.all([import("./CadModelView"), loadCadPanel()]);
