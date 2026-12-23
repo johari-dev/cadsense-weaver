@@ -42,6 +42,7 @@ export function ModelAnchor(props: {
     line.current.setAttribute("y2", String(Math.max(y, Math.min(at.y, y + height))));
   });
 
+  // Before the first paint, and never hidden until then, because a hidden field cannot take focus.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the controls after each render, because their size decides where they fit
   useLayoutEffect(() => place());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the viewer's camera, which lives outside React
@@ -54,7 +55,7 @@ export function ModelAnchor(props: {
       </svg>
       <div
         ref={box}
-        className="pointer-events-auto invisible absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5"
+        className="pointer-events-auto absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5"
       >
         {props.children}
       </div>

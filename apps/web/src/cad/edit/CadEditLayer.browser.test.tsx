@@ -221,7 +221,9 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
 
   await userEvent.fill(size, "20");
   await userEvent.keyboard("{Enter}");
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/Add a unit/);
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("Add a unit, such as 6 mm or 0.25 in.");
   await expect.element(size).toHaveValue("20");
   expect(panel.server.features).toEqual(bracket);
 
@@ -238,7 +240,9 @@ it("keeps what was typed when the agent changes the same size first", async () =
   await userEvent.fill(size, "9 mm");
   await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
   await userEvent.keyboard("{Enter}");
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/changed to 12 mm/);
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("This changed to 12 mm while you were typing. Press Enter to replace it.");
   await expect.element(size).toHaveValue("9 mm");
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("12 mm");
   await userEvent.keyboard("{Enter}");
@@ -257,7 +261,9 @@ it("keeps what was typed when the draft changes while it is being saved", async 
   await userEvent.keyboard("{Enter}");
   await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
   letThrough();
-  await expect.element(panel.screen.getByRole("alert")).toHaveTextContent(/changed somewhere else/);
+  await expect
+    .element(panel.screen.getByRole("alert"))
+    .toHaveTextContent("The draft just changed somewhere else. Check it, then try again.");
   await expect.element(size).toHaveValue("9 mm");
   expect(expressionIn(panel.server.features, BASE, "depth")).toBe("14 mm");
 });
@@ -330,7 +336,7 @@ it("warns before deleting a feature others use, and deletes a free one at once",
   await panel.screen.getByRole("button", { name: /^Boss\b(?! sketch)/ }).click();
   await panel.screen.getByRole("button", { name: "Delete Boss" }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog).toHaveTextContent(/Bore point, Bore, Root fillet/);
+  await expect.element(dialog.getByText(/rebuild: Bore point, Bore, Root fillet\./)).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(panel.server.features).toEqual(bracket);
 
@@ -360,12 +366,13 @@ it("moves a size with the model and hides it behind the camera without losing it
   await panel.viewer.clickFace([BORE]);
   const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
   await userEvent.fill(size, "9 mm");
-  const left = () => size.element().getBoundingClientRect().left;
+  const field = size.element();
+  const left = () => field.getBoundingClientRect().left;
   const before = left();
   panel.viewer.turnTo({ x: 360, y: 200 });
   expect(left() - before).toBeCloseTo(60, 0);
   panel.viewer.turnTo(null);
-  await expect.element(size).not.toBeVisible();
+  expect(getComputedStyle(field).visibility).toBe("hidden");
   panel.viewer.turnTo({ x: 300, y: 200 });
   await expect.element(size).toHaveValue("9 mm");
 });
