@@ -1044,7 +1044,8 @@ const play = async () => {
         site.replies.set(path, async (request, response) => {
           let body = "";
           for await (const chunk of request) body += String(chunk);
-          landed.push(`${site.userOf(request)} ${JSON.parse(body).name}`);
+          const name = body === "" ? request.method : JSON.parse(body).name;
+          landed.push(`${site.userOf(request)} ${name}`);
           if (held && landed.length === 1) await promise;
           site.json(response, landed.length === 1 ? status : 200, {});
         });
