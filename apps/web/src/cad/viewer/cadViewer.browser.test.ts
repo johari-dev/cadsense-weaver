@@ -91,6 +91,7 @@ function cubes(parts: ReadonlyArray<TestPart>): ArrayBuffer {
       color,
       faceColors: paint,
       faceIds: SIDES.map((_, side) => `${id}-face${side}`),
+      faceFeatureIds: SIDES.map(() => []),
       edgeIds: [...EDGES, []].map((_, edge) => `${id}-edge${edge}`),
     })),
     sections: {
