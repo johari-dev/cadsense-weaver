@@ -1620,6 +1620,7 @@ export function patternFaces(
           bodyType: "SOLID" as const,
         })),
         history: changed.history,
+        boolean: "pattern",
         createdBy: [...idOf(id), name],
         sources: (shape, type) => {
           const seed = copyOf.get(shape);
