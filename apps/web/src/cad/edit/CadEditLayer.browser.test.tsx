@@ -1956,6 +1956,30 @@ it("shows a new hole before it is added, and says when there is no hint", async 
   expect(server.features).toEqual(bracket);
 });
 
+it("goes by the size being typed when an earlier one finishes its save", async () => {
+  await using panel = await open();
+  const { screen, server } = panel;
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Drill pattern/ }).click();
+  const sizes = screen.getByRole("textbox", { name: /^Drill pattern/ });
+  const noHint = screen.getByText("No hint for this change. You see it once it is rebuilt.");
+  const letThrough = holdSaves(server);
+  await sizes.nth(0).click();
+  await userEvent.keyboard("{Control>}a{/Control}50 mm{Enter}");
+  await sizes.nth(1).click();
+  await userEvent.keyboard("{Control>}a{/Control}3");
+  await expect.element(noHint).toBeVisible();
+  letThrough();
+  await expect.poll(() => server.revision).toBe(2);
+  await expect.element(sizes.nth(0)).toHaveValue("50 mm");
+  await act(() => {});
+  // The field that was saved reports that it holds nothing new, which says nothing about this one.
+  await expect.element(sizes.nth(1)).toHaveValue("3");
+  expect(noHint.query()).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(noHint).not.toBeInTheDocument();
+});
+
 it("leaves no hint in the next thread, over a rebuilt shape, or from a late answer", async () => {
   await using panel = await openWithChat();
   const { screen, viewer } = panel;
@@ -1965,11 +1989,21 @@ it("leaves no hint in the next thread, over a rebuilt shape, or from a late answ
     // What was typed before can still be in the field.
     await userEvent.keyboard(`{Control>}a{/Control}${text}`);
   };
-  await type("14");
-  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 14, 12]]);
-  await screen.rerender(panel.panel({ shows: "batch" }));
+  for (const shows of ["batch", rebuiltHere(panel.server)] as const) {
+    await type("14");
+    await expect.poll(() => hintSize(viewer)).toEqual([["cut", 14, 12]]);
+    await screen.rerender(panel.panel({ shows }));
+    await expect.poll(() => viewer.hint).toBeNull();
+    await screen.rerender(panel.panel());
+  }
+  await type("15");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 15, 12]]);
+  // A part that was started here has no synced shape that a hint could be about.
+  panel.server.inOnshape = false;
+  await act(() => panel.server.deliver("draft", "history"));
   await expect.poll(() => viewer.hint).toBeNull();
-  await screen.rerender(panel.panel());
+  panel.server.inOnshape = true;
+  await act(() => panel.server.deliver("draft", "history"));
 
   await type("16");
   await expect.poll(() => hintSize(viewer)).toEqual([["cut", 16, 12]]);

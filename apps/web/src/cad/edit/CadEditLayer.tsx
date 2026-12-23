@@ -599,11 +599,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         onLost={reportLost}
         onTyping={startTyping}
         onSizeChange={(expression) =>
-          setTyped(
-            expression === null
-              ? null
-              : { featureId: feature.featureId, key: size.key, expression },
-          )
+          setTyped((last) => {
+            if (expression !== null) {
+              return { featureId: feature.featureId, key: size.key, expression };
+            }
+            // Another field can have reported since.
+            const isOwn = last?.featureId === feature.featureId && last.key === size.key;
+            return isOwn ? null : last;
+          })
         }
         onSave={(expression, expected) => saveSize(feature, size, expression, expected)}
         readOnly={readOnly}
