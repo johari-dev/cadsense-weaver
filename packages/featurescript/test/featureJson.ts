@@ -95,7 +95,7 @@ export type Saved =
   | readonly Saved[]
   | { readonly [key: string]: Saved };
 export const hex = (n: number) => n.toString(16);
-export const text = (value: string) => `S${hex(value.length)}$${value}`;
+const text = (value: string) => `S${hex(value.length)}$${value}`;
 /** A value in Onshape's saved form, written in full (without repeats). */
 function save(value: Saved, key = ""): string {
   if (key === "entityType") return `Ba$EntityType${text(String(value))}`;
