@@ -128,9 +128,11 @@ export function CadModelPicture(props: CadPictureSlotProps) {
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   /** What the canvas has a picture of, null when that is no longer the model it was asked for. */
   const [drawn, setDrawn] = useState<string | null>(null);
+  const [isEmpty, setEmpty] = useState(true);
   const draw = (tile: ImageBitmap | null, of: string) => {
     setDrawn(tile === null ? null : of);
     if (tile === null || canvas.current === null) return;
+    setEmpty(false);
     canvas.current.width = tile.width;
     canvas.current.height = tile.height;
     canvas.current.getContext("2d")?.drawImage(tile, 0, 0);
@@ -145,13 +147,17 @@ export function CadModelPicture(props: CadPictureSlotProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pictures are kept outside React, and the request names the model
   useEffect(() => watch(request), [request]);
   return (
-    <canvas
-      ref={canvas}
-      width={1}
-      height={1}
-      aria-hidden
-      data-older={drawn === request ? undefined : ""}
-      className="size-full data-older:opacity-35"
-    />
+    <>
+      {isEmpty ? props.fallback : null}
+      <canvas
+        ref={canvas}
+        width={1}
+        height={1}
+        aria-hidden
+        hidden={isEmpty}
+        data-older={drawn === request ? undefined : ""}
+        className="size-full data-older:opacity-35"
+      />
+    </>
   );
 }

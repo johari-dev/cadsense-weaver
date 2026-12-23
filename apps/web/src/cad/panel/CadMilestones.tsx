@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type CadBatch,
+  type CadLocalResult,
   type CadMilestone,
   CadRequestError,
   type ScopedThreadRef,
@@ -110,15 +111,30 @@ export function SaveMilestone(props: {
   );
 }
 
+/** A milestone the user has opened, and what this computer made of it. */
+export interface LookedAtMilestone {
+  readonly milestone: CadMilestone;
+  /** Null while it is being rebuilt, and when that could not be done at all. */
+  readonly result: CadLocalResult | null;
+  readonly failure: unknown;
+  /** Its shape is the one on screen. */
+  readonly isShown: boolean;
+  /** The user wants to see it, and has not gone to another shape since. */
+  readonly isWanted: boolean;
+}
+
 /** What has changed since a milestone, and the way back to it. */
 export function CompareMilestone(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly milestone: CadMilestone;
+  readonly lookingAt: LookedAtMilestone;
   readonly batch: CadBatch | null;
   readonly isMerging: boolean;
   readonly onClose: () => void;
+  /** The draft is what the milestone was. */
+  readonly onWentBack: () => void;
 }) {
-  const { milestone, batch } = props;
+  const { batch } = props;
+  const { milestone, result, failure, isShown, isWanted } = props.lookingAt;
   const { environmentId, threadId } = props.threadRef;
   const { milestoneId } = milestone;
   const gt = useGT();
@@ -146,24 +162,50 @@ export function CompareMilestone(props: {
     if (changes === null) return <T>Loading</T>;
     if (changes.length === 0) return <T>Your draft is the same as this milestone.</T>;
     if (!milestone.canRestore) {
-      return (
+      return milestone.source === null ? (
         <T>
-          The Part Studio has changed in Onshape since this milestone, so you can look at it but not
-          go back to it.
+          This milestone is from before this Part Studio was opened, so you can see what has changed
+          but not go back to it.
+        </T>
+      ) : (
+        <T>
+          The Part Studio has changed in Onshape since this milestone, so you can see what has
+          changed but not go back to it.
         </T>
       );
     }
     if (isLocked) return <T>You can go back once your changes are through in Onshape.</T>;
     return gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
   };
+  /** Why the model does not show it, or what is missing from what it shows. */
+  const shapeText = (): string => {
+    if (failure !== null) {
+      return `${gt`The model does not show this milestone.`} ${cadFailureText(failure, messages)}`;
+    }
+    if (result === null) {
+      return isWanted
+        ? gt`Building its shape. Until then the model shows another one.`
+        : gt`Building its shape.`;
+    }
+    if (isShown) {
+      // Not that the model shows it, which takes another moment. The label over the model says when.
+      return [gt`Its shape is built.`, result.stop?.message]
+        .filter((each) => each !== undefined)
+        .join(" ");
+    }
+    if (result.hasModel)
+      return gt`The model shows another shape. Press the milestone to see its own.`;
+    const why = result.stop?.message ?? gt`It has no solid part.`;
+    return `${gt`The model does not show this milestone.`} ${why}`;
+  };
   const goBack = async (revision: number) => {
     if (going) return;
     setGoing(true);
-    const result = await restore({ environmentId, input: { threadId, milestoneId, revision } });
+    const answer = await restore({ environmentId, input: { threadId, milestoneId, revision } });
     setGoing(false);
     // With a lost connection, the draft says whether it went back.
-    if (result._tag === "Success" || isAtomCommandOutcomeUnknown(result)) return props.onClose();
-    setError(squashAtomCommandFailure(result));
+    if (answer._tag === "Success" || isAtomCommandOutcomeUnknown(answer)) return props.onWentBack();
+    setError(squashAtomCommandFailure(answer));
   };
 
   return (
@@ -172,8 +214,10 @@ export function CompareMilestone(props: {
       className="flex min-h-32 flex-col gap-1.5 px-1 *:shrink-0"
     >
       <h3 className="truncate font-medium">{gt`${{ name }} compared with now`}</h3>
+      <p role="status" className="text-muted-foreground">
+        {shapeText()}
+      </p>
       <p className="text-muted-foreground">
-        <T>The model does not show this milestone.</T>{" "}
         {milestone.author === "agent"
           ? gt`Saved by an agent ${{ time: time ?? "" }}.`
           : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}

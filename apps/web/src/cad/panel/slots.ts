@@ -66,7 +66,10 @@ export interface CadEditSlotProps {
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
 }
 
-export type CadPictureSlotProps = Omit<CadModelSlotProps, "visible" | "children">;
+export type CadPictureSlotProps = Omit<CadModelSlotProps, "visible" | "children"> & {
+  /** Shown while there is no picture at all. */
+  readonly fallback?: ReactNode;
+};
 
 /** The parts of the panel that live outside this folder. Their folders fill them in below. */
 export interface CadPanelSlots {

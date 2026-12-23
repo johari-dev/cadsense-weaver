@@ -230,6 +230,8 @@ export interface CadWorld {
   readonly rebuild: CadLocalRebuild | null;
   /** Null when the server cannot read them. */
   readonly milestones: ReadonlyArray<SavedMilestone> | null;
+  /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
+  readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
 }
 
 type OnshapeWork =
@@ -264,6 +266,7 @@ const EMPTY: CadWorld = {
   batch: null,
   rebuild: null,
   milestones: [],
+  milestoneShapes: {},
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -311,6 +314,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ...state,
       milestones: [...(state.milestones ?? []), saved],
     }));
+  const milestonesBuilding: string[] = [];
+  const milestonesLeft: string[] = [];
   const answers = [
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
     answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
@@ -365,6 +370,28 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.readMilestone, ({ milestoneId }: CadReadMilestoneInput) =>
       findMilestone(milestoneId).pipe(
         Effect.map(({ workingFeatures }) => ({ baseFeatures: BASE, workingFeatures })),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.rebuildMilestone, ({ milestoneId }: CadReadMilestoneInput) =>
+      Effect.suspend((): Effect.Effect<CadLocalResult, CadLocalError> => {
+        milestonesBuilding.push(milestoneId);
+        return pick(({ milestoneShapes }) => milestoneShapes[milestoneId]).pipe(
+          Stream.filter((shape) => shape !== undefined),
+          Stream.runHead,
+          Effect.flatMap((shape) =>
+            shape._tag === "None"
+              ? Effect.never
+              : "features" in shape.value
+                ? Effect.succeed(shape.value)
+                : Effect.fail(shape.value),
+          ),
+        );
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            milestonesLeft.push(milestoneId);
+          }),
+        ),
       ),
     ),
     answerRpc(CAD_WS_METHODS.saveMilestone, ({ revision, name }: CadSaveMilestoneInput) =>
@@ -456,6 +483,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   return {
     /** Everything the panel asked for beyond edits to the draft, oldest first. */
     calls,
+    /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
+    milestonesBuilding,
+    milestonesLeft,
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
     /** Fails every later save, while on, as if someone else had just changed the draft. */
