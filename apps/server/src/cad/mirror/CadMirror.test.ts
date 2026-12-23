@@ -784,6 +784,31 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect("are read again by the next sync, although main is still the same", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([...base, picking("Picked", "JHB")]);
+        yield* world.import();
+        // Someone picks another edge, and the sync cannot see it.
+        world.onshape.losesIds = true;
+        world.onshape.edit([...base, picking("Picked", "JTHEIRS")]);
+        yield* world.sync();
+        const unseen = yield* world.draft;
+        expect(unseen.baseFeatures.at(-1)).toEqual(picking("Picked", "JHB"));
+
+        world.onshape.losesIds = false;
+        yield* world.sync();
+        const seen = yield* world.draft;
+        expect(seen.manifest.source).toEqual(unseen.manifest.source);
+        expect(seen.baseFeatures.at(-1)).toEqual(picking("Picked", "JTHEIRS"));
+        expect(seen.operations).toEqual([]);
+
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect(world.onshape.calls).toHaveLength(1);
+      }),
+    );
+
     it.effect("come back at the next changed sync, without looking like edits", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

@@ -30,6 +30,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
+import { lacksIds } from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -217,6 +218,7 @@ const make = Effect.gen(function* () {
             source: { ...studio, microversionId },
             accountId: input.accountId,
             ...list,
+            ...(lacksIds(features) ? { idsMissing: true } : {}),
             syncedAt,
           },
           baseFeatures,
@@ -260,7 +262,7 @@ const make = Effect.gen(function* () {
       const { accountId } = opened.manifest;
       const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
       yield* requireMain(current, expectedMicroversionId);
-      if (current !== microversionId)
+      if (current !== microversionId || opened.manifest.idsMissing)
         return yield* replaceCopy({
           threadId,
           studio,

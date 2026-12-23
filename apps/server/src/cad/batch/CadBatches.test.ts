@@ -1295,7 +1295,7 @@ const projecting = (ids: ReadonlyArray<string>) =>
       queries: ids.map((id) => ({ nodeId: `N${id}`, queryString: "", deterministicIds: [id] })),
     },
   ]);
-for (const act of ["resizes", "deletes"] as const) {
+for (const act of ["adds a pick to", "deletes", "renames"] as const) {
   scenario(
     `L1 L2 a sync without ids did not see that someone pointed a sketch elsewhere, and the draft ${act} it`,
     (world) =>
@@ -1314,11 +1314,19 @@ for (const act of ["resizes", "deletes"] as const) {
             : (features) =>
                 features.map((one) => {
                   if (one.featureId !== "Drawn") return one;
+                  if (act === "renames") return { ...one, name: "Mine" };
                   const added = '{"nodeId":"NNEW","queryString":"","deterministicIds":["JNEW"]}';
                   const text = JSON.stringify(one).replace('"queries":[', `"queries":[${added},`);
                   return decodeFeature(JSON.parse(text));
                 }),
         );
+        if (act === "renames") {
+          // That is no conflict, and both changes stay.
+          assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+          const merged = JSON.stringify(onshape.main().studio.features);
+          assert.include(merged, "JTHEIRS");
+          return assert.include(merged, '"Mine"');
+        }
         yield* world.apply;
         assert.strictEqual((yield* world.settled).state._tag, "conflicted");
         assert.include(JSON.stringify(onshape.main().studio.features), "JTHEIRS");
