@@ -14,18 +14,31 @@ import {
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
+import { CadLocalRebuild } from "./cadLocalRebuild.ts";
+import {
+  CadMilestone,
+  CadMilestoneDraft,
+  CadMilestoneId,
+  CadMilestoneName,
+} from "./cadMilestone.ts";
 import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
   importPartStudio: "cad.importPartStudio",
+  startPart: "cad.startPart",
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
   readHistory: "cad.readHistory",
   readDraftVersion: "cad.readDraftVersion",
+  saveMilestone: "cad.saveMilestone",
+  readMilestone: "cad.readMilestone",
+  restoreMilestone: "cad.restoreMilestone",
+  subscribeMilestones: "cad.subscribeMilestones",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
+  subscribeLocalRebuild: "cad.subscribeLocalRebuild",
   apply: "cad.apply",
   merge: "cad.merge",
   checkMerge: "cad.checkMerge",
@@ -49,11 +62,14 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
   reason: Schema.Literals([
     "not-a-part-studio",
     "no-local-copy",
+    "not-in-onshape",
     "draft-has-edits",
     "draft-changed",
     "unknown-feature",
     "invalid-edit",
     "unknown-version",
+    "unknown-milestone",
+    "milestone-of-older-base",
     "main-keeps-changing",
     "storage-failed",
     "no-model",
@@ -72,6 +88,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This link does not open an Onshape Part Studio.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
+      case "not-in-onshape":
+        return "This part is only on this computer. It is not in Onshape yet.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
       case "draft-changed":
@@ -82,6 +100,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The edit does not fit the draft's feature list.";
       case "unknown-version":
         return "This version of the draft is no longer available.";
+      case "unknown-milestone":
+        return "This milestone could not be found.";
+      case "milestone-of-older-base":
+        return "The Part Studio was synced or imported since this milestone. Going back to it would undo what changed in Onshape.";
       case "main-keeps-changing":
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
@@ -137,6 +159,12 @@ export const CadImportInput = Schema.Struct({
 });
 export type CadImportInput = typeof CadImportInput.Type;
 
+export const CadStartPartInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  ...discardFields,
+});
+export type CadStartPartInput = typeof CadStartPartInput.Type;
+
 export const CadSyncInput = Schema.Struct({
   ...CadThreadInput.fields,
   ...discardFields,
@@ -157,17 +185,43 @@ export const CadReadDraftVersionInput = Schema.Struct({
 });
 export type CadReadDraftVersionInput = typeof CadReadDraftVersionInput.Type;
 
+export const CadSaveMilestoneInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The draft the user was looking at. Another one fails with `draft-changed`. */
+  revision: NonNegativeInt,
+  name: CadMilestoneName,
+});
+export type CadSaveMilestoneInput = typeof CadSaveMilestoneInput.Type;
+
+export const CadReadMilestoneInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  milestoneId: CadMilestoneId,
+});
+export type CadReadMilestoneInput = typeof CadReadMilestoneInput.Type;
+
+export const CadRestoreMilestoneInput = Schema.Struct({
+  ...CadReadMilestoneInput.fields,
+  /** The draft the user was looking at. Another one fails with `draft-changed`. */
+  revision: NonNegativeInt,
+});
+export type CadRestoreMilestoneInput = typeof CadRestoreMilestoneInput.Type;
+
 export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
 export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
 
 /** What changed in the local copy, small enough to send on every edit. The draft itself comes from `readDraft`. */
 export const CadLocalCopyStatus = Schema.Struct({
-  /** Null before the first import. */
+  /** Null until the user imports or starts a part. */
   copy: Schema.NullOr(
     Schema.Struct({
-      name: CadManifest.fields.name,
-      source: CadManifest.fields.source,
-      syncedAt: CadManifest.fields.syncedAt,
+      /** Null for a part that was started here and has never been in Onshape. */
+      onshape: Schema.NullOr(
+        Schema.Struct({
+          name: CadManifest.fields.name,
+          source: CadManifest.fields.source,
+          syncedAt: CadManifest.fields.syncedAt,
+        }),
+      ),
       draftRevision: NonNegativeInt,
       operationCount: NonNegativeInt,
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
@@ -175,7 +229,7 @@ export const CadLocalCopyStatus = Schema.Struct({
       faceMakersKnown: Schema.Boolean,
     }),
   ),
-  /** An import or sync is running. */
+  /** The copy is being imported, synced or started. */
   syncing: Schema.Boolean,
 });
 export type CadLocalCopyStatus = typeof CadLocalCopyStatus.Type;
@@ -227,7 +281,16 @@ const CadImportPartStudioRpc = Rpc.make(CAD_WS_METHODS.importPartStudio, {
   error,
 });
 
-/** Returns once the local copy is saved. */
+/**
+ * Replaces the thread's local copy with an empty part that Onshape does not know. Never contacts
+ * Onshape and needs no sign-in. Returns once it is saved.
+ */
+const CadStartPartRpc = Rpc.make(CAD_WS_METHODS.startPart, {
+  payload: CadStartPartInput,
+  error: localError,
+});
+
+/** Returns once the local copy is saved. Fails with `not-in-onshape` for a part started here. */
 const CadSyncRpc = Rpc.make(CAD_WS_METHODS.sync, { payload: CadSyncInput, error });
 
 const CadReadDraftRpc = Rpc.make(CAD_WS_METHODS.readDraft, {
@@ -267,18 +330,58 @@ const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
   stream: true,
 });
 
+const CadSaveMilestoneRpc = Rpc.make(CAD_WS_METHODS.saveMilestone, {
+  payload: CadSaveMilestoneInput,
+  success: CadMilestone,
+  error: localError,
+});
+
+/** To compare it with the draft, or with another one. */
+const CadReadMilestoneRpc = Rpc.make(CAD_WS_METHODS.readMilestone, {
+  payload: CadReadMilestoneInput,
+  success: CadMilestoneDraft,
+  error: localError,
+});
+
+/**
+ * Makes the draft what it was at a milestone. The present is kept as a milestone first, unless there is
+ * one of it already, so nothing is lost. If either fails, the draft stays as it is. Undo leads
+ * back, or redo when the milestone was the version just before.
+ */
+const CadRestoreMilestoneRpc = Rpc.make(CAD_WS_METHODS.restoreMilestone, {
+  payload: CadRestoreMilestoneInput,
+  success: CadUpdateDraftResult,
+  error: localError,
+});
+
+/** All of the thread's milestones, oldest first, then again after every change. */
+const CadSubscribeMilestonesRpc = Rpc.make(CAD_WS_METHODS.subscribeMilestones, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadMilestone),
+  error: localError,
+  stream: true,
+});
+
 /** Import, sync and the draft. Served by `apps/server/src/cad/mirror`. */
 export const CadMirrorRpcGroup = RpcGroup.make(
   CadImportPartStudioRpc,
+  CadStartPartRpc,
   CadSyncRpc,
   CadReadDraftRpc,
   CadUpdateDraftRpc,
   CadReadHistoryRpc,
   CadReadDraftVersionRpc,
+  CadSaveMilestoneRpc,
+  CadReadMilestoneRpc,
+  CadRestoreMilestoneRpc,
+  CadSubscribeMilestonesRpc,
   CadSubscribeLocalCopyRpc,
 );
 
-/** Returns once the batch is saved. Progress arrives on `subscribeBatch`. */
+/**
+ * Returns once the batch is saved. Progress arrives on `subscribeBatch`. Fails with `not-in-onshape`
+ * for a part started here.
+ */
 const CadApplyRpc = Rpc.make(CAD_WS_METHODS.apply, {
   payload: CadApplyInput,
   success: CadBatch,
@@ -324,7 +427,7 @@ export const CadBatchRpcGroup = RpcGroup.make(
 );
 
 /**
- * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
+ * Fails with `no-model` when that source has none, as when a `local` one was replaced by a newer one. A batch's model is saved before the batch leaves
  * `checking`, if it could be read at all. It is dropped once the batch is merged or discarded, and
  * before the batch rebuilds on a new branch, so an earlier rebuild's shape is never shown.
  */
@@ -336,3 +439,18 @@ const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
 
 /** Ready-to-draw models. Served by `apps/server/src/cad/models`. */
 export const CadModelRpcGroup = RpcGroup.make(CadReadModelRpc);
+
+/**
+ * Sends the current state first, then every change. While someone is subscribed, each edit to the
+ * draft is rebuilt on this computer. Never contacts Onshape. Until `apps/server/src/cad/local` exists
+ * it fails with `CadNotAvailableError`.
+ */
+const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuild, {
+  payload: CadThreadInput,
+  success: CadLocalRebuild,
+  error: localError,
+  stream: true,
+});
+
+/** The draft rebuilt on this computer. */
+export const CadLocalRpcGroup = RpcGroup.make(CadSubscribeLocalRebuildRpc);

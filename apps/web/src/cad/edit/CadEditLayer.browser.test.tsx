@@ -4,6 +4,7 @@ import {
   CadContextRecord,
   CadDraft,
   type CadDraftVersionSummary,
+  type CadLocalResult,
   type CadOperation,
   CadRequestError,
   OnshapeFeature,
@@ -11,6 +12,7 @@ import {
   ThreadId,
   EnvironmentId,
 } from "@t3tools/contracts";
+import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -33,7 +35,7 @@ import type {
   ScreenPoint,
   UpdateDraft,
 } from "./cadEditing";
-import { CadEditLayer } from "./CadEditLayer";
+import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
@@ -66,23 +68,27 @@ class StandInServer {
   gate: Promise<void> | null = null;
   /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
   late = false;
+  /** False for a part that was started here. */
+  inOnshape = true;
   state = this.#read();
 
   #read() {
     const { features } = this.#versions.at(-1)!;
     return {
       draft: makeDraft({
-        manifest: {
-          formatVersion: 1,
-          name: "Bracket",
-          source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
-          accountId: id,
-          apiVersion: "v17",
-          serializationVersion: "1.2.26",
-          libraryVersion: 3149,
-          featureStatuses: {},
-          syncedAt: savedAt,
-        },
+        manifest: !this.inOnshape
+          ? null
+          : {
+              formatVersion: 1,
+              name: "Bracket",
+              source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
+              accountId: id,
+              apiVersion: "v17",
+              serializationVersion: "1.2.26",
+              libraryVersion: 3149,
+              featureStatuses: {},
+              syncedAt: savedAt,
+            },
         baseFeatures: bracket,
         workingFeatures: features,
         variableTables: [],
@@ -244,8 +250,9 @@ function Panel(props: {
   viewer: StandInViewer | null;
   readOnly?: boolean;
   measuring?: boolean;
+  onHoldModel?: CadEditLayerProps["onHoldModel"];
   batch?: CadBatch | null;
-  showsBatch?: boolean;
+  shows?: CadEditLayerProps["shows"];
   thread?: string;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
@@ -270,7 +277,8 @@ function Panel(props: {
             }}
             batch={props.batch ?? null}
             measuring={props.measuring ?? false}
-            showsBatch={props.showsBatch ?? false}
+            shows={props.shows ?? "synced"}
+            onHoldModel={props.onHoldModel ?? (() => {})}
             notes={null}
             onStopMeasuring={() => {}}
             readOnly={props.readOnly ?? false}
@@ -1242,7 +1250,7 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
 
   // Onshape calls it by an id of its own, which the draft has never heard of.
   const batch = batchOf(server, ready, { [placeholder]: "FBuiltHole" });
-  await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} showsBatch />);
+  await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} shows="batch" />);
   await viewer.clickFace(["FBuiltHole"]);
   await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();
   await expect.element(wrong).not.toBeInTheDocument();
@@ -1504,7 +1512,7 @@ it("puts a circled area and its request in the chat box, with ids and names", as
     kind: "cad",
     label: "Circled area",
     // Whoever reads the ids later can tell which model they are from.
-    source: panel.server.state.draft.manifest.source,
+    source: panel.server.state.draft.manifest!.source,
     features: [
       { featureId: BASE, name: "Base" },
       { featureId: BOSS, name: "Boss" },
@@ -1722,7 +1730,7 @@ it("asks about faces and edges of the synced model only, not of a batch's", asyn
   const circle = screen.getByRole("button", { name: "Circle an area to ask about" });
   const ask = screen.getByRole("button", { name: "Ask about this" });
   await circle.click();
-  await screen.rerender(panel.panel({ showsBatch: true }));
+  await screen.rerender(panel.panel({ shows: "batch" }));
   await expect.poll(drawnPath).toBeNull();
   await expect.element(circle).toBeDisabled();
   await viewer.clickFace([BORE]);
@@ -1733,6 +1741,101 @@ it("asks about faces and edges of the synced model only, not of a batch's", asyn
   await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
   await ask.click();
   expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
+});
+
+it("asks about features only on a part Onshape has never seen", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  server.inOnshape = false;
+  await act(() => server.deliver("draft"));
+  await viewer.clickFace([BORE]);
+  await screen.getByRole("button", { name: "Ask about this" }).click();
+  expect(asked[0]!.record).toMatchObject({
+    source: null,
+    features: [{ featureId: BORE }],
+    faceIds: [],
+    edgeIds: [],
+    leftOut: 0,
+  });
+});
+
+const isBore = ({ featureId }: OnshapeFeature) => featureId === BORE;
+
+/** The bracket as this computer rebuilt it, up to and with the bore. */
+const rebuiltHere = (server: StandInServer): CadLocalResult => ({
+  draftRevision: server.state.draft.revision,
+  features: server.features.map(({ featureId }, index, all) => ({
+    featureId,
+    status: index > all.findIndex(isBore) ? "NOT_BUILT" : "OK",
+    message: null,
+    parameterId: null,
+  })),
+  stop: { featureId: null, reason: "not-supported", message: "Not supported." },
+  leftOut: [],
+  hasModel: true,
+});
+
+it("edits sizes on this computer's shape, and lets none of its ids out", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  for (const name of [
+    "Add hole",
+    "Extrude a face",
+    "Add fillet",
+    "Add chamfer",
+    "Circle an area to ask about",
+  ]) {
+    const off = screen.getByRole("button", { name });
+    await expect.element(off).toHaveAttribute("aria-disabled", "true");
+    // Forced, because a click otherwise waits until the button is no longer off.
+    await off.click({ force: true });
+    await expect.element(off).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toMatchTextContent(/needs a shape from Onshape\. Choose Main in the row of shapes/);
+    await screen.getByRole("button", { name: "Dismiss" }).click();
+  }
+
+  const ask = screen.getByRole("button", { name: "Ask about this" });
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await expect.element(ask).not.toBeInTheDocument();
+  // Made by a feature that has left the draft since, so nobody can say more.
+  await viewer.clickFace(["gone"]);
+  await expect.element(screen.getByText("Not known which feature made this face")).toBeVisible();
+  await expect.element(ask).not.toBeInTheDocument();
+  await viewer.clickFace([BORE]);
+  await ask.click();
+  expect(asked.map(({ record }) => record)).toMatchObject([
+    { features: [{ featureId: BORE, name: "Bore" }], faceIds: [], edgeIds: [] },
+  ]);
+  // Without this the agent would take the pick for one on Onshape's model.
+  const missing = server.features.length - 1 - server.features.findIndex(isBore);
+  expect(missing).toBeGreaterThan(0);
+  const told = formatCadSelection(asked[0]!.record, "Face of Bore");
+  expect(told).toMatch(
+    /rebuilt on the user's computer from draft revision \d+, not checked by Onshape/,
+  );
+  expect(told).toContain(`not in this shape: ${missing} of the draft's features`);
+  expect(told).not.toContain("later edits");
+
+  // A face of this shape is no pick for a tool on Onshape's.
+  await screen.rerender(panel.panel());
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await expect.element(screen.getByText(/^Click a flat face/)).toBeVisible();
+  await screen.getByRole("button", { name: "Select" }).click();
+  await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  await viewer.clickFace([BORE]);
+
+  await expect
+    .element(screen.getByText(/appears after Apply|updates after Apply/))
+    .not.toBeInTheDocument();
+  await screen.getByRole("textbox", { name: "Bore Diameter" }).fill("9 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+  await expect.element(screen.getByText(/may be from before your latest changes/)).toBeVisible();
+  await ask.click();
+  expect(formatCadSelection(asked[1]!.record, "Face")).toContain("later edits");
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

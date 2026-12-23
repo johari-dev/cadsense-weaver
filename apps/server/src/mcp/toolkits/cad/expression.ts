@@ -5,6 +5,19 @@ const WORDS = new Set(
    lb pound pounds N newton newtons lbf kgf Pa kPa MPa GPa pascal psi ksi s sec second seconds min
    minute minutes hr hour hours unitless PI true false undefined`.split(/\s+/),
 );
+/** Meters in each length unit. */
+const METERS: ReadonlyMap<string, number> = new Map(
+  (
+    [
+      [["mm", "millimeter", "millimeters"], 0.001],
+      [["cm", "centimeter", "centimeters"], 0.01],
+      [["m", "meter", "meters"], 1],
+      [["in", "inch", "inches"], 0.0254],
+      [["ft", "foot", "feet"], 0.3048],
+      [["yd", "yard", "yards"], 0.9144],
+    ] as const
+  ).flatMap(([names, meters]) => names.map((name) => [name, meters] as const)),
+);
 const TOKEN =
   /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<string>"(?:[^"\\]|\\.)*")|(?<operator>&&|\|\||\?\?|==|!=|<=|>=|[-+*/%^~<>!?:.,()[\]]))/y;
 const CLOSES: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
@@ -91,4 +104,85 @@ export const parseExpression = (text: string): ParsedExpression => {
   return last === "value"
     ? { variables, problem: null }
     : fail("it ends where a value is expected");
+};
+
+interface Quantity {
+  readonly value: number;
+  /** 0 for a plain number, 1 for a length, 2 for an area. */
+  readonly power: number;
+}
+
+/** Longer ones are not worth reading, and could nest too deep to. */
+const MAX_LENGTH_TEXT = 500;
+
+/**
+ * The length in meters of plain arithmetic such as `#width / 2 + 3 mm`, with `variables` in meters.
+ * Null for anything else, a function or `1 1/2 in` for example: callers then know nothing about it.
+ */
+export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): number | null => {
+  if (text.length > MAX_LENGTH_TEXT) return null;
+  const tokens = [...text.trim().matchAll(new RegExp(TOKEN.source, "gy"))];
+  if (tokens.map(([token]) => token).join("") !== text.trim()) return null;
+  let at = 0;
+  const take = (...operators: ReadonlyArray<string>) => {
+    const operator = tokens[at]?.groups?.operator;
+    if (operator === undefined || !operators.includes(operator)) return null;
+    at += 1;
+    return operator;
+  };
+  const unit = () => {
+    const meters = METERS.get(tokens[at]?.groups?.word ?? "");
+    if (meters !== undefined) at += 1;
+    return meters;
+  };
+  const operand = (): Quantity | null => {
+    if (take("-")) {
+      const inner = operand();
+      return inner && { ...inner, value: -inner.value };
+    }
+    if (take("(")) {
+      const inner = sum();
+      return take(")") ? withUnit(inner) : null;
+    }
+    const alone = unit();
+    if (alone !== undefined) return { value: alone, power: 1 };
+    const { number, variable } = tokens[at++]?.groups ?? {};
+    if (number !== undefined) return withUnit({ value: Number(number), power: 0 });
+    const value = variables.get(variable ?? "");
+    return value === undefined ? null : { value, power: 1 };
+  };
+  const withUnit = (quantity: Quantity | null): Quantity | null => {
+    const meters = unit();
+    return meters === undefined
+      ? quantity
+      : quantity && { value: quantity.value * meters, power: quantity.power + 1 };
+  };
+  const product = () => {
+    let left = operand();
+    for (let sign = take("*", "/"); sign !== null; sign = take("*", "/")) {
+      const right = operand();
+      left =
+        left &&
+        right &&
+        (sign === "*"
+          ? { value: left.value * right.value, power: left.power + right.power }
+          : { value: left.value / right.value, power: left.power - right.power });
+    }
+    return left;
+  };
+  const sum = (): Quantity | null => {
+    let left = product();
+    for (let sign = take("+", "-"); sign !== null; sign = take("+", "-")) {
+      const right = product();
+      left =
+        left && right && left.power === right.power
+          ? { ...left, value: left.value + (sign === "+" ? right.value : -right.value) }
+          : null;
+    }
+    return left;
+  };
+  const result = sum();
+  return result?.power === 1 && at === tokens.length && Number.isFinite(result.value)
+    ? result.value
+    : null;
 };

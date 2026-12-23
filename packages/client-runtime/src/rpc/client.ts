@@ -77,6 +77,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeResourceTelemetry
   | typeof CAD_WS_METHODS.subscribeSession
   | typeof CAD_WS_METHODS.subscribeLocalCopy
+  | typeof CAD_WS_METHODS.subscribeLocalRebuild
+  | typeof CAD_WS_METHODS.subscribeMilestones
   | typeof CAD_WS_METHODS.subscribeBatch;
 
 export type EnvironmentStreamRpcTag = EnvironmentSubscriptionRpcTag;

@@ -89,7 +89,7 @@ export const numberVariable = (run: PartStudioRun, name: string, feature = -1): 
 };
 
 /** Solid volumes in mm³, in creation order. */
-export const solidVolumes = (run: PartStudioRun): number[] =>
+export const solidVolumes = (run: Pick<PartStudioRun, "geometry" | "oc">): number[] =>
   ordered(run.geometry!, (entity) => entity.type === "BODY" && entity.bodyType === "SOLID").map(
     (body) => {
       const oc: Oc = run.oc!;

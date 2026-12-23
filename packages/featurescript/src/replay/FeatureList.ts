@@ -39,6 +39,9 @@ export interface QueryJson {
   readonly btType: string;
   readonly queryString?: string | null;
   readonly deterministicIds?: readonly string[];
+  /** A sketch region pick's sketch, and whether to leave out regions inside others. */
+  readonly featureId?: string;
+  readonly filterInnerLoops?: boolean;
 }
 interface SketchEntityJson {
   readonly btType: string;
@@ -86,10 +89,14 @@ function onlyQueries(expression: Expression): boolean {
       return onlyQueries(expression.left) && onlyQueries(expression.right);
     case "Member":
       return onlyQueries(expression.object);
+    case "Unary":
+      return onlyQueries(expression.operand);
     case "Call":
       return (
         expression.callee.kind === "Identifier" &&
-        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery)$/.test(expression.callee.name) &&
+        /^(q[A-Z]\w*|makeQuery|makeId|sketchEntityQuery|vector|normalize)$/.test(
+          expression.callee.name,
+        ) &&
         expression.args.every(onlyQueries)
       );
     default:
@@ -205,27 +212,39 @@ const UNITS: Readonly<Record<string, string>> = {
   rad: "radian",
 };
 const UNIT_NAMES = new Set(Object.values(UNITS));
+/** Functions a dialog accepts that FeatureScript has under the same name: of one input, of two. */
+const FUNCTIONS = new Set("sin cos tan asin acos atan sqrt abs floor ceil round".split(" "));
+const PAIR_FUNCTIONS = new Set("atan2 min max".split(" "));
 
 /**
  * An input's expression as Onshape's dialogs take it, in FeatureScript: a unit may follow its number
  * (`2.5 mm`, `(32/2) mm`), units have short names, and `#name` reads a variable. Anything else a dialog accepts
- * (functions, `1 1/2 in`) stops the feature rather than being read as something it isn't.
+ * (`1 1/2 in`) stops the feature rather than being read as something it isn't.
  */
 function quantity(expression: string): string {
   const tokens = [
     ...expression.matchAll(
-      /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^()]))\s*/gy,
+      /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^(),]))\s*/gy,
     ),
   ];
   if (tokens.length === 0 || tokens.map((token) => token[0]).join("") !== expression)
     return unreplayable(`The expression ${literal(expression)}`);
   /** Whether the last token ended a value a unit can follow: a number, `#name` or `(32/2)`. */
   let afterValue = false;
-  const parts = tokens.map(({ groups }) => {
+  /** The open parentheses, each with the commas it may still hold: those of the function before it. */
+  const open: number[] = [];
+  const parts = tokens.map(({ groups }, index) => {
     const { number, variable, word, sign } = groups!;
     const follows = afterValue;
     afterValue = number !== undefined || variable !== undefined || sign === ")";
+    if (sign === "(")
+      open.push(PAIR_FUNCTIONS.has(tokens[index - 1]?.groups?.["word"] ?? "") ? 1 : 0);
+    if (sign === ")") open.pop();
+    if (sign === "," && !(open.length && open[open.length - 1]!-- > 0))
+      return unreplayable(`The expression ${literal(expression)}`);
     if (sign) return sign;
+    const calls = !follows && tokens[index + 1]?.groups?.["sign"] === "(";
+    if (word && calls && (FUNCTIONS.has(word) || PAIR_FUNCTIONS.has(word))) return word;
     if (word) {
       const unit = UNITS[word] ?? (UNIT_NAMES.has(word) ? word : undefined);
       if (!unit) return unreplayable(`${word} in the expression ${literal(expression)}`);
@@ -237,15 +256,45 @@ function quantity(expression: string): string {
   return `(${parts.join("")})`;
 }
 
-const query = (json: QueryJson): string => {
-  const given = json.queryString?.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
-  return given ? safeQuery(given) : unreplayable("A pick saved only as a transient id");
+/**
+ * The Part Studio's own geometry by its transient id, which is the same in every Part Studio.
+ * Onshape saves a sketch's ties to it as only that id. All other ids depend on the features before.
+ */
+const DEFAULT_GEOMETRY: Readonly<Record<string, string>> = {
+  IB: `qCreatedBy(makeId("Origin"), EntityType.VERTEX)`,
+  JCC: `qCreatedBy(makeId("Front"), EntityType.FACE)`,
+  JDC: `qCreatedBy(makeId("Top"), EntityType.FACE)`,
+  JEC: `qCreatedBy(makeId("Right"), EntityType.FACE)`,
 };
 
+const query = (json: QueryJson): string => {
+  const given = json.queryString?.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+  if (given) return safeQuery(given);
+  // A new feature may name just the sketch. Onshape fills in this query when it's sent there.
+  if (kindOf(json) === "IndividualSketchRegionQuery" && json.featureId)
+    return `qSketchRegion(id + ${literal(json.featureId)}, ${json.filterInnerLoops === true})`;
+  const defaults = (json.deterministicIds ?? []).map((id) => DEFAULT_GEOMETRY[id]);
+  return defaults.length > 0 && defaults.every((found) => found !== undefined)
+    ? `qUnion([${defaults.join(", ")}])`
+    : unreplayable("A pick saved only as a transient id");
+};
+/**
+ * A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`).
+ * `input` tells it from every other pick in the list: the feature, then the input within it.
+ */
+const picked = (input: string, text: string, index: number) =>
+  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}}) as Query)`;
+
+/** A query as a feature's input holds it, for resolving one before it's in a feature. */
+export const pickText = (query: string) => picked("picked", safeQuery(query), 0);
+
+/** `owner` says whose input it is: a feature's id, then a constraint or list item in it, by `/`. */
 function parameterValue(
   parameter: ParameterJson,
+  owner: string,
   reference: (parameterId: string) => string | undefined = () => undefined,
 ): string {
+  const input = `${owner}/${parameter.parameterId}`;
   switch (kindOf(parameter)) {
     case "ParameterEnum":
       return parameter.namespace
@@ -262,11 +311,15 @@ function parameterValue(
     case "ParameterQueryList": {
       const given = reference(parameter.parameterId);
       return given === undefined
-        ? `qUnion([${(parameter.queries ?? []).map(query).join(", ")}])`
-        : safeQuery(given);
+        ? `qUnion([${(parameter.queries ?? [])
+            .map((pick, index) => picked(input, query(pick), index))
+            .join(", ")}])`
+        : picked(input, safeQuery(given), 0);
     }
     case "ParameterArray":
-      return `[${(parameter.items ?? []).map((item) => definition(item.parameters)).join(", ")}]`;
+      return `[${(parameter.items ?? [])
+        .map((item, index) => definition(item.parameters, `${input}/${index + 1}`))
+        .join(", ")}]`;
     case "ParameterLookupTablePath":
       return `lookupTablePath({${Object.entries(parameter.value ?? {})
         .map(([key, value]) => `${literal(key)} : ${literal(String(value))}`)
@@ -281,11 +334,12 @@ function parameterValue(
 }
 const definition = (
   parameters: readonly ParameterJson[],
+  owner: string,
   reference?: (parameterId: string) => string | undefined,
   extra: readonly string[] = [],
 ) =>
   `{${[
-    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, reference)}`),
+    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference)}`),
     ...extra,
   ].join(", ")}}`;
 
@@ -343,13 +397,13 @@ function sketchEntity(entity: SketchEntityJson): string {
 
 function sketchBody(feature: FeatureJson, references: SketchReferences): string {
   const lines = [
-    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters)});`,
+    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters, feature.featureId)});`,
     ...(feature.entities ?? []).map(sketchEntity),
     ...(feature.constraints ?? []).map((constraint) => {
       const reference = (parameterId: string) =>
         references.get(referenceKey(feature.featureId, constraint.entityId, parameterId));
       const type = `"constraintType" : ConstraintType.${identifier(constraint.constraintType)}`;
-      return `skConstraint(sketch, ${literal(constraint.entityId)}, ${definition(constraint.parameters, reference, [type])});`;
+      return `skConstraint(sketch, ${literal(constraint.entityId)}, ${definition(constraint.parameters, `${feature.featureId}/${constraint.entityId}`, reference, [type])});`;
     }),
     "skSolve(sketch);",
   ];
@@ -369,6 +423,8 @@ export interface ReplayFeature {
   readonly name: string;
   readonly featureType: string;
   readonly unreplayable: string | null;
+  /** Its function in the module: everything of the feature that decides what it makes. */
+  readonly source: string;
 }
 
 /**
@@ -383,42 +439,50 @@ export function featureListModule(
   isEnum: (name: string) => boolean,
   references: SketchReferences = new Map(),
 ): { readonly source: string; readonly features: readonly ReplayFeature[] } {
-  const functions: string[] = [];
   const current = (parameters: readonly ParameterJson[]) =>
     parameters.filter(
       (parameter) => kindOf(parameter) !== "ParameterEnum" || isEnum(parameter.enumName ?? ""),
     );
-  const features = list.features
-    .filter((feature) => !feature.suppressed)
-    .map((feature): ReplayFeature => {
-      const { featureId, name, featureType } = feature;
-      const written = (body: string) =>
-        `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
-      let body: string;
-      let problem: string | null = null;
-      try {
-        if (feature.namespace) unreplayable("A custom feature from another document");
-        const run = (one: FeatureJson): string =>
-          [
-            ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
-            kindOf(one) === "Sketch"
-              ? sketchBody(one, references)
-              : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters))});`,
-          ].join("\n    ");
-        body = run(feature);
-        // A syntax error stops this feature; in the module it would stop them all.
-        const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
-        if (diagnostics.length) unreplayable("An input written this way");
-      } catch (error) {
-        if (!(error instanceof UnreplayableError)) throw error;
-        problem = error.message;
-        body = `throw ${literal(problem)};`;
-      }
-      functions.push(written(body));
-      return { featureId, name, featureType, unreplayable: problem };
-    });
+  const running = list.features.filter((feature) => !feature.suppressed);
+  const named = new Map<string, number>();
+  for (const { featureId } of running)
+    named.set(functionName(featureId), (named.get(functionName(featureId)) ?? 0) + 1);
+  const features = running.map((feature): ReplayFeature => {
+    const { featureId, name, featureType } = feature;
+    const written = (body: string) =>
+      `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
+    let body: string;
+    let problem: string | null = null;
+    try {
+      if (feature.namespace) unreplayable("A custom feature from another document");
+      // Neither function could be called, and which one others mean isn't certain.
+      if (named.get(functionName(featureId))! > 1)
+        unreplayable(`An id two features have (${literal(featureId)})`);
+      const run = (one: FeatureJson): string =>
+        [
+          ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
+          kindOf(one) === "Sketch"
+            ? sketchBody(one, references)
+            : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId)});`,
+        ].join("\n    ");
+      body = run(feature);
+      // A syntax error stops this feature; in the module it would stop them all.
+      const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
+      if (diagnostics.length) unreplayable("An input written this way");
+    } catch (error) {
+      if (!(error instanceof UnreplayableError)) throw error;
+      problem = error.message;
+      body = `throw ${literal(problem)};`;
+    }
+    // One function for both of two features with one id, which stops either.
+    const again = running.findIndex(
+      (one) => functionName(one.featureId) === functionName(featureId),
+    );
+    const source = running[again] === feature ? written(body) : "";
+    return { featureId, name, featureType, unreplayable: problem, source };
+  });
   return {
-    source: `${HEADER}${functions.join("\n\n")}\n`,
+    source: `${HEADER}${features.map((feature) => feature.source).join("\n\n")}\n`,
     features,
   };
 }

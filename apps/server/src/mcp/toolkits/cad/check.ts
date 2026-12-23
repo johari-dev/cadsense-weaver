@@ -5,6 +5,7 @@ import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { parseExpression } from "./expression.ts";
 import { allInputs, inputsOf, isObject, type JsonObject } from "./feature.ts";
 import { incompleteInputs, type InputProblem, newProblems, rulesFor } from "./requiredInputs.ts";
+import { backwardsDimensions } from "./sketchDimensions.ts";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
@@ -23,7 +24,7 @@ const ONSHAPE_LENGTH = 17;
  * Picks made in Onshape are saved as text packed like `qCompressed(1.0,"&1bc$<base64 of zlib>",id)`,
  * or not packed when short. One query can combine several. Null when any of them cannot be read.
  */
-const unpackPicks = (query: string): string | null => {
+export const unpackPicks = (query: string): string | null => {
   let text = "";
   for (const [, pick = ""] of query.matchAll(/qCompressed\([^"]*"((?:[^"\\]|\\.)*)"/g)) {
     const packed = /^&[0-9a-f]+\$([\w+/=]+)$/.exec(pick)?.[1];
@@ -233,11 +234,14 @@ export const checkDraft = (draft: CadDraft) => {
     ...working.keys(),
   ]);
   return {
-    problems: newProblems(
-      problemsIn(draft.baseFeatures, draft),
-      problemsIn(draft.workingFeatures, draft),
-      ({ featureId }) => featureId,
-    ),
+    problems: [
+      ...newProblems(
+        problemsIn(draft.baseFeatures, draft),
+        problemsIn(draft.workingFeatures, draft),
+        ({ featureId }) => featureId,
+      ),
+      ...backwardsDimensions(draft, edited),
+    ],
     /** Edited features whose required inputs are unknown: custom features and a few of Onshape's own. */
     withoutRules: draft.workingFeatures.filter(
       (feature) => edited.has(feature.featureId) && !rulesFor(feature),

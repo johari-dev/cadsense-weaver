@@ -3,18 +3,24 @@ import type {
   CadDraft,
   CadFeatureProblem,
   CadLocalCopyStatus,
+  CadLocalRebuild,
+  CadLocalResult,
   CadModelSource,
+  CadPartStudioRef,
 } from "@t3tools/contracts";
 
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
 
+/** The local copy at `source` still starts from the version the batch was made from. */
+export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
+  source.elementId === batch.plan.source.elementId &&
+  source.microversionId === batch.plan.source.microversionId;
+
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
-  draft !== null &&
-  draft.manifest.source.elementId === batch.plan.source.elementId &&
-  draft.manifest.source.microversionId === batch.plan.source.microversionId;
+  draft !== null && draft.manifest !== null && isFromSameBase(batch, draft.manifest.source);
 
 /** Names a batch in the state it was put away in, so that a later result shows again. */
 export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state._tag}`;
@@ -85,22 +91,62 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
   }
 }
 
-/**
- * What the panel shows first: the branch's model once Onshape has rebuilt every change on it and until
- * main has them, and otherwise the synced one.
- */
-export const openingSource = (batch: CadBatch | null): CadModelSource =>
-  batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging"
-    ? { _tag: "batch", batchId: batch.batchId }
-    : { _tag: "synced" };
+/** Main, this computer's rebuild of the draft, or the temporary branch. */
+export type CadShape = CadModelSource["_tag"];
 
-/** Changes whenever `source` has another model than before. */
+type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
+
+/**
+ * The shapes there are to look at, from main to the temporary branch. This computer's is one of them
+ * while the draft has changes. The branch's is, once Onshape has rebuilt every change on it and until
+ * main has them.
+ */
+export const shapesOf = (
+  copy: LocalCopy,
+  batch: CadBatch | null,
+  rebuild: CadLocalRebuild | null,
+): ReadonlyArray<CadModelSource> => {
+  const shapes: CadModelSource[] = [{ _tag: "synced" }];
+  const local = rebuild?.result;
+  if (copy.operationCount > 0 && local?.hasModel) {
+    shapes.push({ _tag: "local", draftRevision: local.draftRevision });
+  }
+  if (batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging") {
+    shapes.push({ _tag: "batch", batchId: batch.batchId });
+  }
+  return shapes;
+};
+
+/** What the panel shows first: whatever has the most of the user's changes. */
+export const openingSource = (shapes: ReadonlyArray<CadModelSource>): CadModelSource =>
+  shapes.at(-1) ?? { _tag: "synced" };
+
+/** The draft's features that are not in this computer's shape, in build order. */
+export const missingFeatures = ({ features, stop }: CadLocalResult) =>
+  features.filter(
+    ({ featureId, status }) => status === "NOT_BUILT" || featureId === stop?.featureId,
+  );
+
+/**
+ * Changes whenever `source` has another model than before. All Part Studios of a document share its
+ * microversion, so the synced model also needs its Part Studio's id.
+ */
 export const modelRevision = (
   source: CadModelSource,
-  copy: NonNullable<CadLocalCopyStatus["copy"]>,
+  copy: LocalCopy,
   batch: CadBatch | null,
-): string =>
-  source._tag === "batch" ? (batch?.checkedBranch ?? source.batchId) : copy.source.microversionId;
+): string => {
+  switch (source._tag) {
+    case "synced":
+      return copy.onshape === null
+        ? "none"
+        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
+    case "local":
+      return String(source.draftRevision);
+    case "batch":
+      return batch?.checkedBranch ?? source.batchId;
+  }
+};
 
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>

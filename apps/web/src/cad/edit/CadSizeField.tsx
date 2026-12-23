@@ -33,6 +33,8 @@ export function CadSizeField(props: {
   readonly onSave: (expression: string, expected: string) => Promise<EditProblem>;
   /** The field closed with text that was not saved, so its own message is gone. */
   readonly onLost: (problem: string) => void;
+  /** The user started typing. Call what it returns once the text is saved or gone. */
+  readonly onTyping: () => () => void;
 }) {
   const { size, was } = props;
   const gt = useGT();
@@ -72,6 +74,10 @@ export function CadSizeField(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
   useEffect(() => () => close(), []);
+  const startTyping = useEffectEvent(() => props.onTyping());
+  const isTyping = typed !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the model for as long as the text is not saved, also if the field goes away
+  useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);
 
   const save = async (by: "enter" | "blur") => {
     if (typed === null || (warned.current && by === "blur")) return;

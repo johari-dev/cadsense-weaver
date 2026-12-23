@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- starts Electron processes and prepares their folders
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -21,13 +22,21 @@ const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const folders: Array<string> = [];
 const logs: Array<string> = [];
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as NodeNet.AddressInfo;
-      server.close(() => resolve(port));
-    });
+/**
+ * A free port that systems do not hand out by themselves (Linux starts at 32768, macOS at 49152), since
+ * a busy one would soon give it to someone else. Electron listens on it only a moment later.
+ */
+const freePort = async (): Promise<number> => {
+  const port = NodeCrypto.randomInt(20_000, 32_000);
+  const isFree = await new Promise<boolean>((resolve, reject) => {
+    const server = NodeNet.createServer();
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(false) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
+  return isFree ? port : freePort();
+};
 
 /** A user's computer: one browser profile, and one Onshape that remembers its sign-ins. */
 const makeComputer = async () => {
@@ -119,7 +128,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   >;
   let keeper: Pick<
     Observed,
-    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut"
+    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut" | "asksOnce"
   > & {
     readonly afterQuit: Observed["stillSignedIn"];
     readonly afterQuitDuringSave: Observed["stillSignedIn"];
@@ -164,7 +173,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         crash: crashed.crash,
         afterCrash: lost.stillSignedIn,
         savesThatLose: lost.savesThatLose,
-        ...(await kept(["startSignedOut"])),
+        ...(await kept(["startSignedOut", "asksOnce"])),
       };
     };
     [seen, withoutKeyring, shared, keeper] = await Promise.all([
@@ -230,7 +239,6 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
 
     it("never loads such a page, however the tab is sent there", () => {
       expect(seen.isolation.forced).toEqual({
-        asked: true,
         ranOnPage: false,
         inHistory: 0,
         atOtherSite: 0,
@@ -524,6 +532,11 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       });
       // A server that is being stopped may still notice that the desktop app is gone and say so.
       expect(["disconnected", maybeSent]).toContainEqual(later.restart.newServer.abandoned);
+    });
+
+    it("asks only once who signed in, so that nothing replaces the value it saved", () => {
+      const once = { questions: 1, newest: true };
+      expect(keeper.asksOnce).toEqual({ appCloses: once, userCloses: once });
     });
 
     it("saves the newest value when it quits, so that the user stays signed in", () => {

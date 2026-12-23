@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type CadBatch,
   type CadLocalCopyStatus,
+  type CadLocalResult,
   type CadModelSource,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -28,13 +29,16 @@ import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import {
+  type CadShape,
   dismissalOf,
   hasBranches,
   locksDraft,
   modelRevision,
   openingSource,
+  shapesOf,
   shownBatch,
 } from "./cadStage";
+import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton } from "./CadSyncButton";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
@@ -56,8 +60,20 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const messages = useMessages();
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
-  /** The batch whose rebuilt model the user turned off, to look at the synced one. */
-  const [comparing, setComparing] = useState<string | null>(null);
+  const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
+  /** The shape the user picked, and the branch there was then. */
+  const [picked, setPicked] = useState<{
+    readonly threadKey: string;
+    readonly shape: CadShape;
+    readonly branch: string | null;
+  }>();
+  /** What the user is working on, which no edit or rebuild may replace until they are done. */
+  const [held, setHeld] = useState<{
+    readonly threadKey: string;
+    readonly branch: string | null;
+    readonly source: CadModelSource;
+    readonly result: CadLocalResult | null;
+  } | null>(null);
   const threadKey = scopedThreadKey(threadRef);
 
   const content = () => {
@@ -77,17 +93,57 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
+    const rebuild = rebuildQuery.data;
+    const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
-    if (!batchQuery.isSuccess && batchQuery.error === null) {
-      return <Centered title={gt`Loading`} />;
-    }
+    const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
+    const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
+    if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
     const batch = batchQuery.data;
-    const opening = openingSource(batch);
+    const shapes = shapesOf(copy, batch, rebuild);
+    const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
+    const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
+    const find = (shape: CadShape) => shapes.find(({ _tag }) => _tag === shape);
     // A new check rebuilds the model again, and the user has not turned that one off.
-    const rebuilt = batch && `${batch.batchId} ${batch.checkedBranch}`;
-    const source: CadModelSource =
-      comparing !== null && comparing === rebuilt ? { _tag: "synced" } : opening;
-    return (
+    const isWanted =
+      picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
+    const wanted = (isWanted ? find(picked.shape) : undefined) ?? openingSource(shapes);
+    // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
+    const canStay = {
+      synced: true,
+      local: hasChanges && rebuild !== null && rebuild.result !== null,
+      batch: hasBranch,
+    };
+    const isHeld =
+      held?.threadKey === threadKey &&
+      (branch === null || held.branch === branch) &&
+      canStay[held.source._tag];
+    const source = isHeld ? held.source : wanted;
+    const result = isHeld ? held.result : (rebuild?.result ?? null);
+    const show = (shape: CadShape) => {
+      setPicked({ threadKey, shape, branch });
+      const next = find(shape);
+      const isOnScreen =
+        next?._tag === source._tag &&
+        modelRevision(next, copy, batch) === modelRevision(source, copy, batch);
+      // The user chose another model, and whatever was in use on this one closes with it.
+      if (!isOnScreen) setHeld(null);
+    };
+    // A server that cannot rebuild a draft itself has nothing to put in the row.
+    const row =
+      rebuild !== null && (hasChanges || hasBranch) ? (
+        <CadShapeRow
+          key={threadKey}
+          threadRef={threadRef}
+          copy={copy}
+          batch={batch}
+          rebuild={rebuild}
+          shapes={shapes}
+          shown={source._tag}
+          onShow={show}
+        />
+      ) : null;
+    const model = (
       <cadPanelSlots.Model
         threadRef={threadRef}
         visible={visible}
@@ -99,27 +155,36 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             key={threadKey}
             threadRef={threadRef}
             syncing={syncing}
-            syncedAt={copy.syncedAt}
+            syncedAt={copy.onshape?.syncedAt ?? null}
             workingFilesProblem={copy.workingFilesProblem}
             localCopy={localCopy}
             batchQuery={batchQuery}
             phase={phase}
             viewer={viewer}
             source={source}
-            onCompare={
-              opening._tag === "batch"
-                ? (next) => setComparing(next === "synced" ? rebuilt : null)
-                : null
-            }
+            hasRow={row !== null}
+            localResult={result}
+            onCompare={hasBranch && row === null ? show : null}
+            onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
       </cadPanelSlots.Model>
+    );
+    return (
+      <div className="flex h-full flex-col">
+        <div className="relative min-h-0 flex-1">{model}</div>
+        {row}
+      </div>
     );
   };
 
   return (
     <section
-      aria-label={localCopy.data?.copy ? gt`CAD: ${{ name: localCopy.data.copy.name }}` : gt`CAD`}
+      aria-label={
+        localCopy.data?.copy?.onshape
+          ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
+          : gt`CAD`
+      }
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs"
     >
       {content()}
@@ -271,15 +336,21 @@ const DismissedBatch = Schema.NullOr(Schema.String);
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
-  readonly syncedAt: string;
+  /** Null for a part that is not in Onshape. */
+  readonly syncedAt: string | null;
   readonly workingFilesProblem: string | null;
   readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly phase: CadModelPhase;
   readonly viewer: CadViewer | null;
   readonly source: CadModelSource;
-  /** Null while there is only one model to show. */
-  readonly onCompare: ((next: CadModelSource["_tag"]) => void) | null;
+  /** The row of shapes is there, so a label says which one is on screen. */
+  readonly hasRow: boolean;
+  /** The rebuild that made this computer's shape, for when that is on screen. */
+  readonly localResult: CadLocalResult | null;
+  /** Null while there is only one model to show, or the row of shapes to choose from. */
+  readonly onCompare: ((next: CadShape) => void) | null;
+  readonly onHoldModel: (isHeld: boolean) => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -318,6 +389,9 @@ function OpenedPartStudio(props: {
   });
 
   const draft = draftQuery.data;
+  const copy = localCopy.data?.copy;
+  // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
+  const shows = source._tag === "local" ? props.localResult : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
@@ -370,12 +444,16 @@ function OpenedPartStudio(props: {
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : props.onCompare === null &&
+        !props.hasRow &&
         draft !== null &&
         draft.operations.length > 0 &&
         phase === "live" ? (
         <p className={cn(NOTE_CLASS, "text-muted-foreground")}>
           <T>The model does not show your changes yet.</T>
         </p>
+      ) : null}
+      {props.hasRow && copy && (phase === "live" || phase === "still") ? (
+        <CadShapeLabel shown={source} copy={copy} result={props.localResult} />
       ) : null}
     </>
   );
@@ -393,13 +471,13 @@ function OpenedPartStudio(props: {
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
-      {draft === null ? null : (
+      {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
           viewer={viewer}
           draft={draft}
           batch={latest}
-          showsBatch={source._tag === "batch"}
+          shows={shows}
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
@@ -413,6 +491,7 @@ function OpenedPartStudio(props: {
           notes={notesAboveToolbar ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
+          onHoldModel={props.onHoldModel}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}
@@ -487,23 +566,27 @@ function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
 function DraftControls(props: {
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
-  /** From the local copy: a sync that finds nothing new leaves the draft as it was. */
-  readonly syncedAt: string;
+  /**
+   * From the local copy: a sync that finds nothing new leaves the draft as it was. Null for a part that
+   * is not in Onshape, which can be neither synced nor applied.
+   */
+  readonly syncedAt: string | null;
   readonly signedOut: boolean;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
-  const { draft, syncing, signedOut, unreadableEdits, actions } = props;
+  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const count = draft.operations.length;
-  const sync = signedOut ? null : (
+  const canSend = !signedOut && syncedAt !== null;
+  const sync = !canSend ? null : (
     <CadSyncButton
       draft={draft}
       syncing={syncing}
       actions={actions}
-      syncedAt={props.syncedAt}
+      syncedAt={syncedAt}
       unreadableEdits={unreadableEdits}
     />
   );
@@ -524,7 +607,7 @@ function DraftControls(props: {
           )}`}
           <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
         </Button>
-        {signedOut ? null : (
+        {!canSend ? null : (
           <Button
             size="xs"
             disabled={syncing || unreadableEdits || actions.pending !== null}
@@ -586,7 +669,7 @@ function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadM
       return (
         <p role="status" className={NOTE_CLASS}>
           {props.source._tag === "batch" ? (
-            <T>Weaver could not read the model with your changes. The check still counts.</T>
+            <T>There is no model of your changes to show. The check still counts.</T>
           ) : (
             <T>There is no model to show yet.</T>
           )}
@@ -600,7 +683,7 @@ function ModelNote(props: { readonly phase: CadModelPhase; readonly source: CadM
 /** Compares what Onshape rebuilt on the temporary branch with the version last synced. */
 function VersionSwitch(props: {
   readonly source: CadModelSource;
-  readonly onChange: (next: CadModelSource["_tag"]) => void;
+  readonly onChange: (next: CadShape) => void;
 }) {
   const gt = useGT();
   const shown = props.source._tag;

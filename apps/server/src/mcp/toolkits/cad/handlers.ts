@@ -1,10 +1,4 @@
-import {
-  type CadDraft,
-  type CadLocalError,
-  type CadOperation,
-  OnshapeFeature,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+import { type CadDraft, type CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -14,30 +8,13 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { BUILT_IN, type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
+import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
-
-const invalid = (message: string) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message });
-
-const toFailure = (error: CadLocalError) => {
-  if (error._tag === "CadNotAvailableError" || error.reason === "storage-failed")
-    return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
-  switch (error.reason) {
-    case "no-local-copy":
-      return invalid("This thread has no Part Studio. Only the user can import one.");
-    case "draft-changed":
-      return invalid(
-        "The draft changed since that revision. Nothing was saved. Use cad_read again.",
-      );
-    default:
-      return invalid(`${error.message} Nothing was saved.`);
-  }
-};
 
 /** The caller's own thread is the only one these tools can name. */
 const threadId = Effect.map(
@@ -190,11 +167,14 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const end = cursor + FEATURES_PER_PAGE;
       const failed = workingFeatures.filter(
-        (feature) => manifest.featureStatuses[feature.featureId] === "ERROR",
+        (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
       );
       return {
         revision,
-        partStudio: `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
+        partStudio:
+          manifest === null
+            ? `New part, ${workingFeatures.length} features, only on this computer and not in Onshape yet`
+            : `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
         features: lines.slice(cursor, end).map(clip),
         ...(cursor === 0 && wanted === "" ? { variables: bounded(variableLines(draft)) } : {}),
         failedInOnshape: bounded(failed.map(nameOf)),
@@ -237,7 +217,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         changes: bounded(changeLines(draft)),
         problems: boundedProblems(problems),
         notChecked: [
-          "Whether Onshape can rebuild the part. That is only known after the user applies.",
+          draft.manifest === null
+            ? "Whether Onshape can rebuild the part. It is only on this computer, so the user cannot apply it yet."
+            : "Whether Onshape can rebuild the part. That is only known after the user applies.",
           ...(problems.length > MAX_LINES
             ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
             : []),

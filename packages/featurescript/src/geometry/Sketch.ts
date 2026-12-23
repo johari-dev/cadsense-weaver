@@ -1,5 +1,5 @@
 import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
-import { curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
+import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
 export type Vec3 = readonly [number, number, number];
 export type Vec2 = readonly [number, number];
@@ -572,7 +572,7 @@ function sketchRegions(
     const splitter = new oc.BRepAlgoAPI_Splitter();
     splitter.SetArguments(toList(oc, [sheet]));
     splitter.SetTools(toList(oc, tools));
-    splitter.Build(new oc.Message_ProgressRange());
+    runOn(oc, splitter);
     if (splitter.HasErrors()) return null;
     const history = historyOf(oc, splitter);
     return { shape: splitter.Shape(), pieces: tools.map((edge) => imagesOf(history, edge)) };

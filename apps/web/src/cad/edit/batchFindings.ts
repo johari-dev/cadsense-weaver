@@ -31,7 +31,7 @@ export const featuresOnModel = (
   rebuiltBy: CadBatch | null,
 ) =>
   // After a sync the operations no longer belong on these features.
-  rebuiltBy?.plan.source.microversionId === manifest.source.microversionId
+  rebuiltBy !== null && rebuiltBy.plan.source.microversionId === manifest?.source.microversionId
     ? applyOperations(baseFeatures, rebuiltBy.plan.operations)
     : baseFeatures;
 

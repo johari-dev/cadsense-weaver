@@ -1,6 +1,6 @@
 import { addBodies, replaceBodies, type Entity, type History } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import { runOn, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsValue } from "../runtime/Value.ts";
@@ -228,7 +228,7 @@ function facesNamed(model: ModelContext, entities: readonly Entity[]): Entity[] 
 function sectionEdges(oc: Oc, first: readonly Shape[], second: readonly Shape[]): Shape[] | null {
   const section = new oc.BRepAlgoAPI_Section(compoundOf(oc, first), compoundOf(oc, second), false);
   section.Approximation(true);
-  section.Build(new oc.Message_ProgressRange());
+  runOn(oc, section);
   if (section.HasErrors()) return null;
   return subShapes(oc, section.Shape(), "EDGE");
 }

@@ -1,3 +1,5 @@
+import { useRef, type RefObject } from "react";
+
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -11,19 +13,29 @@ export const composerFloatingLayerProps = {
   "data-chat-composer-floating-layer": "true",
 } as const;
 
-export function useComposerMenuProps() {
+/** For the popup of a composer menu that `triggerRef` opens: closing it returns focus to the composer. */
+export function useComposerMenuProps(triggerRef: RefObject<HTMLElement | null>) {
   const composerRef = useComposerHandleContext();
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const ownerDocument = useOwnerWindow().document;
+  const tookFocusRef = useRef(false);
 
   return {
     ...composerFloatingLayerProps,
+    onFocus: () => {
+      tookFocusRef.current = true;
+    },
     // Focusing the editor on a touch device opens the on-screen keyboard, so the menu keeps its own focus return.
     finalFocus:
       composerRef && !isCoarsePointer
         ? () => {
             const activeElement = ownerDocument.activeElement;
+            // An opened menu takes focus a frame later. Closed before that, focus never left the
+            // trigger. Focus that went anywhere else, or back to the trigger, was moved on purpose.
+            const neverTookFocus = !tookFocusRef.current && activeElement === triggerRef.current;
+            tookFocusRef.current = false;
             if (
+              !neverTookFocus &&
               activeElement !== ownerDocument.body &&
               !isInsideComposerFloatingLayer(activeElement)
             ) {

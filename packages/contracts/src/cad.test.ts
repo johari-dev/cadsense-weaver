@@ -2,6 +2,8 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CadLocalResult } from "./cadLocalRebuild.ts";
+import { CadModelFile } from "./cadModel.ts";
 import { OnshapeCall } from "./cadOnshape.ts";
 import { CAD_WS_METHODS } from "./cadRpc.ts";
 import { WsRpcGroup } from "./rpc.ts";
@@ -15,6 +17,8 @@ if (updateDraft === undefined) throw new Error("cad.updateDraft is not registere
 const wire = Schema.toCodecJson(updateDraft.payloadSchema);
 const decodeWire = Schema.decodeUnknownSync(wire);
 const encodeWire = Schema.encodeUnknownSync(wire);
+const decodeModelFile = Schema.decodeUnknownExit(CadModelFile);
+const decodeLocalResult = Schema.decodeUnknownExit(CadLocalResult);
 const decodeCall = Schema.decodeUnknownExit(OnshapeCall, { onExcessProperty: "error" });
 
 const feature = {
@@ -92,6 +96,79 @@ describe("CAD contracts", () => {
       expect(accepts(path), path).toBe(false);
     }
     expect(accepts(`${studio}/featurescript`, "DELETE")).toBe(false);
+  });
+
+  // Guards against a shape built on this computer that passes for Onshape's, or claims to hold more
+  // of the draft than it does.
+  it("gives a version of Onshape's to its own shapes and to no local one", () => {
+    const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
+    const synced = { ...file, source: { _tag: "synced" } };
+    const batch = { ...file, source: { _tag: "batch", batchId: "b" } };
+    const local = { ...file, source: { _tag: "local", draftRevision: 3 } };
+
+    expect(Exit.isSuccess(decodeModelFile({ ...synced, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decodeModelFile({ ...batch, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decodeModelFile(synced))).toBe(false);
+    expect(Exit.isSuccess(decodeModelFile(batch))).toBe(false);
+    expect(decodeModelFile({ ...local, microversionId: accountId })).toEqual(Exit.succeed(local));
+  });
+
+  it("refuses a local rebuild that contradicts itself", () => {
+    const built = (featureId: string, status = "OK") => ({
+      featureId,
+      status,
+      message: null,
+      parameterId: null,
+    });
+    const complete = {
+      draftRevision: 3,
+      features: [built("A"), built("B")],
+      stop: null,
+      leftOut: [],
+      hasModel: true,
+    };
+    const stop = { featureId: "B", reason: "not-supported", message: "Not yet." };
+    const added = { featureId: "B", name: "B", change: "added" };
+    const stopped = {
+      ...complete,
+      features: [built("A"), built("B", "NOT_BUILT")],
+      stop,
+      leftOut: [added],
+    };
+    const distrusted = {
+      ...stopped,
+      stop: { ...stop, featureId: null, reason: "differs-from-onshape" },
+      hasModel: false,
+    };
+    const accepts = (result: object) => Exit.isSuccess(decodeLocalResult(result));
+
+    const failed = {
+      ...stopped,
+      features: [built("A", "ERROR"), built("B"), built("C", "ERROR"), built("D", "NOT_BUILT")],
+      stop: { ...stop, featureId: "C", reason: "failed" },
+      leftOut: [],
+    };
+    const crashed = { ...stopped, stop: { ...stop, featureId: null, reason: "crashed" } };
+    const empty = { ...complete, features: [], hasModel: false };
+
+    for (const result of [complete, stopped, distrusted, failed, crashed, empty])
+      expect(accepts(result)).toBe(true);
+    expect(accepts({ ...stopped, stop: null, leftOut: [] })).toBe(false);
+    expect(accepts({ ...complete, leftOut: [added] })).toBe(false);
+    expect(accepts({ ...stopped, stop: { ...stop, featureId: "C" } })).toBe(false);
+    expect(accepts({ ...distrusted, hasModel: true })).toBe(false);
+    // What is built is the start of the list, and ends at the stop.
+    const [a, b] = [built("A"), built("B")];
+    expect(accepts({ ...stopped, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
+    expect(accepts({ ...crashed, hasModel: false, features: [built("A", "NOT_BUILT"), b] })).toBe(
+      false,
+    );
+    expect(accepts({ ...stopped, features: [a, b] })).toBe(false);
+    expect(accepts({ ...stopped, features: [a, built("B", "NOT_BUILT"), built("C")] })).toBe(false);
+    expect(accepts({ ...stopped, features: [a, built("B", "ERROR")] })).toBe(false);
+    expect(accepts({ ...stopped, stop: { ...stop, reason: "failed" } })).toBe(false);
+    expect(accepts({ ...empty, hasModel: true })).toBe(false);
+    expect(accepts({ ...stopped, features: [built("B", "NOT_BUILT")] })).toBe(false);
   });
 
   it("only accepts paths below the API root", () => {

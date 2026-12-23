@@ -423,8 +423,8 @@ describe("per-PR review round 2 (#173)", () => {
   };
   const plain = (run: ReturnType<typeof studio.run>, name: string) => unwrap(variable(run, name));
 
-  it("keeps both creators on every piece when coincident targets split", () => {
-    // Identical cubes A and B cut through by a slab: two pieces, each made from both and the cut.
+  it("cuts coincident targets apart, each into its own pieces", () => {
+    // Identical cubes A and B cut through by a slab: two pieces each, all four made by the cut too.
     const run = studio.run([
       {
         body: `${box("a")}${box("b")}${box("c", "4, -1, -1", "6, 11, 11")}
@@ -433,7 +433,7 @@ describe("per-PR review round 2 (#173)", () => {
       },
     ]);
     expect(run.features[0]!.status).toBe("OK");
-    expect(plain(run, "counts")).toEqual([2, 2, 2]);
+    expect(plain(run, "counts")).toEqual([2, 2, 4]);
   });
 
   it("never merges two unnamed attributes of one type onto an entity", () => {

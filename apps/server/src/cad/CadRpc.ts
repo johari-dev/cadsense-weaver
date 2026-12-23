@@ -1,12 +1,15 @@
 import {
   CAD_WS_METHODS,
   CadBatchRpcGroup,
+  CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
+  CadNotAvailableError,
   CadSessionRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as CadBatches from "./batch/CadBatches.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
@@ -24,11 +27,16 @@ export const layer = Layer.mergeAll(
     Effect.map(CadMirror.CadMirror, (mirror) =>
       CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
+        [CAD_WS_METHODS.startPart]: (input) => mirror.startPart(input),
         [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
         [CAD_WS_METHODS.readHistory]: (input) => mirror.readHistory(input),
         [CAD_WS_METHODS.readDraftVersion]: (input) => mirror.readDraftVersion(input),
+        [CAD_WS_METHODS.saveMilestone]: (input) => mirror.saveMilestone(input, "user"),
+        [CAD_WS_METHODS.readMilestone]: (input) => mirror.readMilestone(input),
+        [CAD_WS_METHODS.restoreMilestone]: (input) => mirror.restoreMilestone(input),
+        [CAD_WS_METHODS.subscribeMilestones]: (input) => mirror.milestones(input),
         [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
       }),
     ),
@@ -43,6 +51,11 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.subscribeBatch]: (input) => batches.latest(input),
       }),
     ),
+  ),
+  CadLocalRpcGroup.toLayer(
+    CadLocalRpcGroup.of({
+      [CAD_WS_METHODS.subscribeLocalRebuild]: () => Stream.fail(new CadNotAvailableError()),
+    }),
   ),
   CadModelRpcGroup.toLayer(
     Effect.map(CadModels.CadModels, (models) =>

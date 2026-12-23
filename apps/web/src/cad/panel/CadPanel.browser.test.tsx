@@ -57,6 +57,9 @@ import {
 // changes look pending; the wrong model passes for the changed one; a refusal goes unexplained; a
 // vanished button drops the keyboard's place; a streaming reply renders the panel.
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- a test here takes a picture of 24 states, which CI draws in software: that took over 15 s, none of it a hidden wait.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** How far the stand-in for the viewer has come. */
 const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
 
@@ -169,7 +172,7 @@ type Scene = {
 
 const signedIn = {
   _tag: "signed-in",
-  accountId: draftOf([], 1).manifest.accountId,
+  accountId: draftOf([], 1).manifest!.accountId,
   name: "T",
 } as const;
 const draft = draftOf(CHANGES, 3);
@@ -247,7 +250,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "ready-without-model",
       show: during({ _tag: "ready-to-merge", problems: [] }),
       phase: "empty",
-      says: "Weaver could not read the model with your changes. The check still counts.",
+      says: "There is no model of your changes to show. The check still counts.",
       next: "Merge 3 changes",
     },
     {
@@ -262,7 +265,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         _tag: "ready-to-merge",
         problems: [problem({ status: "WARNING", reason: "This hole does not reach the part." })],
       }),
-      says: "Every feature rebuilt, but some have warnings. Look at them before you merge.",
+      says: "Some features have warnings. Look at them before you merge.",
       next: "Merge 3 changes",
     },
     {
@@ -283,7 +286,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-with-old-problem",
       show: during({ _tag: "ready-to-merge", problems: [problem({ brokenBefore: true })] }),
-      says: "Your changes broke nothing on the temporary branch.",
+      says: "Your changes caused no new errors in this Part Studio.",
       next: "Merge 3 changes",
     },
   ],
@@ -304,7 +307,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   merged: [
     {
       show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
-      says: "The changes reached your main workspace, and nothing broke.",
+      says: "caused no new errors in this Part Studio. Other tabs were not checked.",
       next: "Done",
     },
     {
@@ -325,7 +328,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         ...during({ _tag: "merged", ...merge }),
         draft: draftOf(CHANGES.slice(0, 1), 7, MOVED),
       },
-      says: "The changes reached your main workspace, and nothing broke.",
+      says: "caused no new errors in this Part Studio. Other tabs were not checked.",
       next: "Delete temporary branch",
     },
     {
@@ -578,6 +581,21 @@ it("applies the draft on screen, with an agent's edits next to the user's", asyn
   expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
 });
 
+it("offers neither Sync nor Apply for a part Onshape has never seen", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Apply")).toBeVisible();
+  await act(() => cad.set({ draft: { ...draft, manifest: null } }));
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await button("3 changes").click();
+  await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
+  await expect.element(button(/^Sync/)).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "CAD", exact: true })).toBeVisible();
+  expect(cad.calls).toEqual([]);
+});
+
 it("merges and discards only after a second, deliberate step", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -758,6 +776,49 @@ it("asks before a sync drops a version that another save may have replaced", asy
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/their version may have replaced yours/);
   await cancelWithEnter();
+  expect(cad.calls).toEqual([]);
+});
+
+it("keeps saying that main may hold an earlier merge, in every state until it is settled", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const unsettled = { mayBeInMain: true } as const;
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }, unsettled));
+  await using _app = await openPanel(WIDE);
+  const warning = /could not confirm what became of an earlier merge/;
+  const states: ReadonlyArray<CadBatchState> = [
+    { _tag: "applying", appliedOperations: 1 },
+    { _tag: "checking" },
+    { _tag: "conflicted", conflicts: [] },
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
+    { _tag: "failed", failure: { _tag: "stopped", reason: "branch-changed" } },
+    { _tag: "interrupted", during: "applying" },
+    { _tag: "ready-to-merge", problems: [] },
+  ];
+  for (const state of states) {
+    await act(() => cad.set({ batch: batchOf(state, unsettled) }));
+    await expect.element(page.getByText(warning)).toBeVisible();
+  }
+  await page.getByRole("region", { name: "Ready to merge" }).screenshot({
+    path: "__screenshots__/cad-panel/ready-maybe-in-main.png",
+  });
+  // Merging again is the moment it matters most.
+  await button("Merge 3 changes").click();
+  await expect.element(page.getByRole("alertdialog")).toMatchTextContent(warning);
+  await cancelWithEnter();
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
+  // A discarded batch has its own words for it.
+  await act(() =>
+    cad.set({
+      batch: batchOf({ _tag: "discarded", mayBeInMain: true }, { ...cleared, ...unsettled }),
+    }),
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
+    .toBeVisible();
+  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
   expect(cad.calls).toEqual([]);
 });
 

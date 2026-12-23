@@ -4,9 +4,10 @@ import {
   type CadColor,
   type CadLocalError,
   type CadModelFile,
-  type CadModelSource,
+  type CadOnshapeModelFile,
   type CadReadModelInput,
   CadRequestError,
+  type CadThreadInput,
   type OnshapeFeatureId,
   OnshapeMicroversionId,
   ThreadId,
@@ -53,11 +54,12 @@ export class CadModels extends Context.Service<
     /**
      * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
      * keeps one synced model and one batch model side by side; each save replaces only its own kind,
-     * and a failed one replaces nothing.
+     * and a failed one replaces nothing. Null when there are no parts: then the thread has no model
+     * of that kind.
      */
     readonly save: (input: {
       readonly threadId: ThreadId;
-      readonly source: CadModelSource;
+      readonly source: CadOnshapeModelFile["source"];
       readonly microversionId: OnshapeMicroversionId;
       /** Binary glTF with a node per face and face appearances. */
       readonly facesGlb: Uint8Array;
@@ -67,7 +69,9 @@ export class CadModels extends Context.Service<
       readonly partColors: ReadonlyMap<string, CadColor>;
       /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
       readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
-    }) => Effect.Effect<CadModelFile, CadLocalError>;
+    }) => Effect.Effect<CadModelFile | null, CadLocalError>;
+    /** For a copy that Onshape has no model of. */
+    readonly dropSynced: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Call when a batch is merged or discarded, and before it rebuilds on a new branch. Does nothing without a model. */
     readonly dropBatch: (input: CadBatchInput) => Effect.Effect<void, CadLocalError>;
   }
@@ -105,7 +109,7 @@ const make = Effect.gen(function* () {
 
   /** How often each batch's model was dropped, so a build that began before the last drop is not kept. */
   const drops = new Map<CadBatchId, number>();
-  const dropsOf = (source: CadModelSource) =>
+  const dropsOf = (source: CadOnshapeModelFile["source"]) =>
     source._tag === "batch" ? (drops.get(source.batchId) ?? 0) : 0;
 
   const modelPath = (modelId: string) => cadModelPath(path, stateDir, modelId);
@@ -154,13 +158,13 @@ const make = Effect.gen(function* () {
   );
 
   const describe = Effect.fn("CadModels.describe")(function* (
-    model: Pick<CadModelFile, "modelId" | "microversionId" | "source">,
+    model: Pick<CadOnshapeModelFile, "modelId" | "microversionId" | "source">,
   ) {
     const { size } = yield* fs.stat(modelPath(model.modelId));
     const relativeUrl = yield* issueCadModelUrl(model.modelId).pipe(
       Effect.provideService(AssetSigner.AssetSigner, signer),
     );
-    return { ...model, relativeUrl, byteLength: Number(size) } satisfies CadModelFile;
+    return { ...model, relativeUrl, byteLength: Number(size) } satisfies CadOnshapeModelFile;
   });
 
   /** Runs at startup, every hour and after each change. */
@@ -215,7 +219,10 @@ const make = Effect.gen(function* () {
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
 
-  /** Builds the file in `folder` and returns the hash of its bytes, or null if it cannot be drawn. */
+  /**
+   * Builds the file in `folder`. Returns null if it cannot be drawn. `modelId` is the hash of its bytes,
+   * or null when there are no parts and so no file.
+   */
   const build = Effect.fn("CadModels.build")(function* (input: SaveInput, folder: string) {
     const inFolder = (name: string) => path.join(folder, name);
     const output = inFolder("model.cadm");
@@ -241,7 +248,8 @@ const make = Effect.gen(function* () {
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.timeout(BUILD_TIMEOUT),
     );
-    if (code === 0) return { output, modelId: stdout.trim() };
+    const printed = stdout.trim();
+    if (code === 0) return { output, modelId: printed === "empty" ? null : printed };
     yield* Effect.logError("Could not build a CAD model.", { code, stderr });
     return null;
   }, builds.withPermit);
@@ -275,13 +283,14 @@ const make = Effect.gen(function* () {
       const file = yield* Effect.gen(function* () {
         if (dropsOf(source) !== dropsBefore)
           return yield* new CadRequestError({ reason: "no-model" });
-        yield* publish(output, modelPath(modelId));
+        const saved = modelId === null ? null : { modelId, microversionId };
+        if (saved) yield* publish(output, modelPath(saved.modelId));
         // Last, because once it is recorded the save has happened.
-        const described = yield* describe({ modelId, microversionId, source });
+        const described = saved && (yield* describe({ ...saved, source }));
         yield* update(threadId, (models) =>
           source._tag === "synced"
-            ? { ...models, synced: { modelId, microversionId } }
-            : { ...models, batch: { modelId, microversionId, batchId: source.batchId } },
+            ? { ...models, synced: saved }
+            : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
         );
         return described;
       }).pipe(files.withPermit);
@@ -298,25 +307,35 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const dropBatch = Effect.fn("CadModels.dropBatch")(
-    function* ({ threadId, batchId }: CadBatchInput) {
-      yield* Effect.gen(function* () {
-        drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
-        yield* update(threadId, (models) =>
-          models.batch?.batchId === batchId ? { ...models, batch: null } : models,
-        );
-      }).pipe(files.withPermit);
-      yield* cleanUp;
-    },
-    Effect.catch((cause) =>
-      Effect.logError("Could not drop a batch's CAD model.", { cause }).pipe(
-        Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
-      ),
-    ),
-  );
+  const dropFailed = (cause: unknown) =>
+    Effect.logError("Could not drop a CAD model.", { cause }).pipe(
+      Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+    );
+
+  const dropSynced = Effect.fn("CadModels.dropSynced")(function* ({ threadId }: CadThreadInput) {
+    yield* update(threadId, (models) =>
+      models.synced === null ? models : { ...models, synced: null },
+    ).pipe(files.withPermit);
+    yield* cleanUp;
+  }, Effect.catch(dropFailed));
+
+  const dropBatch = Effect.fn("CadModels.dropBatch")(function* ({
+    threadId,
+    batchId,
+  }: CadBatchInput) {
+    yield* Effect.gen(function* () {
+      drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
+      yield* update(threadId, (models) =>
+        models.batch?.batchId === batchId ? { ...models, batch: null } : models,
+      );
+    }).pipe(files.withPermit);
+    yield* cleanUp;
+  }, Effect.catch(dropFailed));
 
   const read = Effect.fn("CadModels.read")(
     function* ({ threadId, source }: CadReadModelInput) {
+      // Nothing rebuilds a draft on this computer yet.
+      if (source._tag === "local") return yield* new CadRequestError({ reason: "no-model" });
       const recordPath = yield* threadPath(threadId);
       if (!(yield* fs.exists(recordPath)))
         return yield* new CadRequestError({ reason: "no-model" });
@@ -338,7 +357,7 @@ const make = Effect.gen(function* () {
 
   yield* forkParked(cleanUp.pipe(Effect.repeat(Schedule.spaced("1 hour"))));
 
-  return CadModels.of({ read, save, dropBatch });
+  return CadModels.of({ read, save, dropSynced, dropBatch });
 });
 
 export const layer = Layer.effect(CadModels, make);

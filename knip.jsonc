@@ -70,6 +70,8 @@
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         "src/cad/store/measure/{measure,page}.ts",
+        // cad-picture.html loads it, for the server's headless browser.
+        "src/cad/pictures/picturePage.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still

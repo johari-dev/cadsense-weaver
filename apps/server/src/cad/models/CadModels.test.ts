@@ -6,6 +6,7 @@ import {
   CadBatchId,
   type CadLocalError,
   CadModelHeader,
+  CadRequestError,
   type CadModelSource,
   OnshapeFeatureId,
   OnshapeMicroversionId,
@@ -38,7 +39,8 @@ import {
 
 // Failures these guard against: a face, normal, edge, id or color drawn on the wrong part or place;
 // a mirrored or resized part sharing a mesh that does not fit; an unreadable response replacing a
-// good model; a download without a signed URL; cleanup deleting a model that a thread still uses.
+// good model; a download without a signed URL; cleanup deleting a model that a thread still uses;
+// a file without parts counting as unreadable, or a cut-off file counting as one without parts.
 
 const decodeHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
 
@@ -281,6 +283,24 @@ const synthetic = (parts: ReadonlyArray<SyntheticPart>) => {
   return { raw, facesGlb: syntheticGlb(raw.faces), edgesJson: bytesOf(raw.edges) };
 };
 
+/** A binary glTF file, with a binary chunk only if `binary` is given. */
+function glbOf(json: object, binary: Uint8Array | null) {
+  const text = JSON.stringify(json);
+  const padded = new TextEncoder().encode(text.padEnd(Math.ceil(text.length / 4) * 4));
+  const file = new Uint8Array(20 + padded.length + (binary ? 8 + binary.length : 0));
+  const view = new DataView(file.buffer);
+  [0x46546c67, 2, file.length, padded.length, 0x4e4f534a].forEach((word, at) =>
+    view.setUint32(at * 4, word, true),
+  );
+  file.set(padded, 20);
+  if (binary) {
+    view.setUint32(20 + padded.length, binary.length, true);
+    view.setUint32(24 + padded.length, 0x004e4942, true);
+    file.set(binary, 28 + padded.length);
+  }
+  return file;
+}
+
 const plate: SyntheticPart = {
   id: "PLATE",
   size: [0.2, 0.08, 0.006],
@@ -331,7 +351,7 @@ const save = Effect.fn("test.save")(function* (
   more?: Partial<Pick<SaveInput, "source" | "partColors" | "faceFeatureIds">>,
 ) {
   const models = yield* CadModels.CadModels;
-  return yield* models.save({
+  const saved = yield* models.save({
     threadId: thread(name),
     microversionId,
     facesGlb,
@@ -341,6 +361,7 @@ const save = Effect.fn("test.save")(function* (
     faceFeatureIds: new Map(),
     ...more,
   });
+  return saved ?? (yield* new CadRequestError({ reason: "no-model" }));
 });
 const saveRecorded = Effect.fn("test.saveRecorded")(function* (
   name: string,
@@ -462,6 +483,93 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes files without parts for no model, not for damaged ones", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const asset = { version: "2.0" };
+      const files = {
+        "an empty scene": glbOf({ asset, scene: 0, scenes: [{ nodes: [] }] }, new Uint8Array(0)),
+        "no binary chunk": glbOf({ asset, scene: 0, scenes: [{}] }, null),
+        "no scene": glbOf({ asset }, null),
+        "a root without bodies": glbOf(
+          { asset, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "Part Studio 1" }] },
+          null,
+        ),
+        "a root without a scene": glbOf({ asset, nodes: [{ name: "Part Studio 1" }] }, null),
+      };
+      // Onshape's edges for no parts are not known, so they must not matter.
+      const edgesJson = bytesOf({});
+      for (const [name, facesGlb] of Object.entries(files)) {
+        const input = {
+          threadId: thread("no parts"),
+          microversionId,
+          facesGlb,
+          edgesJson,
+          partColors: new Map(),
+          faceFeatureIds: new Map(),
+        };
+        const before = yield* saveRecorded("no parts");
+        yield* saveRecorded("no parts", { source: batch("one") });
+        expect(yield* models.save({ ...input, source: batch("one") }), name).toBeNull();
+        expect(yield* reasonOf(read("no parts", batch("one"))), name).toBe("no-model");
+        expect((yield* read("no parts")).modelId, name).toBe(before.modelId);
+        expect(yield* models.save({ ...input, source: synced }), name).toBeNull();
+        expect(yield* reasonOf(read("no parts")), name).toBe("no-model");
+      }
+    }),
+  );
+
+  it.effect("keeps the old model when a file with parts lost its nodes or its edges", () =>
+    Effect.gen(function* () {
+      const old = yield* saveRecorded("lost nodes");
+      const glb = yield* recordedGlb;
+      const jsonEnd = 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true);
+      const json = Buffer.from(glb.subarray(20, jsonEnd)).toString("latin1");
+      for (const damaged of [
+        json.replace('"nodes" : [ {', '"nodez" : [ {'),
+        json.replace(/"nodes" : \[ (?=\d)/, '"nodez" : [ '),
+        json.replaceAll('"children"', '"childrem"'),
+        json.replaceAll('"mesh" ', '"mess" '),
+        json.replace(/"(meshes|accessors|bufferViews)"/g, (key) => key.toUpperCase()),
+      ]) {
+        expect(damaged).not.toBe(json);
+        const facesGlb = Buffer.from(glb);
+        facesGlb.write(damaged, 20, "latin1");
+        const failure = save("lost nodes", { facesGlb, edgesJson: recordedEdgesJson });
+        expect(yield* reasonOf(failure)).toBe("no-model");
+        expect((yield* read("lost nodes")).modelId).toBe(old.modelId);
+      }
+      const lostEdges = save("lost nodes", { facesGlb: glb, edgesJson: new Uint8Array() });
+      expect(yield* reasonOf(lostEdges)).toBe("no-model");
+      expect((yield* read("lost nodes")).modelId).toBe(old.modelId);
+    }),
+  );
+
+  it.effect("keeps the old model when a file lost its binary chunk", () =>
+    Effect.gen(function* () {
+      const old = yield* saveRecorded("cut off");
+      const glb = yield* recordedGlb;
+      const jsonEnd = 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true);
+      const cut = glb.slice(0, jsonEnd);
+      new DataView(cut.buffer).setUint32(8, cut.length, true);
+      const failure = save("cut off", { facesGlb: cut, edgesJson: recordedEdgesJson });
+      expect(yield* reasonOf(failure)).toBe("no-model");
+      expect((yield* read("cut off")).modelId).toBe(old.modelId);
+    }),
+  );
+
+  it.effect("drops the synced model and leaves the batch's", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      yield* saveRecorded("drop synced");
+      const branch = yield* saveRecorded("drop synced", { source: batch("one") });
+      yield* models.dropSynced({ threadId: thread("drop synced") });
+      expect(yield* reasonOf(read("drop synced"))).toBe("no-model");
+      expect((yield* read("drop synced", batch("one"))).modelId).toBe(branch.modelId);
+      yield* models.dropSynced({ threadId: thread("never had one") });
+    }),
+  );
+
   it.effect("keeps a batch's model beside the synced one until that batch is dropped", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;
@@ -501,14 +609,6 @@ it.layer(layerTest)("CadModels", (it) => {
       yield* saveRecorded("dropped", { source: batch("discarded") });
       yield* read("dropped", batch("discarded"));
     }),
-  );
-
-  it.effect("accepts a Part Studio with no parts", () =>
-    Effect.gen(function* () {
-      const model = yield* save("empty", synthetic([]));
-      const { bytes } = yield* download(model.relativeUrl);
-      expect(open(bytes).header.parts).toEqual([]);
-    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps the old model when a response cannot be read", () =>

@@ -140,14 +140,31 @@ const CadPickedIds = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength
 export const CadContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("cad"),
-  /** The synced model the ids belong to. The message can outlive it, or be sent in another thread. */
-  source: CadPartStudioRef,
+  /**
+   * The synced model the ids belong to. The message can outlive it, or be sent in another thread. Null
+   * for a part Onshape has never seen. Then there are no face or edge ids, because only this computer
+   * knows them.
+   */
+  source: Schema.NullOr(CadPartStudioRef),
   /** The features that made what is picked, in build order. */
   features: Schema.Array(Schema.Struct({ featureId: OnshapeFeatureId, name: ContextLabel })).check(
     Schema.isMaxLength(50),
   ),
   faceIds: CadPickedIds,
   edgeIds: CadPickedIds,
+  /**
+   * Set when it was picked on this computer's own rebuild of the draft (see `CadLocalResult`). There
+   * are no face or edge ids then, because Onshape does not know them.
+   */
+  localShape: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      /** The draft had later edits when it was picked. */
+      isOlder: Schema.Boolean,
+      /** How many of the draft's features the shape does not have. */
+      missing: NonNegativeInt,
+    }),
+  ),
   /** How many picked features, faces and edges did not fit above. */
   leftOut: NonNegativeInt,
 });

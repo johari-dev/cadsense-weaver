@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -19,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -30,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { planSteps } from "../batch/featureDiff.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadMirror from "./CadMirror.ts";
@@ -93,6 +96,8 @@ const makeOnshape = () => {
     /** Runs once the answer is fixed, before the caller has it. */
     after: (_path: string): void => {},
     status: (_path: string): number => 200,
+    /** Faces and edges arrive as answers without content. */
+    emptyShapes: false,
     /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
     losesIds: false,
     fails: (_call: OnshapeCall): OnshapeError | null => null,
@@ -156,7 +161,7 @@ const makeOnshape = () => {
           status,
           headers: {},
           bytes: new TextEncoder().encode(
-            `${call.path} ${call.query?.["precomputedLevelOfDetail"]}`,
+            onshape.emptyShapes ? "" : `${call.path} ${call.query?.["precomputedLevelOfDetail"]}`,
           ),
         };
       return {
@@ -176,6 +181,11 @@ const makeOnshape = () => {
 
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
+  const drops: Array<ThreadId> = [];
+  const hooks = {
+    /** Runs once the synced model is gone, before its caller goes on. */
+    afterDrop: Effect.void as Effect.Effect<void>,
+  };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
     source: { _tag: "synced" } as const,
@@ -185,6 +195,8 @@ const makeModels = () => {
   });
   return {
     saves,
+    drops,
+    hooks,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
@@ -192,6 +204,10 @@ const makeModels = () => {
           saves.push(input);
           return file(input.microversionId);
         }),
+      dropSynced: ({ threadId }) =>
+        Effect.sync(() => void drops.push(threadId)).pipe(
+          Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
+        ),
       dropBatch: () => Effect.void,
     }),
   };
@@ -295,6 +311,7 @@ const makeWorld = Effect.gen(function* () {
       Layer.provide([onshape.layer, models.layer]),
       Layer.provide(disk.layer),
       Layer.provide(ServerConfig.layerTest(stateRoot, stateRoot)),
+      Layer.provide(NodeCrypto.layer),
       Layer.provide(NodeServices.layer),
     ),
   ).pipe(Effect.map((context) => Context.get(context, CadMirror.CadMirror)));
@@ -341,6 +358,8 @@ const makeWorld = Effect.gen(function* () {
         url: URL,
         ...(discardRevision !== undefined && { discardRevision }),
       }),
+    startPart: (discardRevision?: number) =>
+      mirror.startPart({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
     draft: mirror.readDraft({ threadId }),
@@ -361,6 +380,131 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  // Ways this can go wrong: something is asked of Onshape; edits are dropped unasked; an import that
+  // is still running replaces the new part; undo leads back into the old one, or an older view of the
+  // draft can write to the new one; the old model stays; a restart loses the part.
+  describe("a part started here", () => {
+    it.effect("is edited, undone and kept over a restart without a call to Onshape", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.signedIn = false;
+        yield* world.startPart();
+        const started = yield* world.draft;
+        expect(started).toMatchObject({ manifest: null, baseFeatures: [], operations: [] });
+
+        const add = { _tag: "add-feature", feature: added("first"), afterFeatureId: null } as const;
+        const { revision } = yield* world.update(started.revision, add);
+        yield* world.editWorking((features) => [...features, added("by an agent")]);
+        const draft = yield* world.draft;
+        expect(draft.revision).toBeGreaterThan(revision);
+        expect(names(draft.workingFeatures)).toEqual(["first", "by an agent"]);
+        expect(draft.operations.map(({ _tag }) => _tag)).toEqual(["add-feature", "add-feature"]);
+        const [latest] = yield* world.history;
+        expect(latest?.undoTo).toBe(revision);
+
+        const again = yield* world.restart;
+        expect(yield* again.readDraft({ threadId })).toEqual(draft);
+        const status = yield* again.status({ threadId }).pipe(Stream.runHead);
+        expect(Option.getOrThrow(status).copy).toMatchObject({ onshape: null, operationCount: 2 });
+        expect(world.onshape.calls).toEqual([]);
+      }),
+    );
+
+    it.effect("cannot be synced", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.startPart();
+        const { revision } = yield* world.draft;
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("not-in-onshape"));
+        expect(yield* Effect.flip(world.sync(revision))).toEqual(requestError("not-in-onshape"));
+        expect((yield* world.draft).revision).toBe(revision);
+        expect(world.onshape.calls).toEqual([]);
+      }),
+    );
+
+    it.effect("replaces a synced copy, its model and its history, and no edits unasked", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const synced = yield* world.draft;
+        const { revision } = yield* world.update(
+          synced.revision,
+          update(renamed(sketch, "edited")),
+        );
+        expect(yield* Effect.flip(world.startPart())).toEqual(requestError("draft-has-edits"));
+        expect(yield* Effect.flip(world.startPart(synced.revision))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect((yield* world.draft).operations).toHaveLength(1);
+        expect(world.models.drops).toEqual([]);
+
+        yield* world.startPart(revision);
+        const started = yield* world.draft;
+        expect(started).toMatchObject({ manifest: null, workingFeatures: [], variableTables: [] });
+        expect(started.revision).toBeGreaterThan(revision);
+        expect(world.models.drops).toEqual([threadId]);
+        expect(yield* world.history).toMatchObject([{ undoTo: null, redoTo: null }]);
+        expect(yield* Effect.flip(world.update(revision, update(renamed(sketch, "late"))))).toEqual(
+          requestError("draft-changed"),
+        );
+      }),
+    );
+
+    it.effect("waits for an import that is still running, and is not replaced by it", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [reading, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        world.onshape.before = (path) =>
+          path.endsWith("/features")
+            ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(answer)))
+            : Effect.void;
+        const importing = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(reading);
+        const starting = yield* Effect.forkChild(world.startPart());
+        yield* Deferred.succeed(answer, undefined);
+        yield* Fiber.join(importing);
+        yield* Fiber.join(starting);
+        expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("is saved even when the client disconnects halfway", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const [dropped, goOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        world.models.hooks.afterDrop = Deferred.succeed(dropped, undefined).pipe(
+          Effect.andThen(Deferred.await(goOn)),
+        );
+        const starting = yield* Effect.forkChild(world.startPart());
+        yield* Deferred.await(dropped);
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(starting));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(goOn, undefined);
+        yield* Fiber.join(leaving);
+        expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("gives way to an import only when its features may go", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.startPart();
+        const { revision } = yield* world.update((yield* world.draft).revision, {
+          _tag: "add-feature",
+          feature: added("first"),
+          afterFeatureId: null,
+        });
+        expect(yield* Effect.flip(world.import())).toEqual(requestError("draft-has-edits"));
+        expect(names((yield* world.draft).workingFeatures)).toEqual(["first"]);
+        yield* world.import(revision);
+        const draft = yield* world.draft;
+        expect(draft.manifest?.name).toBe("Part Studio 1");
+        expect(draft.revision).toBeGreaterThan(revision);
+      }),
+    );
+  });
+
   describe("import", () => {
     it.effect("reads one state, keeps every field, and hands the shapes over", () =>
       Effect.gen(function* () {
@@ -381,7 +525,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           libraryVersion: recordedFeatures.libraryVersion,
           source: { workspaceId: WORKSPACE, microversionId: version(1) },
         });
-        expect(draft.manifest.featureStatuses[id("Origin")]).toBe("OK");
+        expect(draft.manifest?.featureStatuses[id("Origin")]).toBe("OK");
 
         const pin = `/partstudios/d/${DOCUMENT}/m/${version(1)}/e/${ELEMENT}`;
         expect(world.models.saves).toEqual([
@@ -498,11 +642,65 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         };
         yield* world.import();
         const draft = yield* world.draft;
-        expect(draft.manifest.source.microversionId).toBe(version(2));
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
         expect(draft.baseFeatures).toEqual([variable, sketch]);
         expect(draft.variableTables[0]?.variables[0]?.value).toBe(version(2));
         expect(world.models.saves[0]?.microversionId).toBe(version(2));
         expect(reads).toBe(2);
+      }),
+    );
+
+    // Ways this can go wrong: an empty Part Studio cannot be opened at all; the link is blamed; the
+    // model of an earlier state stays on screen; a timeout is taken for "nothing to draw".
+    it.effect("opens a new Part Studio without asking for a model, and shows no old one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        world.onshape.edit([]);
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures).toEqual([]);
+        expect(world.models.saves).toHaveLength(1);
+        expect(world.models.drops).toEqual([threadId]);
+        const asked = world.onshape.calls.map(({ path }) => path).join();
+        expect(asked).not.toMatch(/gltf|tessellatededges|featurescript/);
+
+        yield* world.update(draft.revision, {
+          _tag: "add-feature",
+          feature: added("first"),
+          afterFeatureId: null,
+        });
+        expect(names((yield* world.draft).workingFeatures)).toEqual(["first"]);
+      }),
+    );
+
+    it.effect.each([
+      ["refused with 400", 400],
+      ["refused with 404", 404],
+      ["empty", 200],
+    ] as const)("opens a Part Studio that Onshape has no model of (%s)", ([, status]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? status : 200);
+        world.onshape.emptyShapes = true;
+        yield* world.import();
+        expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
+        expect(world.models.saves).toEqual([]);
+        expect(world.models.drops).toEqual([threadId]);
+      }),
+    );
+
+    it.effect("keeps the old copy, and does not blame the link, when the model times out", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        world.onshape.edit([...base, added("new")]);
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? 499 : 200);
+        const failure = yield* Effect.flip(world.sync());
+        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true }));
+        expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
+        expect(world.models.drops).toEqual([]);
       }),
     );
 
@@ -639,7 +837,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(base);
         yield* world.sync();
         const draft = yield* world.draft;
-        expect(draft.manifest.source.microversionId).toBe(version(2));
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
         expect(names(draft.workingFeatures)).toContain("Mine");
         expect(draft.operations).toHaveLength(1);
         expect((yield* world.readWorking).revision).toBe(draft.revision);
@@ -714,7 +912,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         });
         const after = yield* world.draft;
         expect(after.baseFeatures).toEqual(merged);
-        expect(after.manifest.source.microversionId).toBe(checked);
+        expect(after.manifest?.source.microversionId).toBe(checked);
       }),
     );
 
@@ -769,7 +967,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(picked);
         yield* world.sync();
         const after = yield* world.draft;
-        expect(after.manifest.source.microversionId).toBe(version(3));
+        expect(after.manifest?.source.microversionId).toBe(version(3));
         expect(after.baseFeatures).toEqual(before.baseFeatures);
         expect(after.workingFeatures).toEqual(before.workingFeatures);
         expect(after.operations).toEqual(before.operations);
@@ -781,6 +979,43 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(baseFeatures[2]).toEqual(extrude);
         expect(baseFeatures[3]).toEqual(withoutIds(renamed(fillet, "Theirs")));
         expect(baseFeatures[4]).toEqual(picking("Picked", "JHB"));
+      }),
+    );
+
+    it.effect("are read again by the next sync, although main is still the same", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([...base, picking("Picked", "JHB")]);
+        yield* world.import();
+        // Someone picks another edge, and the sync cannot see it.
+        world.onshape.losesIds = true;
+        world.onshape.edit([...base, picking("Picked", "JTHEIRS")]);
+        yield* world.sync();
+        const unseen = yield* world.draft;
+        expect(unseen.baseFeatures.at(-1)).toEqual(picking("Picked", "JHB"));
+
+        // Asking again brings nothing yet, and costs no more than the list.
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect((yield* world.draft).baseFeatures).toEqual(unseen.baseFeatures);
+        expect(world.models.drops).toEqual([]);
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(
+          1,
+        );
+        expect(world.onshape.calls.filter(({ path }) => /tessellated|script/.test(path))).toEqual(
+          [],
+        );
+
+        world.onshape.losesIds = false;
+        yield* world.sync();
+        const seen = yield* world.draft;
+        expect(seen.manifest?.source).toEqual(unseen.manifest?.source);
+        expect(seen.baseFeatures.at(-1)).toEqual(picking("Picked", "JTHEIRS"));
+        expect(seen.operations).toEqual([]);
+
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect(world.onshape.calls).toHaveLength(1);
       }),
     );
 
@@ -1704,6 +1939,492 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
   });
+
+  const milestonesIn = (mirror: CadMirror.CadMirror["Service"]) =>
+    mirror.milestones({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+  const addFeature = Effect.fn("addFeature")(function* (
+    mirror: CadMirror.CadMirror["Service"],
+    featureId: string,
+  ) {
+    const { revision } = yield* mirror.readDraft({ threadId });
+    return yield* mirror.updateDraft(
+      {
+        threadId,
+        revision,
+        operations: [{ _tag: "add-feature", feature: added(featureId), afterFeatureId: null }],
+      },
+      "agent",
+    );
+  });
+  const namesIn = (features: ReadonlyArray<OnshapeFeature>) => features.map(({ name }) => name);
+
+  it.effect("G1 G8 G10 goes back to a milestone, keeps the present once, and undo leads back", () =>
+    Effect.gen(function* () {
+      const { mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* addFeature(mirror, "First");
+      const first = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Rough shape" },
+        "agent",
+      );
+      const present = yield* addFeature(mirror, "Second");
+      const before = yield* mirror.readDraft({ threadId });
+
+      const { milestoneId } = first;
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: present.revision });
+      const back = yield* mirror.readDraft({ threadId });
+      expect(namesIn(back.workingFeatures)).toEqual(["First", ...namesIn(base)]);
+      const [, automatic, ...more] = yield* milestonesIn(mirror);
+      expect(more).toEqual([]);
+      expect(automatic).toMatchObject({ name: null, author: "user", canRestore: true });
+      // It was the version just before, so this was an undo, and redo leads to the present.
+      const [undone] = yield* mirror.readHistory({ threadId });
+      expect(undone?.redoTo).toBe(present.revision);
+
+      // Both drafts have a milestone now, so going to and fro adds none.
+      yield* mirror.restoreMilestone({
+        threadId,
+        milestoneId: automatic!.milestoneId,
+        revision: back.revision,
+      });
+      const again = yield* mirror.readDraft({ threadId });
+      expect(again.workingFeatures).toEqual(before.workingFeatures);
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: again.revision });
+      expect(yield* milestonesIn(mirror)).toHaveLength(2);
+
+      yield* addFeature(mirror, "Third");
+      const later = yield* addFeature(mirror, "Fourth");
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: later.revision });
+      const [newest] = yield* mirror.readHistory({ threadId });
+      expect(newest?.undoTo).toBe(later.revision);
+      expect(yield* milestonesIn(mirror)).toHaveLength(3);
+    }),
+  );
+
+  it.effect("G2 G7 a stale window neither saves a milestone nor goes back", () =>
+    Effect.gen(function* () {
+      const { mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* mirror.readDraft({ threadId });
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Start" },
+        "user",
+      );
+      yield* addFeature(mirror, "Unseen");
+      const draft = yield* mirror.readDraft({ threadId });
+      for (const refusal of [
+        Effect.flip(mirror.saveMilestone({ threadId, revision, name: "Late" }, "user")),
+        Effect.flip(mirror.restoreMilestone({ threadId, milestoneId, revision })),
+      ])
+        expect(yield* refusal).toMatchObject({ reason: "draft-changed" });
+      expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
+      expect(yield* milestonesIn(mirror)).toHaveLength(1);
+
+      const names = ["A", "B", "C", "D"];
+      yield* Effect.forEach(
+        names,
+        (name) => mirror.saveMilestone({ threadId, revision: draft.revision, name }, "user"),
+        { concurrency: "unbounded" },
+      );
+      const saved = (yield* milestonesIn(mirror)).map(({ name }) => name);
+      expect(saved.toSorted()).toEqual([...names, "Start"]);
+    }),
+  );
+
+  it.effect("G3 a milestone of an older base can be read, and not gone back to", () =>
+    Effect.gen(function* () {
+      const { onshape, mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* addFeature(mirror, "First");
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Before" },
+        "user",
+      );
+      // The merge put the draft's feature into main under an id of Onshape's.
+      onshape.edit([added("Merged"), ...base]);
+      yield* mirror.sync({ threadId, discardRevision: revision });
+      const draft = yield* mirror.readDraft({ threadId });
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ name: "Before", canRestore: false }]);
+      const refused = mirror.restoreMilestone({
+        threadId,
+        milestoneId,
+        revision: draft.revision,
+      });
+      expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+      expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
+      const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
+      expect(namesIn(workingFeatures)).toEqual(["First", ...namesIn(base)]);
+    }),
+  );
+
+  it.effect(
+    "a part that is not in Onshape has milestones, and only parts from nothing take them",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        yield* world.startPart();
+        const { revision } = yield* addFeature(mirror, "First");
+        const { milestoneId, ...milestone } = yield* mirror.saveMilestone(
+          { threadId, revision, name: "Mine" },
+          "agent",
+        );
+        expect(milestone).toMatchObject({ source: null, partStudio: null, featureCount: 1 });
+        const goBack = Effect.gen(function* () {
+          const now = yield* mirror.readDraft({ threadId });
+          yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+          return namesIn((yield* mirror.readDraft({ threadId })).workingFeatures);
+        });
+        yield* addFeature(mirror, "Second");
+        expect(yield* goBack).toEqual(["First"]);
+
+        // Another part from nothing. What was there is still a milestone, also after a restart.
+        const again = yield* mirror.readDraft({ threadId });
+        yield* world.startPart(again.revision);
+        expect(yield* goBack).toEqual(["First"]);
+        expect(yield* milestonesIn(yield* world.restart)).toMatchObject([
+          { name: "Mine", canRestore: true },
+          { name: null, canRestore: true },
+          { name: null, canRestore: true, featureCount: 0 },
+        ]);
+
+        // A Part Studio with features is not made from nothing.
+        const last = yield* mirror.readDraft({ threadId });
+        yield* world.import(last.revision);
+        expect(yield* milestonesIn(mirror)).toMatchObject(
+          Array.from({ length: 3 }, () => ({ canRestore: false })),
+        );
+        expect(yield* Effect.flip(goBack)).toMatchObject({ reason: "milestone-of-older-base" });
+
+        onshape.edit([]);
+        const imported = yield* mirror.readDraft({ threadId });
+        yield* mirror.sync({ threadId, discardRevision: imported.revision });
+        expect(yield* goBack).toEqual(["First"]);
+      }),
+  );
+
+  it.effect("G4 G5 milestones outlive edits, restarts, imports and damaged files", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, fs, path, directory } = world;
+      yield* world.import();
+      const start = yield* mirror.readDraft({ threadId });
+      for (const name of ["One", "Two", "Three"])
+        yield* mirror.saveMilestone({ threadId, revision: start.revision, name }, "user");
+      for (let edit = 0; edit < 55; edit += 1) yield* addFeature(mirror, `Edit ${edit}`);
+      expect((yield* mirror.readHistory({ threadId })).length).toBeLessThan(55);
+
+      const folder = path.join(directory, "..", "milestones");
+      const [first, second] = (yield* fs.readDirectory(folder)).toSorted();
+      yield* fs.writeFileString(path.join(folder, second!), '{"formatVersion":1,"mile');
+      yield* fs.writeFileString(path.join(directory, "..", "local-copy.json"), "{");
+      const restarted = yield* world.restart;
+      expect((yield* milestonesIn(restarted)).map(({ name }) => name)).toEqual(["One", "Three"]);
+      yield* restarted.importPartStudio({ threadId, url: URL, discardRevision: 0 });
+      const { revision } = yield* restarted.readDraft({ threadId });
+      yield* restarted.saveMilestone({ threadId, revision, name: "Four" }, "user");
+      const all = yield* milestonesIn(restarted);
+      expect(all.map(({ name }) => name)).toEqual(["One", "Three", "Four"]);
+      expect(yield* fs.exists(path.join(folder, second!))).toBe(true);
+      expect(first).toContain(all[0]!.milestoneId);
+    }),
+  );
+
+  it.effect("G1 G5 a full disk at any step of going back loses neither draft", () =>
+    Effect.gen(function* () {
+      // Until no step is left to fail.
+      for (let failing = 1; ; failing += 1) {
+        const { mirror, disk, import: importMain } = yield* makeWorld;
+        yield* importMain();
+        const { revision } = yield* mirror.readDraft({ threadId });
+        const { milestoneId } = yield* mirror.saveMilestone(
+          { threadId, revision, name: "Start" },
+          "user",
+        );
+        const present = yield* addFeature(mirror, "Work");
+        const goBack = mirror.restoreMilestone({
+          threadId,
+          milestoneId,
+          revision: present.revision,
+        });
+        const seen = yield* mirror.milestones({ threadId }).pipe(
+          Stream.filter((all) => all.length === 2),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* milestonesIn(mirror);
+        const before = disk.steps;
+        disk.fails = (step) => step === before + failing;
+        const wentBack = Exit.isSuccess(yield* Effect.exit(goBack));
+        const isPastLast = disk.steps < before + failing;
+        disk.fails = () => false;
+        const { workingFeatures } = yield* mirror.readDraft({ threadId });
+        const kept = yield* milestonesIn(mirror);
+        expect(kept[0]).toMatchObject({ name: "Start" });
+        // Whoever has the list open hears of the kept draft, also when going back failed after it.
+        if (kept.length === 2) yield* Fiber.join(seen).pipe(Effect.timeout("5 seconds"));
+        if (wentBack) {
+          expect(namesIn(workingFeatures)).toEqual(namesIn(base));
+          const saved = yield* mirror.readMilestone({
+            threadId,
+            milestoneId: kept[1]!.milestoneId,
+          });
+          expect(namesIn(saved.workingFeatures)).toEqual(["Work", ...namesIn(base)]);
+          if (isPastLast) return;
+        } else {
+          expect(namesIn(workingFeatures)).toEqual(["Work", ...namesIn(base)]);
+        }
+      }
+    }),
+  );
+
+  const importFrom = (
+    mirror: CadMirror.CadMirror["Service"],
+    url: string,
+    discardRevision?: number,
+  ) =>
+    mirror.importPartStudio({
+      threadId,
+      url,
+      ...(discardRevision !== undefined && { discardRevision }),
+    });
+
+  it.effect("G3 going back after a read without ids makes no edit nobody made", () =>
+    Effect.gen(function* () {
+      const { onshape, mirror } = yield* makeWorld;
+      onshape.edit([...base, picking("Pick", "edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* addFeature(mirror, "First");
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Before" },
+        "user",
+      );
+      const elsewhere = URL.replace(WORKSPACE, "b".repeat(24));
+      yield* importFrom(mirror, elsewhere, revision);
+      onshape.edit([...base, picking("Pick", "edge2")]);
+      onshape.losesIds = true;
+      yield* importFrom(mirror, URL);
+
+      const now = yield* mirror.readDraft({ threadId });
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+      const { operations } = yield* mirror.readDraft({ threadId });
+      expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
+    }),
+  );
+
+  /** A feature with these edges in one parameter, each a pick by id alone. */
+  const pickingAll = (...edges: ReadonlyArray<string>): OnshapeFeature => ({
+    ...added("Pick"),
+    parameters: [
+      {
+        parameterId: "entities",
+        queries: edges.map((edge) => ({
+          nodeId: `node ${edge === "edge9" ? 9 : 1}`,
+          queryString: "",
+          deterministicIds: edge === "" ? [] : [edge],
+        })),
+      },
+    ],
+  });
+  /** The first copy has the pick on edge1. Then main moves it to edge2, and is read without ids. */
+  const readAgainWithoutIds = Effect.fn("readAgainWithoutIds")(function* (
+    { onshape, mirror }: Effect.Success<typeof makeWorld>,
+    discardRevision: number,
+  ) {
+    yield* importFrom(mirror, URL.replace(WORKSPACE, "b".repeat(24)), discardRevision);
+    onshape.edit([...base, pickingAll("edge2")]);
+    onshape.losesIds = true;
+    yield* importFrom(mirror, URL);
+    return yield* mirror.readDraft({ threadId });
+  });
+  const edit = Effect.fn("edit")(function* (
+    mirror: CadMirror.CadMirror["Service"],
+    feature: OnshapeFeature,
+  ) {
+    const { revision } = yield* mirror.readDraft({ threadId });
+    return yield* mirror.updateDraft(
+      { threadId, revision, operations: [{ _tag: "update-feature", feature }] },
+      "user",
+    );
+  });
+
+  it.effect("G3 what Apply sends after going back does not undo a pick changed in Onshape", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* edit(mirror, pickingAll("edge1", "edge9"));
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Second edge" },
+        "user",
+      );
+      const now = yield* readAgainWithoutIds(world, revision);
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+
+      const draft = yield* mirror.readDraft({ threadId });
+      expect(draft.baseFeatures).toEqual(now.baseFeatures);
+      const plan = (main: ReadonlyArray<OnshapeFeature>) =>
+        planSteps({ base: draft.baseFeatures, main, operations: draft.operations });
+      // The base alone does not say which edge it was, so Apply has to read main again.
+      expect(plan(draft.baseFeatures).unreadable).toEqual(["Pick"]);
+      const [step] = plan([...base, pickingAll("edge2")]).steps;
+      expect(JSON.stringify(step?._tag === "update" && step.to)).toMatch(/edge2.*edge9/);
+    }),
+  );
+
+  it.effect(
+    "G1 a pick someone made on a base without ids is still an edit after going to and fro",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        onshape.edit([...base, pickingAll("edge1")]);
+        yield* importFrom(mirror, URL);
+        const start = yield* mirror.readDraft({ threadId });
+        const first = yield* mirror.saveMilestone(
+          { threadId, revision: start.revision, name: "Start" },
+          "user",
+        );
+        yield* readAgainWithoutIds(world, start.revision);
+        const mine = yield* edit(mirror, pickingAll("edge1"));
+        const { operations } = yield* mirror.readDraft({ threadId });
+        expect(operations).toHaveLength(1);
+        const second = yield* mirror.saveMilestone(
+          { threadId, revision: mine.revision, name: "Mine" },
+          "user",
+        );
+        let { revision } = mine;
+        for (const { milestoneId } of [first, second])
+          ({ revision } = yield* mirror.restoreMilestone({ threadId, milestoneId, revision }));
+        expect((yield* mirror.readDraft({ threadId })).operations).toEqual(operations);
+        expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["Start", "Mine"]);
+      }),
+  );
+
+  it.effect("G3 G8 the list says after new ids what it says after a restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* mirror.readDraft({ threadId });
+      yield* mirror.saveMilestone({ threadId, revision, name: "Old" }, "user");
+      const unread = yield* readAgainWithoutIds(world, revision);
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ canRestore: true }]);
+      // Read once more at the same microversion, now with ids.
+      onshape.losesIds = false;
+      yield* importFrom(mirror, URL, unread.revision);
+      const said = yield* milestonesIn(mirror);
+      expect(said).toMatchObject([{ canRestore: false }]);
+      expect(yield* milestonesIn(yield* world.restart)).toEqual(said);
+    }),
+  );
+
+  it.effect("G8 going to and fro keeps one copy when the ids are missing by now", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* addFeature(mirror, "First");
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Kept" },
+        "user",
+      );
+      const unread = yield* readAgainWithoutIds(world, revision);
+      expect(unread.baseFeatures.at(-1)).toEqual(pickingAll(""));
+      let now = unread.revision;
+      const goTo = Effect.fnUntraced(function* (to: typeof milestoneId) {
+        now = (yield* mirror.restoreMilestone({ threadId, milestoneId: to, revision: now }))
+          .revision;
+      });
+      yield* goTo(milestoneId);
+      const [, automatic] = yield* milestonesIn(mirror);
+      yield* goTo(automatic!.milestoneId);
+      yield* goTo(milestoneId);
+      expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["Kept", null]);
+    }),
+  );
+
+  it.effect("G3 a milestone of another Part Studio with the same features is not offered", () =>
+    Effect.gen(function* () {
+      const { mirror } = yield* makeWorld;
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* addFeature(mirror, "First");
+      yield* mirror.saveMilestone({ threadId, revision, name: "Before" }, "user");
+      yield* importFrom(mirror, URL.replace(DOCUMENT, "9".repeat(24)), revision);
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ name: "Before", canRestore: false }]);
+      yield* importFrom(mirror, URL);
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ name: "Before", canRestore: true }]);
+    }),
+  );
+
+  it.effect("G5 a file the disk will not give hides one milestone, and the others work", () =>
+    Effect.gen(function* () {
+      const { mirror, disk, fs, path, directory } = yield* makeWorld;
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* mirror.readDraft({ threadId });
+      const [one, two] = yield* Effect.forEach(["One", "Two"], (name) =>
+        mirror.saveMilestone({ threadId, revision, name }, "user"),
+      );
+      yield* fs.makeDirectory(path.join(directory, "..", "milestones", "backup.json"));
+      disk.failsToRead = (target) => target.includes(two!.milestoneId);
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ name: "One" }]);
+      const present = yield* addFeature(mirror, "Work");
+      yield* mirror.restoreMilestone({
+        threadId,
+        milestoneId: one!.milestoneId,
+        revision: present.revision,
+      });
+      disk.failsToRead = () => false;
+      expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["One", "Two", null]);
+    }),
+  );
+
+  it.effect("G8 a draft whose missing ids have arrived is still the one that was kept", () =>
+    Effect.gen(function* () {
+      const { onshape, mirror } = yield* makeWorld;
+      onshape.edit([...base, picking("Pick", "edge1")]);
+      onshape.losesIds = true;
+      yield* importFrom(mirror, URL);
+      const start = yield* mirror.readDraft({ threadId });
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision: start.revision, name: "Start" },
+        "user",
+      );
+      const first = yield* addFeature(mirror, "First");
+      yield* mirror.saveMilestone({ threadId, revision: first.revision, name: "First" }, "user");
+      // Something in another tab changed, and this read has the ids.
+      onshape.losesIds = false;
+      onshape.edit([...base, picking("Pick", "edge1")]);
+      yield* mirror.sync({ threadId });
+      const { revision } = yield* mirror.readDraft({ threadId });
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision });
+      expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["Start", "First"]);
+    }),
+  );
+
+  it.effect("an open list reads each milestone once, however often the draft is edited", () =>
+    Effect.gen(function* () {
+      const { mirror, disk } = yield* makeWorld;
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* mirror.readDraft({ threadId });
+      for (const name of ["One", "Two", "Three"])
+        yield* mirror.saveMilestone({ threadId, revision, name }, "user");
+      let reads = 0;
+      disk.failsToRead = (target) => {
+        if (target.includes("milestones")) reads += 1;
+        return false;
+      };
+      yield* milestonesIn(mirror);
+      for (let edit = 0; edit < 5; edit += 1) {
+        yield* addFeature(mirror, `Edit ${edit}`);
+        yield* milestonesIn(mirror);
+      }
+      expect(reads).toBe(3);
+    }),
+  );
 
   it.effect("status sees direct edits even when watching first failed", () =>
     Effect.gen(function* () {

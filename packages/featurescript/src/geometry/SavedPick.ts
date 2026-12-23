@@ -59,6 +59,72 @@ function unpacked(packed: string): string {
   return text.slice(1);
 }
 
+/** What two values share exactly when they're the same, so that one can be written as a repeat. */
+function keyOf(value: SavedValue): string {
+  if (typeof value !== "object") return JSON.stringify(value);
+  switch (value.kind) {
+    case "parts":
+      return `S${JSON.stringify(value.parts)}`;
+    case "array":
+      return `[${value.items.map(keyOf).join()}]`;
+    case "map":
+      return `{${[...value.entries].map(([key, item]) => `${JSON.stringify(key)}:${keyOf(item)}`).join()}}`;
+    case "tagged":
+      return `${value.tag}(${keyOf(value.value)})`;
+  }
+}
+
+/** Writes a value as Onshape does, repeats and all, without compressing it. */
+export function writeSavedPick(pick: SavedValue): string {
+  const hex = (n: number) => n.toString(16);
+  const texts: string[] = [];
+  const values: string[] = [];
+  const string = (parts: readonly string[]) => {
+    let text = "";
+    const lengths = parts.map((part) => {
+      const at = texts.indexOf(part);
+      if (at >= 0) return `-${hex(at)}`;
+      texts.push(part);
+      text += part;
+      return hex(part.length);
+    });
+    if (parts.length > 1) texts.push(parts.join("."));
+    return `S${lengths.join(".")}$${text}`;
+  };
+  const tag = (name: string) => {
+    const at = texts.indexOf(name);
+    if (at >= 0) return `C${hex(at)}`;
+    texts.push(name);
+    return `B${hex(name.length)}$${name}`;
+  };
+  const inFull = (value: Exclude<SavedValue, boolean>): string => {
+    if (typeof value === "string") return string([value]);
+    if (typeof value === "number") return `D${value}`;
+    switch (value.kind) {
+      case "parts":
+        return string(value.parts);
+      case "array":
+        return `A${hex(value.items.length)}${value.items.map((item) => write(item)).join("")}`;
+      case "map":
+        return `M${hex(value.entries.size)}${[...value.entries]
+          .map(([key, item]) => write(key) + write(item))
+          .join("")}`;
+      case "tagged":
+        return tag(value.tag) + write(value.value, false);
+    }
+  };
+  const write = (value: SavedValue, counts = true): string => {
+    if (typeof value === "boolean") return value ? "T" : "F";
+    const key = keyOf(value);
+    const earlier = counts ? values.indexOf(key) : -1;
+    if (earlier >= 0) return `R${hex(earlier)}`;
+    const text = inFull(value);
+    if (counts) values.push(key);
+    return text;
+  };
+  return `%${write(pick)}`;
+}
+
 export function readSavedPick(packed: string): SavedValue {
   const source = unpacked(packed);
   let at = 0;
@@ -68,6 +134,9 @@ export function readSavedPick(packed: string): SavedValue {
   /** The values and characters read so far, repeats in full. */
   let size = 0;
   let depth = 0;
+  /** The text read up to `copied`, with its numbers the way `writeSavedPick` puts them. */
+  let asWritten = "%";
+  let copied = 0;
   const fail = (what: string): never => {
     throw new SavedPickError(`${what} at character ${at}`);
   };
@@ -128,8 +197,12 @@ export function readSavedPick(packed: string): SavedValue {
       switch (kind) {
         case "S":
           return string();
-        case "D":
-          return Number(match(/-?\d+(?:\.\d+)?(?:E-?\d+)?/y, "a number"));
+        case "D": {
+          const written = match(/-?\d+(?:\.\d+)?(?:E-?\d+)?/y, "a number");
+          asWritten += source.slice(copied, at - written.length) + String(Number(written));
+          copied = at;
+          return Number(written);
+        }
         case "T":
           return true;
         case "F":
@@ -167,5 +240,8 @@ export function readSavedPick(packed: string): SavedValue {
 
   const pick = value();
   if (at !== source.length) fail("more text than one value");
+  // Written back, a pick that was understood comes out exactly as it was saved.
+  if (writeSavedPick(pick) !== asWritten + source.slice(copied))
+    fail("text Onshape would write another way");
   return pick;
 }

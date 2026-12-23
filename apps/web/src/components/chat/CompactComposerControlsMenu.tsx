@@ -18,10 +18,10 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
-  const composerFloatingLayerProps = useComposerMenuProps();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const composerFloatingLayerProps = useComposerMenuProps(triggerRef);
   const size = props.size ?? "sm";
   const [open, setOpen] = useComposerMenuState(props.hidden);
-  const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
     <Menu

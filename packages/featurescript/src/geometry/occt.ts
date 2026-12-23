@@ -31,6 +31,32 @@ export function wasmMemoryBytes(oc: Oc): number {
     : 0;
 }
 
+/**
+ * Runs a boolean, section or split that leaves the shapes given to it exactly as they are. Without
+ * this, OpenCascade may loosen the tolerances of its input, which every earlier state of the
+ * geometry shares: a Part Studio that's rebuilt keeps those.
+ */
+export function runOn<T extends InstanceType<Oc["BRepAlgoAPI_BuilderAlgo"]>>(
+  oc: Oc,
+  algorithm: T,
+): T {
+  algorithm.SetNonDestructive(true);
+  algorithm.Build(new oc.Message_ProgressRange());
+  return algorithm;
+}
+
+/** What two shapes share. */
+export function commonOf(oc: Oc, one: Shape, other: Shape) {
+  const common = new oc.BRepAlgoAPI_Common();
+  common.SetArguments(toList(oc, [one]));
+  common.SetTools(toList(oc, [other]));
+  return runOn(oc, common);
+}
+
+/** The vertices and edges where two shapes cross or touch. */
+export const sectionOf = (oc: Oc, one: Shape, other: Shape) =>
+  runOn(oc, new oc.BRepAlgoAPI_Section(one, other, false));
+
 export type ShapeKind = "SOLID" | "SHELL" | "FACE" | "WIRE" | "EDGE" | "VERTEX" | "COMPOUND";
 
 /** Identity-keyed set of shapes. `IsSame` ignores orientation, like OpenCascade's shape maps. */

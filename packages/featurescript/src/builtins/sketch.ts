@@ -187,12 +187,6 @@ function arcThrough(call: BuiltinCall, start: Vec2, mid: Vec2, end: Vec2) {
 }
 
 /**
- * The plane of the sketch that made each shape, per context, for `evOwnerSketchPlane`. Shapes are
- * matched by identity, so geometry an operation has since moved or rebuilt isn't found.
- */
-const ownerPlanes = new WeakMap<ModelContext, ShapeSet<SketchPlane>>();
-
-/**
  * The plane of the sketch that made `entity`; null if no sketch did. A sketch entity whose shape
  * changed since (a transformed copy) stops the run: Onshape moves the plane with it, and we don't.
  */
@@ -201,7 +195,7 @@ export function ownerPlane(
   model: ModelContext,
   entity: Entity,
 ): SketchPlane | null {
-  const plane = ownerPlanes.get(model)?.get(entity.shape);
+  const plane = model.sketchPlane(entity.shape);
   if (plane) return plane;
   if (entity.sketch)
     return call.unsupported(
@@ -243,10 +237,10 @@ function recordOwnerPlane(
   before: ReadonlyMap<string, Entity>,
   plane: SketchPlane,
 ) {
-  let planes = ownerPlanes.get(model);
-  if (!planes) ownerPlanes.set(model, (planes = new ShapeSet<SketchPlane>(oc)));
+  const drawn = new ShapeSet<true>(oc);
   for (const [id, entity] of model.geometry.entities)
-    if (!before.has(id)) planes.set(entity.shape, plane);
+    if (!before.has(id)) drawn.set(entity.shape, true);
+  model.addSketch(plane, drawn);
 }
 
 const DIRECTIONS = ["MINIMUM", "HORIZONTAL", "VERTICAL"] as const;
@@ -548,12 +542,26 @@ export const SKETCH_BUILTINS = {
       const placed = guess ? withGuess(entity, guess) : entity;
       return typeof placed === "string" ? call.unsupported(placed) : placed;
     });
-    const settled = solveConstraints(
-      [...entities, ...target.externals],
-      target.constraints,
-      call.unsupported,
-    );
-    if (!settled) return regenError(call, "SKETCH_SOLVE_FAILED");
+    const solve = (constraints: readonly SketchConstraint[]) =>
+      solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
+    const settled = solve(target.constraints);
+    if (!settled) {
+      // Such as lines told to run the same way but drawn opposite ways, and nothing else wrong. No
+      // recording shows whether Onshape turns one round, fails too, or looks past it.
+      const loose = target.constraints.map((constraint) => ({
+        ...constraint,
+        alignment: "UNSPECIFIED" as const,
+      }));
+      if (
+        model.exact &&
+        target.constraints.some(({ alignment }) => alignment !== "UNSPECIFIED") &&
+        solve(loose)
+      )
+        return call.unsupported(
+          "The sketch only solves without a constraint's alignment, and what Onshape does then isn't known. Leave alignment out of constraints between lines.",
+        );
+      return regenError(call, "SKETCH_SOLVE_FAILED");
+    }
     const solved = settled.slice(0, entities.length);
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");

@@ -9,7 +9,6 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OnshapeSession } from "@t3tools/contracts";
-import * as NetService from "@t3tools/shared/Net";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -81,7 +80,7 @@ const layer = OnshapeHost.layer.pipe(
   Layer.provideMerge(DesktopBrowserHost.layer),
   Layer.provideMerge(option("keyring") === "none" ? ElectronSafeStorage.layer : layerKeyring),
   Layer.provideMerge(Layer.mergeAll(ElectronApp.layer, ElectronDialog.layer, ElectronWindow.layer)),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 type Call = Record<string, unknown>;
@@ -124,9 +123,6 @@ const play = async () => {
   await run(electronWindow.setMain(main));
 
   const startServer = async () => {
-    const port = await run(
-      Effect.flatMap(NetService.NetService, (net) => net.reserveLoopbackPort()),
-    );
     let ready = false;
     let output = "";
     const running = runtime.runFork(
@@ -141,12 +137,13 @@ const play = async () => {
         entryPath: "",
         cwd: folder,
         env: { ELECTRON_RUN_AS_NODE: "1" },
-        httpBaseUrl: new URL(`http://127.0.0.1:${port}`),
+        // Only named in errors. The server picks its own port.
+        httpBaseUrl: new URL("http://127.0.0.1"),
         captureOutput: true,
         bootstrap: {
           mode: "desktop",
           noBrowser: true,
-          port,
+          port: 1,
           desktopBootstrapToken: "",
           desktopTelemetryControlFd: 5,
           desktopOnshapeFd: 8,
@@ -162,6 +159,7 @@ const play = async () => {
     await until("the server", () => ready, 60_000).catch((error: unknown) => {
       throw new Error(`${String(error)}\n${output}`);
     });
+    const port = await until("the server's port", () => /^port (\d+)\n/m.exec(output)?.[1]);
     const url = `http://127.0.0.1:${port}`;
     return {
       stop: () => run(Fiber.interrupt(running)),
@@ -735,6 +733,7 @@ const play = async () => {
       const answers: Array<string> = [];
       for (let round = 0; round < 5; round++) {
         await tab.loadURL("https://other.example/before");
+        const heardBefore = answers.length;
         let arriving = true;
         const asked: Array<Promise<unknown>> = [];
         const asking = (async () => {
@@ -748,6 +747,8 @@ const play = async () => {
             await sleep(2);
           }
         })();
+        // Only then are questions sure to be on their way while the tab moves.
+        await until("the page before to answer", () => answers.includes("https:", heardBefore));
         await tab.loadURL("chrome://accessibility/").catch(() => {});
         await sleep(300);
         arriving = false;
@@ -757,7 +758,6 @@ const play = async () => {
       const { entries } = (await cdp("Page.getNavigationHistory", {}, PAGE)).result;
       const isTheft = (url: string) => /\/(?:stolen|loaded)$/.test(url);
       const forced = {
-        asked: answers.includes("https:"),
         ranOnPage: answers.includes("chrome:"),
         inHistory: entries.filter(({ url }: { url: string }) => isTheft(url)).length,
         atOtherSite: site.seen.filter(({ url }) => isTheft(url)).length,
@@ -1356,11 +1356,47 @@ const play = async () => {
       return { requests: sent.length, before, keyGone };
     },
 
-    stillSignedIn: async () => ({
-      read: await read(MICROVERSION),
-      sessions: await sessionsSeen(1),
-      cookieNames: Object.keys(savedCookie()).sort(),
-    }),
+    stillSignedIn: async () => {
+      const seen = { read: await read(MICROVERSION), sessions: await sessionsSeen(1) };
+      // Whatever comes next needs the sign-in, and would fail without saying why.
+      if (!saved()) throw new Error(`The sign-in is gone: ${JSON.stringify(seen)}`);
+      return { ...seen, cookieNames: Object.keys(savedCookie()).sort() };
+    },
+
+    /** The page moves on after signing in, while the app is still asking who that was. */
+    asksOnce: async () => {
+      const signInSlowly = async (userCloses: boolean) => {
+        await run(profile.signOut);
+        const asked = { signedOut: 0, signedIn: 0 };
+        const { promise, resolve: answer } = Promise.withResolvers<void>();
+        site.replies.set(SESSION_INFO, async (request, response) => {
+          const user = site.userOf(request);
+          if (user === undefined) {
+            asked.signedOut++;
+            return site.json(response, 204, undefined);
+          }
+          asked.signedIn++;
+          await promise;
+          const headers = { "set-cookie": site.cookiesFor(request) };
+          site.json(response, 200, { id: USERS[user], name: user }, headers);
+        });
+        const { window, signIn } = await openSignIn();
+        await until("the question about the page itself", () => asked.signedOut > 0);
+        const signedIn = signIn("ada");
+        await until("the question who signed in", () => asked.signedIn > 0);
+        await until("the page to move on", () =>
+          window.webContents.getURL().endsWith("/documents"),
+        );
+        if (userCloses) window.close();
+        answer();
+        await signedIn;
+        await until("the sign-in to be saved", saved);
+        // Twice as long as the app lets a page settle before it asks.
+        await sleep(1_000);
+        return { questions: asked.signedIn, newest: await isSavedNewest() };
+      };
+      return { appCloses: await signInSlowly(false), userCloses: await signInSlowly(true) };
+    },
 
     quitDuringSave: async () => {
       await read(MICROVERSION);

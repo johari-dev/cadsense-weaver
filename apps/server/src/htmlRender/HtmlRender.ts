@@ -539,18 +539,8 @@ const make = Effect.gen(function* () {
   ) =>
     browsers.withPermits(1)(
       run(noSandbox).pipe(
-        Effect.catchTags({
-          HtmlRenderBrowserError: (error) =>
-            error.output === undefined
-              ? Effect.fail(error)
-              : PreviewBrowserHost.diagnoseLaunchFailure({
-                  executable,
-                  output: error.output,
-                }).pipe(
-                  Effect.provideContext(services),
-                  Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
-                ),
-        }),
+        HeadlessChrome.explainLaunchFailure(executable),
+        Effect.provideContext(services),
       ),
     );
 

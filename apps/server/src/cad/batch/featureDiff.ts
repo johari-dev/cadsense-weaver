@@ -141,6 +141,14 @@ const isEmptyReference = (value: JsonObject) =>
   !hasQuery(value) &&
   (value.queryStatement === undefined || value.queryStatement === null);
 
+/** A reference that is nothing but its ids, and still has them. */
+const isIdReference = (value: JsonObject) => hasIds(value) && !hasQuery(value);
+
+const holds = (value: Json | undefined, isIt: (node: JsonObject) => boolean): boolean =>
+  Array.isArray(value)
+    ? value.some((item: Json) => holds(item, isIt))
+    : isJsonObject(value) && (isIt(value) || Object.values(value).some((one) => holds(one, isIt)));
+
 /** Names an item of a list by its own id, so that one added before it does not matter. */
 const keyOf = (item: Json, index: number) => {
   if (!isJsonObject(item)) return String(index);
@@ -151,7 +159,7 @@ const keyOf = (item: Json, index: number) => {
 /** `missing` is a reference main does not have at all. One that is empty in main goes back empty. */
 type FilledIn = "all" | "unreadable" | "missing";
 
-/** Every pick and reference in a feature by its `nodeId`, which it keeps until it is written again. */
+/** Every pick and reference in a feature by its `nodeId`, which holds within one copy of a list. */
 const nodesOf = (feature: OnshapeFeature) => {
   const nodes = new Map<
     string,
@@ -171,12 +179,15 @@ const nodesOf = (feature: OnshapeFeature) => {
   return nodes;
 };
 
-const nodeAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) => {
-  const node = path.reduce<Json | undefined>((parent, key) => {
+const valueAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) =>
+  path.reduce<Json | undefined>((parent, key) => {
     if (Array.isArray(parent))
       return parent.find((one: Json, at: number) => keyOf(one, at) === key);
     return isJsonObject(parent) ? parent[key] : undefined;
   }, feature);
+
+const nodeAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) => {
+  const node = valueAt(feature, path);
   return isJsonObject(node) && Array.isArray(node.deterministicIds) ? node : undefined;
 };
 
@@ -184,19 +195,19 @@ const hasIds = (value: JsonObject | undefined) =>
   Array.isArray(value?.deterministicIds) && value.deterministicIds.length > 0;
 
 /**
- * Fills in emptied references before sending, because an empty one cuts what it refers to. Main's ids
- * come first. While its whole list has none, an older copy may stand in for the very same reference.
+ * Fills in emptied references from main before sending, because an empty one cuts what it refers to.
+ * An older copy cannot stand in while main's whole list has no ids: nobody could tell whether the
+ * reference has been pointed elsewhere since.
  */
 const withReferences = (
   feature: OnshapeFeature,
   main: OnshapeFeature,
-  { base, local }: { readonly base: OnshapeFeature; readonly local: OnshapeFeature },
+  base: OnshapeFeature,
   isMainUnread: boolean,
 ) => {
   let result: FilledIn = "all";
   const inMain = nodesOf(main);
   const inBase = nodesOf(base);
-  const older = [inBase, nodesOf(local)];
   const visit = (value: Json): Json => {
     if (Array.isArray(value)) return value.map((item: Json) => visit(item));
     if (!isJsonObject(value)) return value;
@@ -206,15 +217,8 @@ const withReferences = (
     const nodeId = typeof value.nodeId === "string" ? value.nodeId : "";
     const synced = inBase.get(nodeId);
     const current = inMain.get(nodeId)?.node ?? (synced && nodeAt(main, synced.path));
-    const currentId = current === undefined ? nodeId : current.nodeId;
-    const known = [
-      current,
-      ...(isMainUnread && typeof currentId === "string"
-        ? older.map((nodes) => nodes.get(currentId)?.node)
-        : []),
-    ].find(hasIds);
-    if (known?.deterministicIds !== undefined) {
-      return { ...value, deterministicIds: known.deterministicIds };
+    if (current?.deterministicIds !== undefined && hasIds(current)) {
+      return { ...value, deterministicIds: current.deterministicIds };
     }
     if (isMainUnread) result = "unreadable";
     else if (current === undefined) result = "missing";
@@ -234,7 +238,7 @@ export const planSteps = (input: {
 }): {
   readonly conflicts: ReadonlyArray<CadConflict>;
   readonly steps: ReadonlyArray<BatchStep>;
-  /** Features to update with references main's list left out and no copy knows. Not to be sent. */
+  /** Features to update whose references main's list left out. Not to be sent. */
   readonly unreadable: ReadonlyArray<OnshapeFeatureId>;
   /** An updated feature has a reference without ids that main does not have at all. */
   readonly hasMissingPick: boolean;
@@ -277,6 +281,7 @@ export const planSteps = (input: {
     }
     const local = operation.feature;
     let to = main;
+    let hidesReferences = false;
     for (const field of editedFields(base, local)) {
       const values = {
         base: read(base, field),
@@ -295,11 +300,13 @@ export const planSteps = (input: {
           ...(values.main === undefined ? {} : { main: values.main }),
         });
       }
+      // Someone may have pointed them elsewhere, and this would undo that without a word.
+      hidesReferences ||= isMainUnread && holds(values.main, isEmptyReference);
       to = write(to, field, values.local);
     }
     if (to === main) return;
-    const filled = withReferences(to, main, { base, local }, isMainUnread);
-    if (filled.result === "unreadable") unreadable.push(featureId);
+    const filled = withReferences(to, main, base, isMainUnread);
+    if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
     steps.push({ _tag: "update", operationIndex, from: main, to: filled.feature });
   });
@@ -340,66 +347,100 @@ export const orderAfter = (input: {
     input.start.map(({ featureId }) => featureId),
   );
 
+/** Where the rollback bar goes around one step: a place in the list, or null to leave it. */
+interface BarMoves {
+  readonly before: number | null;
+  readonly after: number | null;
+}
+
+/**
+ * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature goes in at the
+ * bar. `there-and-back` returns to the end after each one, which is two moves. `one-pass` only moves
+ * down the list: neighbors share a move, and an edit waits until the bar is below its feature.
+ */
+export const planBar = (input: {
+  readonly order: ReadonlyArray<OnshapeFeatureId>;
+  readonly bar: number;
+  readonly working: ReadonlyArray<OnshapeFeature>;
+  readonly steps: ReadonlyArray<BatchStep>;
+  readonly way: "there-and-back" | "one-pass";
+}): ReadonlyArray<BarMoves> => {
+  const { working, steps } = input;
+  let current = input.order;
+  let bar = input.bar;
+  const placeOf = (step: BatchStep & { readonly _tag: "add" }) =>
+    insertionIndex({ working, current, featureIds: {}, placeholder: step.feature.featureId });
+  /** Where the next new feature goes, or the end. An edit can be made there if it is further up. */
+  const nextStop = (index: number) => {
+    const next = steps.slice(index).find((step) => step._tag === "add");
+    return next === undefined ? current.length : placeOf(next);
+  };
+
+  return steps.map((step, index): BarMoves => {
+    let wanted = bar;
+    if (step._tag === "delete") wanted = current.length;
+    else if (step._tag === "add") wanted = placeOf(step);
+    else {
+      const edited = current.indexOf(step.to.featureId);
+      const stop = nextStop(index);
+      // Someone may have moved features in main, so the next place can also be above the edit.
+      if (edited >= bar || (input.way === "one-pass" && index === 0)) {
+        wanted = stop > edited ? stop : current.length;
+      }
+    }
+    const before = wanted === bar ? null : wanted;
+    bar = wanted;
+
+    if (step._tag === "add") {
+      current = current.toSpliced(bar, 0, step.feature.featureId);
+      bar += 1;
+    } else if (step._tag === "delete") {
+      current = current.filter((id) => id !== step.featureId);
+      bar = current.length;
+    }
+    const returns = input.way === "there-and-back" || index === steps.length - 1;
+    const after = returns && bar !== current.length ? current.length : null;
+    if (after !== null) bar = after;
+    return { before, after };
+  });
+};
+
+export const countMoves = (moves: ReadonlyArray<BarMoves>) =>
+  moves.flatMap(({ before, after }) => [before, after]).filter((move) => move !== null).length;
+
 const isConstraint = ({ btType }: JsonObject) => btType === "BTMSketchConstraint-2";
 
 /**
  * A feature ready to send. Placeholders become the ids Onshape chose. A readable query goes without
  * the ids Onshape filled in, because sending those back freezes the pick. A compressed pick keeps them,
- * unless its list came back empty: then its text alone says what it picks. A query in a constraint
- * goes without its `nodeId`, so that a new one proves Onshape stored it (see `keptOnlyIds`).
+ * unless its list came back empty: then its text alone says what it picks.
  */
 export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): OnshapeFeature => {
   const placeholders = Object.entries(featureIds);
-  const visit = (value: Json, key: string, isParentInConstraint: boolean): Json => {
+  const chosen = new Map(placeholders);
+  const visit = (value: Json, key: string): Json => {
     if (typeof value === "string") {
-      if (key === "featureId" || key === "featureIds") {
-        return placeholders.find(([placeholder]) => placeholder === value)?.[1] ?? value;
-      }
+      if (key === "featureId" || key === "featureIds") return chosen.get(value) ?? value;
+      // Most texts name no feature, and there can be hundreds of ids to look for.
+      if (!value.includes('"')) return value;
       return placeholders.reduce(
         (text, [placeholder, id]) => text.replaceAll(`"${placeholder}"`, () => `"${id}"`),
         value,
       );
     }
-    if (Array.isArray(value))
-      return value.map((item: Json) => visit(item, key, isParentInConstraint));
+    if (Array.isArray(value)) return value.map((item: Json) => visit(item, key));
     if (!isJsonObject(value)) return value;
-    const isInConstraint = isParentInConstraint || isConstraint(value);
     const { deterministicIds, queryString } = value;
     const hasIds = Array.isArray(deterministicIds) && deterministicIds.length > 0;
     const isCompressed = typeof queryString === "string" && queryString.includes("qCompressed(");
     const dropsIds = hasQuery(value) && !(isCompressed && hasIds);
     return Object.fromEntries(
       Object.entries(value)
-        .filter(
-          ([name]) =>
-            !(dropsIds && name === "deterministicIds") &&
-            !(isInConstraint && hasQuery(value) && name === "nodeId"),
-        )
-        .map(([name, item]) => [name, visit(item, name, isInConstraint)]),
+        .filter(([name]) => !(dropsIds && name === "deterministicIds"))
+        .map(([name, item]) => [name, visit(item, name)]),
     );
   };
-  return visit(feature, "", false) as OnshapeFeature;
-};
-
-const hasQueryInside = (value: Json | undefined): boolean =>
-  Array.isArray(value)
-    ? value.some((item: Json) => hasQueryInside(item))
-    : isJsonObject(value) && (hasQuery(value) || Object.values(value).some(hasQueryInside));
-
-const constraintsOf = ({ constraints }: OnshapeFeature): ReadonlyArray<Json> =>
-  Array.isArray(constraints) ? constraints : [];
-
-/**
- * Whether only `keptOnlyIds` can tell that Onshape stored this step, for which `from` needs main's present node
- * ids: it gives a query to a constraint that already exists, or that has no id to tell.
- */
-export const needsNodeIds = (step: BatchStep) => {
-  if (step._tag !== "update") return false;
-  const idOf = (constraint: Json) => isJsonObject(constraint) && constraint.entityId;
-  const existing = new Set([undefined, ...constraintsOf(step.from).map(idOf)]);
-  return constraintsOf(step.to).some(
-    (constraint) => existing.has(idOf(constraint)) && hasQueryInside(constraint),
-  );
+  return visit(feature, "") as OnshapeFeature;
 };
 
 interface Difference {
@@ -412,28 +453,22 @@ const isBlank = (value: Json | undefined) => typeof value !== "string" || value.
 
 /**
  * Inside a sketch constraint Onshape drops a reference's query and keeps the ids it found. Without
- * an id the reference is lost. One with an old `nodeId` was never written: `toSend` leaves that out,
- * so Onshape has to give a new one.
+ * an id the reference is lost. Whether they are those of the query cannot be seen, so
+ * `mayBeIgnored` points out one that still has its old ids. A `nodeId` says nothing: it changes with every read.
  */
-const keptOnlyIds = (answer: JsonObject, oldNodeIds: ReadonlySet<string>) =>
-  isBlank(answer.queryString) &&
-  hasIds(answer) &&
-  typeof answer.nodeId === "string" &&
-  !oldNodeIds.has(answer.nodeId);
+const keptOnlyIds = (answer: JsonObject) => isBlank(answer.queryString) && hasIds(answer);
 
 /**
  * The first place where Onshape did not store what was sent, or null. It adds fields of its own, so
  * only the ones we sent count, and it recomputes a quantity's `value` and `units` from its
  * `expression`. A pick without a query may come back with another id, because Onshape follows trimmed
- * geometry; `exactIds` rules that out. `oldNodeIds` are those the feature had before this write.
+ * geometry; `exactIds` rules that out.
  */
 const findDifference = (
   sent: Json | undefined,
   stored: Json | undefined,
-
   options: {
     readonly exactIds: boolean;
-    readonly oldNodeIds: ReadonlySet<string>;
     readonly isInConstraint?: boolean;
   },
   path: ReadonlyArray<string> = [],
@@ -455,13 +490,12 @@ const findDifference = (
   }
   if (!isJsonObject(sent)) return sent === stored ? null : differs;
   if (!isJsonObject(stored)) return differs;
-  const { exactIds, oldNodeIds } = options;
+  const { exactIds } = options;
   const isInConstraint = options.isInConstraint || isConstraint(sent);
   for (const [key, value] of Object.entries(sent)) {
     const isStored =
       key === "nodeId" ||
-      (key === "queryString" &&
-        (isBlank(value) || (isInConstraint && keptOnlyIds(stored, oldNodeIds)))) ||
+      (key === "queryString" && (isBlank(value) || (isInConstraint && keptOnlyIds(stored)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));
     if (isStored) continue;
@@ -494,8 +528,12 @@ const mismatchIn = (
 /** What Onshape answered to each write: the feature as it stored it, by its id there. */
 type Answers = Readonly<Record<OnshapeFeatureId, OnshapeFeature>>;
 
-/** The first of the `count` steps whose answer does not hold what was sent, or null. */
+/**
+ * The first of the `count` steps whose answer does not hold what was sent, or null. Those in `lost` are
+ * known to have lost a pick, which says more.
+ */
 export const findUnstored = (input: {
+  readonly lost: ReadonlySet<OnshapeFeatureId>;
   readonly steps: ReadonlyArray<BatchStep>;
   readonly count: number;
   readonly featureIds: FeatureIds;
@@ -505,16 +543,14 @@ export const findUnstored = (input: {
     if (step._tag === "delete") continue;
     const sent = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
     const from = step._tag === "add" ? null : step.from;
+    if (input.lost.has(sent.featureId)) continue;
     const answer = input.answers[sent.featureId];
     if (answer === undefined) return mismatchIn(sent, null);
-    const oldNodeIds = new Set(from === null ? [] : nodesOf(from).keys());
-    const exact = findDifference(sent, answer, { exactIds: true, oldNodeIds });
+    const exact = findDifference(sent, answer, { exactIds: true });
     if (exact === null) continue;
     // With another id than the one sent, only a feature that did change can hold the update.
     const isUntouched = from !== null && sameFeatureJson(from, answer);
-    const difference = isUntouched
-      ? exact
-      : findDifference(sent, answer, { exactIds: false, oldNodeIds });
+    const difference = isUntouched ? exact : findDifference(sent, answer, { exactIds: false });
     if (difference !== null) return mismatchIn(answer, difference);
   }
   return null;
@@ -593,39 +629,163 @@ export const holdsPlan = (input: {
 };
 
 interface Pick {
-  readonly isEmpty: boolean;
+  readonly node: JsonObject;
+  readonly path: ReadonlyArray<string>;
   readonly parameterId: string | null;
 }
 
-/** Each saved pick in a feature, with whether it finds any geometry. */
 const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
-  const visit = (value: Json | undefined, owner: string | null): ReadonlyArray<Pick> => {
-    if (Array.isArray(value)) return value.flatMap((item: Json) => visit(item, owner));
+  const visit = (
+    value: Json | undefined,
+    path: ReadonlyArray<string>,
+    owner: string | null,
+  ): ReadonlyArray<Pick> => {
+    if (Array.isArray(value)) {
+      return value.flatMap((item: Json, index) =>
+        visit(item, [...path, keyOf(item, index)], owner),
+      );
+    }
     if (!isJsonObject(value)) return [];
     const parameter = parameterId(value) ?? owner;
-    const { deterministicIds } = value;
     return [
-      ...(Array.isArray(deterministicIds)
-        ? [{ isEmpty: deterministicIds.length === 0, parameterId: parameter }]
+      ...(Array.isArray(value.deterministicIds)
+        ? [{ node: value, path, parameterId: parameter }]
         : []),
-      ...Object.values(value).flatMap((item) => visit(item, parameter)),
+      ...Object.entries(value).flatMap(([key, item]) => visit(item, [...path, key], parameter)),
     ];
   };
-  return visit(feature, null);
+  return visit(feature, [], null);
+};
+
+/** The input a pick belongs to, wherever it stands in its lists. */
+const inputOf = ({ path }: Pick) => path.filter((key) => !/^\d+$/.test(key)).join();
+
+/** What an edit did to a feature: as it is in main, as the draft knew it, and as it was sent. */
+export interface FeatureEdit {
+  readonly from: OnshapeFeature;
+  readonly base: OnshapeFeature;
+  readonly to: OnshapeFeature;
+}
+
+/**
+ * The picks of a feature on the branch that find no geometry, although Onshape may report `OK`. For an
+ * edited feature, `edit` excuses each pick that found nothing in main either and that the draft left
+ * alone. The draft may have moved it within its input, and may still have the ids it once had. While a
+ * feature is suppressed its picks say nothing.
+ */
+export const lostPicks = (feature: OnshapeFeature, edit: FeatureEdit | null) => {
+  if (feature.suppressed === true) return [];
+  const known = edit === null || edit.from.suppressed === true ? [] : picksOf(edit.from);
+  const lostBefore = known.filter(({ node }) => !hasIds(node));
+  // The second holds what main has gained since the sync, which the draft never saw.
+  const untouched = edit === null ? [] : [...picksOf(edit.base), ...picksOf(edit.from)];
+  return picksOf(feature).filter((pick) => {
+    if (hasIds(pick.node)) return false;
+    const sent = edit === null ? undefined : valueAt(edit.to, pick.path);
+    if (!isJsonObject(sent)) return true;
+    const input = inputOf(pick);
+    // Main still finds this very pick, so the excuse belongs to another one.
+    const isAliveInMain =
+      !hasQuery(sent) &&
+      hasIds(sent) &&
+      known.some(
+        (one) =>
+          inputOf(one) === input &&
+          !hasQuery(one.node) &&
+          sameFeatureJson(one.node.deterministicIds, sent.deterministicIds),
+      );
+    if (isAliveInMain) return true;
+    const wasLeftAlone =
+      hasQuery(sent) ||
+      untouched.some((one) => inputOf(one) === input && !isEdited(one.node, sent));
+    const at = lostBefore.findIndex(
+      (old) =>
+        inputOf(old) === input &&
+        (hasQuery(sent) ? old.node.queryString === sent.queryString : !hasQuery(old.node)),
+    );
+    if (!wasLeftAlone || at === -1) return true;
+    // Each excuses one, so a copy of it is a pick of the draft's own.
+    lostBefore.splice(at, 1);
+    return false;
+  });
 };
 
 /**
- * The picks of a feature Onshape has just added that find no geometry, although it may report `OK`.
- * Only the answer to the add proves this. A feature list may leave out ids for no reason.
+ * Whether a feature has references that are nothing but ids, as sketches do. A synced copy is no proof of
+ * them: a sync whose list came without ids keeps the old ones, or leaves those of one feature out.
  */
-export const lostPicks = (added: OnshapeFeature) =>
-  // A suppressed feature is not built, so its picks say nothing.
-  added.suppressed === true ? [] : picksOf(added).filter(({ isEmpty }) => isEmpty);
+export const restsOnIds = (feature: OnshapeFeature) =>
+  picksOf(feature).some(({ node }) => !hasQuery(node));
+
+/** References that say what they find by ids alone, as in a sketch. Onshape has no text to go by. */
+const idOnlyPicks = (feature: OnshapeFeature) =>
+  picksOf(feature).filter(({ node }) => isIdReference(node));
+
+/** How many of a sketch's constraints are not in `before`, whether or not they have an id yet. */
+const countNewConstraints = (feature: OnshapeFeature, before: OnshapeFeature) => {
+  const constraintsOf = ({ constraints }: OnshapeFeature): ReadonlyArray<Json> =>
+    Array.isArray(constraints) ? constraints : [];
+  const idOf = (constraint: Json) => (isJsonObject(constraint) ? constraint.entityId : undefined);
+  const known = new Set(constraintsOf(before).map(idOf));
+  return constraintsOf(feature).filter((one) => {
+    const id = idOf(one);
+    return id === undefined || !known.has(id);
+  }).length;
+};
+
+/**
+ * Whether Onshape may have kept a reference the draft points elsewhere, although it said OK: it still has
+ * its old ids. Onshape may as well have found the same geometry again. A constraint sent without its id
+ * must give a new one.
+ */
+export const mayBeIgnored = (
+  { from, to }: { readonly from: OnshapeFeature; readonly to: OnshapeFeature },
+  answer: OnshapeFeature,
+) =>
+  countNewConstraints(to, from) > countNewConstraints(answer, from) ||
+  idOnlyPicks(answer).some(({ node, path }) => {
+    const sent = valueAt(to, path);
+    const old = nodeAt(from, path)?.deterministicIds;
+    const isPointedElsewhere =
+      isJsonObject(sent) &&
+      (hasQuery(sent) || (hasIds(sent) && !sameFeatureJson(sent.deterministicIds, old)));
+    return isPointedElsewhere && sameFeatureJson(old, node.deterministicIds);
+  });
+
+/**
+ * Whether a change replaces a reference that someone may have pointed elsewhere in main: its ids show in
+ * only one of the two copies, or main's list has none at all. That main still has the synced version proves
+ * nothing, because a sync may not have seen the ids either. `to` is what was sent, null for a delete.
+ */
+export const mayUndo = (
+  base: OnshapeFeature,
+  main: OnshapeFeature,
+  to: OnshapeFeature | null,
+  isMainUnread: boolean,
+) =>
+  picksOf(main).some(({ node, path }) => {
+    const known = nodeAt(base, path);
+    if (known === undefined || hasQuery(node)) return false;
+    if (!isMainUnread && hasIds(known) === hasIds(node)) return false;
+    const sent = to === null ? undefined : nodeAt(to, path)?.deterministicIds;
+    return !sameFeatureJson(sent, node.deterministicIds);
+  });
+
+/**
+ * Whether a reference in a feature that was left alone finds something else than before. An earlier change
+ * can do that, and so can someone else on the branch. One that finds nothing says nothing: a sync keeps the
+ * ids of a reference that has been dead for long.
+ */
+export const findsSomethingElse = (before: OnshapeFeature, now: OnshapeFeature) =>
+  idOnlyPicks(before).some(({ node, path }) => {
+    const current = nodeAt(now, path);
+    return hasIds(current) && !sameFeatureJson(node.deterministicIds, current?.deterministicIds);
+  });
 
 /** True when a list has picks but no ids at all, so it says nothing about any of them. */
 export const lacksIds = (features: ReadonlyArray<OnshapeFeature>) => {
   const picks = features.flatMap(picksOf);
-  return picks.length > 0 && picks.every(({ isEmpty }) => isEmpty);
+  return picks.length > 0 && picks.every(({ node }) => !hasIds(node));
 };
 
 export const sameFeaturesButForIds = (
