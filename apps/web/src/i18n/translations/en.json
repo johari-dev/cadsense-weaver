@@ -7247,6 +7247,7 @@
   "deea8222b12544ac": [["size"], " was not saved. ", ["reason"]],
   "3122bcc2be6bb9c2": "The field closed before you pressed Enter.",
   "19dab8fbbe9b9e84": "Type a size, or press Escape to keep the old one.",
+  "b5cefe732449bb32": "Write this number without a comma, such as 1500 or 1.5.",
   "387dffeecc0648ee": "Add a unit, such as 6 mm or 0.25 in.",
   "235da07186d2f9bd": "Before:",
   "5e23ec9df03ed48a": "No changes",
