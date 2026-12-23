@@ -79,7 +79,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         source={source}
         revision={
           source._tag === "batch"
-            ? (batch?.branchWorkspaceId ?? source.batchId)
+            ? (batch?.checkedBranch ?? source.batchId)
             : copy.source.microversionId
         }
       >

@@ -35,6 +35,7 @@ import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
 import {
@@ -45,6 +46,7 @@ import {
   isDeleteFeature,
   isListRead,
   isMerge,
+  isShapeRead,
   isUpdate,
   makeFakeOnshape,
   valueOf,
@@ -242,6 +244,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         }),
     })),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
+  let modelsFail: "fail" | "die" | false = false;
+  const shapesSaved: Array<string> = [];
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
   const importMain = (revision: number) => {
@@ -290,6 +295,31 @@ const startWorld = Effect.fn("startWorld")(function* (
             }
             importMain(draft.revision + 1);
             onshape.events.push("Weaver: refreshes the draft from main");
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(CadModels.CadModels)({
+        read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
+        save: (input) =>
+          Effect.suspend(() => {
+            if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
+            if (modelsFail) return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
+            const { source, microversionId } = input;
+            if (source._tag === "batch") shape = { batchId: source.batchId, microversionId };
+            shapesSaved.push(new TextDecoder().decode(input.facesGlb));
+            return Effect.succeed({
+              source,
+              microversionId,
+              url: "",
+              details: { _tag: "none" },
+            } as never);
+          }),
+        dropBatch: ({ batchId }) =>
+          Effect.suspend(() => {
+            if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
+            if (shape?.batchId === batchId) shape = null;
+            return Effect.void;
           }),
       }),
     ),
@@ -429,6 +459,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       );
     }),
     clicks: () => clicks,
+    /** The rebuilt shape the panel would show. */
+    shape: () => shape,
+    shapesSaved,
+    breakModels: (how: "fail" | "die") => {
+      modelsFail = how;
+    },
     saves: () => saves,
     failSavesAfter: Effect.fn("failSavesAfter")(function* (count: number) {
       saveFailed = yield* Deferred.make<void>();
@@ -1465,7 +1501,7 @@ const finish = Effect.fn("finish")(function* (world: World) {
 });
 
 /** Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. */
-const CALLS = 14;
+const CALLS = 17;
 const cutOffs = [
   ["its answer is lost", "answer", false],
   ["it never arrives", "request", false],
@@ -2388,6 +2424,78 @@ scenario("L9 R12 drafts that cannot be applied are refused before Onshape hears 
     assert.strictEqual(yield* reasonOf(world.applyRevision(1)), "draft-changed");
     assert.strictEqual(world.onshape.calls.length, 0);
     assert.isNull(yield* world.read);
+  }),
+);
+
+// The rebuilt shape
+
+scenario("shape: the user sees the checked branch before merging, and main afterwards", (world) =>
+  Effect.gen(function* () {
+    world.change(everyKind);
+    yield* world.apply;
+    const { batchId, checkedBranch, state } = yield* world.settled;
+    assert.strictEqual(state._tag, "ready-to-merge");
+    assert.deepEqual(world.shape(), { batchId, microversionId: checkedBranch! });
+    assert.deepEqual(world.shapesSaved, [`model/gltf-binary at ${checkedBranch}`]);
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    assert.isNull(world.shape());
+  }),
+);
+
+for (const [title, prepare] of [
+  [
+    "Onshape cannot be reached",
+    ({ onshape }: World) => onshape.interfere({ on: isShapeRead, lose: "answer" }),
+  ],
+  [
+    "Onshape is limiting requests",
+    ({ onshape }: World) => onshape.interfere({ on: isShapeRead, fail: limited }),
+  ],
+  ["the model cannot be saved", (world: World) => world.breakModels("fail")],
+  ["saving and dropping the model crash", (world: World) => world.breakModels("die")],
+] as const) {
+  scenario(`shape: ${title}, and the batch is ready all the same`, (world) =>
+    Effect.gen(function* () {
+      world.change(everyKind);
+      prepare(world);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.isNull(world.shape());
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+  );
+}
+
+scenario("shape: a failed check shows none, and neither does a discarded batch", (world) =>
+  Effect.gen(function* () {
+    world.change(remove("Sketch"));
+    yield* world.apply;
+    yield* world.settled;
+    assert.isFalse(world.onshape.calls.some(isShapeRead));
+    yield* world.discard;
+    world.sync();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    assert.isNotNull(world.shape());
+    yield* world.discard;
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("shape: starting over on a newer main drops the old one before anything else", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const first = yield* world.settled;
+    onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm"));
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "conflicted");
+    assert.isNull(world.shape(), first.batchId);
   }),
 );
 

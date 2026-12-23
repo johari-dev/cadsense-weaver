@@ -40,6 +40,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as PartStudioReads from "../mirror/PartStudioReads.ts";
+import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import {
@@ -76,6 +78,9 @@ export class CadBatches extends Context.Service<
     readonly latest: (input: CadThreadInput) => Stream.Stream<CadBatch | null, CadLocalError>;
   }
 >()("t3/cad/batch/CadBatches") {}
+
+/** Past this the user gets to merge without seeing the shape. */
+const SHAPE_TIMEOUT = "2 minutes";
 
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
@@ -161,8 +166,23 @@ const rejected =
 /** Whether a write that failed this way may still have taken effect. */
 const mayHaveLanded = (error: OnshapeError | BatchOnshape.OnshapeRejected) =>
   (error._tag === "OnshapeUnavailableError" && error.maybeSent) ||
-  // The version is read from the answer, so the call went through.
-  error._tag === "OnshapeVersionMismatchError";
+  // Both are found in the answer, so the call went through.
+  error._tag === "OnshapeVersionMismatchError" ||
+  error._tag === "OnshapeTooLargeError";
+
+/** For work the batch does not depend on. Defects count too: failing to clean up a folder is one. */
+const logOnly =
+  (message: string) =>
+  <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(
+      Effect.asVoid,
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) => Effect.logWarning(message, cause),
+      ),
+      // Only interruption is left, but its type still names the errors handled above.
+      Effect.orDie,
+    );
 
 const requestError = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -266,6 +286,7 @@ const didLand = (saved: SavedBatch, main: Features) =>
 const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
+  const models = yield* CadModels.CadModels;
   const random = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -562,6 +583,39 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
+   * check has passed, and the panel says when there is no model.
+   */
+  const saveShape = (
+    job: Job,
+    workspaceId: OnshapeWorkspaceId,
+    microversionId: OnshapeMicroversionId,
+  ) => {
+    const { batch, accountId } = job.saved;
+    const { documentId, elementId } = batch.plan.source;
+    const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
+    return reads.geometry(microversionId).pipe(
+      Effect.flatMap((geometry) =>
+        models.save({
+          threadId: job.threadId,
+          source: { _tag: "batch", batchId: batch.batchId },
+          microversionId,
+          ...geometry,
+          faceFeatureIds: new Map(),
+        }),
+      ),
+      Effect.timeout(SHAPE_TIMEOUT),
+      logOnly("Could not show what Onshape rebuilt for a CAD batch"),
+    );
+  };
+
+  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
+  const dropShape = ({ threadId, saved }: Job) =>
+    models
+      .dropBatch({ threadId, batchId: saved.batch.batchId })
+      .pipe(logOnly("Could not drop the shape of a CAD batch"));
+
   /** Reads the branch, with the microversion it had just before, so that a later edit shows. */
   const readBranch = Effect.fn("CadBatches.readBranch")(function* (
     job: Job,
@@ -609,6 +663,7 @@ const make = Effect.gen(function* () {
     if (problems.some(blocks)) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
+    yield* saveShape(job, branchId, microversionId);
     yield* job.set({
       ...withState(job.saved, { _tag: "ready-to-merge", problems }),
       checked: { microversionId, features: now.features, problems },
@@ -703,6 +758,7 @@ const make = Effect.gen(function* () {
         ? { _tag: "merged-broken", ...merged, problems }
         : { _tag: "merged", ...merged },
     );
+    yield* dropShape(job);
     return !isBlocked && isAllInMain(job.saved, main.features);
   });
 
@@ -1094,6 +1150,7 @@ const make = Effect.gen(function* () {
         .microversion(job.mainId)
         .pipe(BatchOnshape.refusedMeansBlocked);
       if (mainNow !== checkedAgainst) {
+        yield* dropShape(job);
         return yield* applyAgain(job, {
           workspaceId: branchId,
           microversionId: checked.microversionId,
@@ -1180,6 +1237,7 @@ const make = Effect.gen(function* () {
         yield* findUnconfirmedBranch(job);
         yield* removeBranches(job, { onlyUnchanged: false });
         yield* job.setState({ _tag: "discarded", mayBeInMain });
+        yield* dropShape(job);
       }).pipe(
         rejected("discard"),
         Effect.catchIf(isStopped, (stop) => settle(job, Effect.fail(stop))),
