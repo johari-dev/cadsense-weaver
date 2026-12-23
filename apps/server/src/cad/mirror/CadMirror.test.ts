@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -19,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -295,6 +297,7 @@ const makeWorld = Effect.gen(function* () {
       Layer.provide([onshape.layer, models.layer]),
       Layer.provide(disk.layer),
       Layer.provide(ServerConfig.layerTest(stateRoot, stateRoot)),
+      Layer.provide(NodeCrypto.layer),
       Layer.provide(NodeServices.layer),
     ),
   ).pipe(Effect.map((context) => Context.get(context, CadMirror.CadMirror)));
@@ -1704,6 +1707,190 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
   });
+
+  const milestonesIn = (mirror: CadMirror.CadMirror["Service"]) =>
+    mirror.milestones({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+  const addFeature = Effect.fn("addFeature")(function* (
+    mirror: CadMirror.CadMirror["Service"],
+    featureId: string,
+  ) {
+    const { revision } = yield* mirror.readDraft({ threadId });
+    return yield* mirror.updateDraft(
+      {
+        threadId,
+        revision,
+        operations: [{ _tag: "add-feature", feature: added(featureId), afterFeatureId: null }],
+      },
+      "agent",
+    );
+  });
+  const namesIn = (features: ReadonlyArray<OnshapeFeature>) => features.map(({ name }) => name);
+
+  it.effect("G1 G8 G10 goes back to a milestone, keeps the present once, and undo leads back", () =>
+    Effect.gen(function* () {
+      const { mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* addFeature(mirror, "First");
+      const first = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Rough shape" },
+        "agent",
+      );
+      const present = yield* addFeature(mirror, "Second");
+      const before = yield* mirror.readDraft({ threadId });
+
+      const { milestoneId } = first;
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: present.revision });
+      const back = yield* mirror.readDraft({ threadId });
+      expect(namesIn(back.workingFeatures)).toEqual(["First", ...namesIn(base)]);
+      const [, automatic, ...more] = yield* milestonesIn(mirror);
+      expect(more).toEqual([]);
+      expect(automatic).toMatchObject({ name: null, author: "user", canRestore: true });
+      // It was the version just before, so this was an undo, and redo leads to the present.
+      const [undone] = yield* mirror.readHistory({ threadId });
+      expect(undone?.redoTo).toBe(present.revision);
+
+      // Both drafts have a milestone now, so going to and fro adds none.
+      yield* mirror.restoreMilestone({
+        threadId,
+        milestoneId: automatic!.milestoneId,
+        revision: back.revision,
+      });
+      const again = yield* mirror.readDraft({ threadId });
+      expect(again.workingFeatures).toEqual(before.workingFeatures);
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: again.revision });
+      expect(yield* milestonesIn(mirror)).toHaveLength(2);
+
+      yield* addFeature(mirror, "Third");
+      const later = yield* addFeature(mirror, "Fourth");
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: later.revision });
+      const [newest] = yield* mirror.readHistory({ threadId });
+      expect(newest?.undoTo).toBe(later.revision);
+      expect(yield* milestonesIn(mirror)).toHaveLength(3);
+    }),
+  );
+
+  it.effect("G2 G7 a stale window neither saves a milestone nor goes back", () =>
+    Effect.gen(function* () {
+      const { mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* mirror.readDraft({ threadId });
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Start" },
+        "user",
+      );
+      yield* addFeature(mirror, "Unseen");
+      const draft = yield* mirror.readDraft({ threadId });
+      for (const stale of [
+        mirror.saveMilestone({ threadId, revision, name: "Late" }, "user"),
+        mirror.restoreMilestone({ threadId, milestoneId, revision }),
+      ])
+        expect(yield* Effect.flip(stale)).toMatchObject({ reason: "draft-changed" });
+      expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
+      expect(yield* milestonesIn(mirror)).toHaveLength(1);
+
+      const names = ["A", "B", "C", "D"];
+      yield* Effect.forEach(
+        names,
+        (name) => mirror.saveMilestone({ threadId, revision: draft.revision, name }, "user"),
+        { concurrency: "unbounded" },
+      );
+      const saved = (yield* milestonesIn(mirror)).map(({ name }) => name);
+      expect(saved.toSorted()).toEqual([...names, "Start"]);
+    }),
+  );
+
+  it.effect("G3 a milestone of an older base can be read, and not gone back to", () =>
+    Effect.gen(function* () {
+      const { onshape, mirror, import: importMain } = yield* makeWorld;
+      yield* importMain();
+      const { revision } = yield* addFeature(mirror, "First");
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Before" },
+        "user",
+      );
+      // The merge put the draft's feature into main under an id of Onshape's.
+      onshape.edit([added("Merged"), ...base]);
+      yield* mirror.sync({ threadId, discardRevision: revision });
+      const draft = yield* mirror.readDraft({ threadId });
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ name: "Before", canRestore: false }]);
+      const refused = mirror.restoreMilestone({
+        threadId,
+        milestoneId,
+        revision: draft.revision,
+      });
+      expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+      expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
+      const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
+      expect(namesIn(workingFeatures)).toEqual(["First", ...namesIn(base)]);
+    }),
+  );
+
+  it.effect("G4 G5 milestones outlive edits, restarts, imports and damaged files", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, fs, path, directory } = world;
+      yield* world.import();
+      const start = yield* mirror.readDraft({ threadId });
+      for (const name of ["One", "Two", "Three"])
+        yield* mirror.saveMilestone({ threadId, revision: start.revision, name }, "user");
+      for (let edit = 0; edit < 55; edit += 1) yield* addFeature(mirror, `Edit ${edit}`);
+      expect((yield* mirror.readHistory({ threadId })).length).toBeLessThan(55);
+
+      const folder = path.join(directory, "..", "milestones");
+      const [first, second] = (yield* fs.readDirectory(folder)).toSorted();
+      yield* fs.writeFileString(path.join(folder, second!), '{"formatVersion":1,"mile');
+      yield* fs.writeFileString(path.join(directory, "..", "local-copy.json"), "{");
+      const restarted = yield* world.restart;
+      expect((yield* milestonesIn(restarted)).map(({ name }) => name)).toEqual(["One", "Three"]);
+      yield* restarted.importPartStudio({ threadId, url: URL, discardRevision: 0 });
+      const { revision } = yield* restarted.readDraft({ threadId });
+      yield* restarted.saveMilestone({ threadId, revision, name: "Four" }, "user");
+      const all = yield* milestonesIn(restarted);
+      expect(all.map(({ name }) => name)).toEqual(["One", "Three", "Four"]);
+      expect(yield* fs.exists(path.join(folder, second!))).toBe(true);
+      expect(first).toContain(all[0]!.milestoneId);
+    }),
+  );
+
+  it.effect("G1 G5 a full disk at any step of going back loses neither draft", () =>
+    Effect.gen(function* () {
+      // Until no step is left to fail.
+      for (let failing = 1; ; failing += 1) {
+        const { mirror, disk, import: importMain } = yield* makeWorld;
+        yield* importMain();
+        const { revision } = yield* mirror.readDraft({ threadId });
+        const { milestoneId } = yield* mirror.saveMilestone(
+          { threadId, revision, name: "Start" },
+          "user",
+        );
+        const present = yield* addFeature(mirror, "Work");
+        const goBack = mirror.restoreMilestone({
+          threadId,
+          milestoneId,
+          revision: present.revision,
+        });
+        const before = disk.steps;
+        disk.fails = (step) => step === before + failing;
+        const wentBack = Exit.isSuccess(yield* Effect.exit(goBack));
+        const isPastLast = disk.steps < before + failing;
+        disk.fails = () => false;
+        const { workingFeatures } = yield* mirror.readDraft({ threadId });
+        const kept = yield* milestonesIn(mirror);
+        expect(kept[0]).toMatchObject({ name: "Start" });
+        if (wentBack) {
+          expect(namesIn(workingFeatures)).toEqual(namesIn(base));
+          const saved = yield* mirror.readMilestone({
+            threadId,
+            milestoneId: kept[1]!.milestoneId,
+          });
+          expect(namesIn(saved.workingFeatures)).toEqual(["Work", ...namesIn(base)]);
+          if (isPastLast) return;
+        } else {
+          expect(namesIn(workingFeatures)).toEqual(["Work", ...namesIn(base)]);
+        }
+      }
+    }),
+  );
 
   it.effect("status sees direct edits even when watching first failed", () =>
     Effect.gen(function* () {

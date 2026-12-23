@@ -176,6 +176,7 @@ export const make = Effect.gen(function* () {
       repair: path.join(root, "repaired-working.json"),
       displaced: path.join(root, "displaced-working.json"),
       versions: path.join(root, "versions"),
+      milestones: path.join(root, "milestones"),
       baseFeatures: path.join(files, "base", "features.json"),
       variables: path.join(files, "base", "variables.json"),
       working,
@@ -481,5 +482,7 @@ export const make = Effect.gen(function* () {
     save,
     touch,
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
+    /** Beside the copy, not in it, so that replacing a copy leaves the milestones alone. */
+    milestonesDirectory: (threadId: ThreadId) => pathsOf(threadId).milestones,
   };
 });
