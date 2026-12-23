@@ -2376,8 +2376,8 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
 });
 
 /**
- * The fff probe needs a host of the target's platform and architecture; the
- * bundle self-check and the CAD rebuild need a Windows host. A cross build
+ * The fff probe and the CAD rebuild need a host of the target's platform and
+ * architecture; the bundle self-check needs a Windows host. A cross build
  * defers all three to scripts/verify-windows-desktop-artifact.ts.
  */
 export const verifyWindowsPackagedRuntime = Effect.fn(
@@ -2399,6 +2399,11 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
     return;
   }
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
+  const hostArchitecture = yield* HostProcess.Architecture;
+  if (hostArchitecture !== input.targetArch) {
+    yield* Effect.log(`[desktop-artifact] Skipped the CAD rebuild on a ${hostArchitecture} host.`);
+    return;
+  }
   const executable = path.join(input.packagedAppDir, input.appExecutableName);
   yield* verifyPackagedCadRebuild({ executable, asarPath });
 });
@@ -2542,8 +2547,6 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const hostArch = yield* HostProcess.Architecture;
-    // electron-builder names the x64 output just `mac`.
-    const runnable = ["mac-universal", hostArch === "x64" ? "mac" : `mac-${hostArch}`];
     const packaged: Array<{ readonly contents: string; readonly canRun: boolean }> = [];
     for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
       if (!entry.startsWith("mac")) continue;
@@ -2552,7 +2555,7 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
       for (const app of apps) {
         if (app.endsWith(".app")) {
           const contents = path.join(outputDir, app, "Contents");
-          packaged.push({ contents, canRun: runnable.includes(entry) });
+          packaged.push({ contents, canRun: entry === `mac-${hostArch}` });
         }
       }
     }
@@ -2566,10 +2569,8 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
         yield* Effect.log(`[desktop-artifact] Skipped the CAD rebuild on a ${hostArch} host.`);
         continue;
       }
-      // Only the app's own executable is in this folder.
-      const folder = path.join(contents, "MacOS");
-      const [name = ""] = yield* fs.readDirectory(folder);
-      yield* verifyPackagedCadRebuild({ executable: path.join(folder, name), asarPath });
+      const executable = path.join(contents, "MacOS", DESKTOP_PRODUCT_NAME);
+      yield* verifyPackagedCadRebuild({ executable, asarPath });
     }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(packaged.length)} app bundle(s)).`,

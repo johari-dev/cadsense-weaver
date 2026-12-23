@@ -1,4 +1,4 @@
-import { extractFile, statFile } from "@electron/asar";
+import { extractFile } from "@electron/asar";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +31,27 @@ const Answer = Schema.fromJsonString(
 const decodeAnswer = Schema.decodeUnknownEffect(Answer);
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+/** What a built script loads: other scripts beside it, and workers by their address. */
+const LOADED = /(?:\/assets\/|(?:from|import)\s*\(?\s*["'`]\.\/)([\w.-]+\.js)/g;
+
+/** Throws when the page, or any script that it or its scripts load, is not in the archive. */
+const checkPicturePage = (asarPath: string, path: Path.Path) => {
+  // Archive entries are named with the host's separators.
+  const read = (...name: ReadonlyArray<string>) =>
+    extractFile(asarPath, path.join(...DIST, "client", ...name)).toString("utf8");
+  const scripts = new Set<string>();
+  const follow = (text: string) => {
+    for (const [, script = ""] of text.matchAll(LOADED)) {
+      if (scripts.has(script)) continue;
+      scripts.add(script);
+      follow(read("assets", script));
+    }
+  };
+  follow(read("cad-picture.html"));
+  if (![...scripts].some((script) => script.includes("worker")))
+    throw new Error("It does not load the worker that draws.");
+};
+
 /**
  * Rebuilds a recorded part with the finished app, started as its server starts it: the app's own executable,
  * with the worker, the standard library and the geometry kernel inside its archive. Packaging can drop or
@@ -46,16 +67,15 @@ export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(
     const fail = (detail: string) => new PackagedCadRebuildError({ asarPath, detail });
 
     yield* Effect.try({
-      try: () => {
-        // Archive entries are named with the host's separators.
-        const page = extractFile(asarPath, path.join(...DIST, "client", "cad-picture.html"));
-        for (const [, script] of page.toString("utf8").matchAll(/"\/(assets\/[\w.-]+\.js)"/g))
-          statFile(asarPath, path.join(...DIST, "client", ...script!.split("/")));
-      },
+      try: () => checkPicturePage(asarPath, path),
       catch: (cause) => fail(`its picture page is incomplete. ${String(cause)}`),
     });
 
-    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "cadsense-weaver-cad-rebuild-" });
+    // A virus scanner can hold a file in there, which says nothing about the package.
+    const folder = yield* Effect.acquireRelease(
+      fs.makeTempDirectory({ prefix: "cadsense-weaver-cad-rebuild-" }),
+      (created) => Effect.ignore(fs.remove(created, { recursive: true })),
+    );
     const request = {
       id: 1,
       draft: "check",
@@ -72,6 +92,8 @@ export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(
         input.executable,
         [
           "--no-global-search-paths",
+          // As in LocalBuilder.ts.
+          "--max-old-space-size=2048",
           path.join(dist, "cad-local-worker.mjs"),
           path.join(dist, "featurescript-std"),
         ],
