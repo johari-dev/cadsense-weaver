@@ -4210,6 +4210,8 @@
   "64cd0c5464f738b3": "Esta edición no encaja con las operaciones del borrador.",
   "eaa20492b128fa4a": "El borrador mueve una operación, y Weaver no puede aplicar eso. Devuélvela a su sitio, o elimínala y añade una nueva.",
   "149db350506fe249": "Esa versión del borrador ya no está disponible.",
+  "e48f7f3b20f1b2ea": "No se ha encontrado este hito.",
+  "a8bd69dacb882f2d": "El Part Studio se ha sincronizado o vuelto a abrir desde este hito. Volver a él desharía lo que ha cambiado en Onshape.",
   "e4d15e29411c364f": "El Part Studio no dejaba de cambiar mientras Weaver lo leía. Inténtalo de nuevo.",
   "706830d48c877577": "Weaver no pudo leer o guardar la copia local en este equipo.",
   "7117c16984e3a231": "Este modelo aún no se puede ver.",

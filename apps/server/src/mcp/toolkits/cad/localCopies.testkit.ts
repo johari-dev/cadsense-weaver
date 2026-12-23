@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type CadLocalError,
@@ -78,7 +79,7 @@ export const importParts = Effect.fn("importParts")(function* (
         }),
       ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
-      Layer.provide(NodeServices.layer),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   );
   const real = Context.get(context, CadMirror.CadMirror);

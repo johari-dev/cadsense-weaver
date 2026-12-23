@@ -313,6 +313,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         status: () => Stream.empty,
         readHistory: () => Effect.succeed([]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
+        saveMilestone: () => Effect.die("A batch saves no milestone."),
+        readMilestone: () => Effect.die("A batch reads no milestone."),
+        restoreMilestone: () => Effect.die("A batch never changes the draft."),
+        milestones: () => Stream.empty,
         readDraft: () => Effect.sync(() => draft),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
