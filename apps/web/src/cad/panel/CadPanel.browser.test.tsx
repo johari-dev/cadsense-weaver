@@ -3,11 +3,13 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   type CadBatchFailure,
   type CadBatchState,
+  CAD_WS_METHODS,
   CadRequestError,
   OnshapeFeatureId,
   OnshapeUnavailableError,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -31,6 +33,7 @@ import {
   SYNCED,
 } from "../../../test/fakeCad";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   streamReply,
@@ -98,6 +101,7 @@ const threads = {
   [WIDE]: threadWithHistory("thread-wide", 1),
 };
 const thread = threads[WIDE];
+const CAD_THREAD = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 
 installFakeSocket();
 
@@ -148,7 +152,10 @@ const merge = { mergedInto: SYNCED, microversionId: MOVED };
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
 const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
   draft: [
-    { show: during({ _tag: "draft" }, { branchWorkspaceId: null }), says: "Checking in Onshape" },
+    {
+      show: during({ _tag: "draft" }, { branchWorkspaceId: null }),
+      says: "Create a temporary branch",
+    },
   ],
   applying: [
     { show: during({ _tag: "applying", appliedOperations: 1 }), says: "Send changes, 1 of 3" },
@@ -194,13 +201,37 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Merge 3 changes",
     },
     {
+      name: "ready-with-warning",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [problem({ status: "WARNING", reason: "This hole does not reach the part." })],
+      }),
+      says: "Every feature rebuilt, but some have warnings. Look at them before you merge.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-newer-changes",
+      show: { ...during({ _tag: "ready-to-merge", problems: [] }), draft: draftOf(CHANGES, 5) },
+      says: "To keep them, discard and apply again.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-unreadable-file",
+      show: {
+        ...during({ _tag: "ready-to-merge", problems: [] }),
+        draft: { ...draft, workingFilesProblem: "features[2] has no name." },
+      },
+      says: "features[2] has no name.",
+      next: "Merge 3 changes",
+    },
+    {
       name: "ready-with-old-problem",
       show: during({ _tag: "ready-to-merge", problems: [problem({ brokenBefore: true })] }),
       says: "Your changes broke nothing on the temporary branch.",
       next: "Merge 3 changes",
     },
   ],
-  merging: [{ show: during({ _tag: "merging" }), says: "Merging into your main workspace" }],
+  merging: [{ show: during({ _tag: "merging" }), says: "This cannot be cancelled." }],
   "merged-unverified": [
     { show: during({ _tag: "merged-unverified", ...merge }), says: "Merged, not checked yet" },
   ],
@@ -262,7 +293,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   discarded: [{ show: during({ _tag: "discarded" }), says: "3 changes", next: "Apply" }],
 };
 
-const SCENES: ReadonlyArray<Scene & { readonly name: string }> = [
+const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boolean }> = [
   {
     name: "signed-out",
     show: { session: { _tag: "signed-out" }, draft: null, batch: null },
@@ -313,8 +344,8 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string }> = [
       session: signedIn,
       draft: { ...draft, workingFilesProblem: "features[2] has no name." },
     },
-    says: "Some edits to the working files could not be read, so they are not in the draft.",
-    next: "Apply",
+    says: "Fix them before you apply.",
+    next: "3 changes",
   },
   {
     name: "draft-with-changes",
@@ -323,7 +354,7 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string }> = [
     next: "Apply",
   },
   ...Object.entries(BATCH_SCENES).flatMap(([state, scenes]) =>
-    scenes.map((scene) => ({ name: state, ...scene })),
+    scenes.map((scene) => ({ name: state, card: state !== "discarded", ...scene })),
   ),
 ];
 
@@ -339,13 +370,15 @@ it.each([
   await expect.element(panel).toBeVisible();
   expect(panel.element().getBoundingClientRect().width).toBeCloseTo(width, -1);
 
-  for (const { name, show, says, next, phase = "live" } of SCENES) {
+  for (const { name, show, says, next, card, phase = "live" } of SCENES) {
     await act(() => {
       usePhase.setState({ phase });
       return cad.set(show);
     });
+    // The announcement for screen readers repeats the card's title, so look in the card itself.
+    const place = card && phase === "live" ? panel.getByRole("region") : panel;
     if (says !== null) {
-      await expect.element(panel.getByText(says, { exact: false }).first()).toBeVisible();
+      await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
     }
     if (next !== undefined) {
       await expect
@@ -407,7 +440,18 @@ it("merges and discards only after a second, deliberate step", async () => {
 
   await merge.click();
   await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
-  await vi.waitFor(() => expect(cad.calls.map(({ method }) => method)).toEqual(["merge"]));
+  const { batchId } = batchOf({ _tag: "merging" });
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "merge", input: { batchId } }]),
+  );
+  await button("Discard").click();
+  await button("Delete branch").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "merge" },
+      { method: "discard", input: { batchId } },
+    ]),
+  );
 
   await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
   await expect
@@ -464,6 +508,64 @@ it("does not offer merged changes again before the local copy has caught up", as
   await act(() => cad.set({ draft: synced }));
   await button("Done").click();
   await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+
+  // The server still has the batch, and going away and coming back must not bring its card back.
+  await act(() => useRightPanelStore.getState().open(CAD_THREAD, "files"));
+  await act(() => useRightPanelStore.getState().open(CAD_THREAD, "cad"));
+  await expect.element(button(/Sync$/)).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+});
+
+it("lets the user agree to lose edits the draft does not have", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    draft: { ...draftOf([], 1), workingFilesProblem: "features[2] has no name." },
+  });
+  await using _app = await openPanel(WIDE);
+  await button(/Sync$/).click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/edits to the working files that could not be read/);
+  expect(cad.calls).toEqual([]);
+  await button("Drop changes and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 1 } }]),
+  );
+});
+
+it("says so when the draft can no longer be read, and tries again", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("1 change")).toBeVisible();
+  {
+    using _broken = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.die(new Error("disk")));
+    await act(() => cad.set({ draft }));
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/Something went wrong/);
+  }
+  await button("Try again").click();
+  await expect.element(button("3 changes")).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("lists everything a change does", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const [thicker] = CHANGES;
+  if (thicker?._tag !== "update-feature") throw new Error("The first change edits the plate.");
+  using _cad = installFakeCad({
+    draft: draftOf(
+      [{ ...thicker, feature: { ...thicker.feature, suppressed: true, direction: "up" } }],
+      6,
+    ),
+  });
+  await using _app = await openPanel(WIDE);
+  await button("1 change").click();
+  await expect
+    .element(page.getByRole("list", { name: "Changes" }))
+    .toMatchTextContent(/0\.250 in.*Suppressed.*Other settings changed/);
 });
 
 it("does not render while a reply streams", async () => {

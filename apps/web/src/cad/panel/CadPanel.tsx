@@ -1,5 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { CadBatch, CadBatchId, CadModelSource, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type CadBatch,
+  CadBatchId,
+  type CadLocalCopyStatus,
+  type CadModelSource,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, LinkIcon } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -12,6 +19,7 @@ import {
   useEnvironmentQuery,
   useEnvironmentQueryData,
 } from "../../state/query";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
@@ -43,7 +51,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
 
   const content = () => {
     if (localCopy.data === null) {
-      return localCopy.failure === null ? (
+      return localCopy.error === null ? (
         <Centered title={gt`Loading`} />
       ) : (
         <Centered
@@ -59,7 +67,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
     // Null also means no batch, so only a first answer says which model to open on.
-    if (!batchQuery.isSuccess && batchQuery.failure === null) {
+    if (!batchQuery.isSuccess && batchQuery.error === null) {
       return <Centered title={gt`Loading`} />;
     }
     const batch = batchQuery.data;
@@ -82,6 +90,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             threadRef={threadRef}
             syncing={syncing}
             workingFilesProblem={copy.workingFilesProblem}
+            localCopy={localCopy}
             batchQuery={batchQuery}
             phase={phase}
             source={source}
@@ -142,18 +151,20 @@ const SignInButton = (props: { readonly signIn: () => void }) => (
 /** Before the first import: sign in, then paste a link. */
 function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly syncing: boolean }) {
   const session = useOnshapeSession(props.threadRef);
-  const actions = useCadActions(props.threadRef);
+  const actions = useCadActions(props.threadRef, session.data?._tag ?? "");
   const { signIn } = cadPanelSlots;
   const gt = useGT();
   const messages = useMessages();
   if (session.data === null) {
-    return session.failure === null ? (
+    return session.error === null ? (
       <Centered title={gt`Loading`} />
     ) : (
       <Centered
         title={gt`Weaver cannot reach Onshape here`}
         text={cadFailureText(session.failure, messages)}
-      />
+      >
+        <RetryButton onClick={session.refresh} />
+      </Centered>
     );
   }
   switch (session.data._tag) {
@@ -238,30 +249,39 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
   );
 }
 
+const DismissedBatch = Schema.NullOr(CadBatchId);
+
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
   readonly workingFilesProblem: string | null;
+  readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly phase: CadModelPhase;
   readonly source: CadModelSource;
   /** Null while there is only one model to show. */
   readonly onCompare: ((next: CadModelSource["_tag"]) => void) | null;
 }) {
-  const { threadRef, syncing, batchQuery, phase, source } = props;
+  const { threadRef, syncing, localCopy, batchQuery, phase, source } = props;
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
   const messages = useMessages();
-  const actions = useCadActions(threadRef);
-  const signedOut = useOnshapeSession(threadRef).data?._tag === "signed-out";
+  const session = useOnshapeSession(threadRef).data?._tag;
+  const signedOut = session === "signed-out";
+  const latest = batchQuery.data;
+  const actions = useCadActions(threadRef, `${session}:${latest?.batchId}:${latest?.state._tag}`);
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
   const updateDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
-  const [dismissed, setDismissed] = useState<CadBatchId | null>(null);
+  const [dismissed, setDismissed] = useLocalStorage(
+    `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
+    null,
+    DismissedBatch,
+  );
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
 
@@ -274,8 +294,9 @@ function OpenedPartStudio(props: {
   });
 
   const draft = draftQuery.data;
-  const batch = shownBatch(batchQuery.data, draft, dismissed);
-  const failure = draft === null ? draftQuery.failure : batchQuery.failure;
+  const batch = shownBatch(latest, draft, dismissed);
+  const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
+  const unreadableEdits = props.workingFilesProblem !== null;
   const { signIn, EditLayer } = cadPanelSlots;
   const notices = (
     <>
@@ -286,8 +307,35 @@ function OpenedPartStudio(props: {
         </p>
       ) : null}
       <ActionFailure actions={actions} />
+      {broken === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-destructive-foreground">
+            {cadFailureText(broken.failure, messages)}
+          </p>
+          <RetryButton
+            onClick={() => {
+              localCopy.refresh();
+              draftQuery.refresh();
+              batchQuery.refresh();
+            }}
+          />
+        </div>
+      )}
+      {unreadableEdits ? (
+        <div>
+          <p>
+            <T>
+              Some edits to the working files could not be read, so they are not in the draft. Fix
+              them before you apply.
+            </T>
+          </p>
+          <p className="wrap-anywhere text-muted-foreground">{props.workingFilesProblem}</p>
+        </div>
+      ) : null}
     </>
   );
+  const hasNotices =
+    signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
 
   return (
     <div
@@ -314,25 +362,25 @@ function OpenedPartStudio(props: {
       <BatchAnnouncement batch={batch} />
       <div className="absolute inset-x-2.5 top-2.5 flex flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Applying before the last batch is known could start on top of unfinished work. */}
-        {batch !== null || draft === null || batchQuery.failure !== null ? null : (
-          <DraftControls draft={draft} syncing={syncing} signedOut={signedOut} actions={actions} />
-        )}
-        <Notice show={batch === null && (signedOut || actions.failed !== null)}>{notices}</Notice>
-        <Notice show={failure !== null}>
-          <p role="alert">{failure === null ? null : cadFailureText(failure, messages)}</p>
-          <RetryButton
-            onClick={() => {
-              draftQuery.refresh();
-              batchQuery.refresh();
-            }}
+        {batch !== null || draft === null || batchQuery.error !== null ? null : (
+          <DraftControls
+            draft={draft}
+            syncing={syncing}
+            signedOut={signedOut}
+            unreadableEdits={unreadableEdits}
+            actions={actions}
           />
-        </Notice>
-        <Notice show={props.workingFilesProblem !== null}>
-          <p>
-            <T>Some edits to the working files could not be read, so they are not in the draft.</T>
-          </p>
-          <p className="wrap-anywhere text-muted-foreground">{props.workingFilesProblem}</p>
-        </Notice>
+        )}
+        {batch === null && hasNotices ? (
+          <div
+            className={cn(
+              CAD_SURFACE_CLASS,
+              "flex max-h-full w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
+            )}
+          >
+            {notices}
+          </div>
+        ) : null}
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 *:pointer-events-auto @xl:contents">
         <div className="flex max-w-full flex-col items-center gap-2 @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
@@ -340,9 +388,12 @@ function OpenedPartStudio(props: {
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
-          {batch === null && draft !== null && draft.operations.length > 0 && phase === "live" ? (
-            // Clear of the editing toolbar.
-            <p className="mb-11 text-center text-muted-foreground">
+          {props.onCompare === null &&
+          draft !== null &&
+          draft.operations.length > 0 &&
+          phase === "live" ? (
+            // Clear of the editing toolbar, which shows only without a batch.
+            <p className={cn(NOTE_CLASS, batch === null && "mb-11", "text-muted-foreground")}>
               <T>The model does not show your changes yet.</T>
             </p>
           ) : null}
@@ -355,6 +406,7 @@ function OpenedPartStudio(props: {
               draft={draft}
               syncing={syncing}
               actions={actions}
+              unreadableEdits={unreadableEdits}
               notices={notices}
               onDismiss={() => setDismissed(batch.batchId)}
             />
@@ -374,27 +426,26 @@ function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
   );
 }
 
-const Notice = (props: { readonly show: boolean; readonly children: ReactNode }) =>
-  props.show ? (
-    <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}>
-      {props.children}
-    </div>
-  ) : null;
-
 /** The draft's changes and the ways to send them or read Onshape again. */
 function DraftControls(props: {
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
   readonly signedOut: boolean;
+  readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
-  const { draft, syncing, signedOut, actions } = props;
+  const { draft, syncing, signedOut, unreadableEdits, actions } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const count = draft.operations.length;
   const sync = signedOut ? null : (
-    <CadSyncButton draft={draft} syncing={syncing} actions={actions} />
+    <CadSyncButton
+      draft={draft}
+      syncing={syncing}
+      actions={actions}
+      unreadableEdits={unreadableEdits}
+    />
   );
   if (count === 0) return sync;
   return (
@@ -416,7 +467,7 @@ function DraftControls(props: {
         {signedOut ? null : (
           <Button
             size="xs"
-            disabled={syncing || actions.pending !== null}
+            disabled={syncing || unreadableEdits || actions.pending !== null}
             onClick={() => void actions.apply(draft.revision)}
           >
             <T>Apply</T>

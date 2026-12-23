@@ -15,6 +15,8 @@ export function CadSyncButton(props: {
   readonly actions: CadActions;
   /** The draft whose changes are already in Onshape, so nothing is lost with it. */
   readonly mergedRevision?: number;
+  /** There are edits to the working files that are not in the draft. */
+  readonly unreadableEdits: boolean;
 }) {
   const { draft, actions } = props;
   const gt = useGT();
@@ -28,8 +30,10 @@ export function CadSyncButton(props: {
   const time = synced.status === "relative" && !catchingUp ? synced.label : null;
 
   const onClick = () => {
-    if (count === 0) return void actions.sync();
-    if (catchingUp) return void actions.sync(draft.revision);
+    if (!props.unreadableEdits) {
+      if (count === 0) return void actions.sync();
+      if (catchingUp) return void actions.sync(draft.revision);
+    }
     setAsked({ revision: draft.revision, count });
     setOpen(true);
   };
@@ -67,14 +71,22 @@ export function CadSyncButton(props: {
         <CadConfirm
           open={open}
           onOpenChange={setOpen}
-          title={gt`${plural(
-            { count: asked.count },
-            {
-              one: part`Drop ${{ count: asked.count }} change and sync?`,
-              other: part`Drop ${{ count: asked.count }} changes and sync?`,
-            },
-          )}`}
-          description={gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`}
+          title={
+            asked.count === 0
+              ? gt`Drop your edits and sync?`
+              : gt`${plural(
+                  { count: asked.count },
+                  {
+                    one: part`Drop ${{ count: asked.count }} change and sync?`,
+                    other: part`Drop ${{ count: asked.count }} changes and sync?`,
+                  },
+                )}`
+          }
+          description={
+            props.unreadableEdits
+              ? gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost, and so are the edits to the working files that could not be read.`
+              : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`
+          }
           confirmLabel={gt`Drop changes and sync`}
           variant="destructive"
           onConfirm={() => void actions.sync(asked.revision)}

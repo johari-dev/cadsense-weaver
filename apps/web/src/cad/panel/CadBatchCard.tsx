@@ -13,6 +13,7 @@ import { Button } from "../../components/ui/button";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText } from "./cadErrorText";
@@ -27,6 +28,8 @@ interface BatchCardProps {
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
+  /** There are edits to the working files that are not in the draft. */
+  readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
 }
@@ -136,7 +139,9 @@ function Card(props: {
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0" /> : null}
         <span className="min-w-0 wrap-anywhere">{props.title}</span>
       </h3>
-      <div className="flex min-h-0 flex-col gap-2 text-muted-foreground">{props.children}</div>
+      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain text-muted-foreground">
+        {props.children}
+      </div>
       {props.buttons ? (
         <div className="flex flex-wrap items-center gap-1.5">{props.buttons}</div>
       ) : null}
@@ -188,7 +193,13 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
 const LIST_CLASS =
   "flex max-h-40 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-function ProblemList({ problems }: { readonly problems: ReadonlyArray<CadFeatureProblem> }) {
+function ProblemList({
+  problems,
+  merged = false,
+}: {
+  readonly problems: ReadonlyArray<CadFeatureProblem>;
+  readonly merged?: boolean;
+}) {
   const gt = useGT();
   if (problems.length === 0) return null;
   return (
@@ -198,19 +209,28 @@ function ProblemList({ problems }: { readonly problems: ReadonlyArray<CadFeature
           <span className="font-medium text-foreground" dir={textDirection(problem.name)}>
             {problem.name}
           </span>{" "}
-          <ProblemReason problem={problem} />
+          <ProblemReason problem={problem} merged={merged} />
         </li>
       ))}
     </ul>
   );
 }
 
-function ProblemReason({ problem }: { readonly problem: CadFeatureProblem }) {
+function ProblemReason({
+  problem,
+  merged,
+}: {
+  readonly problem: CadFeatureProblem;
+  readonly merged: boolean;
+}) {
   if (problem.brokenBefore) return <T>Already had this problem before your changes.</T>;
   return (
     <>
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
-      {problem.operationIndex === null ? <T>Another change in the draft caused it.</T> : null}
+      {/* On main it may as well be what someone else saved. */}
+      {problem.operationIndex === null && !merged ? (
+        <T>Another change in the draft caused it.</T>
+      ) : null}
     </>
   );
 }
@@ -225,13 +245,6 @@ function conflictValue(value: unknown): string | null {
     ? value.expression
     : null;
 }
-
-/** Onshape's name for a setting, as words: `holeDiameterV3` is "hole diameter". */
-const fieldLabel = (field: string) =>
-  field
-    .replace(/V\d+$/, "")
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .toLowerCase();
 
 function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
   switch (conflict._tag) {
@@ -307,6 +320,16 @@ function DiscardButton(props: {
   );
 }
 
+const hasNewerChanges = (batch: CadBatch, draft: CadDraft | null) =>
+  draft !== null && draft.revision !== batch.plan.draftRevision;
+
+const NewerLeftOut = () => (
+  <T>
+    The draft changed after this check. Merging leaves those newer changes out, and your next sync
+    drops them. To keep them, discard and apply again.
+  </T>
+);
+
 function MergeButton({ batch, draft, actions }: BatchCardProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -333,6 +356,11 @@ function MergeButton({ batch, draft, actions }: BatchCardProps) {
         onConfirm={() => void actions.merge(batch.batchId)}
       >
         <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
+        {hasNewerChanges(batch, draft) ? (
+          <p className="text-sm text-warning-foreground">
+            <NewerLeftOut />
+          </p>
+        ) : null}
       </CadConfirm>
     </>
   );
@@ -353,14 +381,29 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
   );
 }
 
+/** Finds out what became of a merge. The server only reads Onshape for it and never merges twice. */
+function CheckOnshapeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "actions">) {
+  return (
+    <Button
+      size="xs"
+      disabled={actions.pending !== null}
+      onClick={() => void actions.merge(batch.batchId)}
+    >
+      <T>Check Onshape</T>
+    </Button>
+  );
+}
+
 /** After a merge: catch the local copy up if it could not do so itself, or put the card away. */
-function AfterMergeButtons({ batch, draft, syncing, actions, onDismiss }: BatchCardProps) {
+function AfterMergeButtons(props: BatchCardProps) {
+  const { batch, draft, syncing, actions, onDismiss } = props;
   return draft !== null && isCopyBehind(batch, draft) ? (
     <CadSyncButton
       draft={draft}
       syncing={syncing}
       actions={actions}
       mergedRevision={batch.plan.draftRevision}
+      unreadableEdits={props.unreadableEdits}
     />
   ) : (
     <Button size="xs" variant="outline" onClick={onDismiss}>
@@ -459,7 +502,6 @@ export function CadBatchCard(props: BatchCardProps) {
   const { state } = batch;
   const gt = useGT();
   const title = useBatchTitle()(batch);
-  const draftMoved = draft !== null && draft.revision !== batch.plan.draftRevision;
   switch (state._tag) {
     case "draft":
     case "applying":
@@ -524,15 +566,17 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             {state.problems.length === 0 ? (
               <T>Every feature rebuilt on the temporary branch.</T>
+            ) : state.problems.some(({ brokenBefore }) => !brokenBefore) ? (
+              <T>Every feature rebuilt, but some have warnings. Look at them before you merge.</T>
             ) : (
               <T>Your changes broke nothing on the temporary branch.</T>
             )}{" "}
             <T>Merging updates your main workspace.</T>
           </p>
           <ProblemList problems={state.problems} />
-          {draftMoved ? (
-            <p>
-              <T>The draft changed after this check. Merging leaves out those newer changes.</T>
+          {hasNewerChanges(batch, draft) ? (
+            <p className="text-warning-foreground">
+              <NewerLeftOut />
             </p>
           ) : null}
           {notices}
@@ -553,15 +597,19 @@ export function CadBatchCard(props: BatchCardProps) {
           tone="warning"
           title={title}
           buttons={
-            draft !== null && isCopyBehind(batch, draft) ? <AfterMergeButtons {...props} /> : null
+            <>
+              <CheckOnshapeButton batch={batch} actions={actions} />
+              <AfterMergeButtons {...props} />
+            </>
           }
         >
           <p>
             <T>
               Your main workspace has the changes. Weaver has not confirmed yet that every feature
-              still rebuilds there. Open it in Onshape to be sure.
+              still rebuilds there.
             </T>
           </p>
+          <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -571,15 +619,8 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>Your main workspace has the changes, and nothing broke.</T>
           </p>
-          {state.mergedInto === batch.checkedAgainst ? null : (
-            <p>
-              <T>
-                Someone saved to Onshape just before the merge, so their edits and yours were
-                combined. Look it over in Onshape.
-              </T>
-            </p>
-          )}
-          {isCopyBehind(batch, draft) ? <CopyBehind /> : null}
+          {state.mergedInto === batch.checkedAgainst ? null : <SavedMeanwhile />}
+          <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -604,8 +645,9 @@ export function CadBatchCard(props: BatchCardProps) {
               earlier version from the document's history in Onshape.
             </T>
           </p>
-          <ProblemList problems={state.problems} />
-          {isCopyBehind(batch, draft) ? <CopyBehind /> : null}
+          <ProblemList problems={state.problems} merged />
+          {state.mergedInto === batch.checkedAgainst ? null : <SavedMeanwhile />}
+          <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -617,15 +659,7 @@ export function CadBatchCard(props: BatchCardProps) {
         <Card
           tone="warning"
           title={title}
-          buttons={
-            <Button
-              size="xs"
-              disabled={actions.pending !== null}
-              onClick={() => void actions.merge(batch.batchId)}
-            >
-              <T>Check Onshape</T>
-            </Button>
-          }
+          buttons={<CheckOnshapeButton batch={batch} actions={actions} />}
         >
           <p>
             <T>
@@ -657,8 +691,27 @@ export function CadBatchCard(props: BatchCardProps) {
   }
 }
 
-const CopyBehind = () => (
+const SavedMeanwhile = () => (
   <p>
-    <T>Your local copy is from before the merge. Sync to catch it up.</T>
+    <T>
+      Someone saved to Onshape just before the merge, so their edits and yours were combined. Look
+      it over in Onshape.
+    </T>
   </p>
 );
+
+function CopyBehind({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
+  if (!isCopyBehind(batch, draft)) return null;
+  return (
+    <>
+      <p>
+        <T>Your local copy is from before the merge. Sync to catch it up.</T>
+      </p>
+      {hasNewerChanges(batch, draft) ? (
+        <p className="text-warning-foreground">
+          <T>Your draft has newer changes that are not in Onshape. Syncing drops them.</T>
+        </p>
+      ) : null}
+    </>
+  );
+}

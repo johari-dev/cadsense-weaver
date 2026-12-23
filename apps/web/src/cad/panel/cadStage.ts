@@ -26,15 +26,16 @@ export function shownBatch(
     case "conflicted":
     case "ready-to-merge":
     case "merging":
-    case "merged-unverified":
     case "failed":
     case "interrupted":
       return batch;
+    case "merged-unverified":
     case "merged":
     case "merged-broken": {
+      if (draft === null) return null;
       // Until the local copy catches up, its changes are already in Onshape and must not look pending.
       if (isCopyBehind(batch, draft)) return batch;
-      const movedOn = draft !== null && draft.operations.length > 0;
+      const movedOn = draft.operations.length > 0;
       return movedOn || batch.batchId === dismissedBatchId ? null : batch;
     }
     case "discarded":

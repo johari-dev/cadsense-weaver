@@ -1,6 +1,6 @@
 import {
   type AtomCommandResult,
-  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { CadBatchId, ScopedThreadRef } from "@t3tools/contracts";
@@ -14,11 +14,18 @@ export type CadAction = "import" | "sync" | "apply" | "merge" | "discard";
 interface ActionState {
   /** One at a time: each may change what the others would do. */
   readonly pending: CadAction | null;
-  readonly failed: { readonly action: CadAction; readonly error: unknown } | null;
+  readonly failed: {
+    readonly action: CadAction;
+    readonly error: unknown;
+    readonly situation: string;
+  } | null;
 }
 
-/** The panel's calls to Onshape. Call these from a click and nowhere else. */
-export function useCadActions({ environmentId, threadId }: ScopedThreadRef) {
+/**
+ * The panel's calls to Onshape. Call these from a click and nowhere else. A failure is forgotten once
+ * `situation` is no longer what it was at the click, because it no longer says what stands in the way.
+ */
+export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situation: string) {
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
@@ -34,14 +41,15 @@ export function useCadActions({ environmentId, threadId }: ScopedThreadRef) {
       pending: null,
       // A lost connection says nothing about the result. The status streams do, once it is back.
       failed:
-        result._tag === "Failure" && !isAtomCommandInterrupted(result)
-          ? { action, error: squashAtomCommandFailure(result) }
+        result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
+          ? { action, error: squashAtomCommandFailure(result), situation }
           : null,
     });
   };
 
   return {
-    ...state,
+    pending: state.pending,
+    failed: state.failed?.situation === situation ? state.failed : null,
     importPartStudio: (url: string) =>
       run("import", importPartStudio({ environmentId, input: { threadId, url } })),
     /** `discardRevision` is the draft whose changes the user agreed to lose. */
