@@ -13,6 +13,7 @@ import {
   type CadLocalError,
   CadRequestError,
   type CadThreadInput,
+  OnshapeBlockedError,
   type OnshapeError,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -33,6 +34,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as Schema from "effect/Schema";
@@ -47,15 +49,15 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import {
+  countMoves,
   diffFeatures,
   findMismatch,
   findUnstored,
   holdsPlan,
-  insertionIndex,
   lacksIds,
   lostPicks,
+  planBar,
   needsNodeIds,
-  orderAfter,
   planSteps,
   sameFeaturesButForIds,
   toSend,
@@ -88,6 +90,15 @@ const SHAPE_TIMEOUT = Duration.minutes(2);
 
 const FACE_MAKERS_TIMEOUT = "30 seconds";
 
+/**
+ * Onshape allows about 90 moves of the rollback bar. Up to this many are made the way that is known to
+ * work there. More would run out, so they are made in one pass, which nobody has seen on real Onshape.
+ */
+const PROVEN_BAR_MOVES = 40;
+
+/** What to tell the user when they have run out. When Onshape really allows more again is not known. */
+const BAR_MOVES_RETURN_AFTER_SECONDS = 60 * 60;
+
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
 
@@ -105,13 +116,6 @@ const SavedBatch = Schema.Struct({
   start: Schema.NullOr(Features),
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
   statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
-  /** Added features that came back with an empty pick, and the parameter it is in. */
-  emptyPicks: Schema.Array(
-    Schema.Struct({
-      featureId: OnshapeFeatureId,
-      parameterId: Schema.NullOr(Schema.String),
-    }),
-  ),
   /** This batch moved the branch's rollback bar, so a bar off the end is not main's doing. */
   movedRollbackBar: Schema.Boolean,
   /** How many steps Onshape has answered. A step whose answer is lost is never sent again. */
@@ -276,11 +280,38 @@ const lostPickProblem = (
   name,
   featureType,
   status: "ERROR",
-  reason: "An earlier change removed something this feature was attached to.",
+  reason: "Onshape cannot find something this feature is attached to.",
   parameterId,
   operationIndex,
   brokenBefore: false,
 });
+
+/**
+ * The written features that lost a pick, although Onshape may call them `OK`. Both its answer to the
+ * write and the branch as it is now have to show that about the same pick, because it sometimes leaves
+ * out ids for no reason.
+ */
+const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
+  const { batch, answers = {}, baseFeatures } = saved;
+  // Then main's list cannot tell what was lost before.
+  const isStartUnread = lacksIds(start);
+  const present = new Map(now.map((feature) => [feature.featureId, feature]));
+  return stepsOf(saved, start).steps.flatMap((step) => {
+    if (step._tag === "delete") return [];
+    const { featureId } = step._tag === "add" ? step.feature : step.to;
+    const id = batch.featureIds[featureId] ?? featureId;
+    const [answer, feature] = [answers[id], present.get(id)];
+    if (answer === undefined || feature === undefined) return [];
+    const isEdit = step._tag === "update";
+    const base = baseFeatures.find((one) => one.featureId === featureId);
+    const edit = isEdit && base !== undefined && !isStartUnread ? { ...step, base } : null;
+    const lostNow = new Set(lostPicks(feature, edit).map(({ path }) => path.join()));
+    const lost = lostPicks(answer, edit).find(({ path }) => lostNow.has(path.join()));
+    return lost === undefined
+      ? []
+      : [{ featureId: id, parameterId: lost.parameterId, isNew: step._tag === "add" }];
+  });
+};
 
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
 
@@ -414,7 +445,7 @@ const make = Effect.gen(function* () {
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     now: BatchOnshape.BranchFeatures,
-    emptyPicks: SavedBatch["emptyPicks"] = [],
+    stillLost: ReturnType<typeof lostIn> = [],
   ) {
     const { batch, statuses } = job.saved;
     const operationIndexes = new Map(
@@ -429,12 +460,13 @@ const make = Effect.gen(function* () {
       const { featureId, name, featureType } = feature;
       const status = now.statuses[featureId] ?? "UNKNOWN";
       const operationIndex = operationIndexes.get(featureId) ?? null;
-      const lost = emptyPicks.find((pick) => pick.featureId === featureId);
-      if (lost !== undefined && !isBroken(status)) {
+      const lost = stillLost.find((one) => one.featureId === featureId);
+      const before = statuses[featureId];
+      // Onshape's own reason says more, unless it is an old one.
+      if (lost !== undefined && (!isBroken(status) || before === "ERROR")) {
         return [lostPickProblem(feature, operationIndex, lost.parameterId)];
       }
       if (status === "OK" || status === "INFO") return [];
-      const before = statuses[featureId];
       return [
         {
           featureId,
@@ -559,40 +591,45 @@ const make = Effect.gen(function* () {
     start: Features,
   ) {
     const { steps } = stepsOf(job.saved, start);
+    const working = job.saved.workingFeatures;
+    const moveBar = Effect.fnUntraced(function* (to: number) {
+      if (!job.saved.movedRollbackBar) yield* job.set({ ...job.saved, movedRollbackBar: true });
+      return yield* job.onshape.moveRollbackBar(branchId, to);
+    });
+    const proven = planBar({ start, working, steps, way: "there-and-back" });
+    const isProven = countMoves(proven) <= PROVEN_BAR_MOVES;
+    const moves = isProven ? proven : planBar({ start, working, steps, way: "one-pass" });
+
     for (const [index, step] of steps.entries()) {
       const { saved } = job;
       const { featureIds } = saved.batch;
       yield* job.setState({ _tag: "applying", appliedOperations: step.operationIndex });
 
       const sent = rejected("operation", step.operationIndex);
+      const { before: planned, after } = moves[index]!;
+      // Nothing has been sent yet, so this is the time to find out that it cannot be finished. Only the
+      // answer to a move tells how many are left, so one is made even to where the bar already is.
+      const isFirstOfMany = index === 0 && !isProven;
+      const before = planned ?? (isFirstOfMany ? start.length : null);
+      if (before !== null) {
+        const left = yield* moveBar(before).pipe(sent);
+        const needed = countMoves(moves) - (planned === null ? 0 : 1);
+        if (isFirstOfMany && left !== null && left < needed) {
+          return yield* new OnshapeBlockedError({
+            reason: "limited",
+            retryAfterSeconds: BAR_MOVES_RETURN_AFTER_SECONDS,
+          });
+        }
+      }
 
       if (step._tag === "add") {
         const placeholder = step.feature.featureId;
-        const working = saved.workingFeatures;
-        const current = orderAfter({
-          start: start,
-          working,
-          steps,
-          count: index,
-          featureIds,
-        });
-        const at = insertionIndex({ working, current, featureIds, placeholder });
-        const inMiddle = at < current.length;
-        if (inMiddle) {
-          yield* job.set({ ...job.saved, movedRollbackBar: true });
-          yield* job.onshape.moveRollbackBar(branchId, at).pipe(sent);
-        }
         const added = yield* job.onshape
           .addFeature(branchId, toSend(step.feature, featureIds))
           .pipe(sent);
         const { featureId } = added;
-        const lost = lostPicks(added);
         yield* job.set({
           ...job.saved,
-          emptyPicks: [
-            ...job.saved.emptyPicks,
-            ...lost.slice(0, 1).map(({ parameterId }) => ({ featureId, parameterId })),
-          ],
           landedSteps: index + 1,
           answers: { ...job.saved.answers, [featureId]: added },
           createdFeatureIds: [...job.saved.createdFeatureIds, featureId],
@@ -604,12 +641,10 @@ const make = Effect.gen(function* () {
         // A delete still to come may bring the geometry back, as when a chamfer replaces a fillet. The
         // check of the whole branch decides then.
         const mayComeBack = steps.slice(index + 1).some(({ _tag }) => _tag === "delete");
-        if (lost[0] !== undefined && !mayComeBack) {
-          const problems = [lostPickProblem(added, step.operationIndex, lost[0].parameterId)];
+        const [lost] = lostPicks(added, null);
+        if (lost !== undefined && !mayComeBack) {
+          const problems = [lostPickProblem(added, step.operationIndex, lost.parameterId)];
           return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
-        }
-        if (inMiddle) {
-          yield* job.onshape.moveRollbackBar(branchId, current.length + 1).pipe(sent);
         }
       } else if (step._tag === "update") {
         const answer = yield* job.onshape
@@ -631,6 +666,7 @@ const make = Effect.gen(function* () {
         );
         yield* job.set({ ...job.saved, landedSteps: index + 1 });
       }
+      if (after !== null) yield* moveBar(after).pipe(sent);
     }
   });
 
@@ -690,6 +726,30 @@ const make = Effect.gen(function* () {
     return { microversionId, now };
   });
 
+  /**
+   * The draft may know ids of picks that main has lost since. So before an edit is blamed, main itself
+   * is read, if it is still what the branch was made from.
+   */
+  const findLost = Effect.fn("CadBatches.findLost")(function* (
+    job: Job,
+    start: Features,
+    now: Features,
+  ) {
+    const lost = lostIn(job.saved, start, now);
+    if (lost.every(({ isNew }) => isNew)) return lost;
+    // Only another look at the branch can tell more.
+    if (lacksIds(now) && !lacksIds(start)) return lost;
+    const main = Option.getOrNull(yield* Effect.option(job.onshape.features(job.mainId)));
+    if (main === null || main.microversionId !== job.saved.batch.checkedAgainst) return lost;
+    if (lacksIds(main.features) && lacksIds(now)) {
+      // Not even the answers show one: main has lost every pick there is, and no edit is to blame.
+      // Otherwise these lists only left the ids out.
+      const isAllLost = lacksIds(Object.values(job.saved.answers ?? {}));
+      return isAllLost ? lost.filter(({ isNew }) => isNew) : lost;
+    }
+    return lostIn(job.saved, main.features, now);
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -703,17 +763,13 @@ const make = Effect.gen(function* () {
 
     const { saved } = job;
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
-    // Only a list that shows the geometry again clears an empty pick.
-    const stillEmpty = saved.emptyPicks.filter(({ featureId }) =>
-      now.features.some(
-        (feature) => feature.featureId === featureId && lostPicks(feature).length > 0,
-      ),
-    );
+
     yield* verifyBranch(job, start, now);
-    if (lacksIds(now.features) && stillEmpty.length > 0) return yield* stopped("picks-unreadable");
+    const stillLost = yield* findLost(job, start, now.features);
+    if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
 
-    const { problems } = yield* findProblems(job, branchId, now, stillEmpty);
+    const { problems } = yield* findProblems(job, branchId, now, stillLost);
     if (problems.some(blocks)) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
@@ -1129,7 +1185,6 @@ const make = Effect.gen(function* () {
         workingFeatures: draft.workingFeatures,
         start: null,
         statuses: draft.manifest.featureStatuses,
-        emptyPicks: [],
         movedRollbackBar: false,
         landedSteps: 0,
         checked: null,
@@ -1155,7 +1210,6 @@ const make = Effect.gen(function* () {
       },
       retiredBranches: [...job.saved.retiredBranches, checkedBranch],
       start: null,
-      emptyPicks: [],
       movedRollbackBar: false,
       landedSteps: 0,
       answers: {},

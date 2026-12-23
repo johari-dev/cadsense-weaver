@@ -98,7 +98,7 @@ export const make = (input: {
   const studio = (workspaceId: OnshapeWorkspaceId) =>
     `/partstudios/d/${documentId}/w/${workspaceId}/e/${elementId}`;
 
-  const send = Effect.fn("BatchOnshape.send")(function* (call: ApplyCall) {
+  const answerTo = Effect.fn("BatchOnshape.answerTo")(function* (call: ApplyCall) {
     const { status, headers, body } = yield* input.bridge.call({
       ...call,
       route: "apply",
@@ -116,8 +116,9 @@ export const make = (input: {
     if (actual !== undefined && actual !== input.apiVersion) {
       return yield* new OnshapeVersionMismatchError({ expected: input.apiVersion, actual });
     }
-    return body;
+    return { headers, body };
   });
+  const send = (call: ApplyCall) => answerTo(call).pipe(Effect.map(({ body }) => body));
 
   /** The branch's Part Studio. A batch that got hold of main's id must stop before it writes. */
   const branchStudio = (branchId: OnshapeWorkspaceId) => {
@@ -219,13 +220,18 @@ export const make = (input: {
         path: `${branchStudio(branchId)}/features/featureid/${encodeURIComponent(featureId)}`,
       }),
 
-    /** New features go in at the rollback bar. */
+    /** New features go in at the rollback bar. Returns how many moves Onshape still allows, if it says. */
     moveRollbackBar: (branchId: OnshapeWorkspaceId, rollbackIndex: number) =>
-      send({
+      answerTo({
         method: "POST",
         path: `${branchStudio(branchId)}/features/rollback`,
         body: { rollbackIndex },
-      }),
+      }).pipe(
+        Effect.map(({ headers }) => {
+          const left = Number.parseInt(headers["x-rate-limit-remaining"] ?? "", 10);
+          return Number.isNaN(left) ? null : left;
+        }),
+      ),
 
     /**
      * Why each feature failed. Changes nothing, although it is a POST. Onshape allows few of these, so
