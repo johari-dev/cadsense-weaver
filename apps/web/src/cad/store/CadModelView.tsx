@@ -65,7 +65,8 @@ export const prepareCadModel = cadModels.prepare;
 
 /**
  * One of a thread's models, filling its parent, with `children` over it. `revision` comes from
- * the server's live status: a new one means the model may have changed. `viewer` is set while the phase is live.
+ * the server's live status: a new one means the model may have changed. The phase is
+ * live, and `viewer` set, only while exactly this model is on screen.
  */
 export function CadModelView(props: {
   readonly threadRef: ScopedThreadRef;
@@ -77,16 +78,24 @@ export function CadModelView(props: {
   const { visible, revision } = props;
   const host = useRef<HTMLDivElement>(null);
   const opened = useRef<OpenCadModel>(null);
-  const [state, setState] = useState<CadModelState>({ phase: "loading" });
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
   const batchId = props.source._tag === "batch" ? props.source.batchId : null;
+  const request = JSON.stringify([environmentId, threadId, visible, batchId, revision]);
+  const requested = useRef(request);
+  const [reported, setReported] = useState<{ readonly request: string; state: CadModelState }>();
+  // What was reported for another request is about another model, even in the render that asks for
+  // this one: children label and measure what they are told is live.
+  const state: CadModelState =
+    reported?.request === request ? reported.state : { phase: "loading" };
 
   // Layout effects, so a still is in place before the browser paints the thread's text.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
   useLayoutEffect(() => {
     if (!visible || !host.current) return;
-    const model = cadModels.open({ environmentId, threadId }, host.current, setState);
+    const model = cadModels.open({ environmentId, threadId }, host.current, (next) =>
+      setReported({ request: requested.current, state: next }),
+    );
     opened.current = model;
     return () => {
       opened.current = null;
@@ -97,9 +106,10 @@ export function CadModelView(props: {
   useLayoutEffect(() => {
     const source =
       batchId === null ? ({ _tag: "synced" } as const) : ({ _tag: "batch", batchId } as const);
+    requested.current = request;
     opened.current?.show(source, revision);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect above opened another thread or closed this one
-  }, [environmentId, threadId, visible, batchId, revision]);
+  }, [request, environmentId, threadId, visible, batchId, revision]);
 
   return (
     <div className="relative size-full overflow-hidden">
