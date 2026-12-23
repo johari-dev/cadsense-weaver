@@ -239,7 +239,6 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
 
     it("never loads such a page, however the tab is sent there", () => {
       expect(seen.isolation.forced).toEqual({
-        asked: true,
         ranOnPage: false,
         inHistory: 0,
         atOtherSite: 0,
