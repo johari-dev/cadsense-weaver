@@ -16,7 +16,6 @@ test("A Markdown preview uses the first reference destination", async ({ t3, app
   });
   await t3.open(thread);
 
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^release\.md/).tap();
   await screen.getByRole("button", "Show rendered markdown").tap();
   const link = screen.getByRole("link", "Release notes");

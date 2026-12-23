@@ -49,10 +49,8 @@ test("Rendered Markdown returns to where each file was being read", async ({
   const openFile = async (name: string) => {
     await screen.getByRole("link", new RegExp(`^${name.replace(".", "\\.")}`)).tap();
   };
-  const expandMessage = () => screen.getByRole("button", /^Agent See/).tap();
 
   await t3.open(first);
-  await expandMessage();
   await openFile("long.md");
   await screen.getByRole("button", "Show rendered markdown").tap();
   await expect.poll(reading).toBe("Long section 0");
@@ -72,7 +70,6 @@ test("Rendered Markdown returns to where each file was being read", async ({
   // Switch in the app: opening a thread by link reloads the page.
   const switchTo = (title: string) => screen.getByRole("button", title, { exact: false }).tap();
   await switchTo("Second reading");
-  await expandMessage();
   await openFile("long.md");
   await expect.poll(reading).toBe("Long section 0");
   await scrollBy(5000);

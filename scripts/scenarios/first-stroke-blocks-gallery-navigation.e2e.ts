@@ -52,8 +52,10 @@ test("Gallery navigation keeps the image open during the first drawing stroke", 
   await browser.mouse.up();
 
   await app.screenshot("first-stroke-during-gallery-navigation");
-  const caption = screen.getByText(/^(sample|other)\.gif \([12]\/2\)$/, { exact: true });
-  expect(await caption.textContent()).toBe("sample.gif (1/2)");
+  // Drawing hides the caption, so it is read from the page instead of the screen.
+  const caption = () =>
+    browser.evaluate(() => document.querySelector('[role="dialog"] [aria-live]')?.textContent);
+  expect(await caption()).toBe("sample.gif (1/2)");
   expect(enabledAtStrokeStart).toEqual([false, false]);
   await browser.locator(`${drawing} > path[d]`).first().waitFor({ state: "attached" });
 
@@ -63,5 +65,5 @@ test("Gallery navigation keeps the image open during the first drawing stroke", 
   await browser.mouse.up();
   for (const button of navigation) await expect(button).toBeEnabled();
   await browser.keyboard.press("ArrowLeft");
-  expect(await caption.textContent()).toBe("other.gif (2/2)");
+  expect(await caption()).toBe("other.gif (2/2)");
 });

@@ -18,7 +18,6 @@ test("A copy that starts at a later list item and ends past the list keeps the s
   });
   await t3.open(thread);
   // A message sent through the CLI shows collapsed under its sender.
-  await screen.getByRole("button", /^Agent Steps/).tap();
   await expect(screen.getByText("Configure")).toBeVisible();
 
   // Selects from a list item's text to the end of the paragraph after its list.

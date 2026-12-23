@@ -25,7 +25,6 @@ test("A file path after nested HTML links is clickable in rendered Markdown", as
     messages: ['See :codex-file-citation{path="review.md"}'],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^review\.md/).tap();
   await screen.getByRole("button", "Show rendered markdown").tap();
   await screen.getByRole("link", "inner", { exact: true }).waitFor();

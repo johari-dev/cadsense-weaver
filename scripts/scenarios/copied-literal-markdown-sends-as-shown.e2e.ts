@@ -17,7 +17,6 @@ test("A copied message with literal Markdown characters sends as it was shown", 
   const thread = await t3.thread({ project, title: "Literal", messages: [MESSAGE] });
   await t3.open(thread);
   // A message sent through the CLI shows collapsed under its sender.
-  await screen.getByRole("button", /^Agent Type/).tap();
   await expect(screen.getByText(SHOWN)).toBeVisible();
 
   // Select the rendered paragraph as a drag across it would.

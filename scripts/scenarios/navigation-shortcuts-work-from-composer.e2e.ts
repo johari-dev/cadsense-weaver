@@ -51,12 +51,10 @@ test("Custom thread and history shortcuts keep working from the composer", async
       yield* client["server.upsertKeybinding"]({
         key: "ctrl+a",
         command: "navigation.back",
-        when: "!terminalFocus",
       });
       yield* client["server.upsertKeybinding"]({
         key: "ctrl+d",
         command: "navigation.forward",
-        when: "!terminalFocus",
       });
       return original === null
         ? fs.remove(keybindingsPath, { force: true })

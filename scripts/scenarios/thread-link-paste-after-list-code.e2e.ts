@@ -17,7 +17,7 @@ test("A thread link pasted after a list code example becomes a chip", async ({
   });
   const target = await t3.thread({ project, title: "Release notes", messages: ["Notes"] });
   const environment = await runPromise(environmentId(app.baseUrl ?? ""));
-  const href = `${app.baseUrl}/threads/${environment}/${encodeURIComponent(source.threadId)}`;
+  const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(source.threadId)}`;
   await t3.open(target);
   await screen.getByRole("textbox").tap();
 

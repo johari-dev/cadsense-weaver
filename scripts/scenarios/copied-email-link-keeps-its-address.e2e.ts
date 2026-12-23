@@ -16,7 +16,6 @@ test("A copied message pastes its labelled email link with the address", async (
   const thread = await t3.thread({ project, title: "Support", messages: [MESSAGE] });
   await t3.open(thread);
   // A message sent through the CLI shows collapsed under its sender.
-  await screen.getByRole("button", /^Agent Contact/).tap();
   await expect(screen.getByRole("link", "Support")).toBeVisible();
 
   // Select the rendered paragraph as a drag across it would.

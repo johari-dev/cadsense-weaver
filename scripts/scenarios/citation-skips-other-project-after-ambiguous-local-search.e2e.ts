@@ -20,7 +20,6 @@ test("A bare citation leaves the file unresolved when the thread project has amb
   });
 
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^handoff\.txt/).tap();
 
   try {

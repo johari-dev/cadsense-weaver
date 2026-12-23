@@ -74,6 +74,8 @@ test("A project creation reply leaves a newly opened command palette open", asyn
   await palette.getByRole("combobox").fill("new-scenario-project");
   await palette.getByRole("button", /^Create \(/).tap();
   await browser.locator("html[data-scenario-create-reply=ready]").waitFor();
+  // The first Escape steps back from the folder list, the second closes the palette.
+  await browser.keyboard.press("Escape");
   await browser.keyboard.press("Escape");
   await palette.waitFor({ state: "hidden" });
   await browser.keyboard.press("Control+k");

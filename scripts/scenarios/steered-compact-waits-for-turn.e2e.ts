@@ -1,29 +1,8 @@
+import type { RuntimeMode } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { runPromise, test } from "./app.ts";
-
-const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
-const decodeSettings = Schema.decodeEffect(SettingsJson);
-const encodeSettings = Schema.encodeEffect(SettingsJson);
-
-const threadRuntimeSettings = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
-  const original = yield* fs.readFileString(settingsPath);
-  const settings = yield* decodeSettings(original);
-  return {
-    supervise: fs.writeFileString(
-      settingsPath,
-      yield* encodeSettings({ ...settings, defaultRuntimeMode: "approval-required" }),
-    ),
-    restore: fs.writeFileString(settingsPath, original),
-  };
-});
+import { rpcClient, runPromise, test } from "./app.ts";
 
 test("/compact sent while the agent works waits for the turn", async ({ t3, app, screen }) => {
   const project = await t3.project("demo");
@@ -48,10 +27,19 @@ test("/compact sent while the agent works waits for the turn", async ({ t3, app,
   await app.screenshot("compact-sent");
   await expect(screen.getByRole("button", "Edit queued message")).toBeVisible();
 
-  const settings = await runPromise(threadRuntimeSettings);
+  // Returns the previous mode so the shared scenario server can be put back afterwards.
+  const setRuntimeMode = (mode: RuntimeMode) =>
+    runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(app.baseUrl ?? "");
+        const previous = (yield* client["server.getSettings"]({})).defaultRuntimeMode;
+        yield* client["server.updateSettings"]({ patch: { defaultRuntimeMode: mode } });
+        return previous;
+      }).pipe(Effect.scoped),
+    );
+  // An approval holds this turn open, so the queued command stays put while Send now is hovered.
+  const previousMode = await setRuntimeMode("approval-required");
   try {
-    // An approval holds this turn open, so the queued command stays put while Send now is hovered.
-    await runPromise(settings.supervise);
     const waiting = await t3.thread({
       project,
       title: "Waiting work",
@@ -66,6 +54,6 @@ test("/compact sent while the agent works waits for the turn", async ({ t3, app,
     ).toBeVisible();
     await app.screenshot("send-now-tooltip");
   } finally {
-    await runPromise(settings.restore);
+    await setRuntimeMode(previousMode);
   }
 });

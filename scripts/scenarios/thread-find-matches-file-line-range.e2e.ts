@@ -15,7 +15,6 @@ test("Find in thread matches the displayed line range of a file link", async ({
     messages: ["See [src/notes.ts](src/notes.ts#L42-L64)"],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await browser
     .locator("[data-user-message-body]")
     .getByText("notes.ts · L42–64", { exact: true })

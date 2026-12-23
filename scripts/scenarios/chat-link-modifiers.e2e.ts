@@ -9,7 +9,6 @@ test("Shift-click and Alt-click on a chat link stay with the browser when links 
   t3,
   app,
   browser,
-  screen,
 }) => {
   // The setting's control is desktop-only, so seed the stored web preference.
   await browser.addInitScript(() => {
@@ -19,7 +18,6 @@ test("Shift-click and Alt-click on a chat link stay with the browser when links 
   const thread = await t3.thread({ project, title: "Docs", messages: [MESSAGE] });
   await t3.open(thread);
   // A message sent through the CLI shows collapsed under its sender.
-  await screen.getByRole("button", /^Agent See/).tap();
   const link = browser.locator('a[href="https://example.com/"]').last();
 
   // Records whether the app canceled each click. The app stops a click it takes, so listen in

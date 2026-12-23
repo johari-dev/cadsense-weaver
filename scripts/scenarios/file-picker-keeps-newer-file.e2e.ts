@@ -73,7 +73,6 @@ test("A slow citation leaves the newer file picker choice active", async ({
 
   const activeTab = browser.locator('[data-active-tab="true"]');
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^cited-note\.txt/).tap();
   await browser.evaluate(async () => {
     await (window as unknown as { citationRequested: Promise<void> }).citationRequested;

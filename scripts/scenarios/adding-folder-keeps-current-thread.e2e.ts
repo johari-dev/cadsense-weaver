@@ -86,6 +86,8 @@ test("Adding a folder does not take over the thread opened while it was pending"
   const reply = browser.locator("html[data-scenario-create-reply=ready]");
   await reply.waitFor();
   t3.trackProject((await reply.getAttribute("data-scenario-create-project-id"))!);
+  // The first Escape steps back from the folder list, the second closes the palette.
+  await browser.keyboard.press("Escape");
   await browser.keyboard.press("Escape");
   await palette.waitFor({ state: "hidden" });
   await browser.keyboard.press("Control+k");

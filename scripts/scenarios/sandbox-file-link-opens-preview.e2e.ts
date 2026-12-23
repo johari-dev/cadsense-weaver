@@ -32,7 +32,6 @@ test("A labeled sandbox link opens an absolute file in the thread's right panel"
     messages: [`See [${LABEL}](${destination})`],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
 
   try {
     const link = screen.getByRole("link", LABEL);

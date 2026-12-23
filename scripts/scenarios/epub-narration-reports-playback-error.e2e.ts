@@ -57,7 +57,7 @@ test("An EPUB narration decoding error after playback starts is shown in the pre
   await browser.keyboard.press("Control+p");
   await screen.getByPlaceholder("Search files…").fill("read-along.epub");
   await screen.getByRole("option", "read-along.epub", { exact: false }).tap();
-  const read = screen.getByRole("button", "Read aloud");
+  const read = screen.getByRole("button", "Play narration");
   // Cold dev servers can reload while optimizing the EPUB worker.
   await read.waitFor({ timeout: 120_000 });
   await browser.evaluate(() => {

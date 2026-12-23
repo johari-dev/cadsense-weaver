@@ -26,6 +26,11 @@ import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  DEV_REPLAY_DISPLAY_NAME,
+  DEV_REPLAY_DRIVER,
+  resolveDevReplayAgent,
+} from "./Drivers/DevReplayDriver.ts";
 
 type ProviderInstanceRegistryHydrationEnv =
   | Exclude<
@@ -77,6 +82,23 @@ export const deriveProviderInstanceConfigMap = (
   return merged as ProviderInstanceConfigMap;
 };
 
+const DEV_REPLAY_INSTANCE_ID = defaultInstanceIdForDriver(DEV_REPLAY_DRIVER);
+
+/** Dev servers run from source offer the replay agent. An existing entry keeps its edits. */
+const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
+  function* () {
+    if ((yield* ServerConfig.ServerConfig).devUrl === undefined) return;
+    if ((yield* resolveDevReplayAgent) === undefined) return;
+    const serverSettings = yield* Settings.ServerSettingsService;
+    if ((yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID]) return;
+    yield* serverSettings.updateProviderInstance({
+      operation: "upsert",
+      instanceId: DEV_REPLAY_INSTANCE_ID,
+      instance: { driver: DEV_REPLAY_DRIVER, displayName: DEV_REPLAY_DISPLAY_NAME },
+    });
+  },
+);
+
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
@@ -126,6 +148,9 @@ export const layer: Layer.Layer<
 > = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
+    yield* seedDevReplayInstance().pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
+    );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;
     const initialSettings: ServerSettings | undefined = yield* serverSettings.getSettings.pipe(

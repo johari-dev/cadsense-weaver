@@ -16,7 +16,6 @@ test("A copied multi-line heading pastes back as one heading", async ({
   const thread = await t3.thread({ project, title: "Headings", messages: [MESSAGE] });
   await t3.open(thread);
   // A message sent through the CLI shows collapsed under its sender.
-  await screen.getByRole("button", /^Agent one/).tap();
   await expect(screen.getByText("after")).toBeVisible();
 
   await browser.evaluate(() => {

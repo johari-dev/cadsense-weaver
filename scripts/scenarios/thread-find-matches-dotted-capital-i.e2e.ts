@@ -10,7 +10,6 @@ test("Find in thread matches İstanbul with istanbul", async ({ t3, app, screen,
     messages: ["Travel notes for İstanbul"],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent Travel notes for İstanbul/).tap();
   await browser
     .locator("[data-user-message-body]")
     .getByText("Travel notes for İstanbul", { exact: true })

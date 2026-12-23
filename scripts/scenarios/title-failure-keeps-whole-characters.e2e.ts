@@ -9,7 +9,9 @@ import { runPromise, test } from "./app.ts";
 const PREFIX = "Codex CLI command failed: ";
 const KEPT = `${PREFIX}${"The title model refused this request. ".repeat(10)}`.slice(0, 298);
 // The emoji's two UTF-16 units straddle unit 299, where the server cuts the failure message.
+// Codex is asked for its MCP servers before it titles anything.
 const FAKE_CODEX = `#!/bin/sh
+case "$*" in *"mcp list"*) echo '[]'; exit 0;; esac
 printf '%s\\n' '${KEPT.slice(PREFIX.length)}😀 and the rest of the error' >&2
 exit 1
 `;

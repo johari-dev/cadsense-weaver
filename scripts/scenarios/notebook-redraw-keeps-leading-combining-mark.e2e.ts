@@ -29,7 +29,6 @@ test("A saved notebook stream keeps a combining mark written at the start of a r
     messages: ['See :codex-file-citation{path="results.ipynb"}'],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^results\.ipynb/).tap();
 
   const output = screen.getByText(/a done$/);

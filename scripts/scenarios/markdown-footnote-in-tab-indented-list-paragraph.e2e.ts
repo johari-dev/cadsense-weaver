@@ -27,7 +27,6 @@ test("A long Markdown preview resolves a footnote in a tab-indented list paragra
     messages: ['See :codex-file-citation{path="sources.md"}'],
   });
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^sources\.md/).tap();
   await screen.getByRole("button", "Show rendered markdown").tap();
   await screen.getByText("Background paragraph.", { exact: false }).waitFor();

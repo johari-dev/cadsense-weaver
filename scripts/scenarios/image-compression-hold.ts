@@ -39,6 +39,14 @@ export const holdImageCompression = (browser: Browser) =>
       inFlight: 0,
     };
     window.compressionHold = hold;
+    // The app shrinks images in a worker, out of this page's reach. Without one it falls back to
+    // the page, where the decode below can be held.
+    window.Worker = new Proxy(window.Worker, {
+      construct(target, args: ConstructorParameters<typeof Worker>) {
+        if (String(args[0]).includes("imageCompression.worker")) throw new Error("held");
+        return new target(...args);
+      },
+    });
     const track = async <T>(work: () => Promise<T>) => {
       hold.inFlight++;
       try {

@@ -22,7 +22,6 @@ test("A citation finds one file listed by two overlapping projects", async ({
   });
   await t3.addProject("Report docs", nested);
   await t3.open(thread);
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^quarterly-handoff\.txt/).tap();
 
   try {

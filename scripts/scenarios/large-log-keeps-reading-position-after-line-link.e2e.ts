@@ -21,7 +21,6 @@ test("A large log opened at a cited line keeps its reading position when switchi
     messages: ['See :codex-file-citation{path="app.log" line_range_start="1000"}'],
   });
   await t3.open(thread);
-  await browser.locator("button").filter({ hasText: "See :codex-file-citation" }).tap();
   await screen.getByRole("link", /^app\.log/).tap();
   const row = (index: number, text: string) =>
     browser.locator(`[data-preview-row="${index}"]`).filter({ hasText: text });

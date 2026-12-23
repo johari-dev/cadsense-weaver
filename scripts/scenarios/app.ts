@@ -144,7 +144,10 @@ function makeState(origin: string) {
   const settled = (client: Client, threadId: ThreadId) =>
     read(client, threadId).pipe(
       Effect.filterOrFail(
-        ({ runs }) => runs.some((run) => run.status === "waiting") || !runs.some(isUnsettled),
+        ({ runs, runtimeRequests }) =>
+          runtimeRequests.some((request) => request.status === "pending") ||
+          runs.some((run) => run.status === "waiting") ||
+          !runs.some(isUnsettled),
         () => new ScenarioError({ message: `Thread ${threadId} is still working.` }),
       ),
       Effect.retry({

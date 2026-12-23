@@ -8,18 +8,7 @@ test("Widening the side panel reveals all tabs that fit", async ({ t3, app, brow
     (section) => `workspace-${section}-notes.txt`,
   );
   const project = await t3.project("demo", Object.fromEntries(names.map((name) => [name, name])));
-  const input = {
-    project,
-    title: "Workspace notes",
-    messages: ["Start"],
-  };
-  // Replay advertises only its default until discovery publishes the named recordings.
-  const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-    if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-      throw error;
-    }
-    return t3.thread(input);
-  });
+  const thread = await t3.thread({ project, title: "Workspace notes", messages: ["Start"] });
   await browser.setViewport({ width: 1440, height: 900 });
   await t3.open(thread);
   await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();

@@ -133,7 +133,8 @@ test("Two custom model edits saved before the first one's settings echo both per
   const saveReplies = () => browser.evaluate(() => window.configHold!.saveReplies.size);
   const rename = async (slug: string, name: string) => {
     await screen.getByRole("button", `Edit ${slug}`, { exact: true }).tap();
-    await screen.getByRole("textbox", "Display name", { exact: true }).fill(name);
+    // The agent's own display name comes first on the page.
+    await screen.getByRole("textbox", "Display name", { exact: true }).last().fill(name);
     await screen.getByRole("button", "Save", { exact: true }).tap();
   };
 

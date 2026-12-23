@@ -22,7 +22,7 @@ test("Pasting a padded website link keeps its thread URL label", async ({
 
   await browser.evaluate((threadId) => {
     const environment = window.location.pathname.split("/")[1];
-    const href = `${window.location.origin}/threads/${environment}/${encodeURIComponent(threadId)}`;
+    const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(threadId)}`;
     const clipboardData = new DataTransfer();
     clipboardData.setData(
       "text/plain",
@@ -39,5 +39,5 @@ test("Pasting a padded website link keeps its thread URL label", async ({
   await chip.first().waitFor();
   await app.screenshot("pasted-website-link");
   await expect(chip).toHaveCount(1);
-  await expect(composer.getByText(/\[http:\/\/127\.0\.0\.1:\d+\/threads\//)).toBeVisible();
+  await expect(composer.getByText(/\[https:\/\/app\.t3\.codes\/threads\//)).toBeVisible();
 });

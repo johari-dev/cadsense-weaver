@@ -19,7 +19,6 @@ test("A long Markdown preview resolves a reference defined after an indented hea
   });
   await t3.open(thread);
 
-  await screen.getByRole("button", /^Agent See/).tap();
   await screen.getByRole("link", /^release\.md/).tap();
   await screen.getByRole("button", "Show rendered markdown").tap();
   await screen.getByText("Background for this release.", { exact: false }).waitFor();
