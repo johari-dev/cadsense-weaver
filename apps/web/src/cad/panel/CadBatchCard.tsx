@@ -92,7 +92,7 @@ function useFailureTitle() {
           case "checking":
             return gt`The changes could not be checked`;
           case "merging":
-            return gt`The changes were not merged`;
+            return gt`This merge did not go through`;
         }
       // Unreachable: every step returns above.
       case "stopped":
@@ -336,7 +336,13 @@ function DiscardButton(props: {
   const [asked, setAsked] = useState(props.batch);
   const [open, setOpen] = useState(false);
   const hasBranch = hasBranches(asked);
-  const landed = "mergedInto" in asked.state;
+  const { state } = asked;
+  const landed = "mergedInto" in state;
+  const mayHaveLanded = state._tag === "interrupted" && state.during === "merging";
+  const wasEdited =
+    state._tag === "failed" &&
+    state.failure._tag === "stopped" &&
+    state.failure.reason === "branch-changed";
   return (
     <>
       <Button
@@ -353,15 +359,22 @@ function DiscardButton(props: {
       <CadConfirm
         open={open}
         onOpenChange={setOpen}
-        title={hasBranch ? gt`Delete the temporary branch?` : gt`Go back to your draft?`}
-        description={
-          asked.state._tag === "interrupted" && asked.state.during === "merging"
-            ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. Your draft keeps its changes.`
+        title={
+          hasBranch && !mayHaveLanded
+            ? gt`Delete the temporary branch?`
+            : gt`Go back to your draft?`
+        }
+        description={[
+          mayHaveLanded
+            ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, the temporary branch is deleted and your draft keeps its changes.`
             : landed
               ? gt`What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.`
-              : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`
-        }
-        confirmLabel={hasBranch ? gt`Delete branch` : gt`Go back`}
+              : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
+          ...(wasEdited
+            ? [gt`Edits made on the temporary branch in Onshape are deleted with it.`]
+            : []),
+        ].join(" ")}
+        confirmLabel={hasBranch && !mayHaveLanded ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
         onConfirm={() => void props.actions.discard(asked)}
       />
@@ -540,23 +553,23 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
         </T>
       );
     case "branch-missing":
-      return <T>Someone deleted it in Onshape. Go back to your draft and apply again.</T>;
+      return <T>It was deleted in Onshape. Go back to your draft and apply again.</T>;
     case "branch-changed":
       return (
         <T>
-          Someone changed it in Onshape, so it no longer matches your draft. Go back to your draft
-          and apply again.
+          It was changed in Onshape, so it no longer matches your draft. Go back to your draft and
+          apply again.
         </T>
       );
     case "unexpected-result":
       return (
         <T>
-          Onshape accepted every change, but the temporary branch came out different. Go back to
-          your draft and apply again.
+          What is on the temporary branch is not what your draft asked for. Go back to your draft
+          and apply again.
         </T>
       );
     case "picks-unreadable":
-      return <T>Weaver could not read what some picks refer to. Trying again often helps.</T>;
+      return <T>Weaver could not read what some picks refer to. This happens now and then.</T>;
     case "pick-missing":
       return (
         <T>
@@ -586,7 +599,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                 text={[
                   gt`These features failed to rebuild in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
                   ...(isOnNewerMain(batch)
-                    ? [gt`Onshape also has newer edits that the draft does not have yet.`]
+                    ? [gt`Onshape may also have newer edits that the draft does not have yet.`]
                     : []),
                 ].join(" ")}
               />
@@ -651,13 +664,14 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
         >
           <p>
             {cadFailureText(failure.error, messages)}{" "}
-            {failure.during === "checking" ? (
+            {failure.during === "checking" && !hasNewerChanges(batch, props.draft) ? (
               <T>Every change is on the temporary branch, and trying again goes on from there.</T>
             ) : (
               <MainUntouched />
             )}
           </p>
           <CannotContinue batch={batch} draft={props.draft} />
+          <FailedOnNewerMain batch={batch} />
           {props.notices}
         </Card>
       );
@@ -679,6 +693,10 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           <p>
             <StoppedText reason={failure.reason} /> <MainUntouched />
           </p>
+          {failure.reason === "picks-unreadable" ? (
+            <CannotContinue batch={batch} draft={props.draft} />
+          ) : null}
+          <FailedOnNewerMain batch={batch} />
           {props.notices}
         </Card>
       );
@@ -721,8 +739,7 @@ export function CadBatchCard(props: BatchCardProps) {
           }
         >
           <p>
-            <T>Someone changed the same things in Onshape since you last synced.</T>{" "}
-            <MainUntouched />
+            <T>The same things changed in Onshape since you last synced.</T> <MainUntouched />
           </p>
           <ul tabIndex={0} aria-label={gt`Conflicts`} className={LIST_CLASS}>
             {state.conflicts.map((conflict) => (
@@ -800,7 +817,7 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              Your main workspace has the changes. Weaver has not confirmed yet that every feature
+              The merge is in your main workspace. Weaver has not confirmed yet that every feature
               still rebuilds there.
             </T>
           </p>
@@ -848,8 +865,8 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              Your main workspace has the changes. Fix them here and apply again, or restore the
-              earlier version from the document's history in Onshape.
+              The merge is in your main workspace. Fix what broke here and apply again, or restore
+              the earlier version from the document's history in Onshape.
             </T>
           </p>
           <ProblemList problems={state.problems} merged />
@@ -913,6 +930,11 @@ export function CadBatchCard(props: BatchCardProps) {
                   syncing={props.syncing}
                   actions={actions}
                   syncedAt={null}
+                  merged={{
+                    revision: batch.plan.draftRevision,
+                    mixed: true,
+                    savedMeanwhile: false,
+                  }}
                   unreadableEdits={props.unreadableEdits}
                 />
               )}

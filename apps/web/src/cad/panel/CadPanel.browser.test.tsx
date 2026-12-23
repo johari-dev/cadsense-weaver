@@ -172,10 +172,10 @@ const cleared = { branchWorkspaceId: null };
 /** What the user reads for each reason the server stopped. */
 const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], string> = {
   "rolled-back": "Move it to the end of the feature list in Onshape",
-  "branch-missing": "Someone deleted it in Onshape.",
-  "branch-changed": "Someone changed it in Onshape",
-  "unexpected-result": "the temporary branch came out different",
-  "picks-unreadable": "Trying again often helps.",
+  "branch-missing": "It was deleted in Onshape.",
+  "branch-changed": "It was changed in Onshape",
+  "unexpected-result": "not what your draft asked for",
+  "picks-unreadable": "This happens now and then.",
   "pick-missing": "pick it again",
 };
 
@@ -273,6 +273,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   merging: [{ show: during({ _tag: "merging" }), says: "This cannot be cancelled." }],
   "merged-unverified": [
     {
+      name: "merged-unverified-answer-lost",
+      show: during({ _tag: "merged-unverified", ...lost }),
+      says: "Your main workspace may have more or less than what was checked.",
+      next: "Check what happened",
+    },
+    {
       show: during({ _tag: "merged-unverified", ...merge }),
       says: "Weaver has not confirmed yet that every feature still rebuilds there.",
       next: "Check what happened",
@@ -319,6 +325,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
   ],
   "merged-broken": [
+    {
+      name: "merged-broken-with-other-edits",
+      show: during({ _tag: "merged-broken", ...raced, problems: [problem()] }),
+      says: "Where you both changed the same thing, only one version was kept.",
+      next: "Sync",
+    },
     {
       show: {
         ...during({ _tag: "merged-broken", ...merge, problems: [problem()] }),
@@ -714,7 +726,7 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await expect
     .element(dialog)
     .toMatchTextContent(/Weaver first looks whether the merge reached Onshape/);
-  await dialog.getByRole("button", { name: "Delete branch" }).click();
+  await dialog.getByRole("button", { name: "Go back" }).click();
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([
       { method: "discard", input: { seen: { state: "interrupted" } } },
@@ -725,11 +737,45 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await expect
     .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
     .toBeVisible();
+  // The draft may be the only full copy of what was merged, so a sync says what it would drop.
+  await button("Sync").click();
+  await expect
+    .element(dialog)
+    .toMatchTextContent(/Onshape may not have your version of everything you merged/);
+  await userEvent.keyboard("{Enter}");
   // The local copy now shows what main holds, so there is nothing left to warn about.
   await act(() => cad.set({ draft: synced }));
   await expect
     .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
     .not.toBeInTheDocument();
+});
+
+it("warns that edits on the temporary branch go with it, and puts a possible merge away", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(failed({ _tag: "stopped", reason: "branch-changed" }));
+  await using _app = await openPanel(WIDE);
+  await button("Back to draft").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/Edits made on the temporary branch in Onshape are deleted with it\./);
+  await userEvent.keyboard("{Enter}");
+  expect(cad.calls).toEqual([]);
+
+  // An edited draft cannot go on from where the check stopped, so nothing may suggest it.
+  const unreadable = batchOf({
+    _tag: "failed",
+    failure: { _tag: "stopped", reason: "picks-unreadable" },
+  });
+  await act(() => cad.set({ batch: unreadable, draft: draftOf(CHANGES, 9) }));
+  await expect.element(page.getByText(/so this cannot continue/)).toBeVisible();
+  await expect.element(button("Try again")).not.toBeInTheDocument();
+
+  await act(() =>
+    cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: true }, cleared), draft }),
+  );
+  await button("Done").click();
+  await expect.element(button("Apply")).toBeVisible();
 });
 
 it("counts only unreadable edits as lost when everything else was merged", async () => {
