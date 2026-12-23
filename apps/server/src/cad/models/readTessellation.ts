@@ -1,0 +1,244 @@
+// oxlint-disable effecttsgo/node-builtin-import -- runs in the plain Node process of cad-model-worker.ts.
+import * as NodeFS from "node:fs";
+import type { CadColor } from "@t3tools/contracts";
+
+/** One body's triangles, face by face. */
+export interface TessellatedBody {
+  readonly id: string;
+  readonly name: string;
+  readonly faces: Array<{ readonly id: string; readonly color: CadColor }>;
+  /** x, y, z for each vertex, in meters. No vertex belongs to two faces. */
+  readonly positions: Array<number>;
+  readonly normals: Array<number>;
+  /** Where each face's vertices end. */
+  readonly faceVertexEnds: Array<number>;
+  /** Three per triangle, counted from the body's first vertex. */
+  readonly indices: Array<number>;
+  /** Where each face's indices end. */
+  readonly faceEnds: Array<number>;
+}
+
+export interface TessellatedEdges {
+  readonly ids: Array<string>;
+  /** x, y, z for each point along each edge. */
+  readonly points: Array<number>;
+  /** Where each edge ends, in points. */
+  readonly ends: Array<number>;
+}
+
+const unreadable = (what: string) => new Error(`Onshape's response has an unexpected ${what}.`);
+const present = <T>(value: T | null | undefined, what: string): T => {
+  if (value === null || value === undefined) throw unreadable(what);
+  return value;
+};
+
+// The parts of glTF 2.0 that Onshape sends. Everything is optional because nothing checked it yet.
+interface Gltf {
+  readonly scene?: number;
+  readonly scenes?: ReadonlyArray<{ readonly nodes?: ReadonlyArray<number> }>;
+  readonly nodes?: ReadonlyArray<GltfNode>;
+  readonly meshes?: ReadonlyArray<{
+    readonly primitives?: ReadonlyArray<{
+      readonly mode?: number;
+      readonly attributes?: { readonly POSITION?: number; readonly NORMAL?: number };
+      readonly indices?: number;
+      readonly material?: number;
+    }>;
+  }>;
+  readonly materials?: ReadonlyArray<{
+    readonly pbrMetallicRoughness?: { readonly baseColorFactor?: ReadonlyArray<number> };
+  }>;
+  readonly accessors?: ReadonlyArray<{
+    readonly bufferView?: number;
+    readonly byteOffset?: number;
+    readonly componentType?: number;
+    readonly count?: number;
+    readonly type?: string;
+  }>;
+  readonly bufferViews?: ReadonlyArray<{
+    readonly buffer?: number;
+    readonly byteLength?: number;
+    readonly byteOffset?: number;
+    readonly byteStride?: number;
+  }>;
+}
+interface GltfNode {
+  readonly name?: string;
+  readonly mesh?: number;
+  readonly children?: ReadonlyArray<number>;
+  readonly matrix?: unknown;
+  readonly translation?: unknown;
+  readonly rotation?: unknown;
+  readonly scale?: unknown;
+  readonly extensions?: {
+    readonly PTC_onshape_metadata?: { readonly id?: ReadonlyArray<unknown> };
+  };
+}
+
+const GLB = 0x46546c67;
+const JSON_CHUNK = 0x4e4f534a;
+const BINARY_CHUNK = 0x004e4942;
+const TRIANGLES = 4;
+
+/** Reads a binary glTF that has a node for each face, named by Onshape's id, under one for its body. */
+export function readFaces(path: string): Array<TessellatedBody> {
+  const file = NodeFS.readFileSync(path);
+  if (file.length < 28 || file.readUInt32LE(0) !== GLB) throw unreadable("file type");
+  if (file.readUInt32LE(8) !== file.length) throw unreadable("length");
+  const binary = 28 + file.readUInt32LE(12);
+  if (binary > file.length || file.readUInt32LE(16) !== JSON_CHUNK) throw unreadable("layout");
+  const binaryLength = file.readUInt32LE(binary - 8);
+  if (binary + binaryLength > file.length || file.readUInt32LE(binary - 4) !== BINARY_CHUNK) {
+    throw unreadable("layout");
+  }
+  const gltf = JSON.parse(file.toString("utf8", 20, binary - 8)) as Gltf;
+
+  const wholeNumber = (value: number, what: string) => {
+    if (!Number.isInteger(value) || value < 0) throw unreadable(what);
+    return value;
+  };
+  /** Appends an accessor's numbers, each moved by `offset`. Vectors are floats, single numbers not. */
+  const read = (
+    accessorIndex: number | undefined,
+    width: 1 | 3,
+    into: Array<number>,
+    offset = 0,
+  ) => {
+    const accessor = present(gltf.accessors?.[present(accessorIndex, "accessor")], "accessor");
+    const view = present(gltf.bufferViews?.[present(accessor.bufferView, "view")], "view");
+    if (accessor.type !== (width === 1 ? "SCALAR" : "VEC3")) throw unreadable("accessor type");
+    const [size, number] = present(
+      (
+        {
+          5121: [1, (at: number) => file.readUInt8(at)],
+          5123: [2, (at: number) => file.readUInt16LE(at)],
+          5125: [4, (at: number) => file.readUInt32LE(at)],
+          5126: [4, (at: number) => file.readFloatLE(at)],
+        } as const
+      )[accessor.componentType as 5121 | 5123 | 5125 | 5126],
+      "number type",
+    );
+    if ((accessor.componentType === 5126) !== (width === 3)) throw unreadable("number type");
+    if ((view.buffer ?? 0) !== 0) throw unreadable("buffer");
+    const viewStart = wholeNumber(view.byteOffset ?? 0, "offset");
+    const viewLength = wholeNumber(present(view.byteLength, "length"), "length");
+    const skipped = wholeNumber(accessor.byteOffset ?? 0, "offset");
+    const count = wholeNumber(present(accessor.count, "count"), "count");
+    const stride = wholeNumber(view.byteStride ?? size * width, "stride");
+    const end = count === 0 ? 0 : skipped + (count - 1) * stride + size * width;
+    if (stride < size * width || end > viewLength || viewStart + viewLength > binaryLength) {
+      throw unreadable("accessor size");
+    }
+    const start = binary + viewStart + skipped;
+    for (let item = 0; item < count; item += 1) {
+      for (let part = 0; part < width; part += 1) {
+        const value = number(start + item * stride + part * size);
+        if (!Number.isFinite(value)) throw unreadable("number");
+        into.push(value + offset);
+      }
+    }
+    return count;
+  };
+
+  // The factors are sRGB as Onshape shows them, though glTF asks for linear ones.
+  const colorOf = (material: number | undefined): CadColor => {
+    const factor = gltf.materials?.[material ?? -1]?.pbrMetallicRoughness?.baseColorFactor;
+    const [red = 1, green = 1, blue = 1, alpha = 1] = factor ?? [];
+    const channel = (value: number) => Math.min(255, Math.max(0, Math.round(value * 255)));
+    return [channel(red), channel(green), channel(blue), channel(alpha)];
+  };
+
+  const bodies: Array<TessellatedBody> = [];
+  /** Onshape places every point itself, so a node that moves its mesh is one we would draw wrong. */
+  const nodeAt = (index: number) => {
+    const node = present(gltf.nodes?.[index], "node");
+    if (node.matrix ?? node.translation ?? node.rotation ?? node.scale) throw unreadable("move");
+    return node;
+  };
+  const visit = (node: GltfNode) => {
+    const children = (node.children ?? []).map(nodeAt);
+    const faces = children.filter((child) => child.mesh !== undefined);
+    if (faces.length > 0) {
+      const body: TessellatedBody = {
+        id: idOf(node),
+        name: node.name ?? "",
+        faces: [],
+        positions: [],
+        normals: [],
+        faceVertexEnds: [],
+        indices: [],
+        faceEnds: [],
+      };
+      for (const face of faces) {
+        let color = colorOf(undefined);
+        for (const primitive of present(gltf.meshes?.[face.mesh!]?.primitives, "mesh")) {
+          if ((primitive.mode ?? TRIANGLES) !== TRIANGLES) throw unreadable("mesh mode");
+          const first = body.positions.length / 3;
+          const vertices = read(primitive.attributes?.POSITION, 3, body.positions);
+          if (read(primitive.attributes?.NORMAL, 3, body.normals) !== vertices) {
+            throw unreadable("normal count");
+          }
+          const start = body.indices.length;
+          if (read(primitive.indices, 1, body.indices, first) % 3 !== 0)
+            throw unreadable("triangle");
+          for (let at = start; at < body.indices.length; at += 1) {
+            if (body.indices[at]! >= first + vertices) throw unreadable("vertex index");
+          }
+          color = colorOf(primitive.material);
+        }
+        body.faces.push({ id: idOf(face), color });
+        body.faceVertexEnds.push(body.positions.length / 3);
+        body.faceEnds.push(body.indices.length);
+      }
+      if (body.indices.length === 0) throw unreadable("body without triangles");
+      bodies.push(body);
+    } else if (node.mesh !== undefined) throw unreadable("face outside a body");
+    for (const child of children) if (child.mesh === undefined) visit(child);
+  };
+  const scene = present(gltf.scenes?.[gltf.scene ?? 0], "scene");
+  for (const root of scene.nodes ?? []) visit(nodeAt(root));
+  return bodies;
+}
+
+const idOf = (node: GltfNode) => {
+  const ids = node.extensions?.PTC_onshape_metadata?.id ?? [];
+  const [id] = ids;
+  if (ids.length !== 1 || typeof id !== "string" || id === "") throw unreadable("id");
+  return id;
+};
+
+interface EdgesResponse {
+  readonly errorEnum?: string;
+  readonly bodies?: ReadonlyArray<{
+    readonly id?: string;
+    readonly edges?: ReadonlyArray<{
+      readonly id?: string;
+      readonly vertices?: ReadonlyArray<{
+        readonly x?: number;
+        readonly y?: number;
+        readonly z?: number;
+      }>;
+    }>;
+  }>;
+}
+
+/** Reads the body of a `tessellatededges` response into edges by body id. */
+export function readEdges(path: string): Map<string, TessellatedEdges> {
+  const response = JSON.parse(NodeFS.readFileSync(path, "utf8")) as EdgesResponse;
+  if (response.errorEnum !== "NO_ERROR") throw unreadable("status");
+  return new Map(
+    present(response.bodies, "body list").map((body) => {
+      const edges: TessellatedEdges = { ids: [], points: [], ends: [] };
+      for (const edge of body.edges ?? []) {
+        const vertices = present(edge.vertices, "edge");
+        if (vertices.length === 0) throw unreadable("edge without points");
+        for (const { x, y, z } of vertices) {
+          edges.points.push(present(x, "point"), present(y, "point"), present(z, "point"));
+        }
+        edges.ids.push(present(edge.id, "edge id"));
+        edges.ends.push(edges.points.length / 3);
+      }
+      return [present(body.id, "body id"), edges];
+    }),
+  );
+}

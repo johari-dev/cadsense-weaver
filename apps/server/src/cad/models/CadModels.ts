@@ -1,27 +1,59 @@
 import {
+  type CadBatchInput,
+  CadBatchId,
+  type CadColor,
   type CadLocalError,
   type CadModelFile,
-  CadNotAvailableError,
-  type CadBatchInput,
-  type CadColor,
   type CadModelSource,
   type CadReadModelInput,
+  CadRequestError,
   type OnshapeFeatureId,
-  type OnshapeMicroversionId,
-  type ThreadId,
+  OnshapeMicroversionId,
+  ThreadId,
 } from "@t3tools/contracts";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as SqlClient from "effect/sql/SqlClient";
 
-/** Ready-to-draw model files. */
+import { issueCadModelUrl } from "../../assets/AssetAccess.ts";
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerConfig from "../../config.ts";
+import { forkParked } from "../../serverActivation.ts";
+import { cadModelPath } from "./modelPath.ts";
+import type { ModelDetails } from "./writeModelFile.ts";
+
+/** Past this, models no thread uses go at once. Models in use always stay. */
+const SIZE_LIMIT_BYTES = 2 * 1024 ** 3;
+/** A client may still be downloading the model that a sync just replaced. */
+const UNUSED_KEEP_MS = 24 * 60 * 60_000;
+
+/** Folders of builds in progress. */
+const BUILD_PREFIX = "build-";
+/** Far longer than any recorded part needs, so one stuck build cannot hold up the next forever. */
+const BUILD_TIMEOUT = "5 minutes";
+
+/** Ready-to-draw model files, one per distinct model, shared by the threads that show it. */
 export class CadModels extends Context.Service<
   CadModels,
   {
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
     /**
      * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
-     * keeps one synced model and one batch model side by side; each save replaces only its own kind.
+     * keeps one synced model and one batch model side by side; each save replaces only its own kind,
+     * and a failed one replaces nothing.
      */
     readonly save: (input: {
       readonly threadId: ThreadId;
@@ -41,10 +73,272 @@ export class CadModels extends Context.Service<
   }
 >()("t3/cad/models/CadModels") {}
 
-const notAvailable = () => Effect.fail(new CadNotAvailableError());
-
-export const layer = Layer.succeed(CadModels)({
-  read: notAvailable,
-  save: notAvailable,
-  dropBatch: notAvailable,
+const savedModel = {
+  modelId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  microversionId: OnshapeMicroversionId,
+};
+const ThreadModels = Schema.Struct({
+  threadId: ThreadId,
+  synced: Schema.NullOr(Schema.Struct(savedModel)),
+  batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
 });
+type ThreadModels = typeof ThreadModels.Type;
+const ThreadModelsJson = Schema.fromJsonString(ThreadModels);
+const encodeDetails = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeThreadModels = Schema.decodeUnknownEffect(ThreadModelsJson);
+const encodeThreadModels = Schema.encodeEffect(ThreadModelsJson);
+
+const make = Effect.gen(function* () {
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
+  const signer = yield* AssetSigner.AssetSigner;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const environment = yield* HostProcess.Environment;
+  const node = yield* HostProcess.ExecutablePath;
+  // A cleanup must not run between writing a model and recording who uses it.
+  const files = yield* Semaphore.make(1);
+  // One at a time: each may need hundreds of megabytes.
+  const builds = yield* Semaphore.make(1);
+
+  /** How often each batch's model was dropped, so a build that began before the last drop is not kept. */
+  const drops = new Map<CadBatchId, number>();
+  const dropsOf = (source: CadModelSource) =>
+    source._tag === "batch" ? (drops.get(source.batchId) ?? 0) : 0;
+
+  const modelPath = (modelId: string) => cadModelPath(path, stateDir, modelId);
+  const modelsDir = path.dirname(modelPath("any"));
+  const threadsDir = path.join(modelsDir, "threads");
+  const fromSource = import.meta.url.endsWith(".ts");
+  const worker = yield* path.fromFileUrl(
+    new URL(fromSource ? "../../cad-model-worker.ts" : "./cad-model-worker.mjs", import.meta.url),
+  );
+
+  // Hashed, because thread ids can hold characters that file names cannot.
+  const threadPath = (threadId: ThreadId) =>
+    digest
+      .digestHex(Digest.sha256, new TextEncoder().encode(threadId))
+      .pipe(Effect.map((hash) => path.join(threadsDir, `${hash}.json`)));
+  const readThreadModels = (filePath: string) =>
+    fs.readFileString(filePath).pipe(Effect.flatMap(decodeThreadModels));
+
+  /** Cleanup counts how long a file was unused from its modification time. */
+  const startUnusedAge = Effect.fnUntraced(function* (
+    models: ReadonlyArray<ThreadModels["synced"]>,
+  ) {
+    const now = (yield* Clock.currentTimeMillis) / 1000;
+    for (const model of models) {
+      if (model) yield* fs.utimes(modelPath(model.modelId), now, now).pipe(Effect.ignore);
+    }
+  });
+
+  /** Changes which models a thread uses. The file of one it stops using stays for a while. */
+  const update = Effect.fn("CadModels.update")(
+    function* (threadId: ThreadId, change: (models: ThreadModels) => ThreadModels) {
+      const recordPath = yield* threadPath(threadId);
+      const before = (yield* fs.exists(recordPath))
+        ? yield* readThreadModels(recordPath)
+        : { threadId, synced: null, batch: null };
+      const after = change(before);
+      if (after === before) return;
+      yield* writeFileStringAtomically({
+        filePath: recordPath,
+        contents: yield* encodeThreadModels(after),
+      });
+      yield* startUnusedAge([before.synced, before.batch]);
+    },
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
+
+  const describe = Effect.fn("CadModels.describe")(function* (
+    model: Pick<CadModelFile, "modelId" | "microversionId" | "source">,
+  ) {
+    const { size } = yield* fs.stat(modelPath(model.modelId));
+    const relativeUrl = yield* issueCadModelUrl(model.modelId).pipe(
+      Effect.provideService(AssetSigner.AssetSigner, signer),
+    );
+    return { ...model, relativeUrl, byteLength: Number(size) } satisfies CadModelFile;
+  });
+
+  /** Runs at startup, every hour and after each change. */
+  const cleanUp = Effect.gen(function* () {
+    if (!(yield* fs.exists(modelsDir))) return;
+    const now = yield* Clock.currentTimeMillis;
+    const deletedThreads = new Set(
+      (yield* sql<{ threadId: string }>`
+        SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NOT NULL
+      `).map((row) => row.threadId),
+    );
+    const used = new Set<string>();
+    const records = (yield* fs.exists(threadsDir)) ? yield* fs.readDirectory(threadsDir) : [];
+    for (const name of records) {
+      if (!name.endsWith(".json")) continue;
+      const filePath = path.join(threadsDir, name);
+      // Without knowing what every thread uses, no model is safe to delete, so a failure ends here.
+      const { threadId, synced, batch } = yield* readThreadModels(filePath);
+      if (deletedThreads.has(threadId)) {
+        yield* fs.remove(filePath);
+        yield* startUnusedAge([synced, batch]);
+      } else for (const model of [synced, batch]) if (model) used.add(modelPath(model.modelId));
+    }
+
+    const unused: Array<{ filePath: string; bytes: number; since: number }> = [];
+    let total = 0;
+    for (const { name, type } of yield* fs.readDirectoryEntries(modelsDir)) {
+      const filePath = path.join(modelsDir, name);
+      const info = yield* fs.stat(filePath);
+      const since = Option.getOrUndefined(info.mtime)?.getTime() ?? 0;
+      if (type === "Directory") {
+        // Only by age, because a build may be running in it.
+        if (name.startsWith(BUILD_PREFIX) && now - since >= UNUSED_KEEP_MS) {
+          yield* fs.remove(filePath, { recursive: true });
+        }
+        continue;
+      }
+      total += Number(info.size);
+      if (!used.has(filePath)) unused.push({ filePath, bytes: Number(info.size), since });
+    }
+    for (const { filePath, bytes, since } of unused.toSorted((a, b) => a.since - b.since)) {
+      if (total <= SIZE_LIMIT_BYTES && now - since < UNUSED_KEEP_MS) break;
+      yield* fs.remove(filePath);
+      total -= bytes;
+    }
+  }).pipe(
+    files.withPermit,
+    Effect.catchCause((cause) => Effect.logWarning("CAD model cleanup failed.", { cause })),
+    Effect.withSpan("CadModels.cleanUp"),
+  );
+
+  type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
+
+  /** Builds the file in `folder` and returns the hash of its bytes, or null if it cannot be drawn. */
+  const build = Effect.fn("CadModels.build")(function* (input: SaveInput, folder: string) {
+    const inFolder = (name: string) => path.join(folder, name);
+    const output = inFolder("model.cadm");
+    const details: ModelDetails = {
+      partColors: Object.fromEntries(input.partColors),
+      faceFeatureIds: Object.fromEntries(input.faceFeatureIds),
+    };
+    yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);
+    yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
+    yield* fs.writeFileString(inFolder("details.json"), yield* encodeDetails(details));
+    const { code, stdout, stderr } = yield* spawnAndCollect(
+      node,
+      ChildProcess.make(
+        node,
+        [
+          ...(fromSource ? ["--experimental-strip-types"] : []),
+          worker,
+          ...["faces.glb", "edges.json", "details.json", "model.cadm"].map(inFolder),
+        ],
+        { env: { ...environment, ELECTRON_RUN_AS_NODE: "1" } },
+      ),
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.timeout(BUILD_TIMEOUT),
+    );
+    if (code === 0) return { output, modelId: stdout.trim() };
+    yield* Effect.logError("Could not build a CAD model.", { code, stderr });
+    return null;
+  }, builds.withPermit);
+
+  /** Moves a finished file into place, unless the same one is there already. */
+  const publish = Effect.fn("CadModels.publish")(function* (output: string, target: string) {
+    const { size } = yield* fs.stat(output);
+    if ((yield* fs.exists(target)) && (yield* fs.stat(target)).size === size) return;
+    yield* fs.rename(output, target);
+    // Windows cannot open folders, and needs no sync for a rename to last.
+    yield* fs.open(modelsDir, { flag: "r" }).pipe(
+      Effect.flatMap((directory) => directory.sync),
+      Effect.scoped,
+      Effect.ignore,
+    );
+  });
+
+  const save = Effect.fn("CadModels.save")(
+    function* (input: SaveInput) {
+      const { threadId, source, microversionId } = input;
+      const dropsBefore = dropsOf(source);
+      yield* fs.makeDirectory(modelsDir, { recursive: true });
+      // Beside the models, so the finished file can be renamed into place.
+      const folder = yield* fs.makeTempDirectoryScoped({
+        directory: modelsDir,
+        prefix: BUILD_PREFIX,
+      });
+      const built = yield* build(input, folder);
+      if (built === null) return yield* new CadRequestError({ reason: "no-model" });
+      const { output, modelId } = built;
+      const file = yield* Effect.gen(function* () {
+        if (dropsOf(source) !== dropsBefore)
+          return yield* new CadRequestError({ reason: "no-model" });
+        yield* publish(output, modelPath(modelId));
+        // Last, because once it is recorded the save has happened.
+        const described = yield* describe({ modelId, microversionId, source });
+        yield* update(threadId, (models) =>
+          source._tag === "synced"
+            ? { ...models, synced: { modelId, microversionId } }
+            : { ...models, batch: { modelId, microversionId, batchId: source.batchId } },
+        );
+        return described;
+      }).pipe(files.withPermit);
+      yield* cleanUp;
+      return file;
+    },
+    Effect.scoped,
+    Effect.catchIf(
+      (error) => error._tag !== "CadRequestError",
+      (cause) =>
+        Effect.logError("Could not save a CAD model.", { cause }).pipe(
+          Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+        ),
+    ),
+  );
+
+  const dropBatch = Effect.fn("CadModels.dropBatch")(
+    function* ({ threadId, batchId }: CadBatchInput) {
+      yield* Effect.gen(function* () {
+        drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
+        yield* update(threadId, (models) =>
+          models.batch?.batchId === batchId ? { ...models, batch: null } : models,
+        );
+      }).pipe(files.withPermit);
+      yield* cleanUp;
+    },
+    Effect.catch((cause) =>
+      Effect.logError("Could not drop a batch's CAD model.", { cause }).pipe(
+        Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+      ),
+    ),
+  );
+
+  const read = Effect.fn("CadModels.read")(
+    function* ({ threadId, source }: CadReadModelInput) {
+      const recordPath = yield* threadPath(threadId);
+      if (!(yield* fs.exists(recordPath)))
+        return yield* new CadRequestError({ reason: "no-model" });
+      const { synced, batch } = yield* readThreadModels(recordPath);
+      const model =
+        source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;
+      if (model === null) return yield* new CadRequestError({ reason: "no-model" });
+      const { modelId, microversionId } = model;
+      return yield* describe({ modelId, microversionId, source });
+    },
+    Effect.catchIf(
+      (error) => error._tag !== "CadRequestError",
+      (cause) =>
+        Effect.logError("Could not read a thread's CAD model.", { cause }).pipe(
+          Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+        ),
+    ),
+  );
+
+  yield* forkParked(cleanUp.pipe(Effect.repeat(Schedule.spaced("1 hour"))));
+
+  return CadModels.of({ read, save, dropBatch });
+});
+
+export const layer = Layer.effect(CadModels, make);
