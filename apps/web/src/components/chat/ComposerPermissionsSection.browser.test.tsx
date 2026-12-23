@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { ComposerHandleContext } from "../../composerHandleContext";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PortalContainerContext } from "../ui/portal-container";
@@ -13,6 +14,7 @@ import {
   markOpenToPermissions,
   useComposerMenuProps,
 } from "./composerEventScope";
+import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPermissionsSection } from "./ComposerFooterControls";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
@@ -21,8 +23,8 @@ const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode))
 // Mirrors the overflow menu, which holds the Permissions section.
 function OverflowMenu() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
-  const composerMenuProps = useComposerMenuProps();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const composerMenuProps = useComposerMenuProps(triggerRef);
   return (
     <>
       <Menu onOpenChangeComplete={(open) => focusRequestedPermission(open, triggerRef.current)}>
@@ -65,6 +67,26 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
     .element(page.getByRole("menuitemradio", { name: "Supervised" }))
     .not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
+});
+
+it("leaves focus on the trigger after Shift+Tab out of the menu", async () => {
+  const focusAtEnd = vi.fn();
+  const composer = { current: { focusAtEnd } as unknown as ChatComposerHandle };
+  await using screen = await render(
+    <ComposerHandleContext value={composer}>
+      <OverflowMenu />
+    </ComposerHandleContext>,
+    { router: false }, // no routes involved
+  );
+  const trigger = screen.getByRole("button", { name: "More" });
+  await userEvent.tab();
+  await userEvent.keyboard("{ArrowDown}");
+  const supervised = page.getByRole("menuitemradio", { name: "Supervised" });
+  await expect.element(supervised).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(supervised).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+  expect(focusAtEnd).not.toHaveBeenCalled();
 });
 
 it("focuses the checked permission and navigates with Left and Right arrows in a thread pop-out", async () => {
