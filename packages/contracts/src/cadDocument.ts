@@ -1,0 +1,80 @@
+import * as Schema from "effect/Schema";
+
+import { IsoDateTime } from "./baseSchemas.ts";
+
+const onshapeId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{24}$/)).pipe(Schema.brand<Brand>(brand));
+
+export const OnshapeDocumentId = onshapeId("OnshapeDocumentId");
+export type OnshapeDocumentId = typeof OnshapeDocumentId.Type;
+export const OnshapeWorkspaceId = onshapeId("OnshapeWorkspaceId");
+export type OnshapeWorkspaceId = typeof OnshapeWorkspaceId.Type;
+export const OnshapeElementId = onshapeId("OnshapeElementId");
+export type OnshapeElementId = typeof OnshapeElementId.Type;
+export const OnshapeMicroversionId = onshapeId("OnshapeMicroversionId");
+export type OnshapeMicroversionId = typeof OnshapeMicroversionId.Type;
+export const OnshapeUserId = onshapeId("OnshapeUserId");
+export type OnshapeUserId = typeof OnshapeUserId.Type;
+
+/** Chosen by Onshape, or by us for a feature that exists only in the draft. May contain `/` and `+`. */
+export const OnshapeFeatureId = Schema.NonEmptyString.pipe(Schema.brand("OnshapeFeatureId"));
+export type OnshapeFeatureId = typeof OnshapeFeatureId.Type;
+
+/** One Part Studio in one workspace, as it was at one microversion. */
+export const CadPartStudioRef = Schema.Struct({
+  documentId: OnshapeDocumentId,
+  workspaceId: OnshapeWorkspaceId,
+  elementId: OnshapeElementId,
+  microversionId: OnshapeMicroversionId,
+});
+export type CadPartStudioRef = typeof CadPartStudioRef.Type;
+
+/** Types the fields we read and keeps every other field of Onshape's JSON for the write back. */
+const onshapeJson = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Json)]);
+
+export const OnshapeFeature = onshapeJson({
+  featureId: OnshapeFeatureId,
+  featureType: Schema.String,
+  name: Schema.String,
+  suppressed: Schema.optionalKey(Schema.Boolean),
+});
+export type OnshapeFeature = typeof OnshapeFeature.Type;
+
+export const OnshapeFeatureStatus = Schema.Literals(["OK", "INFO", "WARNING", "ERROR", "UNKNOWN"]);
+export type OnshapeFeatureStatus = typeof OnshapeFeatureStatus.Type;
+
+export const OnshapeVariable = onshapeJson({
+  name: Schema.String,
+  type: Schema.String,
+  /** What the user typed, such as `#width / 2`. */
+  expression: Schema.String,
+  /** What the expression evaluates to. */
+  value: Schema.String,
+});
+export type OnshapeVariable = typeof OnshapeVariable.Type;
+
+/**
+ * A Part Studio has one table of its own and one for each Variable Studio it references. Tables are
+ * for reading: to change a variable, edit the feature that defines it.
+ */
+export const OnshapeVariableTable = onshapeJson({ variables: Schema.Array(OnshapeVariable) });
+export type OnshapeVariableTable = typeof OnshapeVariableTable.Type;
+
+/** Describes a thread's local copy. A copy without one is an unfinished import. */
+export const CadManifest = Schema.Struct({
+  formatVersion: Schema.Literal(1),
+  name: Schema.String,
+  /** What the base feature list was read from. */
+  source: CadPartStudioRef,
+  /** Apply refuses to run as anyone else. */
+  accountId: OnshapeUserId,
+  /** Onshape rejects or upgrades a write whose versions differ from the feature list it came from. */
+  apiVersion: Schema.String,
+  serializationVersion: Schema.String,
+  libraryVersion: Schema.Int,
+  /** Shows which features were already failing before any edit. */
+  featureStatuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
+  syncedAt: IsoDateTime,
+});
+export type CadManifest = typeof CadManifest.Type;

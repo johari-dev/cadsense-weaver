@@ -1,4 +1,5 @@
 import {
+  CAD_WS_METHODS,
   CLIENT_GUARDED_RPC_SCOPES,
   clientRpcRequiredScopes,
   containsSecretReference,
@@ -130,6 +131,17 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
+  [CAD_WS_METHODS.subscribeSession]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.importPartStudio]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.sync]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.readDraft]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.updateDraft]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.subscribeLocalCopy]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.apply]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.merge]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.discard]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.subscribeBatch]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.readModel]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

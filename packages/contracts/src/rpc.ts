@@ -49,6 +49,12 @@ import {
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import {
+  CadBatchRpcGroup,
+  CadMirrorRpcGroup,
+  CadModelRpcGroup,
+  CadSessionRpcGroup,
+} from "./cadRpc.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -1104,4 +1110,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .merge(CadSessionRpcGroup, CadMirrorRpcGroup, CadBatchRpcGroup, CadModelRpcGroup)
+  .middleware(RpcScopeAuthorization);

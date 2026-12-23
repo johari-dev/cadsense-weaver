@@ -1,0 +1,58 @@
+import {
+  CAD_WS_METHODS,
+  CadBatchRpcGroup,
+  CadMirrorRpcGroup,
+  CadModelRpcGroup,
+  CadSessionRpcGroup,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as CadBatches from "./batch/CadBatches.ts";
+import * as CadMirror from "./mirror/CadMirror.ts";
+import * as CadModels from "./models/CadModels.ts";
+import * as OnshapeBridge from "./OnshapeBridge.ts";
+
+/** Built once per connection, so anything shared between clients lives in the services. */
+export const layer = Layer.mergeAll(
+  CadSessionRpcGroup.toLayer(
+    Effect.map(OnshapeBridge.OnshapeBridge, (bridge) =>
+      CadSessionRpcGroup.of({ [CAD_WS_METHODS.subscribeSession]: () => bridge.session }),
+    ),
+  ),
+  CadMirrorRpcGroup.toLayer(
+    Effect.map(CadMirror.CadMirror, (mirror) =>
+      CadMirrorRpcGroup.of({
+        [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
+        [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
+        [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
+        [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input),
+        [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
+      }),
+    ),
+  ),
+  CadBatchRpcGroup.toLayer(
+    Effect.map(CadBatches.CadBatches, (batches) =>
+      CadBatchRpcGroup.of({
+        [CAD_WS_METHODS.apply]: (input) => batches.apply(input),
+        [CAD_WS_METHODS.merge]: (input) => batches.merge(input),
+        [CAD_WS_METHODS.discard]: (input) => batches.discard(input),
+        [CAD_WS_METHODS.subscribeBatch]: (input) => batches.latest(input),
+      }),
+    ),
+  ),
+  CadModelRpcGroup.toLayer(
+    Effect.map(CadModels.CadModels, (models) =>
+      CadModelRpcGroup.of({
+        [CAD_WS_METHODS.readModel]: (input) => models.read(input),
+      }),
+    ),
+  ),
+);
+
+/** The CAD services behind the RPCs and the agent tools, one instance each for the whole server. */
+export const layerServices = CadBatches.layer.pipe(
+  Layer.provideMerge(CadMirror.layer),
+  Layer.provideMerge(CadModels.layer),
+  Layer.provideMerge(OnshapeBridge.layer),
+);

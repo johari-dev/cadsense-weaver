@@ -1,0 +1,160 @@
+import * as Schema from "effect/Schema";
+
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CadManifest,
+  CadPartStudioRef,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeFeatureStatus,
+  OnshapeMicroversionId,
+  OnshapeVariableTable,
+  OnshapeWorkspaceId,
+} from "./cadDocument.ts";
+import { OnshapeError } from "./cadOnshape.ts";
+
+/** One change to a feature list. Edits to the draft and the plan sent to Onshape use the same operations. */
+export const CadOperation = Schema.Union([
+  /**
+   * `feature.featureId` is a placeholder made here. Later features may refer to it, and the batch's
+   * `featureIds` gives the id Onshape chose instead.
+   */
+  Schema.TaggedStruct("add-feature", {
+    feature: OnshapeFeature,
+    /** Null puts it first. */
+    afterFeatureId: Schema.NullOr(OnshapeFeatureId),
+  }),
+  /** Replaces the feature that has the same `featureId`. */
+  Schema.TaggedStruct("update-feature", { feature: OnshapeFeature }),
+  Schema.TaggedStruct("delete-feature", { featureId: OnshapeFeatureId }),
+]);
+export type CadOperation = typeof CadOperation.Type;
+
+/** The local copy a user and an agent edit together. */
+export const CadDraft = Schema.Struct({
+  manifest: CadManifest,
+  /** In build order. */
+  baseFeatures: Schema.Array(OnshapeFeature),
+  workingFeatures: Schema.Array(OnshapeFeature),
+  /** As of the last sync, so they do not follow edits to `workingFeatures`. */
+  variableTables: Schema.Array(OnshapeVariableTable),
+  /** Goes up with every edit, sync and import, and never restarts within a thread. Writers send the one they read, so no one overwrites an edit unseen. */
+  revision: NonNegativeInt,
+  /** The difference between the two feature lists, in the order Apply would send it. */
+  operations: Schema.Array(CadOperation),
+  /** Why direct edits to the working files are not in this draft, which is the last valid one. */
+  workingFilesProblem: Schema.NullOr(Schema.String),
+});
+export type CadDraft = typeof CadDraft.Type;
+
+/** What Apply sends, fixed at the moment the user clicked it. */
+export const CadPlan = Schema.Struct({
+  source: CadPartStudioRef,
+  draftRevision: NonNegativeInt,
+  operations: Schema.Array(CadOperation),
+});
+export type CadPlan = typeof CadPlan.Type;
+
+/** A feature that did not rebuild cleanly, with what a person needs to find and fix it. */
+export const CadFeatureProblem = Schema.Struct({
+  featureId: OnshapeFeatureId,
+  name: Schema.String,
+  featureType: Schema.String,
+  status: OnshapeFeatureStatus,
+  /** Readable, null when Onshape gives no reason. */
+  reason: Schema.NullOr(Schema.String),
+  /** The parameter at fault, when Onshape names one. */
+  parameterId: Schema.NullOr(Schema.String),
+  /** The plan's operation that touched this feature. Null when a change elsewhere broke it. */
+  operationIndex: Schema.NullOr(NonNegativeInt),
+  /** It was already failing on the base, so the batch is not to blame. */
+  brokenBefore: Schema.Boolean,
+});
+export type CadFeatureProblem = typeof CadFeatureProblem.Type;
+
+const conflictFields = { featureId: OnshapeFeatureId, name: Schema.String };
+
+/** The draft and Onshape's main workspace changed the same thing since the last sync. */
+export const CadConflict = Schema.Union([
+  Schema.TaggedStruct("same-field", {
+    ...conflictFields,
+    /** A `parameterId`, or a field of the feature itself such as `suppressed`. */
+    field: Schema.String,
+    /** Each is absent where that side does not have the field. */
+    base: Schema.optionalKey(Schema.Json),
+    local: Schema.optionalKey(Schema.Json),
+    main: Schema.optionalKey(Schema.Json),
+  }),
+  /** One side deleted a feature that the other side edited. */
+  Schema.TaggedStruct("edit-versus-delete", {
+    ...conflictFields,
+    deletedBy: Schema.Literals(["local", "main"]),
+  }),
+]);
+export type CadConflict = typeof CadConflict.Type;
+
+export const CadBatchFailure = Schema.Union([
+  Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
+  /** Onshape answered, and refused. */
+  Schema.TaggedStruct("rejected", {
+    step: Schema.Literals(["create-branch", "operation", "check", "merge", "discard"]),
+    /** Set for the `operation` step only. */
+    operationIndex: Schema.NullOr(NonNegativeInt),
+    status: Schema.Int,
+    message: Schema.NullOr(Schema.String),
+  }),
+  Schema.TaggedStruct("onshape", { error: OnshapeError }),
+]);
+export type CadBatchFailure = typeof CadBatchFailure.Type;
+
+const mergedFields = {
+  /** The main the merge really used. Someone saved in between if it is not the batch's `checkedAgainst`. */
+  mergedInto: OnshapeMicroversionId,
+  /** Main after the merge. */
+  microversionId: OnshapeMicroversionId,
+};
+
+export const CadBatchState = Schema.Union([
+  /** Planned; Onshape has received nothing. */
+  Schema.TaggedStruct("draft", {}),
+  Schema.TaggedStruct("applying", { appliedOperations: NonNegativeInt }),
+  Schema.TaggedStruct("checking", {}),
+  /** Stopped before touching main. */
+  Schema.TaggedStruct("conflicted", { conflicts: Schema.Array(CadConflict) }),
+  /** `problems` holds only warnings and features that were broken before. */
+  Schema.TaggedStruct("ready-to-merge", { problems: Schema.Array(CadFeatureProblem) }),
+  /** Saved before the merge is sent, so a restart knows to look for its result. */
+  Schema.TaggedStruct("merging", {}),
+  /** Main has the changes, and its features have not been read back yet. */
+  Schema.TaggedStruct("merged-unverified", mergedFields),
+  /** Main has the changes, and everything that rebuilt before still does. */
+  Schema.TaggedStruct("merged", mergedFields),
+  /** Main has the changes, and features in it that worked before now fail. */
+  Schema.TaggedStruct("merged-broken", {
+    ...mergedFields,
+    problems: Schema.Array(CadFeatureProblem),
+  }),
+  /** Main does not have the changes. */
+  Schema.TaggedStruct("failed", { failure: CadBatchFailure }),
+  /** Contact was lost partway. What landed is unknown until Onshape is read again. */
+  Schema.TaggedStruct("interrupted", { during: Schema.Literals(["applying", "merging"]) }),
+  Schema.TaggedStruct("discarded", {}),
+]);
+export type CadBatchState = typeof CadBatchState.Type;
+
+export const CadBatchId = TrimmedNonEmptyString.pipe(Schema.brand("CadBatchId"));
+export type CadBatchId = typeof CadBatchId.Type;
+
+export const CadBatch = Schema.Struct({
+  batchId: CadBatchId,
+  plan: CadPlan,
+  state: CadBatchState,
+  /** The temporary branch this batch created, null while there is none. The only workspace it may delete. */
+  branchWorkspaceId: Schema.NullOr(OnshapeWorkspaceId),
+  /** The main microversion the branch was made from and checked against, null while there is no branch. */
+  checkedAgainst: Schema.NullOr(OnshapeMicroversionId),
+  /** Onshape's id for each added feature sent so far, by placeholder. */
+  featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
+  createdAt: IsoDateTime,
+});
+export type CadBatch = typeof CadBatch.Type;
