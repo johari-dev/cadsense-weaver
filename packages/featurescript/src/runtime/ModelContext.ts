@@ -180,6 +180,22 @@ export class ModelContext {
     this.oc = oc;
   }
 
+  /**
+   * A context that goes on from here on its own, between features: nothing that runs in either one
+   * shows in the other. The geometry is shared, which is safe because no state of it ever changes.
+   */
+  fork(): ModelContext {
+    const fork = new ModelContext(this.version, this.oc);
+    fork.state = this.state;
+    fork.exact = this.exact;
+    fork.lastActiveId = this.lastActiveId;
+    fork.nextToken = this.nextToken;
+    fork.instancesRun.push(...this.instancesRun);
+    for (const [id, status] of this.statuses) fork.statuses.set(id, status);
+    for (const [id, order] of this.started) fork.started.set(id, order);
+    return fork;
+  }
+
   get geometry(): GeometryState {
     return this.state.geometry;
   }

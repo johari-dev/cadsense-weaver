@@ -420,6 +420,8 @@ export interface ReplayFeature {
   readonly name: string;
   readonly featureType: string;
   readonly unreplayable: string | null;
+  /** Its function in the module: everything of the feature that decides what it makes. */
+  readonly source: string;
 }
 
 /**
@@ -434,7 +436,6 @@ export function featureListModule(
   isEnum: (name: string) => boolean,
   references: SketchReferences = new Map(),
 ): { readonly source: string; readonly features: readonly ReplayFeature[] } {
-  const functions: string[] = [];
   const current = (parameters: readonly ParameterJson[]) =>
     parameters.filter(
       (parameter) => kindOf(parameter) !== "ParameterEnum" || isEnum(parameter.enumName ?? ""),
@@ -465,11 +466,10 @@ export function featureListModule(
         problem = error.message;
         body = `throw ${literal(problem)};`;
       }
-      functions.push(written(body));
-      return { featureId, name, featureType, unreplayable: problem };
+      return { featureId, name, featureType, unreplayable: problem, source: written(body) };
     });
   return {
-    source: `${HEADER}${functions.join("\n\n")}\n`,
+    source: `${HEADER}${features.map((feature) => feature.source).join("\n\n")}\n`,
     features,
   };
 }

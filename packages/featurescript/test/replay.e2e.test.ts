@@ -8,6 +8,7 @@ import {
   type ParameterJson,
 } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
 /**
@@ -102,37 +103,6 @@ const wholeSketch = (sketch: string): ParameterJson => ({
     },
   ],
 });
-const choice = (parameterId: string, enumName: string, value: string): ParameterJson => ({
-  btType: "BTMParameterEnum-145",
-  parameterId,
-  enumName,
-  value,
-});
-const flag = (parameterId: string, value: boolean): ParameterJson => ({
-  btType: "BTMParameterBoolean-144",
-  parameterId,
-  value,
-});
-const amount = (parameterId: string, expression: string): ParameterJson => ({
-  btType: "BTMParameterQuantity-147",
-  parameterId,
-  expression,
-});
-const feature = (
-  featureId: string,
-  featureType: string,
-  parameters: readonly ParameterJson[],
-  more: Partial<FeatureJson> = {},
-): FeatureJson => ({
-  btType: "BTMFeature-134",
-  featureId,
-  featureType,
-  name: featureId,
-  namespace: "",
-  suppressed: false,
-  parameters,
-  ...more,
-});
 const sketch = (
   id: string,
   plane: Saved,
@@ -144,37 +114,6 @@ const sketch = (
     entities,
     constraints,
   });
-/** A line between two points and a circle, in millimeters. */
-const line = (id: string, [x1, y1]: [number, number], [x2, y2]: [number, number]) => {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  return {
-    btType: "BTMSketchCurveSegment-155",
-    entityId: id,
-    isConstruction: false,
-    startParam: 0,
-    endParam: length / 1000,
-    geometry: {
-      btType: "BTCurveGeometryLine-117",
-      pntX: x1 / 1000,
-      pntY: y1 / 1000,
-      dirX: (x2 - x1) / length,
-      dirY: (y2 - y1) / length,
-    },
-  };
-};
-const circle = (id: string, [x, y]: [number, number], radius: number) => ({
-  btType: "BTMSketchCurve-4",
-  entityId: id,
-  isConstruction: false,
-  geometry: {
-    btType: "BTCurveGeometryCircle-115",
-    radius: radius / 1000,
-    xCenter: x / 1000,
-    yCenter: y / 1000,
-    xDir: 1,
-    yDir: 0,
-  },
-});
 const extrude = (
   id: string,
   entities: ParameterJson,
@@ -1656,26 +1595,6 @@ export const third = function(context is Context, id is Id) { println(getVariabl
 
   // ---------------------------------------------------------------- features an agent wrote
 
-  const written = (parameterId: string, ...queries: string[]): ParameterJson => ({
-    btType: "BTMParameterQueryList-148",
-    parameterId,
-    queries: queries.map((queryString) => ({
-      btType: "BTMIndividualQuery-138",
-      queryString: `query=${queryString};`,
-    })),
-  });
-  /** A region pick that names just its sketch. */
-  const regionsOf = (featureId: string, filterInnerLoops?: boolean): ParameterJson => ({
-    btType: "BTMParameterQueryList-148",
-    parameterId: "entities",
-    queries: [
-      {
-        btType: "BTMIndividualSketchRegionQuery-140",
-        featureId,
-        ...(filterInnerLoops === undefined ? {} : { filterInnerLoops }),
-      },
-    ],
-  });
   const byId = (parameterId: string, ...deterministicIds: string[]): ParameterJson => ({
     btType: "BTMParameterQueryList-148",
     parameterId,
