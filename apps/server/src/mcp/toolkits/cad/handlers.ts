@@ -243,10 +243,16 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   cad_milestone: McpToolAccess.actsAsCaller(({ revision, name }) =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
+      // Edits in the working file that the draft refused are not in the milestone either.
+      const { workingFilesProblem } = yield* readDraft;
       const { featureCount } = yield* mirror
         .saveMilestone({ threadId: yield* threadId, revision, name }, "agent")
         .pipe(Effect.mapError(toFailure));
-      return { saved: name, features: featureCount };
+      return {
+        saved: name,
+        features: featureCount,
+        ...(workingFilesProblem === null ? {} : { warning: workingFilesProblem }),
+      };
     }),
   ),
 });

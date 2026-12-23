@@ -1427,6 +1427,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Jalon CAO enregistré",
+        "declined": "Refus d'enregistrer un jalon CAO",
+        "failed": "Impossible d'enregistrer un jalon CAO",
+        "inProgress": "Enregistrement d'un jalon CAO",
+        "other": "Enregistrement d'un jalon CAO",
+        "stopped": "Arrêt de l'enregistrement d'un jalon CAO"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

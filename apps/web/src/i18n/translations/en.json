@@ -1421,6 +1421,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Saved a CAD milestone",
+        "declined": "Declined to save a CAD milestone",
+        "failed": "Failed to save a CAD milestone",
+        "inProgress": "Saving a CAD milestone",
+        "other": "Saving a CAD milestone",
+        "stopped": "Stopped saving a CAD milestone"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

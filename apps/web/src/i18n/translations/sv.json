@@ -1417,6 +1417,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sparade en CAD-milstolpe",
+        "declined": "Avböjde att spara en CAD-milstolpe",
+        "failed": "Kunde inte spara en CAD-milstolpe",
+        "inProgress": "Sparar en CAD-milstolpe",
+        "other": "Sparar en CAD-milstolpe",
+        "stopped": "Slutade spara en CAD-milstolpe"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

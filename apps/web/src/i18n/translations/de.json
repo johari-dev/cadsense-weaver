@@ -1427,6 +1427,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD-Meilenstein gespeichert",
+        "declined": "Speichern eines CAD-Meilensteins abgelehnt",
+        "failed": "CAD-Meilenstein konnte nicht gespeichert werden",
+        "inProgress": "CAD-Meilenstein wird gespeichert",
+        "other": "CAD-Meilenstein wird gespeichert",
+        "stopped": "Speichern eines CAD-Meilensteins abgebrochen"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

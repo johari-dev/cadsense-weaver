@@ -1539,6 +1539,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zapisano kamień milowy CAD",
+        "declined": "Odrzucono zapis kamienia milowego CAD",
+        "failed": "Nie udało się zapisać kamienia milowego CAD",
+        "inProgress": "Zapisywanie kamienia milowego CAD",
+        "other": "Zapisywanie kamienia milowego CAD",
+        "stopped": "Zatrzymano zapis kamienia milowego CAD"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

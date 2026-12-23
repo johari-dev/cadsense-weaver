@@ -270,7 +270,8 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_milestone",
       "cad_read",
     ]);
-    for (const tool of listed.result.tools.filter(({ name }) => /edit|check/.test(name)))
+    const appliesNothing = ["cad_read", "cad_milestone"];
+    for (const tool of listed.result.tools.filter(({ name }) => !appliesNothing.includes(name)))
       expect(tool.description).toMatch(/only the user can apply/i);
     const asked = agent.copies.calls.length;
     yield* agent.call("cad_edit", {
@@ -279,6 +280,7 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
     });
     const { notChecked } = yield* agent.call("cad_check");
     expect(notChecked[0]).toContain("Whether Onshape rebuilds");
+    yield* agent.call("cad_milestone", { revision: 2, name: "Without the bore" });
     expect(agent.copies.calls).toHaveLength(asked);
   }),
 );

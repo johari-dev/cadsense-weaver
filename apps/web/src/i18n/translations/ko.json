@@ -1374,6 +1374,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD 마일스톤 저장 완료",
+        "declined": "CAD 마일스톤 저장 거부됨",
+        "failed": "CAD 마일스톤 저장 실패",
+        "inProgress": "CAD 마일스톤 저장 중",
+        "other": "CAD 마일스톤 저장 중",
+        "stopped": "CAD 마일스톤 저장 중지됨"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

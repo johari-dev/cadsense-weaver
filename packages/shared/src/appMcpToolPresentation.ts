@@ -145,6 +145,7 @@ const APP_MCP_TOOL_DEFINITIONS = {
   cad_edit: tool(["Edit", "Editing", "Edited", "the CAD draft"], "cad"),
   cad_view: tool(["Look at", "Looking at", "Looked at", "the CAD model"], "cad"),
   cad_check: tool(["Check", "Checking", "Checked", "the CAD draft"], "cad"),
+  cad_milestone: tool(["Save", "Saving", "Saved", "a CAD milestone"], "cad"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   tool_search: tool(["Search", "Searching", "Searched", "app tools"], "tool-search"),
 } satisfies Record<string, AppMcpToolDefinition>;
