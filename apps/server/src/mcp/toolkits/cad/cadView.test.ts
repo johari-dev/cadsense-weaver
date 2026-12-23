@@ -10,18 +10,23 @@ import {
   type CadPictureResult,
   CadRequestError,
   EnvironmentId,
+  OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeWorkspaceId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
@@ -80,6 +85,8 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
     branch: null as OnshapeMicroversionId | null,
     synced,
     batch: null as CadBatch | null,
+    /** Runs before a draft is read, as another holder of its lock would. */
+    beforeRead: Effect.void as Effect.Effect<void>,
     /** Why saved working files were refused. */
     problem: null as string | null,
     result: {} as Partial<Extract<CadPictureResult, { _tag: "drawn" }>>,
@@ -103,10 +110,13 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           Layer.succeed(CadMirror.CadMirror)({
             ...copies.mirror,
             readDraft: (input) =>
-              Effect.map(copies.mirror.readDraft(input), (read) => ({
-                ...read,
-                workingFilesProblem: world.problem,
-              })),
+              Effect.map(
+                Effect.andThen(world.beforeRead, copies.mirror.readDraft(input)),
+                (read) => ({
+                  ...read,
+                  workingFilesProblem: world.problem,
+                }),
+              ),
           }),
           Layer.succeed(CadModels.CadModels)({
             read: ({ threadId: of, source }) => {
@@ -463,17 +473,24 @@ live("does not claim to show every change when parts are left out", () =>
   }),
 );
 
-live("never draws the branch of another Part Studio", () =>
+live("never draws the branch of another Part Studio, workspace or document", () =>
   Effect.gen(function* () {
     const { look, edit, draft, world } = yield* connect();
     yield* edit(remove(plateIds.loft));
     const checked = checkedBatch(yield* draft);
-    const source = { ...checked.plan.source, elementId: OnshapeElementId.make("9".repeat(24)) };
-    world.batch = { ...checked, plan: { ...checked.plan, source } };
     world.branch = CHECKED;
-    const view = yield* look();
-    expect(view.modelId).toBe("thread-mine synced");
-    expect(view.caption).not.toContain("temporary branch");
+    const id = "9".repeat(24);
+    for (const other of [
+      { elementId: OnshapeElementId.make(id) },
+      { workspaceId: OnshapeWorkspaceId.make(id) },
+      { documentId: OnshapeDocumentId.make(id) },
+    ]) {
+      const source = { ...checked.plan.source, ...other };
+      world.batch = { ...checked, plan: { ...checked.plan, source } };
+      const view = yield* look();
+      expect(view.modelId, Object.keys(other).join()).toBe("thread-mine synced");
+      expect(view.caption).not.toContain("temporary branch");
+    }
   }),
 );
 
@@ -526,6 +543,20 @@ live("shows nothing of the last Part Studio for a part that was started here", (
     const result = yield* call();
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("this is a new part, only on this computer");
+  }),
+);
+
+live("answers within a minute, also when the draft itself cannot be read", () =>
+  Effect.gen(function* () {
+    const { call, world } = yield* connect();
+    const asked = yield* Deferred.make<void>();
+    world.beforeRead = Effect.andThen(Deferred.succeed(asked, undefined), Effect.never);
+    const looking = yield* Effect.forkChild(call());
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("55 seconds");
+    const result = yield* Fiber.join(looking);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("took too long");
   }),
 );
 

@@ -83,6 +83,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
   // An import can bring another Part Studio while the last one's branch is still open.
   const isOfDraft =
     batch?.plan.source.documentId === source.documentId &&
+    batch.plan.source.workspaceId === source.workspaceId &&
     batch.plan.source.elementId === source.elementId;
   const checked = batch && isOfDraft ? checkedVersion(batch) : null;
   // Saved files that the draft refused hold edits that nothing else here can list.
