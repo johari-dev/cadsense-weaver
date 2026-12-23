@@ -38,7 +38,7 @@ export const CadDraft = Schema.Struct({
   workingFeatures: Schema.Array(OnshapeFeature),
   /** As of the last sync, so they do not follow edits to `workingFeatures`. */
   variableTables: Schema.Array(OnshapeVariableTable),
-  /** Goes up with every edit and sync. Writers send the one they read, so no one overwrites an edit unseen. */
+  /** Goes up with every edit, sync and import, and never restarts within a thread. Writers send the one they read, so no one overwrites an edit unseen. */
   revision: NonNegativeInt,
   /** The difference between the two feature lists, in the order Apply would send it. */
   operations: Schema.Array(CadOperation),
@@ -97,7 +97,7 @@ export const CadBatchFailure = Schema.Union([
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
   /** Onshape answered, and refused. */
   Schema.TaggedStruct("rejected", {
-    step: Schema.Literals(["create-branch", "operation", "check", "merge"]),
+    step: Schema.Literals(["create-branch", "operation", "check", "merge", "discard"]),
     /** Set for the `operation` step only. */
     operationIndex: Schema.NullOr(NonNegativeInt),
     status: Schema.Int,
