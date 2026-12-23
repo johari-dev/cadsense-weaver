@@ -4203,13 +4203,15 @@
   "0ff098528b476c91": "Den här versionen av appen kan inte göra det här ännu.",
   "8edf81fc41a4fafd": "Du är utloggad från Onshape. Logga in för att fortsätta.",
   "b9b28f2f7853bc91": "Den här Part Studio öppnades med ett annat Onshape-konto. Logga in med det kontot.",
-  "63dc04bc3825c624": "Onshape blockerade Weavers begäran. Öppna Onshape och försök sedan igen.",
-  "7721b2f40e266eba": "Onshape tar inte emot fler förfrågningar just nu. Öppna Onshape och försök sedan igen.",
   "4576155d41be55a0": [
     "Onshape begränsar antalet begäranden. Försök igen om ",
     ["minutes"],
     " min."
   ],
+  "bbd9e79a80db6c9a": "Onshape blockerade Weavers begäran.",
+  "d8c4925329e074a3": "Onshape tar inte emot fler förfrågningar just nu.",
+  "458d38b6590dcbe3": "Öppna Onshape från Weavers skrivbordsapp och försök sedan igen.",
+  "af8be74c3ae6242e": "Öppna Onshape och försök sedan igen.",
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
@@ -7393,16 +7395,6 @@
   "387dffeecc0648ee": "Lägg till en enhet, till exempel 6 mm eller 0.25 in.",
   "235da07186d2f9bd": "Före:",
   "5e23ec9df03ed48a": "Inga ändringar",
-  "999f23e3d03f1bde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ändring"],
-        "other": [["count"], " ändringar"]
-      }
-    ]
-  ],
   "616ec985c9a18180": ["Lägg till ", ["name"]],
   "986396403faa7eb8": "I sidled, från origo",
   "d777633e2c021d59": "I höjdled, från origo",

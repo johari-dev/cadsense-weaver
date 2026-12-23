@@ -4462,13 +4462,15 @@
   "0ff098528b476c91": "Ta wersja aplikacji jeszcze tego nie potrafi.",
   "8edf81fc41a4fafd": "Nie jesteś zalogowany(-a) do Onshape. Zaloguj się, aby kontynuować.",
   "b9b28f2f7853bc91": "To Part Studio otwarto z innego konta Onshape. Zaloguj się na tamto konto.",
-  "63dc04bc3825c624": "Onshape zablokował żądanie Weavera. Otwórz Onshape, a potem spróbuj ponownie.",
-  "7721b2f40e266eba": "Onshape nie przyjmuje teraz więcej żądań. Otwórz Onshape, a potem spróbuj ponownie.",
   "4576155d41be55a0": [
     "Onshape ogranicza liczbę żądań. Spróbuj ponownie za ",
     ["minutes"],
     " min."
   ],
+  "bbd9e79a80db6c9a": "Onshape zablokował żądanie Weavera.",
+  "d8c4925329e074a3": "Onshape nie przyjmuje teraz więcej żądań.",
+  "458d38b6590dcbe3": "Otwórz Onshape w aplikacji desktopowej Weaver, a potem spróbuj ponownie.",
+  "af8be74c3ae6242e": "Otwórz Onshape, a potem spróbuj ponownie.",
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",
@@ -7833,18 +7835,6 @@
   "387dffeecc0648ee": "Dodaj jednostkę, na przykład 6 mm lub 0.25 in.",
   "235da07186d2f9bd": "Wcześniej:",
   "5e23ec9df03ed48a": "Brak zmian",
-  "999f23e3d03f1bde": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " zmiany"],
-        "many": [["count"], " zmian"],
-        "one": [["count"], " zmiana"],
-        "other": [["count"], " zmiany"]
-      }
-    ]
-  ],
   "616ec985c9a18180": ["Dodaj ", ["name"]],
   "986396403faa7eb8": "W poziomie, od początku układu",
   "d777633e2c021d59": "W pionie, od początku układu",

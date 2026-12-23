@@ -858,6 +858,13 @@ it("offers to open Onshape only when that is what ends the wait", async () => {
     await button("Open Onshape").click();
     expect(openOnshape).toHaveBeenCalledOnce();
   }
+
+  // Only the desktop app can end the wait, so a browser says so and offers no button.
+  Object.assign(cadPanelSlots, { signIn: null });
+  cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
+  await button("Apply").click();
+  await expect.element(alert).toMatchTextContent(/Open Onshape from Weaver's desktop app/);
+  await expect.element(button("Open Onshape")).not.toBeInTheDocument();
 });
 
 it("counts only unreadable edits as lost when everything else was merged", async () => {

@@ -3925,8 +3925,7 @@
       "count",
       "plural",
       {
-        "one": [["count"], " 项更改"],
-        "other": [["count"], " 项更改"]
+        "other": [["count"], " 处更改"]
       }
     ]
   ],
@@ -4001,9 +4000,11 @@
   "0ff098528b476c91": "此版本的应用尚不支持此操作。",
   "8edf81fc41a4fafd": "你已退出 Onshape。请登录后继续。",
   "b9b28f2f7853bc91": "此 Part Studio 是用另一个 Onshape 账户打开的。请用该账户登录。",
-  "63dc04bc3825c624": "Onshape 阻止了 Weaver 的请求。请打开 Onshape，然后重试。",
-  "7721b2f40e266eba": "Onshape 目前不再接受更多请求。请打开 Onshape，然后重试。",
   "4576155d41be55a0": ["Onshape 正在限制请求。请在 ", ["minutes"], " 分钟后重试。"],
+  "bbd9e79a80db6c9a": "Onshape 阻止了 Weaver 的请求。",
+  "d8c4925329e074a3": "Onshape 目前不再接受更多请求。",
+  "458d38b6590dcbe3": "请从 Weaver 桌面应用打开 Onshape，然后重试。",
+  "af8be74c3ae6242e": "请打开 Onshape，然后重试。",
   "09095266e0bbf81e": "Onshape 已有变化，此应用尚不支持。请更新应用。",
   "57888a4f9d4a1c33": "此 Part Studio 过大，Weaver 无法加载。",
   "1af1121a289137bd": "Weaver 无法连接 Onshape。请检查网络连接。",
@@ -7040,15 +7041,6 @@
   "387dffeecc0648ee": "请加上单位，例如 6 mm 或 0.25 in。",
   "235da07186d2f9bd": "之前：",
   "5e23ec9df03ed48a": "无更改",
-  "999f23e3d03f1bde": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 处更改"]
-      }
-    ]
-  ],
   "616ec985c9a18180": ["添加 ", ["name"]],
   "986396403faa7eb8": "横向，距原点",
   "d777633e2c021d59": "纵向，距原点",

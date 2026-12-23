@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { cadPanelSlots } from "./slots";
 
 const isCadError = Schema.is(CadError);
 
@@ -69,16 +70,21 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
         msg("This Part Studio was opened with another Onshape account. Sign in with that one."),
       );
     case "OnshapeBlockedError":
-      if (error.reason === "blocked") {
-        return resolve(msg("Onshape blocked Weaver's request. Open Onshape, then try again."));
+      if (error.reason === "limited" && error.retryAfterSeconds !== undefined) {
+        return resolve(
+          msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
+        );
       }
-      return error.retryAfterSeconds === undefined
-        ? resolve(
-            msg("Onshape is not taking more requests right now. Open Onshape, then try again."),
-          )
-        : resolve(
-            msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
-          );
+      return `${resolve(
+        error.reason === "blocked"
+          ? msg("Onshape blocked Weaver's request.")
+          : msg("Onshape is not taking more requests right now."),
+      )} ${resolve(
+        // Opening it anywhere but in the desktop app does not let Weaver send requests again.
+        cadPanelSlots.signIn === null
+          ? msg("Open Onshape from Weaver's desktop app, then try again.")
+          : msg("Open Onshape, then try again."),
+      )}`;
     case "OnshapeVersionMismatchError":
       return resolve(
         msg("Onshape has changed and this app does not support it yet. Update the app."),
@@ -91,8 +97,8 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
 }
 
 /**
- * Weaver sends Onshape nothing more until the user opens it: after a block, and after a limit that does
- * not say when it ends. A limit that does ends on its own.
+ * The user has to open Onshape before it takes requests again: after a block, and after a limit that
+ * does not say when it ends. A limit that does ends on its own.
  */
 export const needsOnshapeOpened = (error: unknown): boolean =>
   isCadError(error) &&

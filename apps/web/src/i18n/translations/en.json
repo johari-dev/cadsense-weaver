@@ -4171,9 +4171,11 @@
   "0ff098528b476c91": "This version of the app cannot do this yet.",
   "8edf81fc41a4fafd": "You are signed out of Onshape. Sign in to continue.",
   "b9b28f2f7853bc91": "This Part Studio was opened with another Onshape account. Sign in with that one.",
-  "63dc04bc3825c624": "Onshape blocked Weaver's request. Open Onshape, then try again.",
-  "7721b2f40e266eba": "Onshape is not taking more requests right now. Open Onshape, then try again.",
   "4576155d41be55a0": ["Onshape is limiting requests. Try again in ", ["minutes"], " min."],
+  "bbd9e79a80db6c9a": "Onshape blocked Weaver's request.",
+  "d8c4925329e074a3": "Onshape is not taking more requests right now.",
+  "458d38b6590dcbe3": "Open Onshape from Weaver's desktop app, then try again.",
+  "af8be74c3ae6242e": "Open Onshape, then try again.",
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
   "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver could not reach Onshape. Check your connection.",
@@ -7344,16 +7346,6 @@
   "387dffeecc0648ee": "Add a unit, such as 6 mm or 0.25 in.",
   "235da07186d2f9bd": "Before:",
   "5e23ec9df03ed48a": "No changes",
-  "999f23e3d03f1bde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " change"],
-        "other": [["count"], " changes"]
-      }
-    ]
-  ],
   "616ec985c9a18180": ["Add ", ["name"]],
   "986396403faa7eb8": "Across, from the origin",
   "d777633e2c021d59": "Up, from the origin",

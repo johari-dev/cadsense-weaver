@@ -16,7 +16,7 @@ import { textDirection } from "../../textDirection";
 import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
-import { cadFailureText } from "./cadErrorText";
+import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import {
   hasBranches,
   isCopyBehind,
@@ -663,7 +663,10 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           title={title}
           buttons={
             <>
-              <OpenOnshapeButton error={failure.error} />
+              {/* A refused "Back to draft" brings its own button. */}
+              {needsOnshapeOpened(props.actions.failed?.error) ? null : (
+                <OpenOnshapeButton error={failure.error} />
+              )}
               <ResumeButton {...props} label={gt`Try again`} />
               {back}
             </>
