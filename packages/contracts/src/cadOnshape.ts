@@ -1,0 +1,119 @@
+import * as Schema from "effect/Schema";
+
+import { OnshapeUserId } from "./cadDocument.ts";
+
+/** Both routes must speak this version. */
+export const OnshapeApiVersion = Schema.Literal("v17");
+export type OnshapeApiVersion = typeof OnshapeApiVersion.Type;
+
+const callFields = {
+  /** Below `/api/<version>`, with ids already percent-encoded and no `.` or `..` segments. */
+  path: Schema.String.check(Schema.isPattern(/^(?:\/(?!(?:\.|%2e){1,2}(?:\/|$))[^/?#\\\s]+)+$/i)),
+  query: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+};
+
+/**
+ * A call to Onshape, failing with `OnshapeWrongAccountError` unless `accountId` is signed in. Only a
+ * read may omit it, before the account is known. The caller names the route because the same GET belongs to either one:
+ * `apply` covers everything from Apply to Merge or Discard, `read` covers the rest and cannot write.
+ */
+export const OnshapeCall = Schema.Union([
+  Schema.Struct({
+    ...callFields,
+    route: Schema.Literal("read"),
+    accountId: Schema.optionalKey(OnshapeUserId),
+    method: Schema.Literal("GET"),
+  }),
+  Schema.Struct({
+    ...callFields,
+    route: Schema.Literal("apply"),
+    accountId: OnshapeUserId,
+    method: Schema.Literals(["GET", "POST", "DELETE"]),
+    body: Schema.optionalKey(Schema.Json),
+  }),
+]);
+export type OnshapeCall = typeof OnshapeCall.Type;
+
+/** Any answer Onshape gave, including 4xx, unless it means one of the errors below. */
+export const OnshapeResponse = Schema.Struct({
+  status: Schema.Int,
+  headers: Schema.Struct({
+    "x-api-version": Schema.optionalKey(Schema.String),
+    "x-rate-limit-remaining": Schema.optionalKey(Schema.String),
+  }),
+  /** Parsed JSON, absent when empty. Not validated here: tessellation bodies are too large to walk twice. */
+  body: Schema.optionalKey(Schema.Unknown),
+});
+export type OnshapeResponse = typeof OnshapeResponse.Type;
+
+/** Signed out is an ordinary state to show, not an error. */
+export const OnshapeSession = Schema.Union([
+  Schema.TaggedStruct("signed-out", {}),
+  Schema.TaggedStruct("signed-in", { accountId: OnshapeUserId, name: Schema.String }),
+]);
+export type OnshapeSession = typeof OnshapeSession.Type;
+
+export class OnshapeSignedOutError extends Schema.TaggedError<OnshapeSignedOutError>()(
+  "OnshapeSignedOutError",
+  {},
+) {
+  override get message() {
+    return "Sign in to Onshape to continue.";
+  }
+}
+
+export class OnshapeWrongAccountError extends Schema.TaggedError<OnshapeWrongAccountError>()(
+  "OnshapeWrongAccountError",
+  { expected: OnshapeUserId, actual: OnshapeUserId },
+) {
+  override get message() {
+    return "This model was imported with a different Onshape account. Sign in with that account to continue.";
+  }
+}
+
+/** Onshape refused to serve us; `limited` is a 402 or 429. Stop calling it until the user acts:
+ * `retryAfterSeconds` is there to show them, not to retry on. */
+export class OnshapeBlockedError extends Schema.TaggedError<OnshapeBlockedError>()(
+  "OnshapeBlockedError",
+  {
+    reason: Schema.Literals(["blocked", "limited"]),
+    retryAfterSeconds: Schema.optionalKey(Schema.Number),
+  },
+) {
+  override get message() {
+    return this.reason === "limited"
+      ? "Onshape is limiting requests. Try again later."
+      : "Onshape blocked this request.";
+  }
+}
+
+export class OnshapeVersionMismatchError extends Schema.TaggedError<OnshapeVersionMismatchError>()(
+  "OnshapeVersionMismatchError",
+  { expected: Schema.String, actual: Schema.String },
+) {
+  override get message() {
+    return `Onshape now uses API ${this.actual}, but this app supports ${this.expected}. Update the app to apply changes.`;
+  }
+}
+
+/** Carries no cause: a transport error can hold session headers, and this reaches clients and saved batches. */
+export class OnshapeUnavailableError extends Schema.TaggedError<OnshapeUnavailableError>()(
+  "OnshapeUnavailableError",
+  {
+    /** False only when Onshape cannot have received the call. Otherwise a write may have landed: check before retrying it. */
+    maybeSent: Schema.Boolean,
+  },
+) {
+  override get message() {
+    return "Onshape could not be reached.";
+  }
+}
+
+export const OnshapeError = Schema.Union([
+  OnshapeSignedOutError,
+  OnshapeWrongAccountError,
+  OnshapeBlockedError,
+  OnshapeVersionMismatchError,
+  OnshapeUnavailableError,
+]);
+export type OnshapeError = typeof OnshapeError.Type;

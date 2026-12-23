@@ -175,6 +175,7 @@ export function resolveActiveReferenceCopyTarget(
         break;
       }
       case "subagents":
+      case "cad":
         break;
     }
   }

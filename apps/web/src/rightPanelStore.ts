@@ -8,7 +8,7 @@ import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
-const RIGHT_PANEL_KINDS = ["files", "file", "preview", "subagents", "thread"] as const;
+const RIGHT_PANEL_KINDS = ["files", "file", "preview", "subagents", "thread", "cad"] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
 export type FileTabMode = "preview" | "kept";
@@ -34,6 +34,7 @@ export type RightPanelSurface =
       folderTrail?: string;
     }
   | { id: "subagents"; kind: "subagents" }
+  | { id: "cad"; kind: "cad" }
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
@@ -160,8 +161,14 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
   popoverOpen: false,
 };
 
-const singletonSurface = (kind: "files" | "subagents"): RightPanelSurface =>
-  kind === "files" ? { id: "files", kind } : { id: "subagents", kind };
+const SINGLETON_SURFACES = {
+  files: { id: "files", kind: "files" },
+  subagents: { id: "subagents", kind: "subagents" },
+  cad: { id: "cad", kind: "cad" },
+} as const satisfies Record<string, RightPanelSurface>;
+
+const singletonSurface = (kind: keyof typeof SINGLETON_SURFACES): RightPanelSurface =>
+  SINGLETON_SURFACES[kind];
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId

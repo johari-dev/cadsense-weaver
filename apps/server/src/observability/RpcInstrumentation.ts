@@ -1,4 +1,9 @@
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
+import {
+  CAD_WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
+  type WsRpcGroup,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -112,6 +117,17 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [CAD_WS_METHODS.subscribeSession]: "cad",
+  [CAD_WS_METHODS.importPartStudio]: "cad",
+  [CAD_WS_METHODS.sync]: "cad",
+  [CAD_WS_METHODS.readDraft]: "cad",
+  [CAD_WS_METHODS.updateDraft]: "cad",
+  [CAD_WS_METHODS.subscribeLocalCopy]: "cad",
+  [CAD_WS_METHODS.apply]: "cad",
+  [CAD_WS_METHODS.merge]: "cad",
+  [CAD_WS_METHODS.discard]: "cad",
+  [CAD_WS_METHODS.subscribeBatch]: "cad",
+  [CAD_WS_METHODS.readModel]: "cad",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

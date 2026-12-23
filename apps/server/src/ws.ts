@@ -31,6 +31,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import {
+  CAD_WS_METHODS,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -106,6 +107,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as CadRpc from "./cad/CadRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -998,6 +1000,8 @@ const OrchestrationDispatchWsRpcGroup = pickServerWsRpcGroup(ORCHESTRATION_DISPA
 const WORKSPACE_WS_RPC_TAGS = [WS_METHODS.projectsListEntries] as const;
 const WorkspaceWsRpcGroup = pickServerWsRpcGroup(WORKSPACE_WS_RPC_TAGS);
 
+const CAD_WS_RPC_TAGS = Object.values(CAD_WS_METHODS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1005,6 +1009,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_READ_WS_RPC_TAGS,
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...WORKSPACE_WS_RPC_TAGS,
+  ...CAD_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1012,7 +1017,8 @@ type ExtractedWsRpcTag =
   | (typeof AUTH_ACCESS_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
-  | (typeof WORKSPACE_WS_RPC_TAGS)[number];
+  | (typeof WORKSPACE_WS_RPC_TAGS)[number]
+  | (typeof CAD_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -2507,6 +2513,7 @@ const layerWsRpc = (
     layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({ currentSession }),
     layerWorkspaceWsRpc,
+    CadRpc.layer,
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
