@@ -52,7 +52,8 @@ describe("Variable feature", () => {
         const any = getVariable(context, "any");
         setVariable(context, "anyThreeMm", any[2].three / millimeter);
         setVariable(context, "anyIsArray", any is array && size(any) == 3 && any[1] == "two");
-        setVariable(context, "description", getAllVariablesAndDescriptions(context).any.description);`,
+        setVariable(context, "description", getAllVariablesAndDescriptions(context).any.description);
+        setVariable(context, "numFromAll", getAllVariables(context).num);`,
       },
     ]);
     expect(run.features.map((feature) => feature.fault?.message ?? feature.status)).toEqual([
@@ -69,6 +70,7 @@ describe("Variable feature", () => {
     expect(numberVariable(run, "anyThreeMm")).toBeCloseTo(76.2, 9);
     expect(variable(run, "anyIsArray")).toBe(true);
     expect(variable(run, "description")).toBe("a mixed array");
+    expect(numberVariable(run, "numFromAll")).toBe(7);
     // 25 mm cube from the length variable.
     expect(solidVolumes(run)).toHaveLength(1);
     expect(solidVolumes(run)[0]).toBeCloseTo(15625, 6);
@@ -99,7 +101,17 @@ describe("Variable feature", () => {
   });
 
   it("warns VARIABLE_CANNOT_EVALUATE when an Any variable has no value", () => {
-    const run = studio.run([assign({ name: '"empty"', variableType: "VariableType.ANY" })]);
+    const run = studio.run([
+      assign({ name: '"empty"', variableType: "VariableType.ANY" }),
+      {
+        body: `const status = getFeatureStatus(context, makeId("Feature1"));
+        setVariable(context, "type", toString(status.statusType));
+        setVariable(context, "enum", toString(status.statusEnum));`,
+      },
+    ]);
+    // A later feature reads the same status.
+    expect(variable(run, "type")).toBe("WARNING");
+    expect(variable(run, "enum")).toBe("VARIABLE_CANNOT_EVALUATE");
     expect(run.features[0]).toMatchObject({
       status: "WARNING",
       statusEnum: "VARIABLE_CANNOT_EVALUATE",
