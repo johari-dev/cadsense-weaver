@@ -256,7 +256,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   const refuseOnLocal = () =>
     setNotice(
-      gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`,
+      draft.manifest === null
+        ? gt`This tool needs a shape from Onshape. You can use it once this part has been merged there.`
+        : gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`,
     );
   const chooseTool = (kind: FeatureToolKind | null) => {
     if (kind !== null && local !== null) return refuseOnLocal();

@@ -1757,6 +1757,12 @@ it("asks about features only on a part Onshape has never seen", async () => {
     edgeIds: [],
     leftOut: 0,
   });
+  await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  // There is no Main to choose.
+  await screen.getByRole("button", { name: "Add hole" }).click({ force: true });
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/once this part has been merged there/);
 });
 
 const isBore = ({ featureId }: OnshapeFeature) => featureId === BORE;
