@@ -80,6 +80,12 @@ function describeModel(
       // The fixed share separates parts that sit close together, such as a bearing on its shaft.
       return add([0, 0, 0], offset, length > 1e-9 ? 0.8 + (diagonal * 0.2) / length : 0);
     }),
+    /** Whether no face of a part can be seen. Its edges still can, because they are drawn regardless. */
+    invisible: header.parts.map(({ mesh, color, faceColors }) => {
+      const isPainted =
+        new Set(faceColors.map(({ face }) => face)).size === header.meshes[mesh]!.faces.count;
+      return (isPainted || color[3] === 0) && faceColors.every((paint) => paint.color[3] === 0);
+    }),
     // Built the first time a ray reaches a mesh.
     triangleBoxes: new Map<number, Float32Array>(),
     edgeBoxes: new Map<number, Float32Array>(),
@@ -246,6 +252,7 @@ export function pickModel(
     let first: ({ part: number } & NonNullable<ReturnType<typeof hitMesh>>) | null = null;
     for (const { index, enter, origin, direction } of candidates) {
       if (first && enter > first.depth) break;
+      if (geometry.invisible[index]) continue;
       const { mesh } = parts[index]!;
       const hit = hitMesh(geometry, mesh, origin, direction, first?.depth ?? to);
       if (hit) first = { part: index, ...hit };
@@ -255,6 +262,8 @@ export function pickModel(
   // Grown by the edge reach, so an edge can be picked from just outside its part.
   const candidates = partsAlong(ray, Infinity, reach);
   const surface = firstSurface(candidates, Infinity);
+  /** Parts that hid a spot. They mostly hide the ones around it too, so they are asked first. */
+  const hiding = new Set<number>();
   /** Whether nothing hides a spot on an edge, as the top of a thin plate hides the edges below it. */
   const inSight = (spot: Vec3) => {
     const offset = subtract(spot, ray.origin);
@@ -262,7 +271,13 @@ export function pickModel(
     const toEdge: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
     // Its own faces can seem to be slightly in front of an edge.
     const end = distance * (1 - SIGHT_SLACK);
-    return firstSurface(partsAlong(toEdge, end, 0), end) === null;
+    for (const index of hiding) {
+      const { origin, direction } = local(index, toEdge);
+      if (hitMesh(geometry, parts[index]!.mesh, origin, direction, end)) return false;
+    }
+    const hides = firstSurface(partsAlong(toEdge, end, 0), end);
+    if (hides) hiding.add(hides.part);
+    return hides === null;
   };
 
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
@@ -435,7 +450,10 @@ function hitMesh(
   return hit;
 }
 
-/** Edges that pass within `reach` per unit of depth of the ray on screen, and where each is closest. */
+/**
+ * Where every segment of an edge comes closest to a ray on screen, if within `reach` per unit of depth.
+ * All of them, because the closest can be hidden, as on the back of a round edge.
+ */
 function hitEdges(
   { header, edgePoints, edgeEnds, edgeBoxes }: CadGeometry,
   meshIndex: number,
@@ -465,7 +483,6 @@ function hitEdges(
   for (let edge = 0; edge < mesh.edges.count; edge++) {
     if (enterBox(boxes, edge * 6, pad, origin, direction, far) === null) continue;
     const [start, end] = pointsOf(edge);
-    let best: (typeof hits)[number] | null = null;
     for (let at = start!; at + 3 < end!; at += 3) {
       const from = subtract(point(at), origin);
       const along = subtract(point(at + 3), point(at));
@@ -479,10 +496,8 @@ function hitEdges(
       const depth = dot(nearest, direction);
       if (depth <= 0 || depth > far) continue;
       const off = Math.hypot(...add(nearest, direction, -depth)) / depth;
-      if (off <= reach && (!best || off < best.off))
-        best = { edge, depth, off, point: add(point(at), along, share) };
+      if (off <= reach) hits.push({ edge, depth, off, point: add(point(at), along, share) });
     }
-    if (best) hits.push(best);
   }
   return hits;
 }
