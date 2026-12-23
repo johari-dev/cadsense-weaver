@@ -577,6 +577,111 @@ it("carries a movement on into the other version", async () => {
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
 });
 
+it("draws the camera asked for while hidden, then goes to the view asked for after it", async () => {
+  using opened = await openCubes();
+  const { viewer, host } = opened;
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  host.style.height = "0";
+  await vi.waitFor(async () => expect(await viewer.capture()).toBeNull());
+  const { distance } = FRONT_CAMERA;
+  const shown = viewer.show("cubes", FRONT_CAMERA);
+  viewer.setView("bottom");
+  viewer.setView("top");
+  const drawn: Array<number> = [];
+  viewer.onViewChange(() => drawn.push(viewer.camera()!.distance));
+  host.style.height = "300px";
+  await shown;
+  expect(drawn[0]).toBe(distance);
+  await vi.waitFor(() => expect(settled).toHaveBeenCalled(), SLOW);
+  expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
+});
+
+it("keeps the picture when the model that would replace it is released", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const green = () => cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]);
+  await viewer.load("green", green());
+  viewer.suspend();
+  const replaced = viewer.show("green", null).catch((cause: { reason: string }) => cause.reason);
+  viewer.release("green");
+  expect(await replaced).toBe("superseded");
+  viewer.resume();
+  expect((await viewer.capture())?.camera).toEqual(FRONT_CAMERA);
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+
+  // The other way around, the picture goes and the one asked for still comes.
+  await viewer.load("green", green());
+  viewer.suspend();
+  const shown = viewer.show("green", FRONT_CAMERA);
+  viewer.release("cubes");
+  await vi.waitFor(() => expect(viewer.camera()).toBeNull());
+  viewer.resume();
+  await shown;
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+});
+
+it("carries on from the picture on screen, not from one never drawn", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  await viewer.load("rebuilt", cubes(THREE_CUBES));
+  await viewer.load("other", cubes(THREE_CUBES.slice(0, 1)));
+  viewer.suspend();
+  viewer.show("other", null).catch(() => {});
+  const shown = viewer.show("rebuilt", "current");
+  viewer.resume();
+  await shown;
+  expect(viewer.camera()).toEqual(FRONT_CAMERA);
+});
+
+it("picks the edge in sight of a thin part, not the one hidden behind it", async () => {
+  // A plate of 21 by 21 cubes is 210 mm wide and 10 mm thick, less than its edges' reach from here.
+  const plate = Array.from({ length: 441 }, (_, i) => ({
+    id: `cube${i}`,
+    at: [((i % 21) - 10) * 0.01, (Math.floor(i / 21) - 10) * 0.01, 0] as const,
+    color: RED,
+  }));
+  using opened = await openCubes(plate);
+  const { viewer, picks } = opened;
+  await viewer.show("cubes", {
+    target: [0, 0, 0],
+    azimuth: -Math.PI / 2,
+    elevation: Math.PI / 2,
+    distance: 1.2,
+  });
+  // The left edge of the plate's top, picked from just inside it.
+  const { x, y } = viewer.project([-0.105, 0.002, 0.005])!;
+  for (const inside of [1, 2, 3, 4]) {
+    picks.select.mockClear();
+    await click(viewer, x + inside, y);
+    await vi.waitFor(() => expect(picks.select).toHaveBeenCalled());
+    expect(picks.select.mock.lastCall![0]!.point[2]).toBeCloseTo(0.005, 6);
+  }
+});
+
+it("does not pick edges through a section's cut face", async () => {
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  // Over the corner where the first cube's far edges meet, seen through its cut face.
+  const { x, y } = viewer.project([0.005, 0.005, 0.005])!;
+  await click(viewer, x - 2, y + 2);
+  await vi.waitFor(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "part", id: "near" }),
+    ),
+  );
+});
+
+it("keeps a painted face's own color under a highlight", async () => {
+  using opened = await openCubes([{ ...THREE_CUBES[0]!, paint: [{ face: FRONT!, color: GREEN }] }]);
+  const { viewer } = opened;
+  await userEvent.hover(viewer.canvas, { position: { x: 200, y: 150 } });
+  await vi.waitFor(() => expect(opened.picks.hover).toHaveBeenCalled());
+  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull());
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+});
+
 it("says why a call failed instead of leaving it open", async () => {
   using opened = open();
   const { viewer } = opened;

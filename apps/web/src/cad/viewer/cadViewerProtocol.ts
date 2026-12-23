@@ -38,7 +38,7 @@ export type CadViewerMessage =
   | { type: "section"; section: CadSection | null }
   | { type: "explode"; amount: number }
   | { type: "measuring"; on: boolean }
-  /** Null when the pointer is gone or dragging. */
+  /** Null when the pointer left. */
   | { type: "hover"; at: readonly [number, number] | null }
   | { type: "click"; at: readonly [number, number] }
   | { type: "drag"; action: "orbit" | "pan"; by: readonly [number, number] }
