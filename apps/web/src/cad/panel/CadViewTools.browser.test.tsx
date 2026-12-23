@@ -86,7 +86,7 @@ async function openBlock(width: number, revision = 1) {
     answerRpc(CAD_WS_METHODS.readModel, ({ source }: CadReadModelInput) =>
       source._tag === "batch" && source.batchId === SLOW_MODEL
         ? Effect.never
-        : source._tag === "batch" && source.batchId === NO_MODEL
+        : source._tag === "local" || (source._tag === "batch" && source.batchId === NO_MODEL)
           ? Effect.fail(new CadRequestError({ reason: "no-model" }))
           : Effect.succeed({
               modelId: source._tag,

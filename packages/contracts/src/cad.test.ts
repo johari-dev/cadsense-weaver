@@ -19,6 +19,8 @@ if (updateDraft === undefined) throw new Error("cad.updateDraft is not registere
 const wire = Schema.toCodecJson(updateDraft.payloadSchema);
 const decodeWire = Schema.decodeUnknownSync(wire);
 const encodeWire = Schema.encodeUnknownSync(wire);
+const decodeModelFile = Schema.decodeUnknownExit(CadModelFile);
+const decodeLocalResult = Schema.decodeUnknownExit(CadLocalResult);
 const decodeCall = Schema.decodeUnknownExit(OnshapeCall, { onExcessProperty: "error" });
 
 const feature = {
@@ -99,17 +101,16 @@ describe("CAD contracts", () => {
   });
 
   it("gives a version of Onshape's to its own shapes and to no local one", () => {
-    const decode = Schema.decodeUnknownExit(CadModelFile);
     const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
     const synced = { ...file, source: { _tag: "synced" } };
     const batch = { ...file, source: { _tag: "batch", batchId: "b" } };
     const local = { ...file, source: { _tag: "local", draftRevision: 3 } };
 
-    expect(Exit.isSuccess(decode({ ...synced, microversionId: accountId }))).toBe(true);
-    expect(Exit.isSuccess(decode({ ...batch, microversionId: accountId }))).toBe(true);
-    expect(Exit.isSuccess(decode(synced))).toBe(false);
-    expect(Exit.isSuccess(decode(batch))).toBe(false);
-    expect(decode({ ...local, microversionId: accountId })).toEqual(Exit.succeed(local));
+    expect(Exit.isSuccess(decodeModelFile({ ...synced, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decodeModelFile({ ...batch, microversionId: accountId }))).toBe(true);
+    expect(Exit.isSuccess(decodeModelFile(synced))).toBe(false);
+    expect(Exit.isSuccess(decodeModelFile(batch))).toBe(false);
+    expect(decodeModelFile({ ...local, microversionId: accountId })).toEqual(Exit.succeed(local));
   });
 
   it("refuses a local rebuild that contradicts itself", () => {
@@ -139,8 +140,7 @@ describe("CAD contracts", () => {
       stop: { ...stop, featureId: null, reason: "differs-from-onshape" },
       hasModel: false,
     };
-    const accepts = (result: object) =>
-      Exit.isSuccess(Schema.decodeUnknownExit(CadLocalResult)(result));
+    const accepts = (result: object) => Exit.isSuccess(decodeLocalResult(result));
 
     const failed = {
       ...stopped,
