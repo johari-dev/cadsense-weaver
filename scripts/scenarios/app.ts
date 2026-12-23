@@ -96,21 +96,28 @@ const devCredential = Effect.gen(function* () {
   return yield* fs.readFileString(path.join(T3_HOME, "browser-dev-token"));
 });
 
+/** A bearer token for the server at `origin`, which the desktop app uses in place of cookies. */
+export const bearerToken = Effect.fn("scenario.bearerToken")(function* (origin: string) {
+  const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
+  const session = yield* client.auth.token({
+    payload: {
+      grant_type: AuthTokenExchangeGrantType,
+      subject_token: yield* devCredential,
+      subject_token_type: AuthEnvironmentBootstrapTokenType,
+      requested_token_type: AuthAccessTokenType,
+      client_label: "scenario",
+    },
+  });
+  return session.access_token;
+}, Effect.provide(FetchHttpClient.layer));
+
 /** The app's typed RPC client for the server at `origin`, signed in with the dev credential. */
 export const rpcClient = Effect.fn("scenario.rpcClient")(function* (origin: string) {
   const { ticket } = yield* Effect.gen(function* () {
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-    const session = yield* client.auth.token({
-      payload: {
-        grant_type: AuthTokenExchangeGrantType,
-        subject_token: yield* devCredential,
-        subject_token_type: AuthEnvironmentBootstrapTokenType,
-        requested_token_type: AuthAccessTokenType,
-        client_label: "scenario",
-      },
-    });
+    const token = yield* bearerToken(origin);
     return yield* client.auth.webSocketTicket({
-      headers: { authorization: `Bearer ${session.access_token}` },
+      headers: { authorization: `Bearer ${token}` },
     });
   }).pipe(Effect.provide(FetchHttpClient.layer));
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.

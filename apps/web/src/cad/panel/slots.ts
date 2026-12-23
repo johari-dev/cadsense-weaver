@@ -10,6 +10,9 @@ import type {
 } from "@t3tools/contracts";
 import type { ComponentType, ReactNode } from "react";
 
+import { isElectron } from "../../env";
+import { openOnshapeSignIn } from "../../state/onshape";
+
 /**
  * `still` is a stored picture of the last view, shown until the live model can take its place.
  * `empty` means the server has no model for that source.
@@ -58,5 +61,5 @@ export interface CadPanelSlots {
 export const cadPanelSlots: CadPanelSlots = {
   Model: ({ children }) => children("empty"),
   EditLayer: () => null,
-  signIn: null,
+  signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

@@ -1,3 +1,4 @@
+import { CAD_ENABLED } from "~/cad/enabled";
 import { isElectron } from "~/env";
 import { isMacPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
+  readonly cadOnly?: boolean;
   readonly secondary?: boolean;
 }
 
@@ -381,6 +383,15 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/tools",
     scope: "all",
     searchTerms: [msg("mcp server gateway sign in oauth token claude codex connector proxy")],
+  },
+  {
+    id: "onshape-sign-in",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    title: "Onshape",
+    to: "/settings/tools",
+    scope: "all",
+    searchTerms: [msg("cad sign in sign out account part studio connection")],
+    cadOnly: true,
   },
   {
     id: "auto-settle-inactive-threads",
@@ -809,7 +820,8 @@ export function filterAvailableSettingsSearchItems(
   return items.filter(
     (item) =>
       (!item.providerSettingsOnly || availability.hasProviderSettings) &&
-      (!item.secretProvidersOnly || availability.hasSecretProviders),
+      (!item.secretProvidersOnly || availability.hasSecretProviders) &&
+      (!item.cadOnly || CAD_ENABLED),
   );
 }
 
