@@ -26,6 +26,7 @@ import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { CAD_ENABLED } from "../../cad/enabled";
 import { isElectron } from "../../env";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { ensureLocalApi } from "../../localApi";
@@ -60,6 +61,7 @@ import {
   SetupAgentRow,
   useWelcomeSetup,
 } from "./WelcomeAgentSetup";
+import { OnshapeLaterNote, OnshapeWelcomeRow } from "./OnshapeSignIn";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { SidebarInset } from "../ui/sidebar";
@@ -141,6 +143,11 @@ export function WelcomePage({
             {agentReady && isElectron ? (
               <ProjectSection folder={folder} disabled={starting} onFolderChange={setFolder} />
             ) : null}
+            {agentReady && CAD_ENABLED ? (
+              <WelcomeSection title="CAD">
+                <OnshapeWelcomeRow />
+              </WelcomeSection>
+            ) : null}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {agentReady ? (
                 <span />
@@ -149,7 +156,8 @@ export function WelcomePage({
                   {gt`Project folder · after your first agent is ready`}
                 </span>
               )}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {agentReady && CAD_ENABLED ? <OnshapeLaterNote /> : null}
                 {agentReady ? null : (
                   <InlineButton tone="muted" disabled={starting} onClick={() => void start()}>
                     <T>Start without an agent</T>

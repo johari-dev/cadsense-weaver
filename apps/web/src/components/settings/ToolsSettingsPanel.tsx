@@ -21,6 +21,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { CAD_ENABLED } from "../../cad/enabled";
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -34,6 +35,7 @@ import { McpSessionSignIn } from "../chat/McpSignInAction";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { McpServerIcon } from "../McpServerIcon";
+import { OnshapeSettingsRow } from "../onboarding/OnshapeSignIn";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -310,6 +312,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       {projectScoped ? null : (
         <SettingsSection id="mcp-gateway" title={gt`Sign-ins`}>
           <McpGatewayRow />
+          {CAD_ENABLED ? <OnshapeSettingsRow /> : null}
         </SettingsSection>
       )}
       {canManage ? (
