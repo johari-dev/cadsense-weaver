@@ -14,6 +14,11 @@ import { amount, choice, circle, feature, flag, line, regionsOf, written } from 
  * something no query names for certain (a piece of a cut face, faces that merged, a copy, a
  * rounding), or for something that isn't in the shape; its text isn't what Onshape would write; a
  * face a cut left is described as one a feature added, or the other way round.
+ *
+ * And for the queries by a feature's name, which are all a caller gets unless it asks for more: one
+ * is written in a form Onshape hasn't been seen to take; it finds more once there's a second face or
+ * region (it must be refused as soon as it does); it's resolved without the checks a feature's own
+ * input gets, so it's written where a replayed feature would stop.
  */
 
 const runtime = await FeatureScriptRuntime.withGeometry();
@@ -76,7 +81,7 @@ const solidParts = (run: Rebuild) =>
 /** Where the one face or edge with this pick is in another rebuild. */
 const found = (run: Rebuild, query: string) => {
   const again = solidParts(run).filter((entity) => {
-    const pick = run.pick(entity.id);
+    const pick = run.pick(entity.id, { saved: true });
     return "query" in pick && pick.query === query;
   });
   expect(again).toHaveLength(1);
@@ -84,9 +89,83 @@ const found = (run: Rebuild, query: string) => {
 };
 
 describe("writing a pick", () => {
+  it("names planes, sketches and end faces the way an agent does, and leaves the rest", () => {
+    const names = (run: Rebuild) => {
+      const all = [...run.geometry!.entities.values()].filter(({ type }) => type !== "BODY");
+      const written: Record<string, readonly number[] | null> = {};
+      let refused = 0;
+      for (const entity of all) {
+        const pick = run.pick(entity.id);
+        if ("refused" in pick) {
+          if (entity.bodyType === "SOLID" && entity.type !== "VERTEX") {
+            expect(pick.refused).toMatch(/hasn't been checked yet/);
+            refused++;
+          }
+          continue;
+        }
+        expect(written).not.toHaveProperty([pick.query]);
+        written[pick.query] = entity.bodyType === "SOLID" ? measured(run, entity) : null;
+      }
+      return { written, refused };
+    };
+    const { written, refused } = names(rebuild(part()));
+    const cap = (id: string, end: string) =>
+      `qCapEntity(makeId("${id}"), CapType.${end}, EntityType.FACE)`;
+    const curves = ["front", "right", "back", "left"];
+    expect(Object.keys(written).toSorted()).toEqual(
+      [
+        'qCreatedBy(makeId("Origin"), EntityType.VERTEX)',
+        ...["Front", "Right", "Top"].map((id) => `qCreatedBy(makeId("${id}"), EntityType.FACE)`),
+        ...["Plate_1", "Boss_1", "Hole_1"].map((id) => `qSketchRegion(makeId("${id}"), false)`),
+        ...curves.map((id) => `sketchEntityQuery(makeId("Plate_1"), EntityType.EDGE, "${id}")`),
+        ...curves.flatMap((id) =>
+          ["start", "end"].map(
+            (end) => `sketchEntityQuery(makeId("Plate_1"), EntityType.VERTEX, "${id}.${end}")`,
+          ),
+        ),
+        'sketchEntityQuery(makeId("Boss_1"), EntityType.EDGE, "boss")',
+        'sketchEntityQuery(makeId("Boss_1"), EntityType.VERTEX, "boss.center")',
+        'sketchEntityQuery(makeId("Hole_1"), EntityType.EDGE, "hole")',
+        'sketchEntityQuery(makeId("Hole_1"), EntityType.VERTEX, "hole.center")',
+        cap("Plate_2", "START"),
+        cap("Plate_2", "END"),
+        cap("Boss_2", "END"),
+      ].toSorted(),
+    );
+    expect(written[cap("Plate_2", "START")]![2]).toBe(0);
+    expect(written[cap("Plate_2", "END")]![2]).toBe(10);
+    expect(written[cap("Boss_2", "END")]![2]).toBe(15);
+    // The plate's four sides, the boss's and the hole's, and all 16 edges.
+    expect(refused).toBe(6 + 16);
+    // The same queries on a larger plate name the same things.
+    const resized = names(rebuild(part(90, "14 mm"))).written;
+    expect(Object.keys(resized).toSorted()).toEqual(Object.keys(written).toSorted());
+    expect(resized[cap("Plate_2", "END")]![2]).toBe(14);
+    expect(resized[cap("Boss_2", "END")]![2]).toBe(19);
+  });
+
+  it("refuses a name that fits more than what was picked", () => {
+    // Two rectangles in one sketch: two regions, and two parts with a top each.
+    const twice = rebuild([
+      sketchOn("Pair_1", TOP, [circle("one", [0, 0], 5), circle("two", [20, 0], 5)]),
+      extrude("Pair_2", "Pair_1", "NEW", "10 mm"),
+    ]);
+    const said = [...twice.geometry!.entities.values()]
+      .filter(
+        ({ type, sketch, cap }) =>
+          type === "FACE" && (cap !== null || (sketch !== null && sketch.entityId === null)),
+      )
+      .map(({ id }) => twice.pick(id));
+    expect(said.length).toBeGreaterThanOrEqual(6);
+    for (const pick of said) expect(pick).toHaveProperty("refused");
+  });
+
   it("names every face and edge of a plate with a boss and a hole, and still does resized", () => {
     const [run, resized] = [rebuild(part()), rebuild(part(90, "14 mm"))];
-    const picks = solidParts(run).map((entity) => ({ entity, pick: run.pick(entity.id) }));
+    const picks = solidParts(run).map((entity) => ({
+      entity,
+      pick: run.pick(entity.id, { saved: true }),
+    }));
     // 6 of the plate, the boss's side and top, the hole's side; 12 edges, and 2 circles of each.
     expect(picks.filter(({ entity }) => entity.type === "FACE")).toHaveLength(9);
     expect(picks.filter(({ entity }) => entity.type === "EDGE")).toHaveLength(16);
@@ -130,7 +209,7 @@ describe("writing a pick", () => {
         measured(run, edge)[2] === 10,
     )!;
     const [onTop, atFoot] = [top, wall].map(({ id }) => {
-      const pick = run.pick(id);
+      const pick = run.pick(id, { saved: id === wall.id });
       if ("refused" in pick) throw new Error(pick.refused);
       return pick.query;
     }) as [string, string];
@@ -164,7 +243,8 @@ describe("writing a pick", () => {
       const matching = solidParts(run).filter((entity) => is(measured(run, entity), entity));
       expect(matching.length).toBeGreaterThan(0);
       return matching.map(({ id }) => {
-        const pick = run.pick(id);
+        expect(run.pick(id)).toHaveProperty("refused");
+        const pick = run.pick(id, { saved: true });
         return "refused" in pick ? pick.refused : `written: ${pick.query}`;
       });
     };
@@ -270,6 +350,8 @@ describe("writing a pick", () => {
     const top = solidParts(run).find(
       (entity) => entity.type === "FACE" && measured(run, entity)[2] === 15,
     )!;
-    expect(run.pick(top.id)).toEqual({ query: `qCompressed(1.0,${JSON.stringify(saved)},id)` });
+    expect(run.pick(top.id, { saved: true })).toEqual({
+      query: `qCompressed(1.0,${JSON.stringify(saved)},id)`,
+    });
   });
 });

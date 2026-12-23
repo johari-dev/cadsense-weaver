@@ -48,34 +48,79 @@ const made = (
     }),
   );
 
+export interface PickOptions {
+  /**
+   * Write the text Onshape itself saves for a pick, which covers more than the queries by name do.
+   * It hasn't been tried yet whether Onshape takes such text from a new feature, so nothing that
+   * goes to Onshape may use it.
+   */
+  readonly saved?: boolean;
+}
+
 /**
- * Writes the query Onshape would save for a picked `entity`, so that a pick made on a local rebuild
- * names the same thing there. It follows how the entity was made (see PickQuery.ts, which reads
- * these), so it still finds it once sizes change.
+ * Writes the query for a picked `entity`, so that a pick made on a local rebuild names the same
+ * thing in Onshape. It follows how the entity was made, never where it is, so it still finds it once
+ * sizes change.
  *
- * Only kinds of picks Onshape has been seen to write are written, in exactly its form: the default
- * and other planes; a sketch's curves and points; the ends, sides and edges an extrude or revolve
- * made from sketch curves; and the edges its boolean left where it met a part. The rest is refused:
- * what a later feature cut in pieces or merged, copies, and blends. The caller must still resolve
- * the query and see that it finds `entity` and nothing else.
+ * By default it names the feature, as an agent would: a plane or the origin, a sketch's curves,
+ * points and only region, and the end faces of an extrude that added material. With `saved` it's
+ * what Onshape saves for a pick (PickQuery.ts reads these): also the sides and edges an extrude or
+ * revolve made from sketch curves, and the edges its boolean left where it met a part. The rest is
+ * refused: what a later feature cut in pieces or merged, copies, and blends. The caller must still
+ * resolve the query and see that it finds `entity` and nothing else.
  */
-export function writePick(source: PickSource, entity: Entity): WrittenPick {
+export function writePick(
+  source: PickSource,
+  entity: Entity,
+  { saved = false }: PickOptions = {},
+): WrittenPick {
   try {
-    return { query: written(source, entity) };
+    return { query: written(source, entity, saved) };
   } catch (error) {
     if (error instanceof Refused) return { refused: error.message };
     throw error;
   }
 }
 
-function written(source: PickSource, entity: Entity): string {
+function written(source: PickSource, entity: Entity, saved: boolean): string {
   // Planes and the origin, named by their feature: what the panel's own picks of them hold too.
   if (entity.construction && entity.type !== "EDGE" && !entity.sketch) {
     const [featureId, ...inside] = entity.createdBy;
     if (featureId === undefined || inside.length) return refuse("It isn't a feature's own plane.");
     return `qCreatedBy(makeId(${JSON.stringify(featureId)}), EntityType.${entity.type})`;
   }
-  return `qCompressed(1.0,${JSON.stringify(writeSavedPick(described(source, entity)))},id)`;
+  return saved
+    ? `qCompressed(1.0,${JSON.stringify(writeSavedPick(described(source, entity)))},id)`
+    : named(source, entity);
+}
+
+/** A query by the feature's id, in the forms Onshape is known to take from a new feature. */
+function named(source: PickSource, entity: Entity): string {
+  if (entity.sketch) {
+    const { sketchId, entityId } = entity.sketch;
+    const [featureId, ...inside] = sketchId;
+    if (featureId === undefined || inside.length) return refuse("It isn't in a sketch feature.");
+    const sketch = `makeId(${JSON.stringify(featureId)})`;
+    return entityId === null
+      ? `qSketchRegion(${sketch}, false)`
+      : `sketchEntityQuery(${sketch}, EntityType.${entity.type}, ${JSON.stringify(entityId)})`;
+  }
+  // Refuses what was cut, merged, copied or blended.
+  described(source, entity);
+  const [origin] = source.state.origins.get(entity.id) ?? [];
+  const [featureId, ...inside] = origin?.operation ?? [];
+  if (
+    entity.type !== "FACE" ||
+    (origin?.kind !== "START" && origin?.kind !== "END") ||
+    featureId === undefined ||
+    inside.length ||
+    source.operation([featureId])?.builtin !== "opExtrude" ||
+    cuts(source.operation([featureId, "boolean"]))
+  )
+    return refuse(
+      "Whether Onshape takes a pick of this from a new feature hasn't been checked yet.",
+    );
+  return `qCapEntity(makeId(${JSON.stringify(featureId)}), CapType.${origin.kind}, EntityType.FACE)`;
 }
 
 /** How Onshape describes `entity` in a saved pick. */

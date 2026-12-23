@@ -7,7 +7,7 @@ import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
 import { PartStudio } from "./replay/PartStudio.ts";
-import { featureListModule } from "./replay/FeatureList.ts";
+import { featureListModule, pickText } from "./replay/FeatureList.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -375,7 +375,7 @@ export class FeatureScriptRuntime {
       find: (context, query) => {
         const module = this.load(
           `studio/pick${picks++}.fs`,
-          `${SCOPE}export const pick = function(id is Id) { return ${query}; };\n`,
+          `${SCOPE}export const pick = function(id is Id) { return ${pickText(query)}; };\n`,
         );
         const pick = this.interpreter.topLevelValue(module, "pick");
         const root = this.callStd("context.fs", "newId");
