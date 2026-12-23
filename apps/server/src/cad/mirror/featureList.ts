@@ -1,5 +1,8 @@
 import type { CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
+import type * as Schema from "effect/Schema";
+
+import { hasQuery, isEdited, isJsonObject, sameFeatureJson } from "../batch/sameFeatureJson.ts";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
@@ -15,6 +18,108 @@ export const sameJson = (left: unknown, right: unknown): boolean => {
     leftEntries.every(
       ([key, value]) => rightValues.has(key) && sameJson(value, rightValues.get(key)),
     )
+  );
+};
+
+type Json = Schema.Json;
+type JsonObject = { readonly [key: string]: Json };
+const idsOf = ({ deterministicIds }: JsonObject): ReadonlyArray<Json> =>
+  Array.isArray(deterministicIds) ? deterministicIds : [];
+
+const mapObjects = (value: Json, change: (object: JsonObject) => JsonObject): Json => {
+  if (Array.isArray(value)) return value.map((item: Json) => mapObjects(item, change));
+  if (!isJsonObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(change(value)).map(([key, item]) => [key, mapObjects(item, change)]),
+  );
+};
+
+/** `to` with the ids it lacks, from the same place in `from`. For two reads of one unchanged feature. */
+const takeIds = (from: Json | undefined, to: Json): Json => {
+  if (Array.isArray(from) && Array.isArray(to))
+    return to.map((item: Json, index) => takeIds(from[index], item));
+  if (!isJsonObject(from) || !isJsonObject(to)) return to;
+  return Object.fromEntries(
+    Object.entries(to).map(([key, item]) => {
+      if (key !== "deterministicIds") return [key, takeIds(from[key], item)];
+      return [key, idsOf(to).length === 0 ? idsOf(from) : item];
+    }),
+  );
+};
+
+/** `features` with ids they lack, taken from another read. Not in changed features, where they may be stale. */
+export const withIdsFrom = (other: Features, features: Features): Features => {
+  const others = new Map(other.map((feature) => [feature.featureId, feature]));
+  return features.map((feature) => {
+    const twin = others.get(feature.featureId);
+    // Only ids are filled in, so a feature stays a feature.
+    return twin && sameFeatureJson(twin, feature)
+      ? (takeIds(twin, feature) as OnshapeFeature)
+      : feature;
+  });
+};
+
+/** A base feature's picks, by the `nodeId` they keep while a draft moves them about. */
+const picksByNode = (feature: OnshapeFeature | undefined) => {
+  const picks = new Map<Json | undefined, JsonObject>();
+  if (feature !== undefined)
+    mapObjects(feature, (object) => {
+      if (typeof object.nodeId === "string" && "deterministicIds" in object)
+        picks.set(object.nodeId, object);
+      return object;
+    });
+  return picks;
+};
+
+/** Changes every pick in a draft, next to the base pick it came from. An edit may have left the ids' field out. */
+const mapPicks = (
+  base: Features,
+  working: Features,
+  change: (pick: JsonObject, basePick: JsonObject | undefined) => JsonObject,
+): ReadonlyArray<Json> => {
+  const originals = new Map(base.map((feature) => [feature.featureId, feature]));
+  return working.map((feature) => {
+    const picks = picksByNode(originals.get(feature.featureId));
+    return mapObjects(feature, (object) =>
+      "deterministicIds" in object || picks.has(object.nodeId)
+        ? change(object, picks.get(object.nodeId))
+        : object,
+    );
+  });
+};
+
+/**
+ * A draft whose picks have the ids its base knows. Without them, a pick that nobody touched would be
+ * sent to Onshape as a pick of nothing. Ids that someone picked stay.
+ */
+export const regainIds = (base: Features, working: Features) =>
+  mapPicks(base, working, (pick, basePick) =>
+    basePick !== undefined && idsOf(pick).length === 0 && !isEdited(basePick, pick)
+      ? { ...pick, deterministicIds: idsOf(basePick) }
+      : pick,
+  ) as Features;
+
+/**
+ * JSON text that is equal for drafts with the same edits. Ids count only when someone picked them:
+ * without a query, and not simply those of the base, which may have arrived after an earlier version.
+ * Then the pick's `nodeId` stands in for them, or two untouched picks could not be told apart.
+ */
+export const canonicalFeatures = (base: Features, working: Features) => {
+  const edits = mapPicks(base, working, (fields, basePick) => {
+    const { deterministicIds: _ids, ...pick } = fields;
+    if (hasQuery(fields)) return pick;
+    const isUntouched =
+      basePick === undefined ? idsOf(fields).length === 0 : !isEdited(basePick, fields);
+    return isUntouched ? { ...pick, untouchedPick: pick.nodeId ?? null } : fields;
+  });
+  return JSON.stringify(edits, (_key, value: Json) =>
+    isJsonObject(value)
+      ? Object.fromEntries(
+          Object.entries(value)
+            .filter(([key]) => key !== "nodeId")
+            .toSorted(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : value,
   );
 };
 
@@ -58,7 +163,7 @@ export const diffFeatures = (base: Features, working: Features): ReadonlyArray<C
             afterFeatureId: working[index - 1]?.featureId ?? null,
           },
         ];
-      return sameJson(original, feature) ? [] : [{ _tag: "update-feature", feature }];
+      return !isEdited(original, feature) ? [] : [{ _tag: "update-feature", feature }];
     }),
     ...base
       .filter((feature) => !kept.has(feature.featureId))

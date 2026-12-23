@@ -66,6 +66,19 @@ const added = (featureId: string): OnshapeFeature => ({
   parameters: [],
 });
 
+const withoutIds = <A>(value: A): A =>
+  JSON.parse(JSON.stringify(value, (key, item) => (key === "deterministicIds" ? [] : item)));
+/** A feature that picks an edge by id alone, as the app does when someone clicks one. */
+const picking = (featureId: string, edge: string): OnshapeFeature => ({
+  ...added(featureId),
+  parameters: [
+    {
+      parameterId: "entities",
+      queries: [{ nodeId: `node ${featureId}`, queryString: "", deterministicIds: [edge] }],
+    },
+  ],
+});
+
 /** Onshape's main workspace, as the bridge would answer for it. */
 const makeOnshape = () => {
   const onshape = {
@@ -80,6 +93,8 @@ const makeOnshape = () => {
     /** Runs once the answer is fixed, before the caller has it. */
     after: (_path: string): void => {},
     status: (_path: string): number => 200,
+    /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
+    losesIds: false,
     fails: (_call: OnshapeCall): OnshapeError | null => null,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
@@ -92,7 +107,10 @@ const makeOnshape = () => {
     const pinned = /\/m\/([0-9a-f]{24})\//.exec(path)?.[1];
     const features = onshape.history.get(pinned ?? onshape.microversion);
     if (path.endsWith("/currentmicroversion")) return { microversion: onshape.microversion };
-    if (path.endsWith("/features")) return { ...recordedFeatures, features };
+    if (path.endsWith("/features")) {
+      const list = { ...recordedFeatures, features };
+      return onshape.losesIds ? withoutIds(list) : list;
+    }
     if (path.endsWith("/variables"))
       return [
         {
@@ -676,6 +694,310 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
   });
 
+  describe("picks whose ids Onshape left out", () => {
+    it.effect("are not a change, and do not cost the copy its ids or the user their edits", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const picked = [...base, picking("Picked", "JHB")];
+        world.onshape.edit(picked);
+        yield* world.import();
+        yield* world.update(1, update(renamed(extrude, "Mine")));
+        const before = yield* world.draft;
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked);
+        yield* world.sync();
+        const after = yield* world.draft;
+        expect(after.manifest.source.microversionId).toBe(version(3));
+        expect(after.baseFeatures).toEqual(before.baseFeatures);
+        expect(after.workingFeatures).toEqual(before.workingFeatures);
+        expect(after.operations).toEqual(before.operations);
+
+        // Another feature changed too: the rest keep their ids.
+        world.onshape.edit([...picked.slice(0, 3), renamed(fillet, "Theirs"), ...picked.slice(4)]);
+        yield* world.sync(after.revision);
+        const { baseFeatures } = yield* world.draft;
+        expect(baseFeatures[2]).toEqual(extrude);
+        expect(baseFeatures[3]).toEqual(withoutIds(renamed(fillet, "Theirs")));
+        expect(baseFeatures[4]).toEqual(picking("Picked", "JHB"));
+      }),
+    );
+
+    it.effect("come back at the next changed sync, without looking like edits", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const picked = [...base, picking("Picked", "JHB")];
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked);
+        yield* world.import();
+        const { baseFeatures, revision } = yield* world.draft;
+        expect(baseFeatures).toEqual(withoutIds(picked));
+        yield* world.update(revision, update(renamed(withoutIds(extrude), "Mine")));
+        world.onshape.losesIds = false;
+        world.onshape.edit(picked);
+        yield* world.sync();
+        const healed = yield* world.draft;
+        expect(healed.baseFeatures).toEqual(picked);
+        expect(healed.workingFeatures.filter(({ name }) => name !== "Mine")).toEqual(
+          picked.filter(({ name }) => name !== "Extrude 1"),
+        );
+        expect(healed.operations.map(({ _tag }) => _tag)).toEqual(["update-feature"]);
+      }),
+    );
+
+    it.effect("still count when the edge was picked while the base had no ids", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const picked = [...base, picking("Picked", "JHB")];
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked);
+        yield* world.import();
+        yield* world.update(1, update(picking("Picked", "JHF")));
+        expect((yield* world.draft).operations).toEqual([update(picking("Picked", "JHF"))]);
+        world.onshape.losesIds = false;
+        world.onshape.edit([renamed(variable, "Theirs"), ...picked.slice(1)]);
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+        // Regaining the base's id must not replace the one that was picked.
+        world.onshape.edit(picked);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures).toEqual(picked);
+        expect(draft.operations).toEqual([update(picking("Picked", "JHF"))]);
+        yield* world.sync(draft.revision);
+        expect((yield* world.draft).workingFeatures).toEqual(picked);
+      }),
+    );
+
+    it.effect("come back in an edited feature, and leave undo and redo alone", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const picked = [...base, picking("Picked", "JHB")];
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked);
+        yield* world.import();
+        const bare = withoutIds(picking("Picked", "JHB"));
+        yield* world.update(1, update(renamed(bare, "Mine")));
+        yield* world.update(2, update(renamed(bare, "Undone")));
+        yield* world.update(3, update(renamed(bare, "Mine")));
+        const [before] = yield* world.history;
+        expect(before).toMatchObject({ undoTo: 1, redoTo: 3 });
+        world.onshape.losesIds = false;
+        world.onshape.edit(picked);
+        yield* world.sync();
+        const { operations } = yield* world.draft;
+        expect(operations).toEqual([update(renamed(picking("Picked", "JHB"), "Mine"))]);
+        expect((yield* world.history)[0]).toMatchObject({ revision: 5, undoTo: 1, redoTo: 3 });
+
+        // The versions they lead to were saved without ids, and still work, sent whole or in part.
+        const old = yield* world.version(1);
+        expect(old.workingFeatures).toEqual(picked);
+        yield* world.update(5, update(withoutIds(picking("Picked", "JHB"))));
+        expect((yield* world.history)[0]).toMatchObject({ undoTo: null, redoTo: 5 });
+        expect((yield* world.draft).operations).toEqual([]);
+        yield* world.update(
+          6,
+          ...picked.map((f) => update(f.name === "Picked" ? renamed(f, "Mine") : f)),
+        );
+        expect((yield* world.history)[0]).toMatchObject({ undoTo: 6, redoTo: 3 });
+      }),
+    );
+
+    it.effect("tell versions apart by which pick is left, and in what order", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const pick = (node: string, ids: string[]) => ({
+          nodeId: node,
+          queryString: "",
+          deterministicIds: ids,
+        });
+        const [a, b] = [pick("a", ["JHB"]), pick("b", ["JHC"])];
+        const lists = [[a, b], [b], [a], [b, a], [pick("new", []), b]];
+        const withPicks = (queries: (typeof lists)[number]): OnshapeFeature => ({
+          ...added("Two"),
+          parameters: [{ parameterId: "entities", queries }],
+        });
+        world.onshape.edit([...base, withPicks([a, b])]);
+        yield* world.import();
+        yield* Effect.forEach(lists.slice(1), (queries, index) =>
+          world.update(index + 1, update(withPicks(queries))),
+        );
+        const history = yield* world.history;
+        expect(new Set(history.map(({ contentId }) => contentId)).size).toBe(lists.length);
+        expect(history[0]).toMatchObject({ revision: 5, undoTo: 4, redoTo: null });
+        yield* Effect.forEach(lists, (queries, index) =>
+          Effect.map(world.version(index + 1), ({ workingFeatures }) =>
+            expect(workingFeatures.at(-1)).toEqual(withPicks(queries)),
+          ),
+        );
+      }),
+    );
+
+    it.effect("tell versions apart while the base has no ids either", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const withPicks = (queries: ReadonlyArray<Record<string, string | string[]>>) =>
+          ({
+            ...added("Two"),
+            parameters: [{ parameterId: "entities", queries }],
+          }) satisfies OnshapeFeature;
+        const [a, b] = ["a", "b"].map((nodeId) => ({ nodeId, queryString: "" }));
+        const picked = [
+          ...base,
+          withPicks([
+            { ...a, deterministicIds: ["JHB"] },
+            { ...b, deterministicIds: ["JHC"] },
+          ]),
+        ];
+        world.onshape.losesIds = true;
+        world.onshape.edit(picked);
+        yield* world.import();
+        // Both edits leave the ids' field out, and nothing knows the ids yet.
+        yield* world.update(1, update(withPicks([{ ...a }])));
+        yield* world.update(2, update(withPicks([{ ...b }])));
+        yield* world.update(3, update(withPicks([{ ...a }])));
+        const kept = ({ workingFeatures }: { workingFeatures: ReadonlyArray<OnshapeFeature> }) =>
+          JSON.stringify(workingFeatures.at(-1)).match(/"nodeId":"(.)"/)?.[1];
+        expect(kept(yield* world.version(2))).toBe("a");
+        expect(kept(yield* world.version(3))).toBe("b");
+        const [before] = yield* world.history;
+        expect(before).toMatchObject({ undoTo: 1, redoTo: 3 });
+        world.onshape.losesIds = false;
+        world.onshape.edit(picked);
+        yield* world.sync();
+        const { contentId, undoTo, redoTo } = before!;
+        expect((yield* world.history)[0]).toMatchObject({ contentId, undoTo, redoTo });
+      }),
+    );
+
+    it.effect("tell a cleared pick from one that only lost its query", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const pick = (queryString: string, deterministicIds: string[]): OnshapeFeature => ({
+          ...added("Pick"),
+          parameters: [
+            { parameterId: "entities", queries: [{ nodeId: "a", queryString, deterministicIds }] },
+          ],
+        });
+        world.onshape.edit([...base, pick("query=qEverything();", ["JHB"])]);
+        yield* world.import();
+        yield* world.update(1, update(pick("", ["JHB"])));
+        yield* world.update(2, update(pick("", [])));
+        expect((yield* world.version(2)).workingFeatures.at(-1)).toEqual(pick("", ["JHB"]));
+        expect((yield* world.version(3)).workingFeatures.at(-1)).toEqual(pick("", []));
+      }),
+    );
+
+    it.effect("come back when an edit left their field out altogether", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([...base, picking("Picked", "JHB")]);
+        yield* world.import();
+        const bare: OnshapeFeature = JSON.parse(
+          JSON.stringify(renamed(picking("Picked", "JHB"), "Mine"), (key, value) =>
+            key === "deterministicIds" ? undefined : value,
+          ),
+        );
+        yield* world.editWorking((features) => [...features.slice(0, -1), bare]);
+        const expected = renamed(picking("Picked", "JHB"), "Mine");
+        expect((yield* world.draft).operations).toEqual([update(expected)]);
+      }),
+    );
+
+    it.effect("follow a pick that moved, and survive a feature being written again", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const pick = (node: string, ids: string[]) => ({
+          nodeId: node,
+          queryString: "",
+          deterministicIds: ids,
+        });
+        const two = (queries: ReadonlyArray<ReturnType<typeof pick>>): OnshapeFeature => ({
+          ...added("Two"),
+          parameters: [{ parameterId: "entities", queries }],
+        });
+        const [a, b] = [pick("a", ["JHB"]), pick("b", ["JHC"])];
+        world.onshape.losesIds = true;
+        world.onshape.edit([...base, two([a, b])]);
+        yield* world.import();
+        yield* world.update(1, update(two([{ ...b, deterministicIds: [] }])));
+        // Onshape writes the feature again: the same picks, with new nodes.
+        world.onshape.losesIds = false;
+        world.onshape.edit([
+          ...base,
+          two([
+            { ...a, nodeId: "a2" },
+            { ...b, nodeId: "b2" },
+          ]),
+        ]);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures.at(-1)).toEqual(two([a, b]));
+        expect(draft.operations).toEqual([update(two([b]))]);
+
+        // Without ids again, and written once more. Nobody edited anything, so nothing is an edit.
+        yield* world.sync(draft.revision);
+        world.onshape.losesIds = true;
+        world.onshape.edit([
+          ...base,
+          two([
+            { ...a, nodeId: "a3" },
+            { ...b, nodeId: "b3" },
+          ]),
+        ]);
+        yield* world.sync();
+        expect((yield* world.draft).operations).toEqual([]);
+        world.onshape.edit([variable]);
+        yield* world.sync();
+        expect((yield* world.draft).baseFeatures).toEqual([variable]);
+      }),
+    );
+
+    it.effect("are never taken from another Part Studio", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([...base, picking("Picked", "JHB")]);
+        yield* world.import();
+        world.onshape.losesIds = true;
+        const url = URL.replace(DOCUMENT, "f".repeat(24));
+        yield* world.mirror.importPartStudio({ threadId, url });
+        const { baseFeatures } = yield* world.draft;
+        expect(baseFeatures.at(-1)).toEqual(withoutIds(picking("Picked", "JHB")));
+      }),
+    );
+
+    it.effect("are no operation beside a query, but are saved as they were written", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const changed: OnshapeFeature = JSON.parse(
+          JSON.stringify(fillet, (key, value) =>
+            key === "deterministicIds" ? ["OTHER"] : key === "nodeId" ? "new" : value,
+          ),
+        );
+        expect(changed).not.toEqual(fillet);
+        yield* world.update(1, update(changed));
+        expect((yield* world.draft).operations).toEqual([]);
+        const [now, first] = yield* world.history;
+        expect(now?.contentId).toBe(first?.contentId);
+        expect((yield* world.version(2)).workingFeatures[3]).toEqual(changed);
+      }),
+    );
+
+    it.effect("still count when someone picks another edge by its id", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([...base, picking("Picked", "JHB")]);
+        yield* world.import();
+        yield* world.update(1, update(picking("Picked", "JHF")));
+        expect((yield* world.draft).operations).toEqual([update(picking("Picked", "JHF"))]);
+        world.onshape.edit([variable]);
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+        // The same when the other edge was picked in Onshape.
+        world.onshape.edit([...base, picking("Picked", "JHJ")]);
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+      }),
+    );
+  });
+
   describe("two editors", () => {
     it.effect("lets one of two writers with the same revision through", () =>
       Effect.gen(function* () {
@@ -1023,6 +1345,98 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.sync();
         expect((yield* world.history).map(({ revision }) => revision)).toEqual([4, 3, 2, 1]);
         expect(names((yield* world.version(2)).workingFeatures)).toContain("Undone");
+      }),
+    );
+
+    it.effect("knows where undo and redo lead, however often they are used", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const extrudeName = Effect.map(world.draft, (draft) => draft.workingFeatures[2]?.name);
+        const step = (direction: "undoTo" | "redoTo") =>
+          Effect.gen(function* () {
+            const [current] = yield* world.history;
+            const target = current?.[direction] ?? null;
+            if (current === undefined || target === null) return null;
+            const { workingFeatures } = yield* world.version(target);
+            const feature = workingFeatures[2] ?? extrude;
+            yield* world.update(current.revision, update(feature));
+            return feature.name;
+          });
+        const edit = (name: string) =>
+          Effect.flatMap(world.draft, ({ revision }) =>
+            world.update(revision, update(renamed(extrude, name))),
+          );
+        for (const name of ["A", "B", "C"]) yield* edit(name);
+        expect(yield* step("redoTo")).toBeNull();
+        const seen = yield* Effect.forEach(
+          [
+            "undoTo",
+            "undoTo",
+            "redoTo",
+            "undoTo",
+            "undoTo",
+            "undoTo",
+            "redoTo",
+            "redoTo",
+            "redoTo",
+            "redoTo",
+          ] as const,
+          step,
+        );
+        expect(seen).toEqual(["B", "A", "B", "A", "Extrude 1", null, "A", "B", "C", null]);
+
+        // Saving the same thing again, or a sync that brings nothing, leaves both where they were.
+        yield* step("undoTo");
+        yield* edit("B");
+        world.onshape.edit(base);
+        yield* world.sync();
+        expect(yield* step("redoTo")).toBe("C");
+        // A new edit is the end of redo.
+        yield* step("undoTo");
+        yield* edit("D");
+        expect(yield* step("redoTo")).toBeNull();
+        expect(yield* step("undoTo")).toBe("B");
+        expect(yield* extrudeName).toBe("B");
+      }),
+    );
+
+    it.effect("never undoes forwards or past a trimmed version", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const edits = 30;
+        for (let n = 1; n <= edits; n += 1)
+          yield* world.update(n, update(renamed(extrude, `Edit ${n}`)));
+        let last = edits;
+        for (;;) {
+          const [current] = yield* world.history;
+          if (current === undefined || current.undoTo === null) break;
+          const { workingFeatures } = yield* world.version(current.undoTo);
+          const name = workingFeatures[2]?.name ?? "";
+          expect(name).toBe(`Edit ${last - 1}`);
+          last -= 1;
+          yield* world.update(current.revision, update(workingFeatures[2] ?? extrude));
+        }
+        // The early edits were trimmed to make room, so undo ends there and the synced copy stays listed.
+        expect(last).toBeGreaterThan(1);
+        expect((yield* world.history).at(-1)?.revision).toBe(1);
+      }),
+    );
+
+    it.effect("reports no redo to a version that was trimmed", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.update(1, update(renamed(extrude, "A")));
+        yield* world.update(2, update(extrude));
+        expect((yield* world.history)[0]).toMatchObject({ undoTo: null, redoTo: 2 });
+        // The same content again and again keeps the pointer, until its target is gone.
+        for (let revision = 3; revision <= 51; revision += 1)
+          yield* world.update(revision, update(extrude));
+        const history = yield* world.history;
+        expect(history.some(({ revision }) => revision === 2)).toBe(false);
+        expect(history[0]).toMatchObject({ undoTo: null, redoTo: null });
       }),
     );
 

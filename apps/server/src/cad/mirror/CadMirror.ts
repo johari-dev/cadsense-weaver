@@ -30,9 +30,17 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
+import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
-import { applyOperations, diffFeatures, sameJson, workingListProblem } from "./featureList.ts";
+import {
+  applyOperations,
+  diffFeatures,
+  regainIds,
+  sameJson,
+  withIdsFrom,
+  workingListProblem,
+} from "./featureList.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
 
@@ -70,7 +78,7 @@ const operationsOf = (copy: LocalCopies.OpenCopy) =>
 
 /** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
 const hasEdits = (copy: LocalCopies.OpenCopy) =>
-  copy.hasRefusedEdits || !sameJson(copy.baseFeatures, copy.workingFeatures);
+  copy.hasRefusedEdits || operationsOf(copy).length > 0;
 
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
@@ -149,14 +157,25 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
-      const startOver = { workingFeatures: features, history: "start over" } as const;
+      const { microversionId: _base, ...source } = copy?.manifest.source ?? {};
+      const known = copy !== null && sameJson(source, studio) ? copy.baseFeatures : null;
+      const baseFeatures = known === null ? features : withIdsFrom(known, features);
+      const startOver = {
+        baseFeatures,
+        workingFeatures: baseFeatures,
+        history: "start over",
+      } as const;
       if (copy === null) return startOver;
       yield* requireRevision(copy, discardRevision);
       if (discardRevision !== undefined) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
-      const { microversionId: _base, ...source } = copy.manifest.source;
-      if (sameJson(source, studio) && sameJson(copy.baseFeatures, features))
-        return { workingFeatures: copy.workingFeatures, history: "continue" } as const;
+      // The base stays the one they were made on, apart from ids it was missing.
+      if (known !== null && sameFeatureJson(known, features))
+        return {
+          baseFeatures: withIdsFrom(features, known),
+          workingFeatures: copy.workingFeatures,
+          history: "continue",
+        } as const;
       return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
     });
     yield* nextDraft(input.opened);
@@ -166,7 +185,7 @@ const make = Effect.gen(function* () {
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
-      const { workingFeatures, history } = yield* nextDraft(latest);
+      const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
       yield* models.save({
         threadId,
         source: { _tag: "synced" },
@@ -186,7 +205,7 @@ const make = Effect.gen(function* () {
             ...list,
             syncedAt,
           },
-          baseFeatures: features,
+          baseFeatures,
           workingFeatures,
           variableTables,
           faceMakersKnown: faceFeatureIds !== null,
@@ -284,7 +303,14 @@ const make = Effect.gen(function* () {
 
   const readHistory: CadMirror["Service"]["readHistory"] = Effect.fn("CadMirror.readHistory")(
     function* ({ threadId }) {
-      return (yield* copyLock.withLock(threadId, openExisting(threadId))).history;
+      const { history } = yield* copyLock.withLock(threadId, openExisting(threadId));
+      const kept = new Set<number | null>(history.map(({ revision }) => revision));
+      // Undo and redo end where the history does.
+      return history.map((version) => ({
+        ...version,
+        undoTo: kept.has(version.undoTo) ? version.undoTo : null,
+        redoTo: kept.has(version.redoTo) ? version.redoTo : null,
+      }));
     },
   );
 
@@ -292,11 +318,11 @@ const make = Effect.gen(function* () {
     "CadMirror.readDraftVersion",
   )(function* ({ threadId, revision }) {
     return yield* Effect.gen(function* () {
-      const { history } = yield* openExisting(threadId);
+      const { history, baseFeatures } = yield* openExisting(threadId);
       const version = history.find((candidate) => candidate.revision === revision);
       if (version === undefined) return yield* refuse("unknown-version");
-      const workingFeatures = yield* copies.readVersion(threadId, version.contentId);
-      return { ...version, workingFeatures };
+      const saved = yield* copies.readVersion(threadId, version.contentId);
+      return { ...version, workingFeatures: regainIds(baseFeatures, saved) };
     }).pipe((read) => copyLock.withLock(threadId, read));
   });
 
