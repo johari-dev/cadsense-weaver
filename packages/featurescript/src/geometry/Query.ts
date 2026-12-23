@@ -43,14 +43,8 @@ export interface QueryEnv {
   readonly unsupported: (message: string) => never;
   /** The feature an id means where the query is asked (see `ModelContext.locate`). */
   readonly locate: (id: readonly string[]) => readonly string[];
-  /**
-   * The operation an id names by its own name too, as Onshape files what an operation made:
-   * `Plate` for `makeId("Plate") + "opExtrude"`. `alone` when its feature ran no other one. Null
-   * when it's an id like any other.
-   */
-  readonly namedOperation?: (
-    id: readonly string[],
-  ) => { readonly id: readonly string[]; readonly alone: boolean } | null;
+  /** What an id in a pick stands for here (see `ModelContext.named`). */
+  readonly named?: (id: readonly string[]) => NamedOperations;
   /**
    * Told whether a replayed feature's pick, by its input, found anything. One that never did stops
    * the feature: built without it, the feature would be another one than Onshape's. `key` tells it
@@ -61,7 +55,17 @@ export interface QueryEnv {
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.
    */
-  readonly pick?: string;
+  readonly pick?: string | undefined;
+}
+
+/** The operations of a feature that an id in a pick names. */
+export interface NamedOperations {
+  /** The id they're under here, without an operation's own name at the end. */
+  readonly id: readonly string[];
+  /** Whether the feature ran others too. */
+  readonly partly: boolean;
+  /** Their builtins. */
+  readonly builtins: readonly string[];
 }
 
 /** Field of a query map, untagged. */
@@ -205,8 +209,42 @@ const BY_ID = new Set([
   "OP_HOLE_FACE",
   "OP_HOLE_PROFILE",
 ]);
-/** Query types that may leave nothing of what they're given. */
-const LEAVE_OUT = new Set(["SUBTRACTION", "INTERSECTION"]);
+/** Operations whose ends are known from how each entity was made (see `Origin`). */
+const KNOWN_ENDS = new Set(["opExtrude", "opRevolve", "opBoolean"]);
+
+/**
+ * Whether a pick of a feature's ends says for certain which they are. A boolean can give an end to
+ * the part it lies flush with, or make a cut's rim again, and `found` then misses it: something is
+ * left that was made as an end. Finding none at all is fine only if there never were any.
+ */
+function endsCertain(env: QueryEnv, map: FsMap, found: readonly Entity[]): boolean {
+  const named = env.named?.(env.locate(idOf(map.getField("featureId"))));
+  if (!named || (found.length === 0 && !named.builtins.every((name) => KNOWN_ENDS.has(name))))
+    return false;
+  const type = text(map.getField("entityType"));
+  const cap = text(map.getField("capType"));
+  const { origins, continued } = env.state;
+  const wasEnd = (id: string, seen = new Set<string>()): boolean => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return (
+      (origins.get(id) ?? []).some(
+        ({ kind, operation }) =>
+          (kind === "START" || kind === "END") &&
+          (cap === "EITHER" || kind === cap) &&
+          continues(joined(operation), joined(named.id)),
+      ) || (continued.get(id) ?? []).some((earlier) => wasEnd(earlier, seen))
+    );
+  };
+  const ids = new Set(found.map(({ id }) => id));
+  return ![...env.state.entities.values()].some(
+    (entity) =>
+      entity.type !== "BODY" &&
+      (type === null || entity.type === type) &&
+      !ids.has(entity.id) &&
+      wasEnd(entity.id),
+  );
+}
 
 /**
  * Entities a std query (a map tagged `Query`) resolves to. std leaves the order open except for
@@ -228,17 +266,28 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
-    const id = idOf(map.getField("featureId") ?? map.getField("operationId"));
-    // A cut right through or a full turn has no ends, and std's `qNonCapEntity` takes them away.
-    const endless =
-      type === "CAP_ENTITY" &&
-      ordered(env.state, (entity) => continues(joined(entity.createdBy), joined(env.locate(id))))
-        .length > 0;
-    env.picked?.(
-      `${env.pick}, ${type} of ${joined(id)}`,
-      found.length > 0 || endless,
-      `${env.pick} ${formatValue(map)}`,
-    );
+    const id = joined(idOf(map.getField("featureId") ?? map.getField("operationId")));
+    const says = `${env.pick}, ${type} of ${id}`;
+    const key = `${env.pick} ${formatValue(map)}`;
+    if (type === "CAP_ENTITY") {
+      const certain = endsCertain(env, map, found);
+      if (found.length > 0 && !certain)
+        return env.unsupported(
+          `Which ends of ${id} are left isn't certain locally, so "${says}" can't be used.`,
+        );
+      // A full turn has no ends, nor do a through cut's walls: `qNonCapEntity` takes away none.
+      env.picked?.(says, certain, key);
+    } else if (type === "PATTERN_INSTANCES") {
+      const names = map.getField("instanceNames");
+      for (const name of untag(names) as FsArray) {
+        const one = matches(env, map.set("instanceNames", [name]));
+        env.picked?.(
+          `${says}.${String(untag(name))}`,
+          one.length > 0,
+          `${key} ${formatValue(name)}`,
+        );
+      }
+    } else env.picked?.(says, found.length > 0, key);
   }
   return found;
 }
@@ -255,14 +304,14 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
   /** Whether an id belongs to the feature or operation named by a field of the query. */
   const madeBy = (name: string) => {
     const id = locatedId(name);
-    const operation = env.namedOperation?.(id);
+    const named = env.pick === undefined ? undefined : env.named?.(id);
     // An extrude's boolean makes some of its edges again. Which of the two Onshape says made them
     // isn't known.
-    if (operation && !operation.alone)
+    if (named?.partly)
       return env.unsupported(
         `What Onshape finds for ${joined(id)} isn't known, as its feature ran other operations too. Use the feature's id alone.`,
       );
-    const from = joined(operation?.id ?? id);
+    const from = joined(named?.id ?? id);
     return (creator: readonly string[]) => continues(joined(creator), from);
   };
 
@@ -387,8 +436,15 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
           if (env.pick === undefined) return evaluateQuery(env, q);
           const pick = `${env.pick}, part ${i + 1}`;
           const found = evaluateQuery({ ...env, pick }, q);
-          const kind = text((untag(q) as FsMap).getField("queryType"));
-          if (kind === null || !LEAVE_OUT.has(kind)) env.picked?.(pick, found.length > 0);
+          // Taking away may leave nothing (std's `qSymmetricDifference`) of something.
+          const member = untag(q) as FsMap;
+          const taken = text(member.getField("queryType")) === "SUBTRACTION";
+          const some = found.length
+            ? found
+            : taken
+              ? evaluateQuery(env, member.getField("query1"))
+              : [];
+          env.picked?.(pick, some.length > 0);
           return found;
         }),
       );
@@ -401,7 +457,15 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         : [];
     }
     case "SUBTRACTION": {
-      const remove = new Set(evaluateQuery(env, map.getField("query2")).map((entity) => entity.id));
+      // `qNonCapEntity` takes away ends of every type, but only those of its own type matter.
+      const [first, second] = ["query1", "query2"].map((name) => untag(map.getField(name)));
+      const type = first instanceof FsMap ? first.getField("entityType") : undefined;
+      const ends =
+        second instanceof FsMap &&
+        text(second.getField("queryType")) === "CAP_ENTITY" &&
+        second.getField("entityType") === undefined;
+      const taken = ends && type !== undefined ? second.set("entityType", type) : second;
+      const remove = new Set(evaluateQuery(env, taken).map((entity) => entity.id));
       return evaluateQuery(env, map.getField("query1")).filter((entity) => !remove.has(entity.id));
     }
     case "NTH_ELEMENT": {

@@ -61,7 +61,7 @@ export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: F
       fail: call.fail,
       unsupported: call.unsupported,
       locate: (id) => model.locate(id),
-      namedOperation: (id) => model.namedOperation(id),
+      named: (id) => model.named(id),
       picked: (pick, found, key = pick) => {
         if (!model.picked(key, found))
           // The message goes with its feature, so it leaves the feature's id out.

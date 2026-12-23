@@ -1829,7 +1829,9 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(result.last.status, why(result)).toBe("OK");
       expect(result.volumes[0]).toBeCloseTo(8000 - 16 * Math.PI, 6);
     }
-    expect(why(pocket(top('makeId("Block_2") + "opRevolve"')))).toMatch(/finds nothing/);
+    expect(why(pocket(top('makeId("Block_2") + "opRevolve"')))).toMatch(
+      /Use the feature's id alone/,
+    );
 
     // One that runs under its own name has it twice.
     const wires = replay([
@@ -1847,32 +1849,81 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(wires.last.status, why(wires)).toBe("OK");
 
     // Once its feature ran a boolean too, whose edges are whose isn't known.
-    const through = (operation: string, kind = "CREATED_BY") =>
-      replay([
-        ...block,
-        sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
-        set(
-          extrude("Cut_2", regionsOf("Cut_1"), "15 mm", "REMOVE", [
-            made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
-          ]),
-          flag("oppositeDirection", false),
-        ),
-        rounded(
-          "Round_1",
-          "0.5 mm",
-          kind === "CREATED_BY"
-            ? `qGeometry(qCreatedBy(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`
-            : `qGeometry(qNonCapEntity(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`,
-        ),
-      ]);
-    // A cut right through has no ends, which is no reason to stop.
-    for (const kind of ["CREATED_BY", "NON_CAP"]) {
-      const rims = through("", kind);
-      expect(rims.last.status, why(rims)).toBe("OK");
-      expect(rims.faces).toBe(9);
-    }
-    for (const operation of [' + "opExtrude"', ' + "boolean" + "opBoolean"'])
-      expect(why(through(operation))).toMatch(/Use the feature's id alone/);
+    const cut = [
+      ...block,
+      sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
+      set(
+        extrude("Cut_2", regionsOf("Cut_1"), "15 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    const rims = (pick: string) => rounded("Round_1", "0.5 mm", pick);
+    const both = replay([
+      ...cut,
+      rims('qGeometry(qCreatedBy(makeId("Cut_2"), EntityType.EDGE), GeometryType.CIRCLE)'),
+    ]);
+    expect(both.last.status, why(both)).toBe("OK");
+    expect(both.faces).toBe(9);
+    for (const part of ['"opExtrude"', '"boolean"', '"boolean" + "opBoolean"'])
+      expect(
+        why(replay([...cut, rims(`qCreatedBy(makeId("Cut_2") + ${part}, EntityType.EDGE)`)])),
+      ).toMatch(/Use the feature's id alone/);
+  });
+
+  it("takes a feature's ends for its ends only where that's certain", () => {
+    const boss = (z: string, depth: string) => [
+      feature("Boss_1", "newSketch", [written("sketchPlane", z)], {
+        btType: "BTMSketch-151",
+        entities: [
+          line("s1", [40, 5], [50, 5]),
+          line("s2", [50, 5], [50, 15]),
+          line("s3", [50, 15], [40, 15]),
+          line("s4", [40, 15], [40, 5]),
+        ],
+        constraints: [],
+      }),
+      extrude("Boss_2", regionsOf("Boss_1"), depth, "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    const plane = 'qCreatedBy(makeId("Top"), EntityType.FACE)';
+    const except = (id: string, type = "EDGE") =>
+      `qNonCapEntity(makeId("${id}"), EntityType.${type})`;
+    // Level with the block, the boss's ends are part of the block's.
+    expect(
+      why(replay([...block, ...boss(plane, "10 mm"), rounded("R_1", "0.5 mm", except("Boss_2"))])),
+    ).toMatch(/CAP_ENTITY of Boss_2" finds nothing/);
+    // Level with only its bottom.
+    expect(
+      why(replay([...block, ...boss(plane, "5 mm"), rounded("R_1", "0.5 mm", except("Boss_2"))])),
+    ).toMatch(/ends of Boss_2 are left isn't certain/);
+
+    // A cut through has walls and no ends, but the rim where it starts was one.
+    const through = [
+      ...block,
+      sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
+      set(
+        extrude("Cut_2", regionsOf("Cut_1"), "15 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    const walls = replay([
+      ...through,
+      rounded(
+        "R_1",
+        "0.5 mm",
+        `qAdjacent(${except("Cut_2", "FACE")}, AdjacencyType.EDGE, EntityType.EDGE)`,
+      ),
+    ]);
+    expect(walls.last.status, why(walls)).toBe("OK");
+    expect(walls.faces).toBe(9);
+    expect(why(replay([...through, rounded("R_1", "0.5 mm", except("Cut_2"))]))).toMatch(
+      /CAP_ENTITY of Cut_2" finds nothing/,
+    );
   });
 
   it("stops at a pick that finds nothing, instead of building on the others", () => {
@@ -1885,7 +1936,9 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     // Nor may one part of a pick go missing, wherever it is.
     for (const pick of [`qUnion([${upright}, ${gone}])`, `qSubtraction(${upright}, ${gone})`]) {
       const part = replay([...block, rounded("Round_1", "3 mm", pick)]);
-      expect(part.last.fault?.message).toMatch(/"entities 1(, part 2)?, CREATED_BY of Gone_1" finds nothing/);
+      expect(part.last.fault?.message).toMatch(
+        /"entities 1(, part 2)?, CREATED_BY of Gone_1" finds nothing/,
+      );
     }
     const none = `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 1, 1))`;
     const parallel = replay([
@@ -1920,6 +1973,13 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ]);
     expect(either.last.status, why(either)).toBe("OK");
     expect(either.volumes[0]).toBeCloseTo(8000 - 3 * 10 * off(1), 6);
+    // But not of a member that had nothing to begin with.
+    const from = `qSubtraction(${along("1, 1, 1")}, ${upright})`;
+    const cut = `qIntersection([${along("0, 0, 1")}, ${along("0, 1, 0")}])`;
+    for (const member of [from, cut])
+      expect(
+        why(replay([...block, rounded("Round_1", "1 mm", `qUnion([${upright}, ${member}])`)])),
+      ).toMatch(/"entities 1, part 2" finds nothing/);
     // Holes and copies are named by id too.
     const holes = replay([
       ...block,

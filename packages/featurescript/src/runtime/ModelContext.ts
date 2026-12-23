@@ -1,5 +1,6 @@
 import { emptyGeometry, type GeometryState } from "../geometry/Model.ts";
 import type { Oc } from "../geometry/occt.ts";
+import type { NamedOperations } from "../geometry/Query.ts";
 import { FsMap, FsTagged, keyOf, untag, type FsValue } from "./Value.ts";
 
 /** The part of a context that `@abortFeature` rolls back. Immutable, so a snapshot is a reference. */
@@ -293,17 +294,30 @@ export class ModelContext {
     }
     return found;
   }
-  /** See `QueryEnv.namedOperation`. Only replayed features' picks come from Onshape. */
-  namedOperation(
-    id: readonly string[],
-  ): { readonly id: readonly string[]; readonly alone: boolean } | null {
-    const operation = id.slice(0, -1);
-    const record = this.exact ? this.operation(operation) : undefined;
-    if (record === undefined || record.builtin !== id.at(-1)) return null;
-    const ofFeature = [...this.state.operations.values()].filter(
-      (other) => other.id[0] === operation[0],
+  /**
+   * The operations an id in a replayed feature's pick names. Onshape files what an operation makes
+   * under its id plus its own name: `makeId("Plate") + "opExtrude"` is the operation `Plate` here.
+   */
+  named(id: readonly string[]): NamedOperations {
+    const under = (one: readonly string[], prefix: readonly string[]) =>
+      sameId(one.slice(0, prefix.length), prefix);
+    const shorter = id.slice(0, -1);
+    const own = this.operation(shorter)?.builtin === id.at(-1);
+    const named = own ? shorter : id;
+    // A feature a pattern runs again is under the instance's id.
+    const instance = this.instancesRun.filter((one) => under(id, one) && one.length < id.length);
+    const depth = Math.max(0, ...instance.map((one) => one.length)) + 1;
+    const ofFeature = [...this.state.operations.values()].filter((other) =>
+      under(other.id, id.slice(0, depth)),
     );
-    return { id: operation, alone: ofFeature.length === 1 };
+    const covered = ofFeature.filter((other) =>
+      own ? sameId(other.id, named) : under(other.id, named),
+    );
+    return {
+      id: named,
+      partly: covered.length < ofFeature.length,
+      builtins: covered.map(({ builtin }) => builtin),
+    };
   }
 
   private find(token: number | null, id: FsValue): number | undefined {
