@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { OnshapeMicroversionId } from "./cadDocument.ts";
+import { CadBatchId } from "./cadBatch.ts";
+import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
 const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 const Bounds = Schema.Struct({ min: Vector3, max: Vector3 });
@@ -47,7 +48,17 @@ export const CadPart = Schema.Struct({
    */
   faceIds: Schema.Array(Schema.String),
   edgeIds: Schema.Array(Schema.String),
-});
+  /**
+   * For each face in `faceIds` order, the features that made it, earliest first; empty when unknown.
+   * Made, not last changed: a fillet or cut claims only its new faces, and a copy names its pattern.
+   */
+  faceFeatureIds: Schema.Array(Schema.Array(OnshapeFeatureId)),
+}).check(
+  Schema.makeFilter(
+    ({ faceIds, faceFeatureIds }) =>
+      faceIds.length === faceFeatureIds.length || "Every face needs its own faceFeatureIds entry.",
+  ),
+);
 export type CadPart = typeof CadPart.Type;
 
 /** A typed array in the file: `byteOffset` counts from the end of the header, `length` in numbers. */
@@ -80,10 +91,19 @@ export const CadModelHeader = Schema.Struct({
 });
 export type CadModelHeader = typeof CadModelHeader.Type;
 
+/** Which of a thread's models: the local copy as last synced, or what a batch rebuilt on its branch. */
+export const CadModelSource = Schema.Union([
+  Schema.TaggedStruct("synced", {}),
+  Schema.TaggedStruct("batch", { batchId: CadBatchId }),
+]);
+export type CadModelSource = typeof CadModelSource.Type;
+
 /** Where to download a model file. The bytes never pass through the RPC socket. */
 export const CadModelFile = Schema.Struct({
   /** Names the content: the same id always means the same bytes. */
   modelId: TrimmedNonEmptyString,
+  source: CadModelSource,
+  /** Of the main workspace or the batch's branch, as `source` says. */
   microversionId: OnshapeMicroversionId,
   relativeUrl: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,

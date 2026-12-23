@@ -47,6 +47,30 @@ export const CadDraft = Schema.Struct({
 });
 export type CadDraft = typeof CadDraft.Type;
 
+/** `files` is a direct save of the working files, which either a person or an agent may have made. */
+export const CadDraftAuthor = Schema.Literals(["user", "agent", "files"]);
+export type CadDraftAuthor = typeof CadDraftAuthor.Type;
+
+/** A saved version without its features, for listing. */
+export const CadDraftVersionSummary = Schema.Struct({
+  revision: CadDraft.fields.revision,
+  author: CadDraftAuthor,
+  savedAt: IsoDateTime,
+  /** A hash of the version's feature list, so equal lists have equal ids without loading them. */
+  contentId: TrimmedNonEmptyString,
+});
+export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
+
+/**
+ * The draft as one edit left it. A successful import or sync starts the history over, because a
+ * version from an older base would undo what others changed in Onshape since. A failed one keeps it.
+ */
+export const CadDraftVersion = Schema.Struct({
+  ...CadDraftVersionSummary.fields,
+  workingFeatures: CadDraft.fields.workingFeatures,
+});
+export type CadDraftVersion = typeof CadDraftVersion.Type;
+
 /** What Apply sends, fixed at the moment the user clicked it. */
 export const CadPlan = Schema.Struct({
   source: CadPartStudioRef,

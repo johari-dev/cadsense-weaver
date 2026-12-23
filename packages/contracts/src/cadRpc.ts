@@ -4,9 +4,16 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CadBatch, CadBatchId, CadDraft, CadOperation } from "./cadBatch.ts";
+import {
+  CadBatch,
+  CadBatchId,
+  CadDraft,
+  CadDraftVersion,
+  CadDraftVersionSummary,
+  CadOperation,
+} from "./cadBatch.ts";
 import { CadManifest } from "./cadDocument.ts";
-import { CadModelFile } from "./cadModel.ts";
+import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
 export const CAD_WS_METHODS = {
@@ -15,6 +22,8 @@ export const CAD_WS_METHODS = {
   sync: "cad.sync",
   readDraft: "cad.readDraft",
   updateDraft: "cad.updateDraft",
+  readHistory: "cad.readHistory",
+  readDraftVersion: "cad.readDraftVersion",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   apply: "cad.apply",
   merge: "cad.merge",
@@ -42,8 +51,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "draft-changed",
     "unknown-feature",
     "invalid-edit",
+    "unknown-version",
     "main-keeps-changing",
     "storage-failed",
+    "no-model",
     "nothing-to-apply",
     "batch-in-progress",
     "batch-not-ready",
@@ -63,10 +74,14 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The edit names a feature the draft does not have.";
       case "invalid-edit":
         return "The edit does not fit the draft's feature list.";
+      case "unknown-version":
+        return "This version of the draft is no longer available.";
       case "main-keeps-changing":
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
         return "The local copy could not be read or saved on this computer.";
+      case "no-model":
+        return "This model is not ready to view.";
       case "nothing-to-apply":
         return "The draft has no changes to apply.";
       case "batch-in-progress":
@@ -122,6 +137,12 @@ export const CadUpdateDraftInput = Schema.Struct({
 });
 export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
 
+export const CadReadDraftVersionInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  revision: NonNegativeInt,
+});
+export type CadReadDraftVersionInput = typeof CadReadDraftVersionInput.Type;
+
 export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
 export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
 
@@ -164,6 +185,12 @@ const CadSubscribeSessionRpc = Rpc.make(CAD_WS_METHODS.subscribeSession, {
 /** Who is signed in to Onshape. Served by `apps/server/src/cad/OnshapeBridge.ts`. */
 export const CadSessionRpcGroup = RpcGroup.make(CadSubscribeSessionRpc);
 
+export const CadReadModelInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  source: CadModelSource,
+});
+export type CadReadModelInput = typeof CadReadModelInput.Type;
+
 /** Returns once the local copy is saved. */
 const CadImportPartStudioRpc = Rpc.make(CAD_WS_METHODS.importPartStudio, {
   payload: CadImportInput,
@@ -185,6 +212,23 @@ const CadUpdateDraftRpc = Rpc.make(CAD_WS_METHODS.updateDraft, {
   error: localError,
 });
 
+/** Newest first, starting with the current version. */
+const CadReadHistoryRpc = Rpc.make(CAD_WS_METHODS.readHistory, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadDraftVersionSummary),
+  error: localError,
+});
+
+/**
+ * To restore a version, read the draft, then the version, then send `updateDraft` the operations that
+ * lead back to it with that draft's revision. In this order, a sync in between makes the restore fail.
+ */
+const CadReadDraftVersionRpc = Rpc.make(CAD_WS_METHODS.readDraftVersion, {
+  payload: CadReadDraftVersionInput,
+  success: CadDraftVersion,
+  error: localError,
+});
+
 /** Sends the current status first, then every change. */
 const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
   payload: CadThreadInput,
@@ -199,6 +243,8 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadSyncRpc,
   CadReadDraftRpc,
   CadUpdateDraftRpc,
+  CadReadHistoryRpc,
+  CadReadDraftVersionRpc,
   CadSubscribeLocalCopyRpc,
 );
 
@@ -239,8 +285,13 @@ export const CadBatchRpcGroup = RpcGroup.make(
   CadSubscribeBatchRpc,
 );
 
+/**
+ * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
+ * `checking`, if it could be read at all. It is dropped once the batch is merged or discarded, and
+ * before the batch rebuilds on a new branch, so an earlier rebuild's shape is never shown.
+ */
 const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
-  payload: CadThreadInput,
+  payload: CadReadModelInput,
   success: CadModelFile,
   error: localError,
 });
