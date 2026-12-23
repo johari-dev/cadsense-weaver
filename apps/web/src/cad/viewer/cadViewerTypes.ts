@@ -35,6 +35,11 @@ export interface CadPick {
   readonly featureIds: ReadonlyArray<string>;
 }
 
+/** A face or edge found by `pickInside`. */
+export type CadFound = Pick<CadPick, "id" | "partId" | "featureIds"> & {
+  readonly kind: "face" | "edge";
+};
+
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
   /** One pick measures itself, two measure between them. */
@@ -121,6 +126,14 @@ export interface CadViewer {
    * Ids the model does not have are ignored.
    */
   select(ids: ReadonlyArray<string>): void;
+  /**
+   * Every face and edge of which any part is in sight inside a closed outline on the canvas, in CSS
+   * pixels from its top left corner. Whatever the outline goes around counts, however often. An edge
+   * shorter than a few pixels does not.
+   */
+  pickInside(
+    outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
+  ): Promise<ReadonlyArray<CadFound>>;
   /**
    * The box around the faces a feature made, as the model is assembled. Null if it made none, or
    * no model is shown. Asks the model given to the last `show` that did not fail, so await `show` first.

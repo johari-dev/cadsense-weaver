@@ -173,6 +173,7 @@ export function createCadViewer(): CadViewer {
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => void (await call("show", { modelId, camera })),
     camera: () => drawn && drawn.camera,
+    pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),

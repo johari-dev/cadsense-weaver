@@ -173,6 +173,24 @@ in float strength;
 out vec4 result;
 void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
     ],
+    /** Which part and which corner of its mesh every pixel shows, both counted from one. */
+    numbers: [
+      `${HEAD}${PART}
+/** Of the first part in this draw. */
+uniform int firstPart;
+uniform vec3 eye;
+/** How far to move toward the eye, as a share of the way. */
+uniform float nudge;
+flat out uvec2 number;
+void main() {
+  gl_Position = viewProjection * vec4(mix(placed(), eye, nudge), 1.0);
+  number = uvec2(firstPart + gl_InstanceID, gl_VertexID) + 1u;
+}`,
+      `${HEAD}
+flat in uvec2 number;
+out uvec2 result;
+void main() { result = number; }`,
+    ],
     lines: [
       `${HEAD}
 layout(location = 0) in vec3 from;

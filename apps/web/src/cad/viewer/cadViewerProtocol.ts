@@ -1,5 +1,6 @@
 import type {
   CadCamera,
+  CadFound,
   CadMeasurement,
   CadPick,
   CadPickMode,
@@ -12,6 +13,10 @@ import type {
 export interface CadViewerCalls {
   load: { input: { modelId: string; bytes: ArrayBuffer }; output: { gpuBytes: number } };
   show: { input: { modelId: string; camera: CadCamera | "current" | null }; output: null };
+  pickInside: {
+    input: { outline: ReadonlyArray<{ x: number; y: number }> };
+    output: ReadonlyArray<CadFound>;
+  };
   boundsOf: { input: { featureId: string }; output: { min: Vec3; max: Vec3 } | null };
   capture: { input: null; output: { image: ImageBitmap; camera: CadCamera } | null };
 }

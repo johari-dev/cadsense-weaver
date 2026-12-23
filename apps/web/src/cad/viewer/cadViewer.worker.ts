@@ -15,12 +15,14 @@ import {
   looksSame,
   orbit,
   pan,
+  pixelsInside,
   retarget,
   STANDARD_VIEWS,
   TAN_HALF_FOV,
   zoom,
 } from "./cadCamera";
 import {
+  describeCorners,
   featureBounds,
   findEntities,
   partCorners,
@@ -310,6 +312,15 @@ function answer(message: CadViewerCall) {
     }
     case "show":
       return show(message.input.modelId, message.input.camera, call);
+    case "pickInside": {
+      // The outline was drawn over the picture on the canvas, which `shown` can already be ahead of.
+      const rows = onCanvas && pixelsInside(message.input.outline, onCanvas.size);
+      if (!onCanvas || !rows?.length) return post({ type: "answer", call, output: [] });
+      const { model, size: drawn } = onCanvas;
+      const output = describeCorners(model.geometry, renderer.look(model, onCanvas, drawn, rows));
+      if (suspended) renderer.freeTargets();
+      return post({ type: "answer", call, output });
+    }
     case "boundsOf": {
       const output = shown && featureBounds(shown.model.geometry, message.input.featureId);
       return post({ type: "answer", call, output });

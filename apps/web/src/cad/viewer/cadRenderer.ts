@@ -14,8 +14,6 @@ import { CAD_LOOK } from "./cadLook";
 import { CONTACT_SIZE, shaders, SHADOW_SIZE, type CadProgramName } from "./cadShaders";
 
 const SAMPLES = 4;
-/** Ends one polyline and starts the next in an index buffer. */
-const RESTART = 0xffffffff;
 /** Three rows of the part's matrix, its explode offset, its size and its color. */
 const INSTANCE_BYTES = 68;
 
@@ -26,6 +24,8 @@ interface Batch {
   /** In bytes, as WebGL takes it. */
   readonly offset: number;
   readonly count: number;
+  /** Where its parts are in the instance buffers. */
+  readonly first: number;
   readonly instances: number;
   /** Of a painted face, from 0 to 1. Null draws each part's own color. */
   readonly color: ReadonlyArray<number> | null;
@@ -59,6 +59,8 @@ export interface CadGpuModel {
   readonly edges: ReadonlyArray<Batch>;
   /** Where each part is in the instance buffers. */
   readonly instanceOf: Uint32Array;
+  /** The other way around. */
+  readonly partOf: Uint32Array;
   /** One number per instance: 0 plain, 1 hovered, 2 selected. */
   readonly states: WebGLBuffer;
   /** Points the bound vertex array at a mesh and the parts that draw it, starting with `instance`. */
@@ -265,8 +267,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     }
     const instanceData = new DataView(new ArrayBuffer(parts.length * INSTANCE_BYTES));
     const instanceOf = new Uint32Array(parts.length);
+    const partOf = new Uint32Array(parts.length);
     for (const [instance, index] of [...groups.values()].flat().entries()) {
       instanceOf[index] = instance;
+      partOf[instance] = index;
       const { transform, mesh, color } = parts[index]!;
       const { min, max } = meshes[mesh]!.bounds;
       const row = (r: number) => [0, 4, 8, 12].map((column) => transform[column + r]!);
@@ -285,21 +289,26 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const instances = buffer(gl.ARRAY_BUFFER, instanceData);
     const states = buffer(gl.ARRAY_BUFFER, new Float32Array(parts.length), gl.DYNAMIC_DRAW);
 
-    // A strip of points per edge, so an index buffer can draw all of a mesh's edges at once.
-    const strips = new Uint32Array(geometry.edgePoints.length / 3 + geometry.edgeEnds.length);
+    // Two points per segment, so an index buffer can draw all of a mesh's edges at once.
+    const segments = new Uint32Array(
+      (geometry.edgePoints.length / 3 - geometry.edgeEnds.length) * 2,
+    );
     let written = 0;
-    const stripRuns = meshes.map(({ edges }) => {
+    const segmentRuns = meshes.map(({ edges }) => {
       const start = written;
       let point = 0;
       for (let edge = 0; edge < edges.count; edge++) {
-        for (const end = geometry.edgeEnds[edges.start + edge]!; point < end; point++)
-          strips[written++] = point;
-        strips[written++] = RESTART;
+        const end = geometry.edgeEnds[edges.start + edge]!;
+        for (; point + 1 < end; point++) {
+          segments[written++] = point;
+          segments[written++] = point + 1;
+        }
+        point = end;
       }
       return { start, count: written - start };
     });
     const indices = buffer(gl.ELEMENT_ARRAY_BUFFER, geometry.indices);
-    const stripIndices = buffer(gl.ELEMENT_ARRAY_BUFFER, strips);
+    const segmentIndices = buffer(gl.ELEMENT_ARRAY_BUFFER, segments);
 
     const pointAt: CadGpuModel["pointAt"] = (mesh, instance, edges) => {
       const { positions: vertexRun, edgePoints: pointRun } = meshes[mesh]!;
@@ -324,7 +333,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       attribute(6, 4, gl.UNSIGNED_BYTE, true)(INSTANCE_BYTES, base + 64, 1);
       gl.bindBuffer(gl.ARRAY_BUFFER, states);
       attribute(7, 1, gl.FLOAT, false)(4, instance * 4, 1);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, edges ? stripIndices : indices);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, edges ? segmentIndices : indices);
     };
 
     const opaque: Array<Batch> = [];
@@ -341,7 +350,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     for (const [first, ...rest] of groups.values()) {
       const part = parts[first!]!;
       const mesh = meshes[part.mesh]!;
-      const shared = { mesh: part.mesh, instances: rest.length + 1 };
+      const shared = {
+        mesh: part.mesh,
+        first: instanceOf[first!]!,
+        instances: rest.length + 1,
+      };
       const vertexArray = vertexArrayFor(part.mesh, instanceOf[first!]!, false);
       const add = (
         from: number,
@@ -370,13 +383,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
           }
       add(from, mesh.indices.count, paint.get(mesh.faces.count - 1) ?? null);
 
-      const strip = stripRuns[part.mesh]!;
-      if (strip.count > 0)
+      const run = segmentRuns[part.mesh]!;
+      if (run.count > 0)
         edges.push({
           ...shared,
           vertexArray: vertexArrayFor(part.mesh, instanceOf[first!]!, true),
-          offset: strip.start * 4,
-          count: strip.count,
+          offset: run.start * 4,
+          count: run.count,
           color: null,
         });
     }
@@ -387,7 +400,15 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     const free = () => {
       for (const each of vertexArrays) gl.deleteVertexArray(each);
-      for (const each of [positions, normals, edgePoints, instances, states, indices, stripIndices])
+      for (const each of [
+        positions,
+        normals,
+        edgePoints,
+        instances,
+        states,
+        indices,
+        segmentIndices,
+      ])
         gl.deleteBuffer(each);
     };
     checkMemory(free);
@@ -398,6 +419,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       translucent,
       edges,
       instanceOf,
+      partOf,
       states,
       pointAt,
       partArray,
@@ -575,28 +597,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return { model, explode, highlights, faces, lines, occluded };
   }
 
-  /** Draws one frame. The size is in device pixels, `ratio` of them per CSS pixel. */
-  function draw(
+  /** How a camera sees a model, with its shadows ready. */
+  function lookAt(
     model: CadGpuModel,
-    { camera, explode, highlights }: CadScene,
-    { width, height, ratio }: { width: number; height: number; ratio: number },
+    camera: CadCamera,
+    explode: number,
+    { width, height }: { width: number; height: number },
   ) {
-    if (targets?.width !== width || targets.height !== height) {
-      targets?.free();
-      targets = null;
-      targets = createTargets(width, height);
-    }
     if (shadows?.model !== model || shadows.explode !== explode)
       shadows = drawShadows(model, explode);
-    if (
-      highlighted?.model !== model ||
-      highlighted.explode !== explode ||
-      highlighted.highlights !== highlights
-    )
-      highlighted = writeHighlights(model, explode, highlights);
-
-    const { eye, up, back } = cameraFrame(camera);
     const aspect = width / height;
+    const { eye, up, back } = cameraFrame(camera);
     const floorRadius = model.geometry.diagonal * (CAD_LOOK.floor?.radius ?? 0);
     const away = Math.hypot(...subtract(eye, shadows.center));
     const far = away + Math.max(shadows.radius, floorRadius * Math.SQRT2) * 1.05;
@@ -613,6 +624,140 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       nearest = Math.min(nearest, aboveFloor / drop);
     const near = Math.max(nearest * 0.99, camera.distance * 0.005);
     const matrix = viewProjection(camera, aspect, near, far);
+    return { shadows, eye, aspect, floorRadius, near, far, matrix };
+  }
+
+  /**
+   * Which corners of which parts are in sight inside an area, given as runs of pixels per row, from
+   * the bottom of the picture. Draws numbers instead of colors, so not even a sliver is missed.
+   */
+  function look(
+    model: CadGpuModel,
+    { camera, explode }: Pick<CadScene, "camera" | "explode">,
+    { width, height }: { width: number; height: number },
+    rows: ReadonlyArray<{ y: number; from: number; to: number }>,
+  ) {
+    const left = Math.min(...rows.map(({ from }) => from));
+    const bottom = Math.min(...rows.map(({ y }) => y));
+    const wide = Math.max(...rows.map(({ to }) => to)) - left;
+    const tall = Math.max(...rows.map(({ y }) => y)) + 1 - bottom;
+    const { matrix, eye } = lookAt(model, camera, explode, { width, height });
+    const numbers = texture(wide, tall, gl.RG32UI);
+    const depth = texture(wide, tall, gl.DEPTH24_STENCIL8);
+    const buffer = framebuffer(numbers, null);
+    const both = gl.DEPTH_STENCIL_ATTACHMENT;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, both, gl.TEXTURE_2D, depth, 0);
+    const free = () => {
+      gl.deleteTexture(numbers);
+      gl.deleteTexture(depth);
+      gl.deleteFramebuffer(buffer);
+    };
+    checkMemory(free);
+
+    // The picture is as large as the canvas's, but only the area is kept.
+    gl.viewport(-left, -bottom, width, height);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+    gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    const at = use("numbers");
+    gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
+    gl.uniform1f(at("explode"), explode);
+    gl.uniform3f(at("eye"), ...eye);
+    const pixels = new Uint32Array(wide * tall * 4);
+    /** How many pixels show each corner of each part. */
+    const see = (batches: ReadonlyArray<Batch>, mode: number) => {
+      if (batches.length === 0) return [];
+      gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
+      const drawNumbers = () => {
+        for (const batch of batches) {
+          gl.uniform1i(at("firstPart"), batch.first);
+          drawBatches([batch], mode);
+        }
+      };
+      // At an outline the front of a part is as deep as its back, which rounding must not favor.
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      drawNumbers();
+      if (mode === gl.TRIANGLES) {
+        gl.cullFace(gl.FRONT);
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(0, 16);
+        drawNumbers();
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+      gl.disable(gl.CULL_FACE);
+      gl.readPixels(0, 0, wide, tall, gl.RGBA_INTEGER, gl.UNSIGNED_INT, pixels);
+      const seen = new Map<number, Map<number, number>>();
+      const count = (instance: number, corner: number, more: number) => {
+        if (instance === 0) return;
+        let corners = seen.get(instance - 1);
+        if (!corners) seen.set(instance - 1, (corners = new Map()));
+        corners.set(corner - 1, (corners.get(corner - 1) ?? 0) + more);
+      };
+      // Neighbors mostly show the same, so they are counted together.
+      let [instance, corner, same] = [0, 0, 0];
+      for (const { y, from, to } of rows)
+        for (let x = from; x < to; x++) {
+          const pixel = ((y - bottom) * wide + x - left) * 4;
+          if (pixels[pixel] !== instance || pixels[pixel + 1] !== corner) {
+            count(instance, corner, same);
+            [instance, corner, same] = [pixels[pixel]!, pixels[pixel + 1]!, 0];
+          }
+          same++;
+        }
+      count(instance, corner, same);
+      return [...seen].map(([index, corners]) => ({ part: model.partOf[index]!, corners }));
+    };
+    // In the picture's own order: edges show through see-through surfaces, and so do solid ones.
+    gl.uniform1f(at("nudge"), 0);
+    const solid = see(model.opaque, gl.TRIANGLES);
+    // An edge is as deep as the faces beside it. A pixel's width toward the eye, it wins over them.
+    gl.uniform1f(at("nudge"), (2 * TAN_HALF_FOV) / height);
+    // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
+    // second look keeps the first one at every pixel instead.
+    gl.depthMask(false);
+    const last = see(model.edges, gl.LINES);
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.EQUAL, 0, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    const first = see(model.edges, gl.LINES);
+    gl.disable(gl.STENCIL_TEST);
+    gl.depthMask(true);
+    gl.uniform1f(at("nudge"), 0);
+    const seeThrough = see(model.translucent, gl.TRIANGLES);
+    gl.disable(gl.DEPTH_TEST);
+    free();
+    return { faces: [...solid, ...seeThrough], edges: [first, last] };
+  }
+
+  /** Draws one frame. The size is in device pixels, `ratio` of them per CSS pixel. */
+  function draw(
+    model: CadGpuModel,
+    { camera, explode, highlights }: CadScene,
+    { width, height, ratio }: { width: number; height: number; ratio: number },
+  ) {
+    if (targets?.width !== width || targets.height !== height) {
+      targets?.free();
+      targets = null;
+      targets = createTargets(width, height);
+    }
+    if (
+      highlighted?.model !== model ||
+      highlighted.explode !== explode ||
+      highlighted.highlights !== highlights
+    )
+      highlighted = writeHighlights(model, explode, highlights);
+
+    const { shadows, eye, aspect, floorRadius, near, far, matrix } = lookAt(
+      model,
+      camera,
+      explode,
+      {
+        width,
+        height,
+      },
+    );
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
     gl.viewport(0, 0, width, height);
@@ -669,7 +814,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(edges("viewProjection"), false, matrix);
     gl.uniform1f(edges("explode"), explode);
     gl.uniform2f(edges("scale"), height / (2 * TAN_HALF_FOV), CAD_LOOK.edges.fullAtSize * ratio);
-    drawBatches(model.edges, gl.LINE_STRIP);
+    drawBatches(model.edges, gl.LINES);
 
     if (model.translucent.length > 0) {
       // Only the nearest see-through surface is drawn, so their order does not matter.
@@ -744,6 +889,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   const renderer = {
     upload,
     draw,
+    look,
     clear: () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
@@ -781,6 +927,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       },
       { width: 1, height: 1, ratio: 1 },
     );
+    // An error nobody asked about would fail the first real model instead.
+    checkMemory(() => {});
   } catch (cause) {
     // Memory can be free again by the time there is a model, and its own calls report it if not.
     if (!isCadViewerError(cause) || cause.reason !== "out-of-memory") throw cause;

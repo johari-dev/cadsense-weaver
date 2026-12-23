@@ -177,3 +177,35 @@ export function viewProjection(camera: CadCamera, aspect: number, near: number, 
     -z,
   ]);
 }
+
+/**
+ * The pixels inside a closed outline, as runs per row counted from the bottom of a picture `ratio`
+ * times as large as the outline's units. A pixel is inside if the outline goes around its center.
+ */
+export function pixelsInside(
+  outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
+  { width, height, ratio }: { width: number; height: number; ratio: number },
+) {
+  const rows: Array<{ y: number; from: number; to: number }> = [];
+  for (let y = 0; y < height; y++) {
+    const line = height - y - 0.5;
+    const crossings = outline.flatMap((point, i) => {
+      const next = outline[(i + 1) % outline.length]!;
+      const [a, b] = [point.y * ratio, next.y * ratio];
+      if (a <= line === b <= line) return [];
+      const x = (point.x + ((next.x - point.x) * (line - a)) / (b - a)) * ratio;
+      return [{ x, turn: a < b ? 1 : -1 }];
+    });
+    crossings.sort((a, b) => a.x - b.x);
+    let turns = 0;
+    for (const [i, { x, turn }] of crossings.entries()) {
+      turns += turn;
+      const next = crossings[i + 1];
+      if (turns === 0 || !next) continue;
+      const from = Math.max(0, Math.ceil(x - 0.5));
+      const to = Math.min(width, Math.ceil(next.x - 0.5));
+      if (from < to) rows.push({ y, from, to });
+    }
+  }
+  return rows;
+}
