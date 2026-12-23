@@ -115,7 +115,13 @@ export function CadShapeRow(props: {
                 )
               ) : (
                 <NoBranch
-                  batch={batch !== null && isFromSameBase(batch, copy.source) ? batch : null}
+                  batch={
+                    batch !== null &&
+                    copy.onshape !== null &&
+                    isFromSameBase(batch, copy.onshape.source)
+                      ? batch
+                      : null
+                  }
                 />
               )}
             </Place>

@@ -21,13 +21,14 @@ export const CadMilestone = Schema.Struct({
   savedAt: IsoDateTime,
   /** The draft it was. */
   draftRevision: NonNegativeInt,
-  /** The Part Studio it belongs to, and its name then. */
-  source: CadPartStudioRef,
-  partStudio: CadManifest.fields.name,
+  /** The Part Studio it belongs to, and its name then. Null for a part that is not in Onshape yet. */
+  source: Schema.NullOr(CadPartStudioRef),
+  partStudio: Schema.NullOr(CadManifest.fields.name),
   featureCount: NonNegativeInt,
   /**
    * Whether the draft can go back to it. False once a sync or an import brought another Part Studio or
    * feature list: going back would undo what changed in Onshape. It can still be read and compared.
+   * A draft made from nothing can always go back to another one made from nothing.
    */
   canRestore: Schema.Boolean,
 });

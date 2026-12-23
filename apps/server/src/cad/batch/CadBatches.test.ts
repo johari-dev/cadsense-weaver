@@ -310,6 +310,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         importPartStudio: () => Effect.void,
+        startPart: () => Effect.void,
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
         status: () => Stream.empty,
         readHistory: () => Effect.succeed([]),
@@ -322,6 +323,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
             yield* Queue.offer(syncs, discardRevision);
+            if (draft.manifest === null) {
+              return yield* new CadRequestError({ reason: "not-in-onshape" });
+            }
             if (discardRevision !== draft.revision) {
               return yield* new CadRequestError({ reason: "draft-changed" });
             }
@@ -435,6 +439,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       };
     },
     sync: () => importMain(draft.revision + 1),
+    /** The draft becomes a part that was started here, with these features. */
+    startPart: (workingFeatures: ReadonlyArray<OnshapeFeature>) => {
+      const revision = draft.revision + 1;
+      draft = { ...draft, manifest: null, baseFeatures: [], workingFeatures, revision };
+    },
     /** A sync that reads a list without ids, and so does not see what others pointed elsewhere. */
     syncKeepingIds: () => {
       const { baseFeatures } = draft;
@@ -658,6 +667,31 @@ const applyAndMerge = Effect.fn("applyAndMerge")(function* (world: World) {
 });
 
 // The plain path
+
+scenario("M8 a part started here is refused before anything is saved or sent", (world) =>
+  Effect.gen(function* () {
+    world.startPart(plate);
+    assert.strictEqual(yield* reasonOf(world.apply), "not-in-onshape");
+    assert.isNull(yield* world.read);
+    assert.strictEqual(world.saves(), 0);
+    assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("M7 a finished batch stays as it was when a new part takes the draft's place", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const ready = yield* world.settled;
+    world.startPart(plate);
+    const calls = world.onshape.calls.length;
+    assert.strictEqual(yield* reasonOf(world.apply), "not-in-onshape");
+    assert.deepEqual(yield* world.read, ready);
+    assert.strictEqual(world.onshape.calls.length, calls);
+    yield* world.discard;
+    assert.deepEqual(world.onshape.branches(), []);
+  }),
+);
 
 scenario("L6 L7 R7 every kind of change reaches main in the draft's order", (world) =>
   Effect.gen(function* () {
@@ -4630,6 +4664,23 @@ scenario(
       assert.deepEqual(world.draft(), newer);
       assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
     }),
+);
+
+scenario("L4 a part started while a merge runs stays, and the merged branch goes", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, after: Effect.sync(() => world.startPart(plate)) });
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    assert.deepEqual(onshape.branches(), []);
+    assert.isNull(world.draft().manifest);
+    assert.deepEqual(world.draft().workingFeatures, plate);
+    assert.strictEqual((yield* world.read)!.state._tag, "merged");
+  }),
 );
 
 scenario("L4 main is restored right after its check, and the draft and its branch stay", (world) =>

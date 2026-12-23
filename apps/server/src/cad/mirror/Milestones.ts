@@ -31,7 +31,7 @@ const encode = Schema.encodeEffect(StoredMilestoneJson);
 
 /** What the thread's draft is made from now. */
 interface Base {
-  readonly source: CadPartStudioRef;
+  readonly source: CadPartStudioRef | null;
   readonly baseFeatures: CadMilestoneDraft["baseFeatures"];
 }
 
@@ -50,11 +50,15 @@ export const draftOn = ({ draft }: StoredMilestone, now: Base) =>
 const digestOf = (base: Base | null) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(base)).digest("hex");
 
-/** Whether a milestone's draft is one of the very features the thread has as its base now. */
+/**
+ * Whether a milestone's draft is one of the very features the thread has as its base now. A draft made
+ * from nothing holds nothing of Onshape's, so it belongs to no Part Studio in particular.
+ */
 export const isOfBase = ({ milestone, draft }: StoredMilestone, now: Base) =>
-  milestone.source.documentId === now.source.documentId &&
-  milestone.source.workspaceId === now.source.workspaceId &&
-  milestone.source.elementId === now.source.elementId &&
+  (now.baseFeatures.length === 0 ||
+    (milestone.source?.documentId === now.source?.documentId &&
+      milestone.source?.workspaceId === now.source?.workspaceId &&
+      milestone.source?.elementId === now.source?.elementId)) &&
   sameFeatureJson(draft.baseFeatures, now.baseFeatures);
 
 /**

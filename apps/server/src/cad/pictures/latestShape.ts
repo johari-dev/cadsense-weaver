@@ -1,6 +1,7 @@
 import type {
   CadBatch,
   CadDraft,
+  CadManifest,
   CadModelFile,
   CadModelSource,
   CadOperation,
@@ -47,7 +48,10 @@ const checkedVersion = ({ state, checkedBranch }: CadBatch) =>
 const versionOf = (file: CadModelFile) => ("microversionId" in file ? file.microversionId : null);
 
 /** What the branch's checked shape no longer says for sure. */
-const branchDoubts = ({ state, checkedAgainst, mayBeInMain }: CadBatch, draft: CadDraft) => [
+const branchDoubts = (
+  { state, checkedAgainst, mayBeInMain }: CadBatch,
+  { source }: CadManifest,
+) => [
   ...(state._tag === "interrupted" && state.during === "applying"
     ? ["Work on this branch was cut off, and this is its shape from before that."]
     : []),
@@ -60,20 +64,22 @@ const branchDoubts = ({ state, checkedAgainst, mayBeInMain }: CadBatch, draft: C
     ? ["The last attempt with this branch failed, so it may have changed or be gone since."]
     : []),
   // Apply starts the branch from main as it is then, not as it was at the last sync.
-  ...(checkedAgainst === draft.manifest.source.microversionId
+  ...(checkedAgainst === source.microversionId
     ? []
     : ["The branch started from another version of main than this draft, so more may differ."]),
 ];
 
-/** Null while Onshape has built no part for this thread. */
+/** Null while Onshape has built no part for this thread, as for one that is only on this computer. */
 export const latestShape = Effect.fn("cad.latestShape")(function* (
   threadId: ThreadId,
   draft: CadDraft,
 ) {
+  const { manifest } = draft;
+  if (manifest === null) return null;
   const models = yield* CadModels.CadModels;
   const batches = yield* CadBatches.CadBatches;
   const batch = Option.getOrNull(yield* batches.latest({ threadId }).pipe(Stream.runHead));
-  const { source } = draft.manifest;
+  const { source } = manifest;
   // An import can bring another Part Studio while the last one's branch is still open.
   const isOfDraft =
     batch?.plan.source.documentId === source.documentId &&
@@ -102,7 +108,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
         missing: draft.operations.filter((one) => !has(operations, one)),
         included: operations,
         outdated: operations.filter((one) => !has(draft.operations, one)),
-        doubts: [...refused, ...branchDoubts(batch, draft)],
+        doubts: [...refused, ...branchDoubts(batch, manifest)],
         idInShape: (featureId) =>
           Object.entries(batch.featureIds).find(
             ([placeholder]) => placeholder === featureId,

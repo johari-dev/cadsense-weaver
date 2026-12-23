@@ -202,8 +202,9 @@ it("shows the model of another part studio in the same document", async () => {
   app.models.set("cad-live", "green");
   // All part studios of a document share its microversion.
   const draft = draftOf([], 2);
-  const source = { ...draft.manifest.source, elementId: OnshapeElementId.make("9".repeat(24)) };
-  await act(() => app.cad.set({ draft: { ...draft, manifest: { ...draft.manifest, source } } }));
+  const manifest = draft.manifest!;
+  const source = { ...manifest.source, elementId: OnshapeElementId.make("9".repeat(24)) };
+  await act(() => app.cad.set({ draft: { ...draft, manifest: { ...manifest, source } } }));
   await vi.waitFor(() => expect(onScreen()).toBe("cad-live, green"), SLOW);
 });
 

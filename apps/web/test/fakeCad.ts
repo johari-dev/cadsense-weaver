@@ -186,7 +186,7 @@ export const rebuiltHere = (
 const versionOf = (draft: CadDraft, undoTo: number | null): CadDraftVersion => ({
   revision: draft.revision,
   author: "user",
-  savedAt: draft.manifest.syncedAt,
+  savedAt: draft.manifest?.syncedAt ?? "2026-03-17T19:12:28.000Z",
   contentId: `content-${draft.revision}`,
   undoTo,
   redoTo: null,
@@ -212,9 +212,11 @@ type OnshapeWork =
 
 const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
-    name: draft.manifest.name,
-    source: draft.manifest.source,
-    syncedAt: draft.manifest.syncedAt,
+    onshape: draft.manifest && {
+      name: draft.manifest.name,
+      source: draft.manifest.source,
+      syncedAt: draft.manifest.syncedAt,
+    },
     draftRevision: draft.revision,
     operationCount: draft.operations.length,
     workingFilesProblem: draft.workingFilesProblem,

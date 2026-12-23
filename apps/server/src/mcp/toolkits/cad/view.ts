@@ -118,10 +118,13 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           .readDraft({ threadId: thread.threadId })
           .pipe(Effect.mapError(toFailure));
         const shape = yield* latestShape(thread.threadId, draft).pipe(Effect.mapError(toFailure));
-        if (shape === null)
+        const { manifest } = draft;
+        if (shape === null || manifest === null)
           return yield* invalid(
             [
-              `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and no shape of the draft's changes is here.`,
+              manifest === null
+                ? "There is no shape to show: this is a new part, only on this computer, and Onshape has not built it."
+                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${manifest.syncedAt}, and no shape of the draft's changes is here.`,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations)),
             ].join("\n"),
@@ -132,7 +135,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const what =
           shape.source === "branch"
             ? "Onshape's temporary branch, as Onshape rebuilt and checked it"
-            : `The Part Studio as Onshape built it, synced ${draft.manifest.syncedAt}`;
+            : `The Part Studio as Onshape built it, synced ${manifest.syncedAt}`;
         const warnings = [
           ...(notShown.length === 0
             ? []

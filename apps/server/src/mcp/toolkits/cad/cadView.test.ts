@@ -74,11 +74,11 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
     ]),
   );
   const draft = copies.mirror.readDraft({ threadId: mine });
-  const { manifest } = yield* draft;
+  const synced = (yield* draft).manifest?.source.microversionId ?? null;
   const world = {
     /** The branch's model, as `CadModels` would keep it. */
     branch: null as OnshapeMicroversionId | null,
-    synced: manifest.source.microversionId as OnshapeMicroversionId | null,
+    synced,
     batch: null as CadBatch | null,
     /** Why saved working files were refused. */
     problem: null as string | null,
@@ -205,6 +205,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
         return { ...result.structuredContent, modelId, request, caption, content: result.content };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
+    startPart: copies.mirror.startPart({ threadId: mine }),
   };
 });
 
@@ -229,22 +230,22 @@ const resize = (depth: string): CadOperation => {
   };
 };
 /** The draft as a batch would have sent it, checked by Onshape. */
-const checkedBatch = (draft: CadDraft, change: Partial<CadBatch> = {}): CadBatch => ({
-  batchId,
-  plan: {
-    source: draft.manifest.source,
-    draftRevision: draft.revision,
-    operations: draft.operations,
-  },
-  state: { _tag: "ready-to-merge", problems: [] },
-  branchWorkspaceId: null,
-  checkedAgainst: draft.manifest.source.microversionId,
-  checkedBranch: CHECKED,
-  replacedBranchIds: [],
-  featureIds: {},
-  createdAt: "2026-01-01T00:00:00.000Z",
-  ...change,
-});
+const checkedBatch = (draft: CadDraft, change: Partial<CadBatch> = {}): CadBatch => {
+  if (draft.manifest === null) throw new Error("A part that is not in Onshape has no batch.");
+  const { source } = draft.manifest;
+  return {
+    batchId,
+    plan: { source, draftRevision: draft.revision, operations: draft.operations },
+    state: { _tag: "ready-to-merge", problems: [] },
+    branchWorkspaceId: null,
+    checkedAgainst: source.microversionId,
+    checkedBranch: CHECKED,
+    replacedBranchIds: [],
+    featureIds: {},
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...change,
+  };
+};
 
 live("shows the synced shape of its own thread, and says it has everything", () =>
   Effect.gen(function* () {
@@ -511,6 +512,19 @@ live("says that there is no shape yet, and what the draft would add", () =>
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("had no parts when it was synced");
     expect(result.content[0]?.text).toContain('Edited "Plate"');
+  }),
+);
+
+live("shows nothing of the last Part Studio for a part that was started here", () =>
+  Effect.gen(function* () {
+    const { call, draft, startPart, world } = yield* connect();
+    // Both shapes are still there, as when they could not be deleted.
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    yield* startPart;
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("this is a new part, only on this computer");
   }),
 );
 

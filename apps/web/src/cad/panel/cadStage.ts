@@ -20,7 +20,7 @@ export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
-  draft !== null && isFromSameBase(batch, draft.manifest.source);
+  draft !== null && draft.manifest !== null && isFromSameBase(batch, draft.manifest.source);
 
 /** Names a batch in the state it was put away in, so that a later result shows again. */
 export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state._tag}`;
@@ -138,7 +138,9 @@ export const modelRevision = (
 ): string => {
   switch (source._tag) {
     case "synced":
-      return `${copy.source.elementId}/${copy.source.microversionId}`;
+      return copy.onshape === null
+        ? "none"
+        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
     case "local":
       return String(source.draftRevision);
     case "batch":

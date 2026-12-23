@@ -140,8 +140,12 @@ const CadPickedIds = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength
 export const CadContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("cad"),
-  /** The synced model the ids belong to. The message can outlive it, or be sent in another thread. */
-  source: CadPartStudioRef,
+  /**
+   * The synced model the ids belong to. The message can outlive it, or be sent in another thread. Null
+   * for a part Onshape has never seen. Then there are no face or edge ids, because only this computer
+   * knows them.
+   */
+  source: Schema.NullOr(CadPartStudioRef),
   /** The features that made what is picked, in build order. */
   features: Schema.Array(Schema.Struct({ featureId: OnshapeFeatureId, name: ContextLabel })).check(
     Schema.isMaxLength(50),

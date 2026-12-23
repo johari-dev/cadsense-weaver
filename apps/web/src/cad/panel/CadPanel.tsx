@@ -155,7 +155,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             key={threadKey}
             threadRef={threadRef}
             syncing={syncing}
-            syncedAt={copy.syncedAt}
+            syncedAt={copy.onshape?.syncedAt ?? null}
             workingFilesProblem={copy.workingFilesProblem}
             localCopy={localCopy}
             batchQuery={batchQuery}
@@ -180,7 +180,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
 
   return (
     <section
-      aria-label={localCopy.data?.copy ? gt`CAD: ${{ name: localCopy.data.copy.name }}` : gt`CAD`}
+      aria-label={
+        localCopy.data?.copy?.onshape
+          ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
+          : gt`CAD`
+      }
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs"
     >
       {content()}
@@ -332,7 +336,8 @@ const DismissedBatch = Schema.NullOr(Schema.String);
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
-  readonly syncedAt: string;
+  /** Null for a part that is not in Onshape. */
+  readonly syncedAt: string | null;
   readonly workingFilesProblem: string | null;
   readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
@@ -561,23 +566,27 @@ function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
 function DraftControls(props: {
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
-  /** From the local copy: a sync that finds nothing new leaves the draft as it was. */
-  readonly syncedAt: string;
+  /**
+   * From the local copy: a sync that finds nothing new leaves the draft as it was. Null for a part that
+   * is not in Onshape, which can be neither synced nor applied.
+   */
+  readonly syncedAt: string | null;
   readonly signedOut: boolean;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
-  const { draft, syncing, signedOut, unreadableEdits, actions } = props;
+  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const count = draft.operations.length;
-  const sync = signedOut ? null : (
+  const canSend = !signedOut && syncedAt !== null;
+  const sync = !canSend ? null : (
     <CadSyncButton
       draft={draft}
       syncing={syncing}
       actions={actions}
-      syncedAt={props.syncedAt}
+      syncedAt={syncedAt}
       unreadableEdits={unreadableEdits}
     />
   );
@@ -598,7 +607,7 @@ function DraftControls(props: {
           )}`}
           <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
         </Button>
-        {signedOut ? null : (
+        {!canSend ? null : (
           <Button
             size="xs"
             disabled={syncing || unreadableEdits || actions.pending !== null}

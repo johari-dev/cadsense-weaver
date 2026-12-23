@@ -371,9 +371,11 @@ function localShapeLines({ localShape }: CadContextRecord): ReadonlyArray<string
 }
 
 function cadSelectionLines(record: CadContextRecord): ReadonlyArray<string> {
-  const { elementId, microversionId } = record.source;
+  const { source } = record;
   return [
-    `model: element ${elementId}, microversion ${microversionId}`,
+    source === null
+      ? "model: a new part, not in Onshape yet"
+      : `model: element ${source.elementId}, microversion ${source.microversionId}`,
     ...localShapeLines(record),
     ...record.features.map(({ featureId, name }) => `feature: ${name} (${featureId})`),
     ...(record.faceIds.length > 0 ? [`faces: ${record.faceIds.join(", ")}`] : []),

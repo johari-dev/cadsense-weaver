@@ -32,7 +32,8 @@ import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureL
  * written from it, and written again if a crash got in between. Only the working file is read back.
  */
 const StoredCopy = Schema.Struct({
-  manifest: CadManifest,
+  /** Null for a part that was started here and has never been in Onshape. */
+  manifest: Schema.NullOr(CadManifest),
   revision: NonNegativeInt,
   baseFeatures: Schema.Array(OnshapeFeature),
   workingFeatures: Schema.Array(OnshapeFeature),
@@ -301,7 +302,7 @@ export const make = Effect.gen(function* () {
       { revision: next.revision, author, savedAt, contentId, ...steps },
       ...next.history,
     ];
-    // The oldest entry is the synced copy, which undo must always be able to reach.
+    // The oldest entry is the copy as synced or started, which undo must always be able to reach.
     const history =
       all.length > MAX_VERSIONS ? [...all.slice(0, MAX_VERSIONS - 1), ...all.slice(-1)] : all;
     const copy = { ...next, history };
@@ -460,7 +461,8 @@ export const make = Effect.gen(function* () {
         DamagedCopyError: () => Effect.fail(new CadRequestError({ reason: "storage-failed" })),
       }),
     );
-    if (stored) yield* store(paths, { ...stored, manifest: { ...stored.manifest, syncedAt } });
+    if (stored?.manifest)
+      yield* store(paths, { ...stored, manifest: { ...stored.manifest, syncedAt } });
   }, Effect.uninterruptible);
 
   const readVersion = Effect.fn("LocalCopies.readVersion")(function* (

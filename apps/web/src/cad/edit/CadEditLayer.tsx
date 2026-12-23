@@ -190,7 +190,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // Measuring takes the model over, and the old pick must not become the next tool's first one.
   if (props.measuring && lastSelection?.from === "model") setSelection(null);
   const modelVersion =
-    local === null ? draft.manifest.source.microversionId : `this computer, ${local.draftRevision}`;
+    local === null
+      ? (draft.manifest?.source.microversionId ?? "none")
+      : `this computer, ${local.draftRevision}`;
   const selection =
     lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
       ? null

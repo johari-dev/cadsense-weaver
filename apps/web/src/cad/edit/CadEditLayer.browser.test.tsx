@@ -68,23 +68,27 @@ class StandInServer {
   gate: Promise<void> | null = null;
   /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
   late = false;
+  /** False for a part that was started here. */
+  inOnshape = true;
   state = this.#read();
 
   #read() {
     const { features } = this.#versions.at(-1)!;
     return {
       draft: makeDraft({
-        manifest: {
-          formatVersion: 1,
-          name: "Bracket",
-          source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
-          accountId: id,
-          apiVersion: "v17",
-          serializationVersion: "1.2.26",
-          libraryVersion: 3149,
-          featureStatuses: {},
-          syncedAt: savedAt,
-        },
+        manifest: !this.inOnshape
+          ? null
+          : {
+              formatVersion: 1,
+              name: "Bracket",
+              source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
+              accountId: id,
+              apiVersion: "v17",
+              serializationVersion: "1.2.26",
+              libraryVersion: 3149,
+              featureStatuses: {},
+              syncedAt: savedAt,
+            },
         baseFeatures: bracket,
         workingFeatures: features,
         variableTables: [],
@@ -1508,7 +1512,7 @@ it("puts a circled area and its request in the chat box, with ids and names", as
     kind: "cad",
     label: "Circled area",
     // Whoever reads the ids later can tell which model they are from.
-    source: panel.server.state.draft.manifest.source,
+    source: panel.server.state.draft.manifest!.source,
     features: [
       { featureId: BASE, name: "Base" },
       { featureId: BOSS, name: "Boss" },
@@ -1737,6 +1741,22 @@ it("asks about faces and edges of the synced model only, not of a batch's", asyn
   await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
   await ask.click();
   expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
+});
+
+it("asks about features only on a part Onshape has never seen", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  server.inOnshape = false;
+  await act(() => server.deliver("draft"));
+  await viewer.clickFace([BORE]);
+  await screen.getByRole("button", { name: "Ask about this" }).click();
+  expect(asked[0]!.record).toMatchObject({
+    source: null,
+    features: [{ featureId: BORE }],
+    faceIds: [],
+    edgeIds: [],
+    leftOut: 0,
+  });
 });
 
 const isBore = ({ featureId }: OnshapeFeature) => featureId === BORE;
