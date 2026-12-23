@@ -7426,5 +7426,53 @@
       }
     ]
   ],
-  "616ec985c9a18180": [["name"], " hinzufügen"]
+  "616ec985c9a18180": [["name"], " hinzufügen"],
+  "986396403faa7eb8": "Quer, ab Ursprung",
+  "d777633e2c021d59": "Hoch, ab Ursprung",
+  "ccd3ba33a25316b9": "Quer",
+  "cf6a9d19804b5af2": "Hoch",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ausgewählt."],
+        "other": [["count"], " ausgewählt."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Durchgehend",
+  "2d62560b5c9fef00": "Mit Tiefe",
+  "3b608eb794dba263": "Material hinzufügen",
+  "30562657489b719c": "Schneiden",
+  "18e91138b699f2ed": "Tangential anschließende Kanten werden mitgenommen.",
+  "0d2faca1d2d0e558": "Weaver konnte nicht prüfen, wo die neuen Bohrungen liegen. Sieh vor dem Zusammenführen nach.",
+  "80c51a82cc0c3cd2": [
+    "Nicht dort, wo du geklickt hast: ",
+    ["names"],
+    ". Prüfe das vor dem Zusammenführen."
+  ],
+  "83ab6c409a223b17": "Dieses Feature wurde in Onshape nicht neu aufgebaut.",
+  "79d8d31279bb3752": "Noch nicht am Modell. Es erscheint nach dem Anwenden.",
+  "84acaf67487f85b1": "Bohrung hinzufügen",
+  "5818dfe43f6f728b": "Fläche extrudieren",
+  "6f49840f35868465": "Verrundung hinzufügen",
+  "d63395f7dcc8ebf3": "Fase hinzufügen",
+  "f2505e7a24bb68ee": "Klicke auf die ebene Fläche, an der die Bohrung sitzen soll.",
+  "9f025a2810186563": "Klicke auf eine ebene Fläche zum Extrudieren.",
+  "a2577356bd3ed178": "Klicke auf die Kanten oder Flächen zum Verrunden.",
+  "653bd187ad170b53": "Klicke auf die Kanten oder Flächen zum Fasen.",
+  "031e2b72bdb876fe": "Wähle zuerst eine Kante oder Fläche.",
+  "88b4cfb6148a827a": "Wähle eine ebene Fläche.",
+  "ef9138f769e7b5f4": "Bohrungen gehen vorerst nur auf waagerechten oder senkrechten Flächen. Diese ist schräg.",
+  "3d45cbd996d32d2a": "Gib ein Maß ein.",
+  "11bafa88c375a9ff": "Füge dem Maß eine Einheit hinzu, z. B. 6 mm oder 0.25 in.",
+  "5bf9324b3d7adefa": "Gib die Position als einfache Länge ein, z. B. 12 mm.",
+  "d8c5ce6bac0fffd7": "Ein anderes neues Feature verwendet diese Fläche bereits. Wende es zuerst an.",
+  "2b39ff5006478d80": "Diese Variable wird weiter unten definiert. Wende sie zuerst an.",
+  "8c494be9a5bc0dac": "Gib eine Tiefe ein oder bohre durchgehend.",
+  "abd7e5797df77309": "Füge der Tiefe eine Einheit hinzu, z. B. 6 mm oder 0.25 in.",
+  "cd57d97b9a421de8": "Bohrungstiefe",
+  "e2a0dc8c92ec9567": "Extrudieren",
+  "2f92ba9f7c892152": "Hat ein Problem"
 }

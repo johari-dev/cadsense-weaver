@@ -26,6 +26,9 @@ type Features = ReadonlyArray<OnshapeFeature>;
 export interface CadEditPick {
   readonly kind: "part" | "face" | "edge";
   readonly id: string;
+  readonly partId: string;
+  /** The outward direction of a flat face. Absent or null for anything else. */
+  readonly normal?: Vec3 | null;
   /** The clicked spot on the model. */
   readonly point: Vec3;
   /**
@@ -35,6 +38,11 @@ export interface CadEditPick {
   readonly featureIds?: ReadonlyArray<string>;
 }
 
+export interface CadBounds {
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
+
 /** The part of the viewer that editing uses. */
 export interface CadEditViewer {
   readonly select: (ids: ReadonlyArray<string>) => void;
@@ -42,6 +50,8 @@ export interface CadEditViewer {
   /** CSS pixels from the canvas's top left. Null behind the camera. */
   readonly project: (point: Vec3) => { readonly x: number; readonly y: number } | null;
   readonly onViewChange: (listener: () => void) => Unsubscribe;
+  /** The box around the faces a feature made in the model on screen, or null when it made none. */
+  readonly boundsOf: (featureId: string) => Promise<CadBounds | null>;
 }
 
 export type UpdateDraft = (

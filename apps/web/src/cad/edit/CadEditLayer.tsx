@@ -1,12 +1,25 @@
 import type {
+  CadBatch,
   CadDraft,
   CadDraftVersionSummary,
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ListTreeIcon, Redo2Icon, TriangleAlertIcon, Undo2Icon, XIcon } from "lucide-react";
-import { part, plural, T, useGT } from "gt-react";
+import {
+  CylinderIcon,
+  DiamondIcon,
+  ListTreeIcon,
+  MousePointer2Icon,
+  SquareRoundCornerIcon,
+  ArrowUpFromLineIcon,
+  type LucideIcon,
+  Redo2Icon,
+  TriangleAlertIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
@@ -39,12 +52,23 @@ import {
   type DraftStep,
   draftOperations,
   type FeatureSize,
+  pointOfNewHole,
   repeatedFeatureIds,
   setSize,
   sizesOf,
+  undefinedVariable,
   unknownVariable,
 } from "./cadFeatures";
 import { CadSizeField } from "./CadSizeField";
+import { problemsByFeature, rememberHole } from "./batchFindings";
+import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
+import {
+  type FeatureTool,
+  type FeatureToolKind,
+  finishTool,
+  pickWithTool,
+  startTool,
+} from "./featureTools";
 import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
 
@@ -58,10 +82,16 @@ export interface CadEditLayerProps {
   readonly viewer: CadEditViewer | null;
   /** A batch is being applied, checked or merged. */
   readonly readOnly: boolean;
+  /** The thread's latest batch. */
+  readonly batch: CadBatch | null;
   /** False while a card covers the bottom of the model. */
   readonly toolbar: boolean;
-  /** Measure, section and explode, placed in the toolbar. */
+  /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
+  /** The measure tool is on, so clicks on the model are not for editing. */
+  readonly measuring: boolean;
+  /** The user picked one of the tools here. */
+  readonly onStopMeasuring: () => void;
   readonly updateDraft: UpdateDraft;
 }
 
@@ -73,8 +103,36 @@ type Selection =
       readonly pick: CadEditPick;
       readonly featureId: string | null;
       /** A sync replaces the model, and with it the face. */
-      readonly syncedAt: string;
+      readonly modelVersion: string;
     };
+
+const TOOL_ICONS = [
+  ["hole", CylinderIcon],
+  ["extrude", ArrowUpFromLineIcon],
+  ["fillet", SquareRoundCornerIcon],
+  ["chamfer", DiamondIcon],
+] as const satisfies ReadonlyArray<readonly [FeatureToolKind, LucideIcon]>;
+
+/** The last thing clicked for the tool, where its form goes. */
+const lastPick = (tool: FeatureTool): CadEditPick | null =>
+  tool.kind === "fillet" || tool.kind === "chamfer" ? (tool.picks.at(-1) ?? null) : tool.pick;
+const pickedIds = (tool: FeatureTool) =>
+  tool.kind === "fillet" || tool.kind === "chamfer"
+    ? tool.picks.map(({ id }) => id)
+    : tool.pick === null
+      ? []
+      : [tool.pick.id];
+
+interface OpenTool {
+  /** Tells this use of a tool from the next one, for a save that finishes after it was closed. */
+  readonly id: symbol;
+  readonly tool: FeatureTool;
+  /** The last click on the model, which stays the same while a typed position moves the pick. */
+  readonly click: CadEditPick | null;
+  readonly problem: string | null;
+  readonly saving: boolean;
+  readonly modelVersion: string;
+}
 
 interface Deleting {
   readonly feature: OnshapeFeature;
@@ -92,6 +150,7 @@ export function CadEditLayer(props: CadEditLayerProps) {
 function ThreadEditLayer(props: CadEditLayerProps) {
   const { draft, history, readVersion, viewer, readOnly, updateDraft } = props;
   const gt = useGT();
+  const m = useMessages();
   const root = useRef<HTMLDivElement>(null);
   const [writer] = useState(() => new DraftWriter({ draft, history }));
   const [versions] = useState(() => new VersionCache());
@@ -99,14 +158,62 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [lastSelection, setSelection] = useState<Selection | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState<OpenTool | null>(null);
+  const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   if (readOnly && deleting !== null) setDeleting(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each saved draft to the queue of edits waiting for it
   useEffect(() => writer.show({ draft, history }), [writer, draft, history]);
 
-  const { syncedAt } = draft.manifest;
+  // Measuring takes the model over, and the old pick must not become the next tool's first one.
+  if (props.measuring && lastSelection?.from === "model") setSelection(null);
+  const modelVersion = draft.manifest.source.microversionId;
   const selection =
-    lastSelection?.from === "model" && lastSelection.syncedAt !== syncedAt ? null : lastSelection;
+    lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
+      ? null
+      : lastSelection;
+  // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
+  if (open !== null && (props.measuring || readOnly || open.modelVersion !== modelVersion))
+    setOpen(null);
+  const tool = open?.tool ?? null;
+  const latestOpen = useRef(open);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a finished save see which tool is open by then
+  useEffect(() => {
+    // The tool is closed, and its picks are still lit up unless the list has lit up a feature.
+    const wasClosed = open === null && latestOpen.current !== null && selection === null;
+    if (wasClosed) viewer?.select([]);
+    latestOpen.current = open;
+  }, [open, selection, viewer]);
+  const changeTool = (next: Partial<OpenTool>) =>
+    setOpen((last) => last && { ...last, problem: null, ...next });
+  const closeTool = () => setOpen(null);
+  const problems = problemsByFeature(props.batch, draft);
+  const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
+    const used = pickWithTool(picking, pick);
+    if ("problem" in used) return changeTool({ problem: m(TOOL_PROBLEMS[used.problem]) });
+    changeTool({ tool: used, click: pick });
+    viewer?.select(pickedIds(used));
+  };
+  const chooseTool = (kind: FeatureToolKind | null) => {
+    props.onStopMeasuring();
+    const picked = selection?.from === "model" ? selection.pick : null;
+    select(null);
+    if (kind === null || kind === tool?.kind) return closeTool();
+    const empty = startTool(kind, draft.workingFeatures);
+    // What was already picked is the first pick, when the tool can use it.
+    const seeded = picked && pickWithTool(empty, picked);
+    const isSeeded = seeded !== null && !("problem" in seeded);
+    const started = isSeeded ? seeded : empty;
+    setOpen({
+      id: Symbol(kind),
+      tool: started,
+      click: isSeeded ? picked : null,
+      problem: null,
+      saving: false,
+      modelVersion,
+    });
+    viewer?.select(pickedIds(started));
+  };
   const select = (next: Selection | null) => {
     setSelection(next);
     setNotice(null);
@@ -114,10 +221,19 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     else viewer?.select([next.from === "model" ? next.pick.id : next.featureId]);
   };
   const onPick = useEffectEvent((pick: CadEditPick | null) => {
+    if (props.measuring) return;
+    if (tool !== null) {
+      // The viewer has already lit up whatever was clicked. What the tool will change may be else.
+      viewer?.select(pickedIds(tool));
+      setSelection(null);
+      // What is being saved can no longer change.
+      if (pick !== null && open?.saving !== true) pickFor(tool, pick);
+      return;
+    }
     select(
       pick === null
         ? null
-        : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, syncedAt },
+        : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, modelVersion },
     );
   });
   const showSelection = useEffectEvent(() => {
@@ -131,8 +247,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       stop?.();
       // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
       viewer?.select([]);
-      // The pick belongs to the model that is going away.
+      // The picks belong to the model that is going away.
       setSelection((last) => (last?.from === "model" ? null : last));
+      setOpen(null);
+      // An unmounted layer never renders that, and a save finishing later must not see the tool open.
+      latestOpen.current = null;
     };
   }, [viewer]);
 
@@ -201,16 +320,61 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       const { featureId } = feature;
       if (findIn(latest.workingFeatures, featureId) === undefined) return gone();
       const found = await dependentsOf(latest.workingFeatures, featureId);
-      const affected = [...found.dependents, ...found.unreadable];
+      // Picks hold ids from the last sync, so none can come from features that are all newer.
+      const synced = new Set(latest.baseFeatures.map((each) => each.featureId));
+      const isSynced = [feature, ...found.dependents].some((each) => synced.has(each.featureId));
+      const unreadable = isSynced ? found.unreadable : [];
+      const affected = [...found.dependents, ...unreadable];
       const known = new Set(
         accepted && [...accepted.dependents, ...accepted.unreadable].map((each) => each.featureId),
       );
       if (affected.every((each) => known.has(each.featureId))) {
-        return [{ _tag: "delete-feature", featureId }];
+        const pointId = pointOfNewHole(latest, feature);
+        return [
+          { _tag: "delete-feature", featureId },
+          ...(pointId === null ? [] : [{ _tag: "delete-feature", featureId: pointId } as const]),
+        ];
       }
-      setDeleting({ feature, ...found });
+      setDeleting({ feature, dependents: found.dependents, unreadable });
       return [];
     });
+
+  const addFeature = async (adding: OpenTool) => {
+    // Enter can repeat before the button is disabled.
+    if (adding.saving || latestOpen.current?.saving) return;
+    latestOpen.current = { ...adding, saving: true };
+    changeTool({ saving: true });
+    let added: OnshapeFeatureId | null = null;
+    const problem = await edit(({ draft: latest }) => {
+      const finished = finishTool(adding.tool, latest);
+      if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
+      const last = finished.operations.at(-1);
+      if (last?._tag === "add-feature") {
+        added = last.feature.featureId;
+        if (adding.tool.kind === "hole" && adding.tool.pick !== null) {
+          rememberHole(added, adding.tool.pick);
+        }
+      }
+      return finished.operations;
+    });
+    const isOpen = latestOpen.current?.id === adding.id;
+    if (problem !== null) {
+      // The user has moved on, so the message goes where it stays visible.
+      return isOpen ? changeTool({ problem, saving: false }) : setNotice(problem);
+    }
+    if (!isOpen) return;
+    // The model cannot show it yet, so the list does.
+    closeTool();
+    setCardOpen(true);
+    if (added !== null) select({ from: "list", featureId: added });
+    setAddedId(added);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form that had focus is gone, so its new row takes it, unless the user is elsewhere by now
+  useEffect(() => {
+    const page = root.current?.ownerDocument;
+    if (addedId === null || page?.activeElement !== page?.body) return;
+    root.current?.querySelector<HTMLElement>(`[data-feature="${addedId}"]`)?.focus();
+  }, [addedId]);
 
   const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) =>
     void editOrNotify(
@@ -233,6 +397,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent, inside: boolean) => {
+    if (inside && event.key === "Escape" && tool !== null) {
+      event.preventDefault();
+      closeTool();
+      return;
+    }
     const mac = isMacPlatform(navigator.platform);
     const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     const key = event.key.toLowerCase();
@@ -294,8 +463,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const repeated = repeatedFeatureIds(feature).flatMap(
       (id) => findIn(draft.workingFeatures, id) ?? [],
     );
+    const reason = problems.get(feature.featureId);
     return (
       <>
+        {reason === undefined ? null : (
+          <Problem>{reason ?? <T>This feature did not rebuild in Onshape.</T>}</Problem>
+        )}
         {sizes.map((size) => renderSize(feature, size))}
         {sizes.length === 0 ? (
           <Note>
@@ -317,7 +490,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             {gt`Repeats ${{ name: source.name }}`}
           </Button>
         ))}
-        {before === undefined || draftOperations([before], [feature]).length === 0 ? null : (
+        {before === undefined ? (
+          <Note>
+            <T>Not on the model yet. It appears after Apply.</T>
+          </Note>
+        ) : draftOperations([before], [feature]).length === 0 ? null : (
           <Note>
             <T>The model still shows the old shape. It updates after Apply.</T>
           </Note>
@@ -326,6 +503,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
   };
 
+  const undefinedIn = (using: FeatureTool) => {
+    const text = `${using.size} ${using.kind === "hole" ? using.depth : ""}`;
+    const name = undefinedVariable(draft, draft.workingFeatures, text);
+    return name === null ? null : gt`#${{ name }} is not defined above this feature.`;
+  };
   const actions = (feature: OnshapeFeature) => (
     <FeatureActions
       feature={feature}
@@ -344,7 +526,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       className="pointer-events-none absolute inset-0 overflow-hidden text-foreground text-xs"
     >
       {viewer !== null && selection?.from === "model" && selection.pick.kind === "face" ? (
-        <ModelAnchor pick={selection.pick} viewer={viewer}>
+        <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
           <PickedFace
             baseFeatures={draft.baseFeatures}
             feature={selected}
@@ -359,6 +541,22 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         </ModelAnchor>
       ) : null}
 
+      {viewer !== null && open !== null && open.click !== null && lastPick(open.tool) !== null ? (
+        <ModelAnchor click={open.click} pick={lastPick(open.tool)!} viewer={viewer}>
+          <CadToolForm
+            onAdd={() => void addFeature(open)}
+            onCancel={closeTool}
+            onChange={(next) => {
+              if (!open.saving) changeTool({ tool: next });
+            }}
+            problem={open.problem}
+            saving={open.saving}
+            tool={open.tool}
+            warning={undefinedIn(open.tool)}
+          />
+        </ModelAnchor>
+      ) : null}
+
       {cardOpen ? (
         <CadFeatureCard
           draft={draft}
@@ -369,6 +567,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           onSelect={(featureId: OnshapeFeatureId | null) =>
             select(featureId === null ? null : { from: "list", featureId })
           }
+          problemIds={new Set(problems.keys())}
           readOnly={readOnly}
           readVersion={readVersion}
           renderDetails={(feature) => (
@@ -410,18 +609,37 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
           </div>
         )}
+        {tool === null || lastPick(tool) !== null ? null : (
+          <p className="rounded-md border bg-card px-2 py-1" role="status">
+            {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
+          </p>
+        )}
         {props.toolbar ? (
           <div
             aria-label={gt`Model tools`}
             className="pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
+            onKeyDown={moveAlongToolbar}
             role="toolbar"
           >
-            {props.viewTools === null ? null : (
-              <>
-                {props.viewTools}
-                <span className="mx-0.75 h-4 w-px bg-border" />
-              </>
-            )}
+            <ToolButton
+              active={tool === null && !props.measuring}
+              icon={MousePointer2Icon}
+              label={gt`Select`}
+              onClick={() => chooseTool(null)}
+            />
+            {props.viewTools}
+            <Divider />
+            {TOOL_ICONS.map(([kind, icon]) => (
+              <ToolButton
+                key={kind}
+                active={tool?.kind === kind}
+                disabled={readOnly || viewer === null}
+                icon={icon}
+                label={m(TOOL_NAMES[kind])}
+                onClick={() => chooseTool(kind)}
+              />
+            ))}
+            <Divider />
             <StepButton
               disabled={readOnly || undoTo === null}
               kind="undo"
@@ -452,6 +670,57 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         onConfirm={(accepted) => deleteFeature(accepted.feature, accepted)}
       />
     </div>
+  );
+}
+
+const Divider = () => <span className="mx-0.75 h-4 w-px bg-border" />;
+
+/** Left and right move between the tools, whoever drew them. */
+const moveAlongToolbar = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  if (step === 0) return;
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+  const at = buttons.indexOf(event.target as HTMLElement);
+  if (at === -1) return;
+  event.preventDefault();
+  buttons[(at + step + buttons.length) % buttons.length]?.focus();
+};
+
+function ToolButton(props: {
+  readonly active: boolean;
+  readonly disabled?: boolean;
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly onClick: () => void;
+}) {
+  const Icon = props.icon;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label={props.label}
+            aria-pressed={props.active}
+            data-pressed={props.active ? "" : undefined}
+            disabled={props.disabled ?? false}
+            onClick={props.onClick}
+            size="icon-xs"
+            variant="ghost-muted"
+          />
+        }
+      >
+        <Icon />
+      </TooltipTrigger>
+      <TooltipPopup>{props.label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function Problem(props: { readonly children: ReactNode }) {
+  return (
+    <p className="max-w-56 rounded-md bg-card/92 px-1.75 py-1 text-destructive-foreground leading-snug">
+      {props.children}
+    </p>
   );
 }
 

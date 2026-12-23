@@ -7323,5 +7323,49 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Add ", ["name"]]
+  "616ec985c9a18180": ["Add ", ["name"]],
+  "986396403faa7eb8": "Across, from the origin",
+  "d777633e2c021d59": "Up, from the origin",
+  "ccd3ba33a25316b9": "Across",
+  "cf6a9d19804b5af2": "Up",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " picked."],
+        "other": [["count"], " picked."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Through",
+  "2d62560b5c9fef00": "Blind",
+  "3b608eb794dba263": "Add material",
+  "30562657489b719c": "Cut",
+  "18e91138b699f2ed": "It also follows edges that continue smoothly.",
+  "0d2faca1d2d0e558": "Weaver could not check where the new holes landed. Look before merging.",
+  "80c51a82cc0c3cd2": ["Not where you clicked: ", ["names"], ". Check before merging."],
+  "83ab6c409a223b17": "This feature did not rebuild in Onshape.",
+  "79d8d31279bb3752": "Not on the model yet. It appears after Apply.",
+  "84acaf67487f85b1": "Add hole",
+  "5818dfe43f6f728b": "Extrude a face",
+  "6f49840f35868465": "Add fillet",
+  "d63395f7dcc8ebf3": "Add chamfer",
+  "f2505e7a24bb68ee": "Click a flat face where the hole goes.",
+  "9f025a2810186563": "Click a flat face to extrude.",
+  "a2577356bd3ed178": "Click the edges or faces to round.",
+  "653bd187ad170b53": "Click the edges or faces to chamfer.",
+  "031e2b72bdb876fe": "Pick an edge or a face first.",
+  "88b4cfb6148a827a": "Pick a flat face.",
+  "ef9138f769e7b5f4": "Holes only go on level or upright faces for now. This one is slanted.",
+  "3d45cbd996d32d2a": "Type a size.",
+  "11bafa88c375a9ff": "Add a unit to the size, such as 6 mm or 0.25 in.",
+  "5bf9324b3d7adefa": "Type the position as a plain length, such as 12 mm.",
+  "d8c5ce6bac0fffd7": "Another new feature already uses this face. Apply that one first.",
+  "2b39ff5006478d80": "This variable is defined further down. Apply it first.",
+  "8c494be9a5bc0dac": "Type a depth, or drill through.",
+  "abd7e5797df77309": "Add a unit to the depth, such as 6 mm or 0.25 in.",
+  "cd57d97b9a421de8": "Hole depth",
+  "e2a0dc8c92ec9567": "Extrude",
+  "2f92ba9f7c892152": "Has a problem"
 }

@@ -7400,5 +7400,53 @@
       }
     ]
   ],
-  "616ec985c9a18180": ["Añadir ", ["name"]]
+  "616ec985c9a18180": ["Añadir ", ["name"]],
+  "986396403faa7eb8": "Horizontal, desde el origen",
+  "d777633e2c021d59": "Vertical, desde el origen",
+  "ccd3ba33a25316b9": "Horizontal",
+  "cf6a9d19804b5af2": "Vertical",
+  "bf8cea257ae06307": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " elegida."],
+        "other": [["count"], " elegidas."]
+      }
+    ]
+  ],
+  "a386c0c0e4833403": "Pasante",
+  "2d62560b5c9fef00": "Ciego",
+  "3b608eb794dba263": "Añadir material",
+  "30562657489b719c": "Cortar",
+  "18e91138b699f2ed": "También sigue las aristas que continúan suavemente.",
+  "0d2faca1d2d0e558": "Weaver no pudo comprobar dónde quedaron los agujeros nuevos. Míralos antes de fusionar.",
+  "80c51a82cc0c3cd2": [
+    "No está donde hiciste clic: ",
+    ["names"],
+    ". Compruébalo antes de fusionar."
+  ],
+  "83ab6c409a223b17": "Esta operación no se regeneró en Onshape.",
+  "79d8d31279bb3752": "Aún no está en el modelo. Aparece después de aplicar.",
+  "84acaf67487f85b1": "Añadir agujero",
+  "5818dfe43f6f728b": "Extruir una cara",
+  "6f49840f35868465": "Añadir redondeo",
+  "d63395f7dcc8ebf3": "Añadir chaflán",
+  "f2505e7a24bb68ee": "Haz clic en una cara plana donde va el agujero.",
+  "9f025a2810186563": "Haz clic en una cara plana para extruirla.",
+  "a2577356bd3ed178": "Haz clic en las aristas o caras que quieras redondear.",
+  "653bd187ad170b53": "Haz clic en las aristas o caras que quieras achaflanar.",
+  "031e2b72bdb876fe": "Elige primero una arista o una cara.",
+  "88b4cfb6148a827a": "Elige una cara plana.",
+  "ef9138f769e7b5f4": "Por ahora los agujeros solo van en caras horizontales o verticales. Esta está inclinada.",
+  "3d45cbd996d32d2a": "Escribe una medida.",
+  "11bafa88c375a9ff": "Añade una unidad a la medida, como 6 mm o 0.25 in.",
+  "5bf9324b3d7adefa": "Escribe la posición como una longitud simple, como 12 mm.",
+  "d8c5ce6bac0fffd7": "Otra operación nueva ya usa esta cara. Aplícala primero.",
+  "2b39ff5006478d80": "Esta variable se define más abajo. Aplícala primero.",
+  "8c494be9a5bc0dac": "Escribe una profundidad o perfora de lado a lado.",
+  "abd7e5797df77309": "Añade una unidad a la profundidad, como 6 mm o 0.25 in.",
+  "cd57d97b9a421de8": "Profundidad del agujero",
+  "e2a0dc8c92ec9567": "Extruir",
+  "2f92ba9f7c892152": "Tiene un problema"
 }

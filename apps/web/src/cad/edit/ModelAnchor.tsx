@@ -13,22 +13,36 @@ const MARGIN = 8;
 export function ModelAnchor(props: {
   readonly viewer: CadEditViewer;
   readonly pick: CadEditPick;
+  /**
+   * The click that opened this. The controls stay beside it and take focus once, while only the mark
+   * follows the pick. A half-typed position can be far off screen, and hidden controls lose focus.
+   */
+  readonly click: CadEditPick;
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const line = useRef<SVGLineElement>(null);
+  const spot = useRef<SVGCircleElement>(null);
 
   const place = useEffectEvent(() => {
     const element = box.current;
     const area = element?.offsetParent;
-    if (!element || !area || !line.current) return;
-    const at = props.viewer.project(props.pick.point);
-    const hidden =
-      at === null || at.x < 0 || at.y < 0 || at.x > area.clientWidth || at.y > area.clientHeight;
+    if (!element || !area || !line.current || !spot.current) return;
+    const isOnScreen = (spotAt: ReturnType<CadEditViewer["project"]>) =>
+      spotAt !== null &&
+      spotAt.x >= 0 &&
+      spotAt.y >= 0 &&
+      spotAt.x <= area.clientWidth &&
+      spotAt.y <= area.clientHeight;
+    const at = props.viewer.project(props.click.point);
+    const marked = props.viewer.project(props.pick.point);
+    const isShown = at !== null && isOnScreen(at);
+    const isMarked = isShown && marked !== null && isOnScreen(marked);
     // Kept in the page while hidden, so a half-typed size survives a turn of the camera.
-    element.style.visibility = hidden ? "hidden" : "visible";
-    line.current.style.visibility = element.style.visibility;
-    if (hidden) return;
+    element.style.visibility = isShown ? "visible" : "hidden";
+    line.current.style.visibility = isMarked ? "visible" : "hidden";
+    spot.current.style.visibility = line.current.style.visibility;
+    if (!isShown) return;
 
     const { offsetWidth: width, offsetHeight: height } = element;
     const fits = at.x + OFFSET.x + width + MARGIN <= area.clientWidth;
@@ -36,10 +50,13 @@ export function ModelAnchor(props: {
     const x = Math.max(MARGIN, Math.min(left, area.clientWidth - width - MARGIN));
     const y = Math.max(MARGIN, Math.min(at.y + OFFSET.y, area.clientHeight - height - MARGIN));
     element.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
-    line.current.setAttribute("x1", String(at.x));
-    line.current.setAttribute("y1", String(at.y));
-    line.current.setAttribute("x2", String(at.x < x ? x : Math.min(at.x, x + width)));
-    line.current.setAttribute("y2", String(Math.max(y, Math.min(at.y, y + height))));
+    if (!isMarked) return;
+    spot.current.setAttribute("cx", String(marked.x));
+    spot.current.setAttribute("cy", String(marked.y));
+    line.current.setAttribute("x1", String(marked.x));
+    line.current.setAttribute("y1", String(marked.y));
+    line.current.setAttribute("x2", String(Math.max(x, Math.min(marked.x, x + width))));
+    line.current.setAttribute("y2", String(Math.max(y, Math.min(marked.y, y + height))));
   });
 
   // Before the first paint, and never hidden until then, because a hidden field cannot take focus.
@@ -47,18 +64,19 @@ export function ModelAnchor(props: {
   useLayoutEffect(() => place());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the viewer's camera, which lives outside React
   useEffect(() => props.viewer.onViewChange(() => place()), [props.viewer]);
-  const { pick } = props;
+  const { click } = props;
   // Only a click on the model may take focus. A size that appears later, when a batch ends or the
   // agent edits the feature, must not catch what the user is typing somewhere else.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus from the model, outside React, to the size to type
   useEffect(() => {
-    if (pick.kind === "face") box.current?.querySelector("input")?.focus();
-  }, [pick]);
+    if (click.kind !== "part") box.current?.querySelector("input")?.focus();
+  }, [click]);
 
   return (
     <>
       <svg aria-hidden="true" className="absolute inset-0 size-full">
         <line ref={line} className="stroke-foreground/55" strokeWidth={1.5} />
+        <circle ref={spot} className="fill-primary stroke-white" r={3.5} strokeWidth={1.5} />
       </svg>
       <div
         ref={box}
