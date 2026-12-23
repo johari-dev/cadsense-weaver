@@ -146,7 +146,12 @@ function useMeasuredValues(measurement: CadMeasurement | null, unit: keyof typeo
   const { meters, digits } = UNITS[unit];
   const format = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: digits });
   if (measurement === null) return [];
-  const length = (value: number) => `${format.format(value / meters)} ${unit}`;
+  const least = 10 ** -digits;
+  // A gap too small to show is not zero, which would mean the two touch.
+  const length = (value: number) =>
+    value > 0 && value / meters < least / 2
+      ? `< ${format.format(least)} ${unit}`
+      : `${format.format(value / meters)} ${unit}`;
   const { distance, centerDistance, radius, area } = measurement;
   const values: ReadonlyArray<readonly [label: string, value: string | null]> = [
     [gt`Distance`, distance && length(distance.value)],

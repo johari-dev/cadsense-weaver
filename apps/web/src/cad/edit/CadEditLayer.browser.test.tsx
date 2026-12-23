@@ -228,7 +228,7 @@ function Panel(props: {
   const [chat, setChat] = useState("");
   return (
     <>
-      <div className="relative h-125 w-190">
+      <section aria-label="CAD" className="relative h-125 w-190">
         <button type="button" className="absolute inset-0">
           Model
         </button>
@@ -247,8 +247,9 @@ function Panel(props: {
           updateDraft={server.updateDraft}
           viewer={viewer}
           viewTools={null}
+          notes={null}
         />
-      </div>
+      </section>
       <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
     </>
   );

@@ -50,6 +50,8 @@ export interface CadEditSlotProps {
   readonly toolbar: boolean;
   /** Buttons for looking at the model, for the toolbar. */
   readonly viewTools: ReactNode;
+  /** What the panel says about the model, for above the toolbar. */
+  readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
   /** Call this when the user picks an editing tool. */

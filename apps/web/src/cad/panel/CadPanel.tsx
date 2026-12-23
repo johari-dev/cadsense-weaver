@@ -356,6 +356,25 @@ function OpenedPartStudio(props: {
       ) : null}
     </>
   );
+  // Without a draft there is no editing layer to put them in.
+  const notesAboveToolbar = toolbar && draft !== null;
+  const notes = (
+    <>
+      <ModelNote phase={phase} source={source} />
+      {toolbar && measuring && viewer !== null ? (
+        <p role="status" className={NOTE_CLASS}>
+          <T>Click one or two faces or edges. Curves are approximate.</T>
+        </p>
+      ) : props.onCompare === null &&
+        draft !== null &&
+        draft.operations.length > 0 &&
+        phase === "live" ? (
+        <p className={cn(NOTE_CLASS, "text-muted-foreground")}>
+          <T>The model does not show your changes yet.</T>
+        </p>
+      ) : null}
+    </>
+  );
   const hasNotices =
     signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
 
@@ -370,7 +389,8 @@ function OpenedPartStudio(props: {
       {draft === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={viewer}
+          // Measuring takes the clicks, so what was open for editing on the model closes.
+          viewer={toolbar && measuring ? null : viewer}
           draft={draft}
           batch={latest}
           history={history ?? []}
@@ -383,6 +403,7 @@ function OpenedPartStudio(props: {
           viewTools={
             <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />
           }
+          notes={notesAboveToolbar ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
           updateDraft={(input) => updateDraft({ environmentId, input })}
@@ -408,6 +429,8 @@ function OpenedPartStudio(props: {
           <div
             className={cn(
               CAD_SURFACE_CLASS,
+              // When narrow, clear of the feature list's own buttons at the left.
+              "@max-xl:mt-10 @max-xl:first:mt-20",
               "flex min-h-0 w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
             )}
           >
@@ -416,31 +439,11 @@ function OpenedPartStudio(props: {
         ) : null}
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
-        {/* Sits above the editing toolbar. Only what is in it takes clicks: its box can lie over that. */}
-        <div
-          className={cn(
-            "flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2",
-            toolbar && draft !== null && "mb-11",
-          )}
-        >
-          <ModelNote phase={phase} source={source} />
+        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2">
+          {notesAboveToolbar ? null : notes}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
-          {toolbar && measuring && viewer !== null ? (
-            <p role="status" className={NOTE_CLASS}>
-              <T>Click one or two faces or edges. Curves are approximate.</T>
-            </p>
-          ) : null}
-          {props.onCompare === null &&
-          !(toolbar && measuring) &&
-          draft !== null &&
-          draft.operations.length > 0 &&
-          phase === "live" ? (
-            <p className={cn(NOTE_CLASS, "text-muted-foreground")}>
-              <T>The model does not show your changes yet.</T>
-            </p>
-          ) : null}
         </div>
         {batch === null ? null : (
           <div className="pointer-events-auto flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">

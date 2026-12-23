@@ -10,12 +10,14 @@ import {
   type CadMergeInput,
   type CadBatchState,
   type CadDraft,
+  type CadDraftVersion,
   type CadError,
   type CadFeatureProblem,
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
   type CadOperation,
+  type CadReadDraftVersionInput,
   CadRequestError,
   type CadSyncInput,
   type CadUpdateDraftInput,
@@ -32,7 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { applyOperations } from "../src/cad/edit/cadFeatures";
+import { applyOperations, draftOperations } from "../src/cad/edit/cadFeatures";
 import { answerRpc } from "./fakeEnvironment";
 
 const id = (digit: string) => digit.repeat(24);
@@ -139,6 +141,16 @@ export const problem = (fields: Partial<CadFeatureProblem> = {}): CadFeatureProb
   ...fields,
 });
 
+const versionOf = (draft: CadDraft, undoTo: number | null): CadDraftVersion => ({
+  revision: draft.revision,
+  author: "user",
+  savedAt: draft.manifest.syncedAt,
+  contentId: `content-${draft.revision}`,
+  undoTo,
+  redoTo: null,
+  workingFeatures: draft.workingFeatures,
+});
+
 export interface CadWorld {
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
@@ -180,6 +192,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
   const calls: OnshapeWork[] = [];
   let refusal: CadError | CadLocalError | null = null;
+  let refusesSaves = false;
+  /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
+  const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
     SubscriptionRef.changes(world).pipe(Stream.map(select), Stream.changes);
   const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
@@ -199,19 +214,30 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.readDraft, () =>
       Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
     ),
-    answerRpc(CAD_WS_METHODS.readHistory, () => Effect.succeed([])),
+    answerRpc(CAD_WS_METHODS.readHistory, () => Effect.sync(() => versions.toReversed())),
+    answerRpc(CAD_WS_METHODS.readDraftVersion, ({ revision }: CadReadDraftVersionInput) =>
+      Effect.sync(() => versions.find((version) => version.revision === revision)).pipe(
+        Effect.filterOrFail(
+          (version) => version !== undefined,
+          () => new CadRequestError({ reason: "unknown-version" }),
+        ),
+      ),
+    ),
     answerRpc(CAD_WS_METHODS.updateDraft, ({ revision, operations }: CadUpdateDraftInput) =>
       Effect.gen(function* () {
         const { draft } = yield* SubscriptionRef.get(world);
-        if (draft?.revision !== revision) {
+        if (draft?.revision !== revision || refusesSaves) {
           return yield* new CadRequestError({ reason: "draft-changed" });
         }
+        const workingFeatures = applyOperations(draft.workingFeatures, operations);
         const next: CadDraft = {
           ...draft,
           revision: revision + 1,
-          workingFeatures: applyOperations(draft.workingFeatures, operations),
-          operations: [...draft.operations, ...operations],
+          workingFeatures,
+          operations: draftOperations(draft.baseFeatures, workingFeatures),
         };
+        if (versions.length === 0) versions.push(versionOf(draft, null));
+        versions.push(versionOf(next, revision));
         yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
         return { revision: next.revision };
       }),
@@ -243,6 +269,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     calls,
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
+    /** Fails every later save, while on, as if someone else had just changed the draft. */
+    refuseSaves: (on: boolean) => {
+      refusesSaves = on;
+    },
     /** Fails every later call to Onshape with this, until null. */
     refuse: (error: CadError | null) => {
       refusal = error;

@@ -29,12 +29,13 @@ import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 // Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
 // unit, or stay after their model is gone; a click that measures also edits; measuring goes on where
 // nothing can turn it off; editing is not connected, so a size typed on the model never reaches the
-// draft.
+// draft; the panel and the editing layer lie over each other's buttons; undo ignores the model.
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
+const REACH = { timeout: 5_000 };
 const thread = threadWithHistory("thread-tools", 1);
-const button = (name: string) => page.getByRole("button", { name });
+const button = (name: string | RegExp) => page.getByRole("button", { name });
 const plateDepth = page.getByRole("textbox", { name: "Plate Depth" });
 
 installFakeSocket();
@@ -77,7 +78,8 @@ async function openBlock(width: number, revision = 1) {
   const { EditLayer } = shipped;
   Object.assign(cadPanelSlots, {
     EditLayer: (props: CadEditSlotProps) => {
-      shown.viewer = props.viewer;
+      // The layer gets none while the user measures.
+      shown.viewer = props.viewer ?? shown.viewer;
       return <EditLayer {...props} />;
     },
   });
@@ -104,6 +106,7 @@ async function openBlock(width: number, revision = 1) {
     shown,
     panel,
     clickModel: () => canvas.click(),
+    clickBesideModel: () => canvas.click({ position: { x: 8, y: 500 } }),
     /** Clicks a spot of the block, given in meters from its middle. */
     clickAt: (point: Vec3) => canvas.click({ position: shown.viewer!.project(point)! }),
     lookFromTop: async () => {
@@ -126,8 +129,11 @@ it.each([
 ] as const)("turns, fits and measures the model, %s", async (label, width) => {
   await using app = await openBlock(width);
   await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toBeVisible();
   await button("Measure").click();
   await expect.element(page.getByText(/Click one or two faces or edges/)).toBeVisible();
+  await expect.element(plateDepth).not.toBeInTheDocument();
   await app.clickModel();
   const measured = page.getByRole("status").filter({ hasText: "Area" });
   await expect.element(measured, SLOW).toMatchTextContent(/7\.44 in²/);
@@ -189,13 +195,43 @@ it("measures an edge, then the distance to a second one", async () => {
   await expect.element(page.getByText("Length 2.362 in")).not.toBeInTheDocument();
 });
 
-it("leaves the toolbar clickable under a note about pending changes", async () => {
-  await using app = await openBlock(760);
-  await act(() => app.cad.set({ draft: draftOf(CHANGES, 3) }));
-  await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
-  await button("Measure").click({ timeout: 5_000 });
-  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
-});
+it.each([
+  ["narrow", 380, 31],
+  ["wide", 760, 41],
+] as const)(
+  "keeps every control in reach with a change pending, %s",
+  async (label, width, revision) => {
+    await using app = await openBlock(width, revision);
+    await app.lookFromTop();
+    await app.clickModel();
+    await expect.element(plateDepth, SLOW).toHaveFocus();
+    await userEvent.keyboard("0.25{Enter}");
+    await expect.element(button("1 change")).toBeVisible();
+    await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+
+    // Clicks fail here when something else lies over their target.
+    await button("5 features").click(REACH);
+    const card = page.getByRole("region", { name: "Features and variables" });
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-${label}.png` });
+    await card.getByRole("button", { name: "Close" }).click(REACH);
+    await expect.element(card).not.toBeInTheDocument();
+
+    app.cad.refuseSaves(true);
+    await button(/^Undo/).click(REACH);
+    const refused = page.getByRole("alert");
+    await expect.element(refused).toMatchTextContent(/The draft just changed somewhere else/);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-refused-${label}.png` });
+    await refused.getByRole("button", { name: "Dismiss" }).click(REACH);
+    await expect.element(refused).not.toBeInTheDocument();
+    app.cad.refuseSaves(false);
+
+    await app.clickBesideModel();
+    await expect.element(plateDepth).not.toBeInTheDocument();
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await expect.element(button("1 change")).not.toBeInTheDocument();
+    expect(app.cad.calls).toEqual([]);
+  },
+);
 
 it("stops measuring while the toolbar is away", async () => {
   await using app = await openBlock(760);

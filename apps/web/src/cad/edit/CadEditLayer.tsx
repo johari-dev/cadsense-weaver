@@ -88,6 +88,8 @@ export interface CadEditLayerProps {
   readonly toolbar: boolean;
   /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
+  /** What the panel says about the model, placed above the toolbar. */
+  readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
   /** The user picked one of the tools here. */
@@ -411,13 +413,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (isRedo) redo();
     else undo();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land on the page's body after a click on the model
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land outside this layer after a click on the model
   useEffect(() => {
     const element = root.current;
     const page = element?.ownerDocument;
     if (!element || !page) return;
+    // The whole panel, because the model is drawn beside this layer and not inside it.
     const holds = (target: EventTarget | null) =>
-      element.parentElement?.contains(target as Node | null) ?? false;
+      element.closest("section")?.contains(target as Node | null) ?? false;
     let clickedInside = false;
     const press = (event: PointerEvent) => {
       clickedInside = holds(event.target);
@@ -429,7 +432,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
       );
       if (event.defaultPrevented || types !== null) return;
-      onKeyDown(event, target === page.body ? clickedInside : holds(target));
+      // A click on the model leaves the focus on whatever holds the panel, or on nothing.
+      onKeyDown(event, holds(target) || (clickedInside && target.contains(element)));
     };
     page.addEventListener("pointerdown", press, true);
     page.addEventListener("keydown", keyDown);
@@ -599,6 +603,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       )}
 
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
+        {props.notes}
         {notice === null ? null : (
           <div
             className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
