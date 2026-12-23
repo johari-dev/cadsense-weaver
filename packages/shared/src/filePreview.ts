@@ -25,10 +25,6 @@ export type FilePreviewKind =
   | "font"
   | "archive"
   | "sqlite"
-  | "odt"
-  | "ods"
-  | "odp"
-  | "rtf"
   | "epub"
   | "ipynb"
   | "text"
@@ -43,10 +39,10 @@ export function filePreviewKind(
   const extension = name.slice(name.lastIndexOf("."));
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
-  const office = officePreviewKind(file);
-  if (office) {
-    if (richDocuments) return office;
-    return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
+  const document = documentPreviewKind(file);
+  if (document) {
+    if (richDocuments) return document;
+    return document === "ipynb" ? "text" : "unsupported";
   }
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
@@ -124,25 +120,20 @@ export function binaryPreviewKind(file: {
 
 export const FILE_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 
-const OFFICE_MIME_TYPES = {
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-  odp: "application/vnd.oasis.opendocument.presentation",
-  rtf: "application/rtf",
+const DOCUMENT_MIME_TYPES = {
   epub: "application/epub+zip",
   ipynb: "application/x-ipynb+json",
 } as const;
 
-export type OfficePreviewKind = keyof typeof OFFICE_MIME_TYPES;
+export type DocumentPreviewKind = keyof typeof DOCUMENT_MIME_TYPES;
 
-export function officePreviewKind(file: {
+export function documentPreviewKind(file: {
   readonly name: string;
   readonly mimeType?: string;
-}): OfficePreviewKind | null {
+}): DocumentPreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (mime === "text/rtf") return "rtf";
-  for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
-    if (mime === OFFICE_MIME_TYPES[kind]) return kind;
+  for (const kind of Object.keys(DOCUMENT_MIME_TYPES) as DocumentPreviewKind[]) {
+    if (mime === DOCUMENT_MIME_TYPES[kind]) return kind;
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
@@ -251,8 +242,8 @@ export function hostPreviewMimeTypeFromExtension(extension: string): string | nu
     BROWSER_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
     FONT_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
     BINARY_MIME_TYPES.get(extension.toLowerCase()) ??
-    (Object.hasOwn(OFFICE_MIME_TYPES, extension.toLowerCase().slice(1))
-      ? OFFICE_MIME_TYPES[extension.toLowerCase().slice(1) as OfficePreviewKind]
+    (Object.hasOwn(DOCUMENT_MIME_TYPES, extension.toLowerCase().slice(1))
+      ? DOCUMENT_MIME_TYPES[extension.toLowerCase().slice(1) as DocumentPreviewKind]
       : null) ??
     null
   );
@@ -277,7 +268,7 @@ export function isWorkspacePreviewEntryPath(path: string): boolean {
     isWorkspaceBrowserPreviewPath(path) ||
     isWorkspaceImagePreviewPath(path) ||
     isWorkspaceFontPreviewPath(path) ||
-    officePreviewKind({ name: path }) !== null ||
+    documentPreviewKind({ name: path }) !== null ||
     binaryPreviewKind({ name: path }) !== null
   );
 }

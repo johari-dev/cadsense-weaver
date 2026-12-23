@@ -2,7 +2,7 @@ import { useGT } from "gt-react";
 import { HeadphonesIcon, PauseIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Button } from "~/components/ui/button";
-import type { EpubNarrationCue } from "./officePreviewProtocol";
+import type { EpubNarrationCue } from "./documentPreviewProtocol";
 
 export function EpubNarration(props: {
   readonly cues: readonly EpubNarrationCue[];

@@ -128,8 +128,10 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
   };
 });
 // These tests only need the URL the viewer loads.
-vi.mock(import("./OfficeFilePreview"), () => ({
-  OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
+vi.mock(import("./DocumentFilePreview"), () => ({
+  DocumentFilePreview: ({ src }: { src: string }) => (
+    <div data-testid="document-preview">{src}</div>
+  ),
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
@@ -187,7 +189,7 @@ function setup() {
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
   let mints = 0;
-  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.odt?mint=${++mints}`);
+  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.epub?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -242,11 +244,11 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
   state.file = null;
   state.assetUrl = {
     _tag: "Success",
-    url: "/assets/report.odt",
+    url: "/assets/report.epub",
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
   };
-  return filePreview("report.odt", workspaceMutationId);
+  return filePreview("report.epub", workspaceMutationId);
 }
 
 describe("source file scroll", () => {
@@ -499,8 +501,8 @@ describe("workspace document previews", () => {
   it("keeps an unchanged document loaded when another workspace change lands", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
-    const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
+    const preview = screen.getByTestId("document-preview");
+    await expect.element(preview).toHaveTextContent("/assets/report.epub?mint=1");
     const loaded = preview.element();
 
     await screen.rerender(documentPreview("mutation-2", "revision-1"));
@@ -512,12 +514,12 @@ describe("workspace document previews", () => {
   it("loads the new bytes when the document itself changes", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
-    const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
+    const preview = screen.getByTestId("document-preview");
+    await expect.element(preview).toHaveTextContent("/assets/report.epub?mint=1");
 
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
-    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=2");
+    await expect.element(preview).toHaveTextContent("/assets/report.epub?mint=2");
   });
 });
 

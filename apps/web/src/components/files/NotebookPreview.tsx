@@ -8,9 +8,9 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
-import DocumentPages from "./DocumentPages";
+import NotebookHtmlOutput from "./NotebookHtmlOutput";
 import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import type { OfficeWorkerResult } from "./officePreviewProtocol";
+import type { DocumentWorkerResult } from "./documentPreviewProtocol";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedPositions = createPositionMemory<{
@@ -52,7 +52,7 @@ function NotebookSource(props: { readonly name: string; readonly text: string })
 }
 
 export default function NotebookPreview(props: {
-  readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
+  readonly notebook: Extract<DocumentWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
 }) {
   const gt = useGT();
@@ -209,11 +209,10 @@ export default function NotebookPreview(props: {
                     >
                       {output.kind === "html" ? (
                         mounted ? (
-                          <DocumentPages
+                          <NotebookHtmlOutput
                             html={output.text}
                             name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
-                            output
-                            estimatedOutputHeight={estimatedHeight}
+                            estimatedHeight={estimatedHeight}
                           />
                         ) : null
                       ) : output.kind === "image" ? (

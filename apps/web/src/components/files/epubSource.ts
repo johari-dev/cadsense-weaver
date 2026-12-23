@@ -1,4 +1,4 @@
-import type { EpubPage } from "./officePreviewProtocol";
+import type { EpubPage } from "./documentPreviewProtocol";
 
 const mathNamespace = "http://www.w3.org/1998/Math/MathML";
 

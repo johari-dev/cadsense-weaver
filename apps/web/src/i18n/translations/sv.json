@@ -7631,18 +7631,11 @@
   "d999fe8cc29e31e4": "Endast sparade utdata. Koden körs aldrig.",
   "c0dcfa827c8c6fc1": "Den här notebooken är tom.",
   "a58519defb2dad1b": "Det tog för lång tid att förhandsvisa dokumentet. Öppna det i en annan app.",
-  "5ae735fc2dd948da": "Kunde inte läsa in Office-visaren. Stäng filen och försök igen.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Spara den eller öppna den i en annan app."
-  ],
-  "c08a70b56de9ea4a": [
-    "Blad ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Sida ",
@@ -7650,89 +7643,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " bild"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " bilder"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " sida"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " sidor"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Föregående blad",
   "824833fb91b7bd13": "Föregående sida",
-  "469b418f19575d8e": "Föregående bild",
-  "7b5d16b083976c01": "Nästa blad",
   "134f15fef3d90829": "Nästa sida",
-  "67c16462cae72b42": "Nästa bild",
-  "b4c3fbeba12067e8": "Blad",
-  "574b6dbc53fdd351": [
-    "Bild ",
-    [
-      "page"
-    ],
-    " av ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Sida ",
-    [
-      "page"
-    ],
-    " av ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Blad ",
-    [
-      "page"
-    ],
-    " av ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Endast cellvärden. Diagram, bilder och formatering visas inte. Begränsat till 500 rader och 50 kolumner.",
-  "15c077af28a80771": "Endast cellvärden. Diagram, bilder och formatering visas inte. Förhandsvisningen är begränsad till 250 000 rader, 1 024 kolumner och begränsad celltext.",
-  "05222a2449fdb67e": "Endast cellvärden. Diagram, bilder och formatering visas inte.",
-  "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
-  "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen.",
-  "4e847c438e6e8535": "Det här bladet är tomt.",
   "3c2efcf4cb50041b": "Den här PDF-sidan kunde inte renderas.",
   "3a6b49a55f30b585": "Det tog för lång tid att läsa in PDF:en. Försök igen.",
   "fd18f75aef440ee9": "Förhandsvisningen är begränsad till 2 000 sidor. Spara PDF:en för att läsa hela.",
@@ -7828,34 +7740,17 @@
   "6899ece6b5c96d88": "En rad eller post överskrider förhandsvisningsgränsen på 1 MB.",
   "01747e7d54d77bcd": "Textförhandsvisning stöder upp till 5 miljoner rader.",
   "ff20cd8ef9ef937b": "Nedladdningen av filen blev inte klar. Stäng den och försök igen.",
-  "6ed98c6a8085ea3a": "Det här bladet är inte tillgängligt.",
   "5de3367a5070f933": "Det här dokumentet innehåller ogiltig XML eller XML som inte stöds.",
   "57d7c4de71458cf4": "Det här dokumentet är för djupt nästlat för att förhandsvisas.",
   "31e5f73dbc12baa1": "Det här dokumentet har för mycket innehåll för att förhandsvisas.",
   "94e8ebe792f1028b": "Det renderade dokumentet är för stort för att förhandsvisas.",
-  "5d33c99fd54012f5": "Det här dokumentet innehåller ogiltigt upprepat innehåll.",
-  "00f3d1a9386325ff": "Den här OpenDocument-filen har inget läsbart innehåll.",
-  "5d8b12a8daa36574": "Den här arbetsboken har inga blad eller för många blad för att förhandsvisas.",
-  "a7be648c647dbb14": "En kalkylbladscell är för stor för att förhandsvisas.",
-  "8fe52f1fad4a4e9c": "Det här kalkylbladet har för mycket text för att förhandsvisas.",
-  "31325a7e80a9c84f": "Det här dokumentet har inga sidor eller för många sidor för att förhandsvisas.",
   "544ca0669101a2cc": "Den här EPUB-filen har inget läsbart paket.",
   "5834f1af0bd80ae1": "Den här EPUB-filen har inga kapitel eller för många kapitel för att förhandsvisas.",
   "118c1c3478dc67f9": "Den här EPUB-filen saknar läsbara kapitel eller bildsidor.",
   "38ddc7b1336999bb": "En notebook-cell är för stor för att förhandsvisas.",
   "0215dca0f25dada7": "Förhandsvisningen stöder notebooks av version 4 med upp till 500 celler.",
   "aa896fe79afbd359": "En notebook-cell har för många utdata för att förhandsvisas.",
-  "e21a8418bb3ade45": "Det här är inget giltigt RTF-dokument.",
-  "d99058ae41ef9e3f": "Förhandsvisning av RTF är begränsad till 500 sidor.",
-  "1e1c10648a3a7ecb": "Det här RTF-dokumentet har för mycket innehåll för att förhandsvisas.",
-  "a2eb529ac5a42547": "Det här RTF-dokumentet är för djupt nästlat.",
-  "8b79c8446371a64c": "Det här RTF-dokumentet är skadat.",
-  "f631f3067e75abcb": "Ogiltig byte-escape i RTF.",
-  "907b5ce7da231235": "Ogiltiga binärdata i RTF.",
-  "2735bf6ac16b6be7": "Den här teckentabellen i RTF stöds inte.",
   "d256f9f183698353": "Det uppackade dokumentet är för stort för att förhandsvisas säkert.",
-  "caa4db7790be1bff": "Det krävs för mycket bearbetning för att dekryptera dokumentet i förhandsvisningen.",
-  "dcc1b9236fc4f330": "Filen är skadad eller är inte ett giltigt Office-dokument.",
   "73b730302b8f5dda": "Den här e-boken kräver en läsare som stöder dess DRM.",
   "5fa8c0a0aa63ccbb": "Den här filen innehåller för många arkivposter för att förhandsvisas.",
   "76ade71a7c9e850a": "Ogiltig TIFF-metadata.",

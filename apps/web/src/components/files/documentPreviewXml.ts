@@ -19,16 +19,6 @@ export const escape = (value: string) =>
     .replaceAll('"', "&quot;");
 
 const namespacePrefixes: Record<string, string> = {
-  "urn:oasis:names:tc:opendocument:xmlns:office:1.0": "office",
-  "urn:oasis:names:tc:opendocument:xmlns:style:1.0": "style",
-  "urn:oasis:names:tc:opendocument:xmlns:table:1.0": "table",
-  "urn:oasis:names:tc:opendocument:xmlns:text:1.0": "text",
-  "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0": "draw",
-  "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0": "fo",
-  "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
-  "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
-  "http://openoffice.org/2010/draw": "drawooo",
-  "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0": "loext",
   "http://www.w3.org/1999/xlink": "xlink",
   "http://www.w3.org/1999/xhtml": "",
   "http://www.idpf.org/2007/opf": "",
@@ -154,17 +144,9 @@ export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
   return matches;
 }
 export function text(node: XmlNode): string {
-  if (node.name === "office:annotation") return "";
-  if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100, 0));
-  if (node.name === "text:tab") return "\t";
-  if (node.name === "text:line-break") return "\n";
   // An XHTML line break, as in an EPUB heading or contents label, also separates words.
   if (node.name === "br") return "\n";
   if (node.name === "ruby") return rubyText(node, text);
-  if (node.name === "text:ruby-text") {
-    const reading = node.children.map(text).join("");
-    return reading.trim() ? `(${reading})` : "";
-  }
   if (node.name === "#text") return node.text;
   if (node.children.length === 1) return text(node.children[0]!);
   return node.children.map(text).join("");
@@ -211,11 +193,4 @@ export function previewImageSize(bytes: Uint8Array) {
 
 export function imageFits(bytes: Uint8Array) {
   return previewImageSize(bytes) !== null;
-}
-
-export function repeat(value: string | undefined, max: number, min = 1) {
-  const count = value === undefined ? 1 : value.trim() ? Number(value) : Number.NaN;
-  if (!Number.isSafeInteger(count) || count < min)
-    throw new PreviewError({ code: "repeated-content-invalid" });
-  return Math.min(count, max);
 }

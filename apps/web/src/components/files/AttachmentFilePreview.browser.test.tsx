@@ -1,4 +1,4 @@
-import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
+import NotebookHtmlOutput, { sanitizeNotebookHtml } from "./NotebookHtmlOutput";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -65,7 +65,7 @@ import BinaryViewer from "./BinaryViewer";
 import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
-import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
+import type { DocumentWorkerRequest, DocumentWorkerResult } from "./documentPreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
@@ -567,15 +567,15 @@ describe("standalone Mermaid previews", () => {
 describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
-    const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><a href="https://example.com">Results</a>`,
+    const html = sanitizeNotebookHtml(
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul><li>Note</li></ul><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
     expect(doc.querySelector("ol")?.outerHTML).toBe(
       '<ol start="5" reversed="" type="i"><li value="4">Step</li></ol>',
     );
-    expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
+    expect(doc.querySelector("ul")?.outerHTML).toBe("<ul><li>Note</li></ul>");
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -585,29 +585,11 @@ describe("document output sanitization", () => {
   });
 });
 
-it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
-  await using screen = await render(
-    <DocumentPages
-      html={`<ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Outer</p><ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>Inner</p></li></ol></li></ol>`}
-      name="Lists"
-      output
-    />,
-  );
-  const frame = screen.container.querySelector("iframe")!;
-  const item = (format: string) =>
-    frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
-  await vi.waitFor(() => expect(item("1")).toBeTruthy());
-  const counter = (format: string) =>
-    frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
-  expect(counter("i")).toBe("lower-roman");
-  expect(counter("1")).toBe("decimal");
-});
-
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
     <div style={{ width: 900 }}>
-      <DocumentPages html={`<table><tr>${cells}</tr></table>`} name="Output" output />
+      <NotebookHtmlOutput html={`<table><tr>${cells}</tr></table>`} name="Output" />
     </div>,
   );
   const frame = screen.container.querySelector("iframe")!;
@@ -1288,15 +1270,15 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   }
 });
 
-function officeWorkerReply(
+function documentWorkerReply(
   worker: Worker,
-  request: OfficeWorkerRequest,
+  request: DocumentWorkerRequest,
   transfer: Transferable[] = [],
 ) {
-  const response = new Promise<OfficeWorkerResult>((resolve) =>
+  const response = new Promise<DocumentWorkerResult>((resolve) =>
     worker.addEventListener(
       "message",
-      (event: MessageEvent<OfficeWorkerResult>) => resolve(event.data),
+      (event: MessageEvent<DocumentWorkerResult>) => resolve(event.data),
       { once: true },
     ),
   );
@@ -1306,7 +1288,6 @@ function officeWorkerReply(
 
 it.each([
   "epub",
-  "odt",
   "ipynb",
   "html",
   "encoded-html",
@@ -1346,11 +1327,7 @@ it.each([
         "chapter.xhtml",
         '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
       );
-    } else
-      archive.file(
-        "content.xml",
-        '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
-      );
+    }
     let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
     if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
     const bytes =
@@ -1379,15 +1356,15 @@ it.each([
             }),
           ).buffer
         : await archive.generateAsync({ type: "arraybuffer" });
-    const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+    const worker = new Worker(new URL("./documentPreview.worker.ts", import.meta.url), {
       type: "module",
     });
     try {
-      const result = await officeWorkerReply(
+      const result = await documentWorkerReply(
         worker,
         {
           type: "open",
-          kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
+          kind: kind === "epub" ? kind : "ipynb",
           bytes,
         },
         [bytes],
@@ -1397,7 +1374,7 @@ it.each([
         expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
         if (output.kind === "html") {
           const rendered = new DOMParser().parseFromString(
-            sanitizeDocumentHtml(output.text),
+            sanitizeNotebookHtml(output.text),
             "text/html",
           );
           expect(rendered.images).toHaveLength(1);
@@ -1405,19 +1382,11 @@ it.each([
         }
         if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
       } else {
-        let html: string;
-        if (result.type === "epub") {
-          const page = await officeWorkerReply(worker, {
-            type: "epub-page",
-            index: result.first,
-          });
-          if (page.type !== "epub-page" || !("html" in page.result))
-            throw new Error("Expected EPUB chapter");
-          html = page.result.html;
-        } else {
-          if (result.type !== "document") throw new Error("Expected document");
-          html = result.pages[0]!.html;
-        }
+        if (result.type !== "epub") throw new Error("Expected EPUB");
+        const page = await documentWorkerReply(worker, { type: "epub-page", index: result.first });
+        if (page.type !== "epub-page" || !("html" in page.result))
+          throw new Error("Expected EPUB chapter");
+        const { html } = page.result;
         expect(html.includes("<img")).toBe(width === 2);
         expect(html).toContain("retained caption");
       }
@@ -1428,7 +1397,6 @@ it.each([
 });
 
 it.each([
-  [new URL("../../../test/fixtures/file-passwords/locked.odt", import.meta.url), "odt"],
   [new URL("../../../test/fixtures/file-passwords/locked.epub", import.meta.url), "epub"],
 ] as const)("opens the password-protected document at %s", async (src, kind) => {
   const blob = await fetch(src).then((response) => response.blob());

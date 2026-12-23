@@ -12,7 +12,7 @@ import {
   type FilePreviewDecodeError,
   isFilePreviewDecodeError,
   filePreviewKind,
-  officePreviewKind,
+  documentPreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@t3tools/shared/filePreview";
 import {
@@ -67,8 +67,8 @@ import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
-const OfficeFilePreview = lazy(() =>
-  import("./OfficeFilePreview").then((module) => ({ default: module.OfficeFilePreview })),
+const DocumentFilePreview = lazy(() =>
+  import("./DocumentFilePreview").then((module) => ({ default: module.DocumentFilePreview })),
 );
 
 const FontFilePreview = lazy(() =>
@@ -153,7 +153,7 @@ export function AttachmentFilePreview(props: {
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
-  const officeKind = officePreviewKind(props);
+  const documentKind = documentPreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
     ? null
@@ -456,12 +456,12 @@ export function AttachmentFilePreview(props: {
     <Suspense fallback={<FileSurfaceLoading />}>
       <FontFilePreview src={url} name={props.name} />
     </Suspense>
-  ) : officeKind ? (
+  ) : documentKind ? (
     <Suspense fallback={<FileSurfaceLoading />}>
-      <OfficeFilePreview
+      <DocumentFilePreview
         src={url}
         name={props.name}
-        kind={officeKind}
+        kind={documentKind}
         sizeBytes={props.sizeBytes}
         isLocalFile={isLocalFile}
       />

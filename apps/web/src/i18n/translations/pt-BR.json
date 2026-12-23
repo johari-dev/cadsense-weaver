@@ -7624,18 +7624,11 @@
   "d999fe8cc29e31e4": "Só saídas salvas. O código nunca é executado.",
   "c0dcfa827c8c6fc1": "Este notebook está vazio.",
   "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
-  "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Salve-o ou abra-o em outro app."
-  ],
-  "c08a70b56de9ea4a": [
-    "Planilha ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Página ",
@@ -7643,89 +7636,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " slide"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " slides"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " página"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " páginas"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Planilha anterior",
   "824833fb91b7bd13": "Página anterior",
-  "469b418f19575d8e": "Slide anterior",
-  "7b5d16b083976c01": "Próxima planilha",
   "134f15fef3d90829": "Próxima página",
-  "67c16462cae72b42": "Próximo slide",
-  "b4c3fbeba12067e8": "Planilha",
-  "574b6dbc53fdd351": [
-    "Slide ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Página ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Planilha ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Limitado a 500 linhas e 50 colunas.",
-  "15c077af28a80771": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Pré-visualização limitada a 250.000 linhas, 1.024 colunas e texto de célula limitado.",
-  "05222a2449fdb67e": "Só valores das células. Gráficos, imagens e formatação não são mostrados.",
-  "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
-  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização.",
-  "4e847c438e6e8535": "Esta planilha está vazia.",
   "3c2efcf4cb50041b": "Não foi possível renderizar esta página do PDF.",
   "3a6b49a55f30b585": "Este PDF demorou demais para carregar. Tente novamente.",
   "fd18f75aef440ee9": "Pré-visualização limitada a 2.000 páginas. Salve este PDF para lê-lo por inteiro.",
@@ -7821,34 +7733,17 @@
   "6899ece6b5c96d88": "Uma linha ou registro excede o limite de pré-visualização de 1 MB.",
   "01747e7d54d77bcd": "As pré-visualizações de texto suportam até 5 milhões de linhas.",
   "ff20cd8ef9ef937b": "O download do arquivo ficou incompleto. Feche-o e tente novamente.",
-  "6ed98c6a8085ea3a": "Esta planilha não está disponível.",
   "5de3367a5070f933": "Este documento contém XML inválido ou não suportado.",
   "57d7c4de71458cf4": "Este documento tem aninhamento profundo demais para pré-visualizar.",
   "31e5f73dbc12baa1": "Este documento tem conteúdo demais para pré-visualizar.",
   "94e8ebe792f1028b": "O documento renderizado é grande demais para pré-visualizar.",
-  "5d33c99fd54012f5": "Este documento contém conteúdo repetido inválido.",
-  "00f3d1a9386325ff": "Este arquivo OpenDocument não tem conteúdo legível.",
-  "5d8b12a8daa36574": "Esta pasta de trabalho não tem planilhas ou tem planilhas demais para pré-visualizar.",
-  "a7be648c647dbb14": "Uma célula da planilha é grande demais para pré-visualizar.",
-  "8fe52f1fad4a4e9c": "Esta planilha tem texto demais para pré-visualizar.",
-  "31325a7e80a9c84f": "Este documento não tem páginas ou tem páginas demais para pré-visualizar.",
   "544ca0669101a2cc": "Este EPUB não tem um pacote legível.",
   "5834f1af0bd80ae1": "Este EPUB não tem capítulos ou tem capítulos demais para pré-visualizar.",
   "118c1c3478dc67f9": "Este EPUB não tem capítulos nem páginas de imagem legíveis.",
   "38ddc7b1336999bb": "Uma célula do notebook é grande demais para pré-visualizar.",
   "0215dca0f25dada7": "A pré-visualização suporta notebooks na versão 4 com até 500 células.",
   "aa896fe79afbd359": "Uma célula do notebook tem saídas demais para pré-visualizar.",
-  "e21a8418bb3ade45": "Este não é um documento rich text válido.",
-  "d99058ae41ef9e3f": "Pré-visualização de rich text limitada a 500 páginas.",
-  "1e1c10648a3a7ecb": "Este documento rich text tem conteúdo demais para pré-visualizar.",
-  "a2eb529ac5a42547": "Este documento rich text tem aninhamento profundo demais.",
-  "8b79c8446371a64c": "Este documento rich text está danificado.",
-  "f631f3067e75abcb": "Escape de byte de rich text inválido.",
-  "907b5ce7da231235": "Dados binários de rich text inválidos.",
-  "2735bf6ac16b6be7": "Esta página de código de rich text não é suportada.",
   "d256f9f183698353": "O documento expandido é grande demais para pré-visualizar com segurança.",
-  "caa4db7790be1bff": "Descriptografar este documento exige processamento demais para a prévia.",
-  "dcc1b9236fc4f330": "Este arquivo está danificado ou não é um documento válido do Office.",
   "73b730302b8f5dda": "Este e-book exige um leitor compatível com seu DRM.",
   "5fa8c0a0aa63ccbb": "Este arquivo contém entradas compactadas demais para pré-visualizar.",
   "76ade71a7c9e850a": "Metadados TIFF inválidos.",

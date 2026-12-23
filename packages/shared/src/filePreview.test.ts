@@ -8,7 +8,7 @@ import {
   isWorkspaceImagePreviewPath,
   isWorkspacePreviewEntryPath,
   mediaKindFromPath,
-  officePreviewKind,
+  documentPreviewKind,
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
@@ -77,10 +77,10 @@ describe("workspace file previews", () => {
     ).toBe("unsupported");
   });
   it.each([
-    ["quarterly-report.ODT", "odt", "application/vnd.oasis.opendocument.text"],
-    ["finance#q4/operating-plan.ods", "ods", "application/vnd.oasis.opendocument.spreadsheet"],
-  ])("recognizes Office assets at literal path %s", (name, kind, mimeType) => {
-    expect(officePreviewKind({ name })).toBe(kind);
+    ["quarterly-report.EPUB", "epub", "application/epub+zip"],
+    ["finance#q4/operating-plan.ipynb", "ipynb", "application/x-ipynb+json"],
+  ])("recognizes document assets at literal path %s", (name, kind, mimeType) => {
+    expect(documentPreviewKind({ name })).toBe(kind);
     for (const genericMime of [
       "",
       "application/octet-stream",

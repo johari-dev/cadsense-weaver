@@ -7652,18 +7652,11 @@
   "d999fe8cc29e31e4": "Solo las salidas guardadas. El código nunca se ejecuta.",
   "c0dcfa827c8c6fc1": "Este notebook está vacío.",
   "a58519defb2dad1b": "La vista previa de este documento tardó demasiado. Ábrelo en otra app.",
-  "5ae735fc2dd948da": "No se pudo cargar el visor de Office. Cierra el archivo y vuelve a intentarlo.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Guárdalo o ábrelo en otra app."
-  ],
-  "c08a70b56de9ea4a": [
-    "Hoja ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Página ",
@@ -7671,89 +7664,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " diapositiva"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " diapositivas"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " página"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " páginas"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Hoja anterior",
   "824833fb91b7bd13": "Página anterior",
-  "469b418f19575d8e": "Diapositiva anterior",
-  "7b5d16b083976c01": "Hoja siguiente",
   "134f15fef3d90829": "Página siguiente",
-  "67c16462cae72b42": "Diapositiva siguiente",
-  "b4c3fbeba12067e8": "Hoja",
-  "574b6dbc53fdd351": [
-    "Diapositiva ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Página ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Hoja ",
-    [
-      "page"
-    ],
-    " de ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Limitado a 500 filas y 50 columnas.",
-  "15c077af28a80771": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Vista previa limitada a 250 000 filas, 1024 columnas y texto de celda acotado.",
-  "05222a2449fdb67e": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato.",
-  "9fd5e1a67eef8abb": "Texto e imágenes. El diseño y los objetos incrustados pueden diferir del original.",
-  "a50be788ea7f39dd": "Esta hoja tiene valores más allá de las columnas mostradas en la vista previa.",
-  "4e847c438e6e8535": "Esta hoja está vacía.",
   "3c2efcf4cb50041b": "No se pudo renderizar esta página del PDF.",
   "3a6b49a55f30b585": "Este PDF tardó demasiado en cargarse. Vuelve a intentarlo.",
   "fd18f75aef440ee9": "Vista previa limitada a 2000 páginas. Guarda este PDF para leerlo completo.",
@@ -7849,34 +7761,17 @@
   "6899ece6b5c96d88": "Una línea o registro supera el límite de vista previa de 1 MB.",
   "01747e7d54d77bcd": "Las vistas previas de texto admiten hasta 5 millones de filas.",
   "ff20cd8ef9ef937b": "La descarga del archivo quedó incompleta. Ciérralo y vuelve a intentarlo.",
-  "6ed98c6a8085ea3a": "Esta hoja no está disponible.",
   "5de3367a5070f933": "Este documento contiene XML no válido o no compatible.",
   "57d7c4de71458cf4": "Este documento tiene demasiados niveles de anidación para previsualizarlo.",
   "31e5f73dbc12baa1": "Este documento tiene demasiado contenido para previsualizarlo.",
   "94e8ebe792f1028b": "El documento renderizado es demasiado grande para previsualizarlo.",
-  "5d33c99fd54012f5": "Este documento contiene contenido repetido no válido.",
-  "00f3d1a9386325ff": "Este archivo OpenDocument no tiene contenido legible.",
-  "5d8b12a8daa36574": "Este libro no tiene hojas o tiene demasiadas para previsualizarlo.",
-  "a7be648c647dbb14": "Una celda de la hoja de cálculo es demasiado grande para previsualizarla.",
-  "8fe52f1fad4a4e9c": "Esta hoja de cálculo tiene demasiado texto para previsualizarla.",
-  "31325a7e80a9c84f": "Este documento no tiene páginas o tiene demasiadas para previsualizarlo.",
   "544ca0669101a2cc": "Este EPUB no tiene un paquete legible.",
   "5834f1af0bd80ae1": "Este EPUB no tiene capítulos o tiene demasiados para previsualizarlo.",
   "118c1c3478dc67f9": "Este EPUB no contiene capítulos ni páginas de imágenes legibles.",
   "38ddc7b1336999bb": "Una celda del notebook es demasiado grande para previsualizarla.",
   "0215dca0f25dada7": "La vista previa admite notebooks de la versión 4 con hasta 500 celdas.",
   "aa896fe79afbd359": "Una celda del notebook tiene demasiadas salidas para previsualizarla.",
-  "e21a8418bb3ade45": "No es un documento de texto enriquecido válido.",
-  "d99058ae41ef9e3f": "La vista previa de texto enriquecido está limitada a 500 páginas.",
-  "1e1c10648a3a7ecb": "Este documento de texto enriquecido tiene demasiado contenido para previsualizarlo.",
-  "a2eb529ac5a42547": "Este documento de texto enriquecido tiene demasiados niveles de anidación.",
-  "8b79c8446371a64c": "Este documento de texto enriquecido está dañado.",
-  "f631f3067e75abcb": "Secuencia de escape de bytes de texto enriquecido no válida.",
-  "907b5ce7da231235": "Datos binarios de texto enriquecido no válidos.",
-  "2735bf6ac16b6be7": "Esta página de códigos de texto enriquecido no es compatible.",
   "d256f9f183698353": "El documento descomprimido es demasiado grande para previsualizarlo con seguridad.",
-  "caa4db7790be1bff": "Descifrar este documento requiere demasiado procesamiento para la vista previa.",
-  "dcc1b9236fc4f330": "Este archivo está dañado o no es un documento de Office válido.",
   "73b730302b8f5dda": "Este libro electrónico requiere un lector compatible con su DRM.",
   "5fa8c0a0aa63ccbb": "Este archivo contiene demasiadas entradas comprimidas para previsualizarlo.",
   "76ade71a7c9e850a": "Metadatos TIFF no válidos.",

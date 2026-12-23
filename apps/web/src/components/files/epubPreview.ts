@@ -1,4 +1,4 @@
-import { sha1 } from "@noble/hashes/legacy";
+import { sha1 } from "@noble/hashes/legacy.js";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
@@ -14,10 +14,10 @@ import {
   text,
   type XmlNode,
 } from "./documentPreviewXml";
-import { officeXmlDecoder } from "./officeArchive";
+import { xmlDecoder } from "./epubArchive";
 import { externalUrl } from "./externalUrl";
 import { mediaFragment, mediaTime, ttmlCaptions } from "./epubMedia";
-import type { EpubLocation, EpubNarrationCue, EpubPage } from "./officePreviewProtocol";
+import type { EpubLocation, EpubNarrationCue, EpubPage } from "./documentPreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 
 const htmlTags = new Set(
@@ -327,7 +327,7 @@ async function readXmlText(archive: JSZip, path: string) {
   const bytes = await archive.file(path)?.async("uint8array");
   if (!bytes || bytes.length > 8 * 1024 * 1024) throw new PreviewError({ code: "xml-invalid" });
   try {
-    return officeXmlDecoder(bytes).decode(bytes);
+    return xmlDecoder(bytes).decode(bytes);
   } catch (cause) {
     if (cause instanceof RangeError) throw new PreviewError({ code: "xml-invalid" });
     throw cause;
@@ -819,7 +819,7 @@ export async function openEpub(archive: JSZip) {
         ext === "dfxp"
       ) {
         try {
-          content = ttmlCaptions(parseXml(officeXmlDecoder(bytes).decode(bytes)));
+          content = ttmlCaptions(parseXml(xmlDecoder(bytes).decode(bytes)));
         } catch (cause) {
           if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
           return "";

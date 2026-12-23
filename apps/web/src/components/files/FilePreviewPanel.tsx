@@ -29,7 +29,7 @@ import {
   isWorkspaceImagePreviewPath,
   isWorkspaceFontPreviewPath,
   isWorkspaceVideoPreviewPath,
-  officePreviewKind,
+  documentPreviewKind,
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -977,7 +977,7 @@ function FilePreviewPanelContent({
     relativePath !== null &&
     ((isAudioPath && !isAudio) ||
       binaryPreviewKind({ name: relativePath }) !== null ||
-      officePreviewKind({ name: relativePath }) !== null ||
+      documentPreviewKind({ name: relativePath }) !== null ||
       isWorkspaceFontPreviewPath(relativePath));
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
   const isHostFile =

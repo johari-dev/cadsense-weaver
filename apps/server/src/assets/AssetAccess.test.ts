@@ -231,10 +231,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ["recording.webm", "video/webm"],
         ["report.html", "text/html"],
         ["report.pdf", "application/pdf"],
-        ["notes.odt", "application/vnd.oasis.opendocument.text"],
-        ["budget.ods", "application/vnd.oasis.opendocument.spreadsheet"],
-        ["slides.odp", "application/vnd.oasis.opendocument.presentation"],
-        ["notes.rtf", "application/rtf"],
         ["book.epub", "application/epub+zip"],
         ["analysis.ipynb", "application/x-ipynb+json"],
         ["tone.wav", "audio/wav"],
@@ -323,7 +319,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(response.headers.get("content-disposition")).toContain("attachment;");
           expect(response.headers.get("content-type")).toBe("application/octet-stream");
           expect(yield* Effect.promise(() => response.text())).toBe("shared file bytes");
-          expect(yield* resolveAsset(token, "sibling.odt")).toBeNull();
+          expect(yield* resolveAsset(token, "sibling.epub")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
           expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
           yield* fs.rename(filePath, `${filePath}.original`);
@@ -1027,10 +1023,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       });
       expect(yield* resolveAsset(dotToken, ".cache/hidden.css")).toBeNull();
       for (const extension of [
-        "odt",
-        "ods",
-        "odp",
-        "rtf",
         "epub",
         "ipynb",
         "zip",
@@ -1219,15 +1211,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const assetsDirectory = path.join(root, "assets");
       yield* fileSystem.makeDirectory(assetsDirectory, { recursive: true });
       yield* fileSystem.writeFileString(
-        path.join(assetsDirectory, "private.odt"),
+        path.join(assetsDirectory, "private.epub"),
         "private document",
       );
       for (const extension of [
         "pdf",
-        "odt",
-        "ods",
-        "odp",
-        "rtf",
         "epub",
         "ipynb",
         "png",
@@ -1270,7 +1258,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           const token = suffix.slice(0, suffix.indexOf("/"));
           expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalPath });
           expect(yield* resolveAsset(token, siblingName)).toBeNull();
-          expect(yield* resolveAsset(token, "private.odt")).toBeNull();
+          expect(yield* resolveAsset(token, "private.epub")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         }
       }

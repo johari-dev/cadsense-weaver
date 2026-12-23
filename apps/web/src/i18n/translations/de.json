@@ -7620,18 +7620,11 @@
   "d999fe8cc29e31e4": "Nur gespeicherte Ausgaben. Code wird nie ausgeführt.",
   "c0dcfa827c8c6fc1": "Dieses Notebook ist leer.",
   "a58519defb2dad1b": "Die Vorschau dieses Dokuments hat zu lange gedauert. Öffne es in einer anderen App.",
-  "5ae735fc2dd948da": "Der Office-Betrachter konnte nicht geladen werden. Schließe die Datei und versuche es erneut.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Speichere sie oder öffne sie in einer anderen App."
-  ],
-  "c08a70b56de9ea4a": [
-    "Tabelle ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Seite ",
@@ -7639,89 +7632,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Folie"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Folien"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Seite"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Seiten"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Vorheriges Tabellenblatt",
   "824833fb91b7bd13": "Vorherige Seite",
-  "469b418f19575d8e": "Vorherige Folie",
-  "7b5d16b083976c01": "Nächstes Tabellenblatt",
   "134f15fef3d90829": "Nächste Seite",
-  "67c16462cae72b42": "Nächste Folie",
-  "b4c3fbeba12067e8": "Tabellenblatt",
-  "574b6dbc53fdd351": [
-    "Folie ",
-    [
-      "page"
-    ],
-    " von ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Seite ",
-    [
-      "page"
-    ],
-    " von ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Tabellenblatt ",
-    [
-      "page"
-    ],
-    " von ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt. Begrenzt auf 500 Zeilen und 50 Spalten.",
-  "15c077af28a80771": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt. Vorschau begrenzt auf 250.000 Zeilen, 1.024 Spalten und begrenzten Zelltext.",
-  "05222a2449fdb67e": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt.",
-  "9fd5e1a67eef8abb": "Text und Bilder. Layout und eingebettete Objekte können vom Original abweichen.",
-  "a50be788ea7f39dd": "Dieses Tabellenblatt enthält Werte jenseits der angezeigten Spalten.",
-  "4e847c438e6e8535": "Dieses Tabellenblatt ist leer.",
   "3c2efcf4cb50041b": "Diese PDF-Seite konnte nicht gerendert werden.",
   "3a6b49a55f30b585": "Das Laden dieses PDFs hat zu lange gedauert. Versuche es erneut.",
   "fd18f75aef440ee9": "Vorschau auf 2.000 Seiten begrenzt. Speichere dieses PDF, um es vollständig zu lesen.",
@@ -7817,34 +7729,17 @@
   "6899ece6b5c96d88": "Eine Zeile oder ein Datensatz überschreitet das Vorschaulimit von 1 MB.",
   "01747e7d54d77bcd": "Textvorschauen unterstützen bis zu 5 Millionen Zeilen.",
   "ff20cd8ef9ef937b": "Der Dateidownload war unvollständig. Schließe die Datei und versuche es erneut.",
-  "6ed98c6a8085ea3a": "Diese Tabelle ist nicht verfügbar.",
   "5de3367a5070f933": "Dieses Dokument enthält ungültiges oder nicht unterstütztes XML.",
   "57d7c4de71458cf4": "Dieses Dokument ist für die Vorschau zu tief verschachtelt.",
   "31e5f73dbc12baa1": "Dieses Dokument hat zu viel Inhalt für die Vorschau.",
   "94e8ebe792f1028b": "Das gerenderte Dokument ist zu groß für die Vorschau.",
-  "5d33c99fd54012f5": "Dieses Dokument enthält ungültige wiederholte Inhalte.",
-  "00f3d1a9386325ff": "Diese OpenDocument-Datei hat keinen lesbaren Inhalt.",
-  "5d8b12a8daa36574": "Diese Arbeitsmappe hat keine oder zu viele Tabellen für die Vorschau.",
-  "a7be648c647dbb14": "Eine Tabellenzelle ist zu groß für die Vorschau.",
-  "8fe52f1fad4a4e9c": "Diese Tabelle hat zu viel Text für die Vorschau.",
-  "31325a7e80a9c84f": "Dieses Dokument hat keine oder zu viele Seiten für die Vorschau.",
   "544ca0669101a2cc": "Dieses EPUB hat kein lesbares Paket.",
   "5834f1af0bd80ae1": "Dieses EPUB hat keine oder zu viele Kapitel für die Vorschau.",
   "118c1c3478dc67f9": "Diese EPUB-Datei enthält keine lesbaren Kapitel oder Bildseiten.",
   "38ddc7b1336999bb": "Eine Notebook-Zelle ist zu groß für die Vorschau.",
   "0215dca0f25dada7": "Die Vorschau unterstützt Notebooks der Version 4 mit bis zu 500 Zellen.",
   "aa896fe79afbd359": "Eine Notebook-Zelle hat zu viele Ausgaben für die Vorschau.",
-  "e21a8418bb3ade45": "Dies ist kein gültiges Rich-Text-Dokument.",
-  "d99058ae41ef9e3f": "Die Rich-Text-Vorschau ist auf 500 Seiten beschränkt.",
-  "1e1c10648a3a7ecb": "Dieses Rich-Text-Dokument hat zu viel Inhalt für die Vorschau.",
-  "a2eb529ac5a42547": "Dieses Rich-Text-Dokument ist zu tief verschachtelt.",
-  "8b79c8446371a64c": "Dieses Rich-Text-Dokument ist beschädigt.",
-  "f631f3067e75abcb": "Ungültige Byte-Escape-Sequenz im Rich Text.",
-  "907b5ce7da231235": "Ungültige Binärdaten im Rich Text.",
-  "2735bf6ac16b6be7": "Diese Rich-Text-Codepage wird nicht unterstützt.",
   "d256f9f183698353": "Das entpackte Dokument ist zu groß für eine sichere Vorschau.",
-  "caa4db7790be1bff": "Dieses Dokument erfordert zu viel Rechenaufwand, um es in der Vorschau zu entschlüsseln.",
-  "dcc1b9236fc4f330": "Die Datei ist beschädigt oder kein gültiges Office-Dokument.",
   "73b730302b8f5dda": "Dieses E-Book benötigt ein Lesegerät, das sein DRM unterstützt.",
   "5fa8c0a0aa63ccbb": "Diese Datei enthält zu viele Archiveinträge für die Vorschau.",
   "76ade71a7c9e850a": "Ungültige TIFF-Metadaten.",

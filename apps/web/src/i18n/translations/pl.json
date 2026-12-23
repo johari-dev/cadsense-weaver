@@ -9030,18 +9030,11 @@
   "d999fe8cc29e31e4": "Tylko zapisane wyniki. Kod nigdy nie jest wykonywany.",
   "c0dcfa827c8c6fc1": "Ten notatnik jest pusty.",
   "a58519defb2dad1b": "Podgląd tego dokumentu trwał zbyt długo. Otwórz go w innej aplikacji.",
-  "5ae735fc2dd948da": "Nie udało się wczytać przeglądarki plików Office. Zamknij plik i spróbuj ponownie.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Zapisz go lub otwórz w innej aplikacji."
-  ],
-  "c08a70b56de9ea4a": [
-    "Arkusz ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Strona ",
@@ -9049,113 +9042,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          [
-            "count"
-          ],
-          " slajdy"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " slajdów"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " slajd"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " slajdów"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          [
-            "count"
-          ],
-          " strony"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " stron"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " strona"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " stron"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Poprzedni arkusz",
   "824833fb91b7bd13": "Poprzednia strona",
-  "469b418f19575d8e": "Poprzedni slajd",
-  "7b5d16b083976c01": "Następny arkusz",
   "134f15fef3d90829": "Następna strona",
-  "67c16462cae72b42": "Następny slajd",
-  "b4c3fbeba12067e8": "Arkusz",
-  "574b6dbc53fdd351": [
-    "Slajd ",
-    [
-      "page"
-    ],
-    " z ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Strona ",
-    [
-      "page"
-    ],
-    " z ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Arkusz ",
-    [
-      "page"
-    ],
-    " z ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Tylko wartości komórek. Wykresy, obrazy i formatowanie nie są wyświetlane. Ograniczenie do 500 wierszy i 50 kolumn.",
-  "15c077af28a80771": "Tylko wartości komórek. Wykresy, obrazy i formatowanie nie są wyświetlane. Podgląd ograniczony do 250 000 wierszy, 1024 kolumn i ograniczonego tekstu komórek.",
-  "05222a2449fdb67e": "Tylko wartości komórek. Wykresy, obrazy i formatowanie nie są wyświetlane.",
-  "9fd5e1a67eef8abb": "Tekst i obrazy. Układ i osadzone obiekty mogą różnić się od oryginału.",
-  "a50be788ea7f39dd": "Ten arkusz ma wartości poza kolumnami pokazanymi w podglądzie.",
-  "4e847c438e6e8535": "Ten arkusz jest pusty.",
   "3c2efcf4cb50041b": "Nie udało się wyrenderować tej strony PDF.",
   "3a6b49a55f30b585": "Wczytywanie tego pliku PDF trwało zbyt długo. Spróbuj ponownie.",
   "fd18f75aef440ee9": "Podgląd ograniczony do 2000 stron. Zapisz ten plik PDF, aby przeczytać go w całości.",
@@ -9271,34 +9159,17 @@
   "6899ece6b5c96d88": "Wiersz lub rekord przekracza limit podglądu 1 MB.",
   "01747e7d54d77bcd": "Podglądy tekstu obsługują do 5 milionów wierszy.",
   "ff20cd8ef9ef937b": "Pobieranie pliku nie zostało ukończone. Zamknij go i spróbuj ponownie.",
-  "6ed98c6a8085ea3a": "Ten arkusz jest niedostępny.",
   "5de3367a5070f933": "Ten dokument zawiera nieprawidłowy lub nieobsługiwany XML.",
   "57d7c4de71458cf4": "Ten dokument jest zagnieżdżony zbyt głęboko do podglądu.",
   "31e5f73dbc12baa1": "Ten dokument ma zbyt dużo treści do podglądu.",
   "94e8ebe792f1028b": "Wyrenderowany dokument jest zbyt duży do podglądu.",
-  "5d33c99fd54012f5": "Ten dokument zawiera nieprawidłową powtórzoną treść.",
-  "00f3d1a9386325ff": "Ten plik OpenDocument nie ma czytelnej treści.",
-  "5d8b12a8daa36574": "Ten skoroszyt nie ma arkuszy lub ma ich zbyt dużo do podglądu.",
-  "a7be648c647dbb14": "Komórka arkusza jest zbyt duża do podglądu.",
-  "8fe52f1fad4a4e9c": "Ten arkusz ma zbyt dużo tekstu do podglądu.",
-  "31325a7e80a9c84f": "Ten dokument nie ma stron lub ma ich zbyt dużo do podglądu.",
   "544ca0669101a2cc": "Ten plik EPUB nie ma czytelnego pakietu.",
   "5834f1af0bd80ae1": "Ten plik EPUB nie ma rozdziałów lub ma ich zbyt dużo do podglądu.",
   "118c1c3478dc67f9": "Ten plik EPUB nie zawiera czytelnych rozdziałów ani stron z obrazami.",
   "38ddc7b1336999bb": "Komórka notatnika jest zbyt duża do podglądu.",
   "0215dca0f25dada7": "Podgląd obsługuje notatniki w wersji 4 z maksymalnie 500 komórkami.",
   "aa896fe79afbd359": "Komórka notatnika ma zbyt dużo wyników do podglądu.",
-  "e21a8418bb3ade45": "To nie jest prawidłowy dokument tekstu sformatowanego.",
-  "d99058ae41ef9e3f": "Podgląd tekstu sformatowanego jest ograniczony do 500 stron.",
-  "1e1c10648a3a7ecb": "Ten dokument tekstu sformatowanego ma zbyt dużo treści do podglądu.",
-  "a2eb529ac5a42547": "Ten dokument tekstu sformatowanego jest zbyt głęboko zagnieżdżony.",
-  "8b79c8446371a64c": "Ten dokument tekstu sformatowanego jest uszkodzony.",
-  "f631f3067e75abcb": "Nieprawidłowa sekwencja ucieczki bajtów w tekście sformatowanym.",
-  "907b5ce7da231235": "Nieprawidłowe dane binarne tekstu sformatowanego.",
-  "2735bf6ac16b6be7": "Ta strona kodowa dokumentu tekstu sformatowanego nie jest obsługiwana.",
   "d256f9f183698353": "Rozwinięty dokument jest zbyt duży do bezpiecznego podglądu.",
-  "caa4db7790be1bff": "Ten dokument wymaga zbyt dużego nakładu pracy, aby odszyfrować go w podglądzie.",
-  "dcc1b9236fc4f330": "Ten plik jest uszkodzony lub nie jest prawidłowym dokumentem Office.",
   "73b730302b8f5dda": "Ten e-book wymaga czytnika obsługującego jego DRM.",
   "5fa8c0a0aa63ccbb": "Ten plik zawiera zbyt dużo wpisów archiwum do podglądu.",
   "76ade71a7c9e850a": "Nieprawidłowe metadane TIFF.",

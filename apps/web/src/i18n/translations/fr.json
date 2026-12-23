@@ -7599,18 +7599,11 @@
   "d999fe8cc29e31e4": "Sorties enregistrées uniquement. Le code n’est jamais exécuté.",
   "c0dcfa827c8c6fc1": "Ce notebook est vide.",
   "a58519defb2dad1b": "L’aperçu de ce document a pris trop de temps. Ouvrez-le dans une autre app.",
-  "5ae735fc2dd948da": "Impossible de charger la visionneuse Office. Fermez le fichier et réessayez.",
   "59328be299fd24dc": [
     [
       "error"
     ],
     " Enregistrez-le ou ouvrez-le dans une autre app."
-  ],
-  "c08a70b56de9ea4a": [
-    "Feuille ",
-    [
-      "number"
-    ]
   ],
   "878dcb18b94a11d9": [
     "Page ",
@@ -7618,89 +7611,8 @@
       "number"
     ]
   ],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " diapositive"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " diapositives"
-        ]
-      }
-    ]
-  ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " page"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " pages"
-        ]
-      }
-    ]
-  ],
-  "26d7347b2c4ebb6d": "Feuille précédente",
   "824833fb91b7bd13": "Page précédente",
-  "469b418f19575d8e": "Diapositive précédente",
-  "7b5d16b083976c01": "Feuille suivante",
   "134f15fef3d90829": "Page suivante",
-  "67c16462cae72b42": "Diapositive suivante",
-  "b4c3fbeba12067e8": "Feuille",
-  "574b6dbc53fdd351": [
-    "Diapositive ",
-    [
-      "page"
-    ],
-    " sur ",
-    [
-      "count"
-    ]
-  ],
-  "44dfefcb4f24688d": [
-    "Page ",
-    [
-      "page"
-    ],
-    " sur ",
-    [
-      "count"
-    ]
-  ],
-  "21038ca17de5679a": [
-    "Feuille ",
-    [
-      "page"
-    ],
-    " sur ",
-    [
-      "count"
-    ]
-  ],
-  "145d4a6bf1680bd2": "Valeurs des cellules uniquement. Les graphiques, les images et la mise en forme ne sont pas affichés. Limité à 500 lignes et 50 colonnes.",
-  "15c077af28a80771": "Valeurs des cellules uniquement. Les graphiques, les images et la mise en forme ne sont pas affichés. Aperçu limité à 250 000 lignes, 1 024 colonnes et un texte de cellule borné.",
-  "05222a2449fdb67e": "Valeurs des cellules uniquement. Les graphiques, les images et la mise en forme ne sont pas affichés.",
-  "9fd5e1a67eef8abb": "Texte et images. La mise en page et les objets incorporés peuvent différer de l’original.",
-  "a50be788ea7f39dd": "Cette feuille contient des valeurs au-delà des colonnes affichées dans l’aperçu.",
-  "4e847c438e6e8535": "Cette feuille est vide.",
   "3c2efcf4cb50041b": "Impossible d’afficher cette page du PDF.",
   "3a6b49a55f30b585": "Le chargement de ce PDF a pris trop de temps. Réessayez.",
   "fd18f75aef440ee9": "Aperçu limité à 2 000 pages. Enregistrez ce PDF pour le lire en entier.",
@@ -7796,34 +7708,17 @@
   "6899ece6b5c96d88": "Une ligne ou un enregistrement dépasse la limite d’aperçu de 1 Mo.",
   "01747e7d54d77bcd": "Les aperçus de texte prennent en charge jusqu’à 5 millions de lignes.",
   "ff20cd8ef9ef937b": "Le téléchargement du fichier est incomplet. Fermez-le et réessayez.",
-  "6ed98c6a8085ea3a": "Cette feuille n’est pas disponible.",
   "5de3367a5070f933": "Ce document contient du XML non valide ou non pris en charge.",
   "57d7c4de71458cf4": "Ce document est trop profondément imbriqué pour l’aperçu.",
   "31e5f73dbc12baa1": "Ce document a trop de contenu pour l’aperçu.",
   "94e8ebe792f1028b": "Le document rendu est trop volumineux pour l’aperçu.",
-  "5d33c99fd54012f5": "Ce document contient du contenu répété non valide.",
-  "00f3d1a9386325ff": "Ce fichier OpenDocument n’a aucun contenu lisible.",
-  "5d8b12a8daa36574": "Ce classeur n’a aucune feuille ou en a trop pour l’aperçu.",
-  "a7be648c647dbb14": "Une cellule de la feuille de calcul est trop volumineuse pour l’aperçu.",
-  "8fe52f1fad4a4e9c": "Cette feuille de calcul contient trop de texte pour l’aperçu.",
-  "31325a7e80a9c84f": "Ce document n’a aucune page ou en a trop pour l’aperçu.",
   "544ca0669101a2cc": "Cet EPUB n’a aucun package lisible.",
   "5834f1af0bd80ae1": "Cet EPUB n’a aucun chapitre ou en a trop pour l’aperçu.",
   "118c1c3478dc67f9": "Cet EPUB ne contient aucun chapitre ni aucune page illustrée lisible.",
   "38ddc7b1336999bb": "Une cellule du notebook est trop volumineuse pour l’aperçu.",
   "0215dca0f25dada7": "L’aperçu prend en charge les notebooks version 4 jusqu’à 500 cellules.",
   "aa896fe79afbd359": "Une cellule du notebook a trop de sorties pour l’aperçu.",
-  "e21a8418bb3ade45": "Ce n’est pas un document de texte enrichi valide.",
-  "d99058ae41ef9e3f": "Aperçu du texte enrichi limité à 500 pages.",
-  "1e1c10648a3a7ecb": "Ce document de texte enrichi a trop de contenu pour l’aperçu.",
-  "a2eb529ac5a42547": "Ce document de texte enrichi est trop profondément imbriqué.",
-  "8b79c8446371a64c": "Ce document de texte enrichi est endommagé.",
-  "f631f3067e75abcb": "Échappement d’octet non valide dans le texte enrichi.",
-  "907b5ce7da231235": "Données binaires non valides dans le texte enrichi.",
-  "2735bf6ac16b6be7": "Cette page de code du texte enrichi n’est pas prise en charge.",
   "d256f9f183698353": "Le document décompressé est trop volumineux pour un aperçu sûr.",
-  "caa4db7790be1bff": "Le déchiffrement de ce document demande trop de calculs pour l’aperçu.",
-  "dcc1b9236fc4f330": "Ce fichier est endommagé ou n’est pas un document Office valide.",
   "73b730302b8f5dda": "Ce livre numérique nécessite une liseuse compatible avec son DRM.",
   "5fa8c0a0aa63ccbb": "Ce fichier contient trop d’entrées d’archive pour l’aperçu.",
   "76ade71a7c9e850a": "Métadonnées TIFF non valides.",

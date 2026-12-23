@@ -105,9 +105,7 @@ const browserTestProject = {
       "@effect/vitest",
       "@pierre/diffs/ssr",
       "effect/testing",
-      "@noble/ciphers/aes.js",
       "@noble/hashes/legacy.js",
-      "@noble/hashes/pbkdf2.js",
       "@noble/hashes/sha2.js",
       "@noble/hashes/utils.js",
       "fast-xml-parser",
@@ -223,9 +221,9 @@ function chunkCycleGuardPlugin(): Plugin {
   };
 }
 
-// Vite emits every `new URL("x.wasm", import.meta.url)` it sees before tree-shaking, so engines we
-// never call (Office "lean" and preflight WASM) still ship in every server archive. A hashed name can
-// only be loaded by output that spells it; unhashed ones (PDF.js decoders) are looked up by name.
+// Vite emits every `new URL("x.wasm", import.meta.url)` it sees before tree-shaking, so modules we
+// never call would still ship in every server archive. A hashed name can only be loaded by output
+// that spells it; unhashed ones (PDF.js decoders) are looked up by name.
 function dropUnreferencedAssetsPlugin(): Plugin {
   return {
     name: "t3code:drop-unreferenced-assets",

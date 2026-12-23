@@ -2,12 +2,13 @@ import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
 
-import { OFFICE_PREVIEW_MAX_BYTES, type ZippedOfficeKind } from "./officePreviewProtocol";
+import { EPUB_MAX_BYTES } from "./documentPreviewProtocol";
 import { PreviewError } from "./previewFailure";
 
+const MAX_ENTRIES = 8192;
 const MAX_XML_PART_BYTES = 8 * 1024 * 1024;
 
-export function officeXmlDecoder(bytes: Uint8Array) {
+export function xmlDecoder(bytes: Uint8Array) {
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0x3c && bytes[1] === 0))
     return new TextDecoder("utf-16le");
   if ((bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes[0] === 0 && bytes[1] === 0x3c))
@@ -16,29 +17,24 @@ export function officeXmlDecoder(bytes: Uint8Array) {
   return new TextDecoder(/^<\?xml\s[^?]*\bencoding\s*=\s*["']([^"']+)["']/i.exec(declaration)?.[1]);
 }
 
-function officeXml(bytes: Uint8Array) {
+function utf8Xml(bytes: Uint8Array) {
   // Repacked XML is UTF-8, regardless of the source part's encoding.
-  return officeXmlDecoder(bytes)
+  return xmlDecoder(bytes)
     .decode(bytes)
     .replace(/^(<\?xml\s[^?]*\bencoding\s*=\s*)["'][^"']+["']/i, '$1"UTF-8"');
 }
 
 // Stream each entry before parsing it. A tiny compressed archive must not turn into an unbounded
 // allocation.
-export async function boundedArchive(
-  input: { readonly kind: ZippedOfficeKind; readonly bytes: ArrayBuffer },
-  password?: string,
-): Promise<JSZip> {
-  const { bytes } = input;
-  const entryLimit = input.kind === "epub" ? 8192 : 2048;
-  const { encrypted } = checkZipDirectory(bytes, entryLimit);
+export async function openEpubArchive(bytes: ArrayBuffer, password?: string): Promise<JSZip> {
+  const { encrypted } = checkZipDirectory(bytes, MAX_ENTRIES);
   const source = encrypted
-    ? await readEncryptedOfficeArchive(bytes, entryLimit, password)
+    ? await readEncryptedArchive(bytes, password)
     : await JSZip.loadAsync(bytes).catch(() => {
-        throw new PreviewError({ code: "office-invalid" });
+        throw new PreviewError({ code: "parse-failed" });
       });
   const allEntries = Object.values(source.files);
-  if (allEntries.length > entryLimit) throw new PreviewError({ code: "office-too-many-entries" });
+  if (allEntries.length > MAX_ENTRIES) throw new PreviewError({ code: "epub-too-many-entries" });
   const archive = new JSZip();
   let total = 0;
   for (const entry of allEntries) {
@@ -60,10 +56,10 @@ export async function boundedArchive(
           if (stopped) return;
           total += chunk.length;
           length += chunk.length;
-          if (total > OFFICE_PREVIEW_MAX_BYTES || (isXmlEntry && length > MAX_XML_PART_BYTES)) {
+          if (total > EPUB_MAX_BYTES || (isXmlEntry && length > MAX_XML_PART_BYTES)) {
             stopped = true;
             stream.pause();
-            reject(new PreviewError({ code: "office-too-large-expanded" }));
+            reject(new PreviewError({ code: "epub-too-large-expanded" }));
           } else chunks.push(chunk);
         })
         .on("error", reject)
@@ -76,21 +72,16 @@ export async function boundedArchive(
       content.set(chunk, offset);
       offset += chunk.length;
     }
-    // OpenDocument can store ciphertext in an XML part, including content.xml.
-    archive.file(entry.name, input.kind === "epub" && isXmlEntry ? officeXml(content) : content);
+    archive.file(entry.name, isXmlEntry ? utf8Xml(content) : content);
   }
   return archive;
 }
 
-async function readEncryptedOfficeArchive(
-  bytes: ArrayBuffer,
-  maxEntries: number,
-  password?: string,
-) {
+async function readEncryptedArchive(bytes: ArrayBuffer, password?: string) {
   const archive = new JSZip();
-  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, {
+  const files = await boundedZip(bytes, EPUB_MAX_BYTES, {
     password,
-    maxEntries,
+    maxEntries: MAX_ENTRIES,
     maxFileBytes: Infinity,
   });
   for (const [path, file] of files) {

@@ -20,7 +20,7 @@ import { observeResize } from "~/lib/observeResize";
 import { externalUrl } from "./externalUrl";
 import { useTheme } from "~/hooks/useTheme";
 import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";
-import type { EpubLocation, EpubPage, OfficeWorkerResult } from "./officePreviewProtocol";
+import type { EpubLocation, EpubPage, DocumentWorkerResult } from "./documentPreviewProtocol";
 import { epubSource, prepareEpubDocument } from "./epubSource";
 import { EpubNarration } from "./EpubNarration";
 import { EpubMediaDialog } from "./EpubMediaDialog";
@@ -28,8 +28,8 @@ import { Button } from "~/components/ui/button";
 import { hasRightToLeftLetter, textDirection } from "~/textDirection";
 import { previewFailureText } from "./previewFailureMessages";
 
-type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
-type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
+type Book = Extract<DocumentWorkerResult, { type: "epub" }>;
+type PageResponse = Extract<DocumentWorkerResult, { type: "epub-page" }>;
 
 function goToAnchor(doc: Document, anchor: string | undefined) {
   if (anchor) (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0])?.scrollIntoView();
