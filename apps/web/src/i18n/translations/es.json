@@ -7631,5 +7631,11 @@
   "fa13284ae5a66891": "Zona rodeada",
   "6bcf2e97107cda93": "Arista",
   "41a15a3f3ace67e2": "Cara",
-  "75dae04e146e622c": ["Cara de ", ["name"]]
+  "75dae04e146e622c": ["Cara de ", ["name"]],
+  "f0ae4920e3a47f38": "Lo verde se añade",
+  "4b5942b66ecd9ce1": "Lo rojo se quita, de lado a lado",
+  "228052e3752217a5": "Lo rojo se quita",
+  "b1de97cb6e284eac": "Sin vista previa para un redondeo. Lo verás cuando se regenere.",
+  "1f2f723d0e2f45f0": "Sin vista previa para un chaflán. Lo verás cuando se regenere.",
+  "e15df13f77603ecd": "Sin vista previa para este cambio. Lo verás cuando se regenere."
 }

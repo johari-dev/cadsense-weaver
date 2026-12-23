@@ -8057,5 +8057,11 @@
   "fa13284ae5a66891": "Zakreślony obszar",
   "6bcf2e97107cda93": "Krawędź",
   "41a15a3f3ace67e2": "Ściana",
-  "75dae04e146e622c": ["Ściana: ", ["name"]]
+  "75dae04e146e622c": ["Ściana: ", ["name"]],
+  "f0ae4920e3a47f38": "Zielone zostanie dodane",
+  "4b5942b66ecd9ce1": "Czerwone zostanie wycięte na wylot",
+  "228052e3752217a5": "Czerwone zostanie wycięte",
+  "b1de97cb6e284eac": "Brak podglądu zaokrąglenia. Zobaczysz je po przebudowie.",
+  "1f2f723d0e2f45f0": "Brak podglądu fazowania. Zobaczysz je po przebudowie.",
+  "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie."
 }

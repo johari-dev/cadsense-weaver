@@ -32,6 +32,7 @@ import type {
   CadEditFound,
   CadEditPick,
   CadEditViewer,
+  CadHintVolume,
   ScreenPoint,
   UpdateDraft,
 } from "./cadEditing";
@@ -216,7 +217,27 @@ class StandInViewer implements CadEditViewer {
     this.screen && { x: this.screen.x + x * 3000, y: this.screen.y - y * 3000 };
   /** What the model on screen holds, by Onshape's feature id. */
   boxes: Readonly<Record<string, CadBounds>> = {};
-  readonly boundsOf = async (featureId: string) => this.boxes[featureId] ?? null;
+  readonly boundsOf = async (featureId: string) =>
+    this.boxes[featureId] ? { ...this.boxes[featureId], partIds: ["JHD"] } : null;
+  /** The bracket's plate, with every answer kept until the test lets it go. */
+  waitForModel: Promise<void> | null = null;
+  readonly crossings: CadEditViewer["crossings"] = async (_partId, rays) => {
+    await this.waitForModel;
+    return rays.map(({ from, toward }) => {
+      // Only straight up or down here, and the bore in the middle is empty.
+      if (Math.hypot(from[0], from[1]) < 0.004) return [];
+      const [top, bottom] = [0.012, 0].map((level) => (level - from[2]) / toward[2]);
+      return [
+        { at: Math.min(top!, bottom!), enters: true },
+        { at: Math.max(top!, bottom!), enters: false },
+      ];
+    });
+  };
+  readonly outlineOf = async () => null;
+  hint: ReadonlyArray<CadHintVolume> | null = null;
+  readonly setHint = (volumes: ReadonlyArray<CadHintVolume> | null) => {
+    this.hint = volumes;
+  };
 
   /** Outlines asked about, each answered when the test does. */
   readonly areas: Array<{
@@ -1865,4 +1886,104 @@ it("offers no asking where there is no chat box", async () => {
   await expect
     .element(panel.screen.getByRole("button", { name: "Circle an area to ask about" }))
     .not.toBeInTheDocument();
+});
+
+/** How wide and deep the hint is, in tenths of millimeters. */
+const hintSize = (viewer: StandInViewer) =>
+  viewer.hint?.map(({ effect, loops, along }) => {
+    const across = loops[0]!.map(([x]) => x);
+    return [
+      effect,
+      Math.round((Math.max(...across) - Math.min(...across)) * 1e4) / 10,
+      Math.round(Math.hypot(...along) * 1e4) / 10,
+    ];
+  }) ?? null;
+
+it("shows what a typed size cuts, says so, and forgets it with the text", async () => {
+  await using panel = await open();
+  const { screen, viewer } = panel;
+  viewer.boxes = { [BORE]: { min: [-0.004, -0.004, 0], max: [0.004, 0.004, 0.012] } };
+  await viewer.clickFace([BORE]);
+  await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toHaveFocus();
+  expect(viewer.hint).toBeNull();
+  await userEvent.keyboard("14");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 14, 12]]);
+  await expect.element(screen.getByText("Red is cut away", { exact: true })).toBeVisible();
+  // Smaller would need what was there before the hole, which nobody knows.
+  await userEvent.keyboard("{Backspace}{Backspace}5");
+  await expect.poll(() => viewer.hint).toBeNull();
+  await expect
+    .element(screen.getByText("No hint for this change. You see it once it is rebuilt."))
+    .toBeVisible();
+  // Nothing to say about a size that is not finished.
+  await userEvent.keyboard("{Backspace}(5");
+  await expect.poll(() => viewer.hint).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(viewer.hint).toBeNull();
+  await expect.element(screen.getByText(/^No hint/)).not.toBeInTheDocument();
+
+  // Once saved it stays, because the model still has the old shape.
+  await userEvent.keyboard("{Control>}a{/Control}14{Enter}");
+  await expect.poll(() => panel.server.revision).toBe(2);
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 14, 12]]);
+  await viewer.click(null);
+  await expect.poll(() => viewer.hint).toBeNull();
+});
+
+it("shows a new hole before it is added, and says when there is no hint", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ point: [0.022, 0, 0.012], normal: [0, 0, 1], featureIds: [BASE] });
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("4 mm");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 4, 12]]);
+  await expect.element(screen.getByText("Red is cut away, right through")).toBeVisible();
+  await screen.getByRole("button", { name: "Blind" }).click();
+  await screen.getByRole("textbox", { name: "Depth" }).fill("5 mm");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 4, 5]]);
+  await expect.element(screen.getByText("Red is cut away", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => viewer.hint).toBeNull();
+  await expect.element(screen.getByText(/^Red is cut away/)).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await expect.element(screen.getByText(/^No hint/)).not.toBeInTheDocument();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await expect
+    .element(screen.getByText("No hint for a fillet. You see it once it is rebuilt."))
+    .toBeVisible();
+  expect(viewer.hint).toBeNull();
+  expect(server.features).toEqual(bracket);
+});
+
+it("leaves no hint in the next thread, over a rebuilt shape, or from a late answer", async () => {
+  await using panel = await openWithChat();
+  const { screen, viewer } = panel;
+  viewer.boxes = { [BORE]: { min: [-0.004, -0.004, 0], max: [0.004, 0.004, 0.012] } };
+  const type = async (text: string) => {
+    await viewer.clickFace([BORE]);
+    // What was typed before can still be in the field.
+    await userEvent.keyboard(`{Control>}a{/Control}${text}`);
+  };
+  await type("14");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 14, 12]]);
+  await screen.rerender(panel.panel({ shows: "batch" }));
+  await expect.poll(() => viewer.hint).toBeNull();
+  await screen.rerender(panel.panel());
+
+  await type("16");
+  await expect.poll(() => hintSize(viewer)).toEqual([["cut", 16, 12]]);
+  await screen.rerender(panel.panel({ server: new StandInServer(), thread: "thread-2" }));
+  await expect.poll(() => viewer.hint).toBeNull();
+
+  let answer = () => {};
+  viewer.waitForModel = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await type("18");
+  await screen.rerender(panel.panel());
+  answer();
+  await act(() => viewer.waitForModel!);
+  await act(() => {});
+  expect(viewer.hint).toBeNull();
 });

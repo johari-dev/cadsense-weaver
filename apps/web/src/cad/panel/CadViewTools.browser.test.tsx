@@ -35,10 +35,10 @@ import blockUrl from "../store/fixtures/block.cadm?url";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
-// Failures these guard against: numbers are wrong, in the wrong unit or stay after their model is gone;
-// a click measures and edits, or neither; a typed size never reaches the draft; controls cover each
-// other; undo ignores the model; measuring cannot be turned off; a misplaced hole gets no warning; a
-// request about the model lands where the user cannot see it, or without what it is about.
+// Failures these guard against: wrong numbers or units; a click that does two things, or none; controls
+// that cover each other; undo that ignores the model; measuring that stays on; a misplaced hole without
+// a warning; a request the user cannot see, or without what it is about; a hint deeper than the part, or
+// one that outlives its tool.
 
 // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws the real viewer in software, where one test took over 15 s, all of it drawing and not a hidden wait.
 vi.setConfig({ testTimeout: 60_000 });
@@ -75,7 +75,7 @@ async function blockMadeByPlate() {
 }
 
 /** The app on a block of 80 by 60 by 30 mm, with the real viewer and the real editing layer. */
-async function openBlock(width: number, revision = 1) {
+async function openBlock(width: number, revision = 1, theme: "dark" | "light" = "dark") {
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread]));
   const cad = stack.use(installFakeCad({ draft: draftOf([], revision) }));
@@ -110,7 +110,7 @@ async function openBlock(width: number, revision = 1) {
 
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
-  localStorage.setItem("t3code:theme-appearance-mode", "dark");
+  localStorage.setItem("t3code:theme-appearance-mode", theme);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -141,6 +141,16 @@ async function openBlock(width: number, revision = 1) {
     clickBesideModel: () => canvas.click({ position: { x: 8, y: 500 } }),
     /** Clicks a spot of the block, given in meters from its middle. */
     clickAt: (point: Vec3) => canvas.click({ position: shown.viewer!.project(point)! }),
+    /** What the picture shows at a spot of the block, as red, green and blue up to 255. */
+    colorAt: (point: Vec3) => {
+      const picture = canvas.element() as HTMLCanvasElement;
+      const { x, y } = shown.viewer!.project(point)!;
+      const scale = picture.width / picture.clientWidth;
+      const copy = new OffscreenCanvas(1, 1).getContext("2d")!;
+      copy.drawImage(picture, -Math.round(x * scale), -Math.round(y * scale));
+      const [red, green, blue] = copy.getImageData(0, 0, 1, 1).data;
+      return { red: red!, green: green!, blue: blue! };
+    },
     lookFromTop: async () => {
       await button("Views").click();
       await page.getByRole("menuitem", { name: "Top" }).click();
@@ -444,4 +454,41 @@ it.each([
   await expect.poll(() => app.chat()?.prompt).toMatch(/Thinner/);
   await expect.element(page.getByText("Face of Plate")).toBeVisible();
   expect(app.isPanelOpen()).toBe(width === 1500);
+});
+
+it.each([
+  ["dark", 380, 51],
+  ["light", 760, 61],
+] as const)("tints what a new hole cuts away, %s", async (theme, width, revision) => {
+  await using app = await openBlock(width, revision, theme);
+  // The thread still has the view that the test before left, for a panel of another width.
+  await button("Views").click();
+  await page.getByRole("menuitem", { name: "Isometric" }).click();
+  await vi.waitFor(async () => expect(await app.shown.viewer!.capture()).not.toBeNull(), SLOW);
+  const drawn = vi.spyOn(app.shown.viewer!, "setHint");
+  await button("Add hole").click();
+  await app.clickAt([0.02, 0.01, 0.015]);
+  await page.getByRole("textbox", { name: "Diameter" }).fill("0.5 in");
+  await expect.element(page.getByText("Red is cut away, right through"), SLOW).toBeVisible();
+  // The block is 30 mm thick, which only the model knows.
+  const through = drawn.mock.lastCall?.[0];
+  expect(through).toHaveLength(1);
+  expect(through![0]).toMatchObject({ effect: "cut" });
+  expect(through![0]!.along[2]).toBeCloseTo(-0.03, 5);
+  // The clicked face is blue, so only the hint makes a spot inside the hole more red than that.
+  const inHole = () => app.colorAt([0.023, 0.01, 0.015]);
+  await vi.waitFor(() => expect(inHole().red).toBeGreaterThan(inHole().blue), SLOW);
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/hint-hole-${theme}.png` });
+
+  await button("Extrude a face").click();
+  await app.clickAt([0.02, 0.01, 0.015]);
+  await page.getByRole("textbox", { name: "Depth" }).fill("10 mm");
+  await expect.element(page.getByText("Green is added"), SLOW).toBeVisible();
+  const onFace = () => app.colorAt([0.03, -0.02, 0.015]);
+  await vi.waitFor(() => expect(onFace().green - onFace().red).toBeGreaterThan(50), SLOW);
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/hint-extrude-${theme}.png` });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Green is added")).not.toBeInTheDocument();
+  expect(drawn).toHaveBeenLastCalledWith(null);
+  await vi.waitFor(() => expect(onFace().green - onFace().red).toBeLessThan(50), SLOW);
 });

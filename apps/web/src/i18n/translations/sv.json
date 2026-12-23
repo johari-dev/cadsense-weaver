@@ -7599,5 +7599,11 @@
   "fa13284ae5a66891": "Inringat område",
   "6bcf2e97107cda93": "Kant",
   "41a15a3f3ace67e2": "Yta",
-  "75dae04e146e622c": ["Yta från ", ["name"]]
+  "75dae04e146e622c": ["Yta från ", ["name"]],
+  "f0ae4920e3a47f38": "Grönt läggs till",
+  "4b5942b66ecd9ce1": "Rött skärs bort, rakt igenom",
+  "228052e3752217a5": "Rött skärs bort",
+  "b1de97cb6e284eac": "Ingen förhandsvisning för en avrundning. Du ser den när den har byggts om.",
+  "1f2f723d0e2f45f0": "Ingen förhandsvisning för en fas. Du ser den när den har byggts om.",
+  "e15df13f77603ecd": "Ingen förhandsvisning för den här ändringen. Du ser den när den har byggts om."
 }

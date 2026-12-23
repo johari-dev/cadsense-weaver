@@ -81,6 +81,8 @@ import {
 } from "./featureTools";
 import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
+import type { SizeHint } from "./sizeHints";
+import { type TypedSize, useSizeHint } from "./useSizeHint";
 
 export interface CadEditLayerProps {
   readonly threadRef: ScopedThreadRef;
@@ -177,6 +179,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenTool | null>(null);
+  const [typed, setTyped] = useState<TypedSize | null>(null);
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   /** The model version being circled, null while the circle tool is off. */
   const [circling, setCircling] = useState<string | null>(null);
@@ -224,6 +227,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- what is held is the model on screen
   }, [isHeld, modelVersion]);
   const tool = open?.tool ?? null;
+  const hint = useSizeHint({
+    // Without the toolbar the panel has something else where the hint is explained.
+    viewer: shows === "synced" && props.toolbar ? viewer : null,
+    draft,
+    tool,
+    featureId: selection?.featureId ?? null,
+    typed,
+  });
   const latestOpen = useRef(open);
   const wasCircling = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a finished save see which tool is open by then
@@ -587,6 +598,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         featureName={feature.name}
         onLost={reportLost}
         onTyping={startTyping}
+        onSizeChange={(expression) =>
+          setTyped(
+            expression === null
+              ? null
+              : { featureId: feature.featureId, key: size.key, expression },
+          )
+        }
         onSave={(expression, expected) => saveSize(feature, size, expression, expected)}
         readOnly={readOnly}
         size={size}
@@ -790,6 +808,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       )}
 
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
+        {/* A size that is only selected says nothing, or every other change would. */}
+        {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
+          <p className="rounded-md border bg-card px-2 py-1" role="status">
+            <HintText hint={hint} />
+          </p>
+        )}
         {props.notes}
         {notice === null ? null : (
           <div
@@ -874,6 +898,22 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       />
     </div>
   );
+}
+
+/** Says what the colors mean, because some people see red and green as one. */
+function HintText({ hint }: { readonly hint: SizeHint }) {
+  if ("volumes" in hint) {
+    if (hint.effect === "add") return <T>Green is added</T>;
+    return hint.isThrough ? <T>Red is cut away, right through</T> : <T>Red is cut away</T>;
+  }
+  switch (hint.none) {
+    case "fillet":
+      return <T>No hint for a fillet. You see it once it is rebuilt.</T>;
+    case "chamfer":
+      return <T>No hint for a chamfer. You see it once it is rebuilt.</T>;
+    case "unsure":
+      return <T>No hint for this change. You see it once it is rebuilt.</T>;
+  }
 }
 
 const Divider = () => <span className="mx-0.75 h-4 w-px bg-border" />;

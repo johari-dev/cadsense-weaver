@@ -7654,5 +7654,11 @@
   "fa13284ae5a66891": "Área circulada",
   "6bcf2e97107cda93": "Aresta",
   "41a15a3f3ace67e2": "Face",
-  "75dae04e146e622c": ["Face de ", ["name"]]
+  "75dae04e146e622c": ["Face de ", ["name"]],
+  "f0ae4920e3a47f38": "O verde é adicionado",
+  "4b5942b66ecd9ce1": "O vermelho é removido, de lado a lado",
+  "228052e3752217a5": "O vermelho é removido",
+  "b1de97cb6e284eac": "Sem prévia para um arredondamento. Você o verá quando for reconstruído.",
+  "1f2f723d0e2f45f0": "Sem prévia para um chanfro. Você o verá quando for reconstruído.",
+  "e15df13f77603ecd": "Sem prévia para esta alteração. Você a verá quando for reconstruída."
 }

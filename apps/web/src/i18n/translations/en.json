@@ -7556,5 +7556,11 @@
   "fa13284ae5a66891": "Circled area",
   "6bcf2e97107cda93": "Edge",
   "41a15a3f3ace67e2": "Face",
-  "75dae04e146e622c": ["Face of ", ["name"]]
+  "75dae04e146e622c": ["Face of ", ["name"]],
+  "f0ae4920e3a47f38": "Green is added",
+  "4b5942b66ecd9ce1": "Red is cut away, right through",
+  "228052e3752217a5": "Red is cut away",
+  "b1de97cb6e284eac": "No hint for a fillet. You see it once it is rebuilt.",
+  "1f2f723d0e2f45f0": "No hint for a chamfer. You see it once it is rebuilt.",
+  "e15df13f77603ecd": "No hint for this change. You see it once it is rebuilt."
 }

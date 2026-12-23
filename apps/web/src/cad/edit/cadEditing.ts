@@ -19,7 +19,7 @@ import type { useGT } from "gt-react";
 
 import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
 
-type Vec3 = readonly [number, number, number];
+export type Vec3 = readonly [number, number, number];
 type Unsubscribe = () => void;
 type Features = ReadonlyArray<OnshapeFeature>;
 
@@ -55,6 +55,30 @@ export interface ScreenPoint {
   readonly y: number;
 }
 
+/** A straight line through the model. `toward` has length one. */
+export interface CadRay {
+  readonly from: Vec3;
+  readonly toward: Vec3;
+}
+
+/** Where a ray goes into a part or out of it, in meters from its start. */
+export interface CadCrossing {
+  readonly at: number;
+  readonly enters: boolean;
+}
+
+/** A flat outline, its holes after it, swept along a vector. Drawn see-through over the old shape. */
+export interface CadHintVolume {
+  readonly effect: "cut" | "add";
+  readonly loops: ReadonlyArray<ReadonlyArray<Vec3>>;
+  readonly along: Vec3;
+}
+
+/** Where a feature's faces are, and on which parts. */
+export interface CadFeatureBox extends CadBounds {
+  readonly partIds: ReadonlyArray<string>;
+}
+
 /** The part of the viewer that editing uses. */
 export interface CadEditViewer {
   readonly select: (ids: ReadonlyArray<string>) => void;
@@ -63,11 +87,20 @@ export interface CadEditViewer {
   readonly project: (point: Vec3) => ScreenPoint | null;
   readonly onViewChange: (listener: () => void) => Unsubscribe;
   /** The box around the faces a feature made in the model on screen, or null when it made none. */
-  readonly boundsOf: (featureId: string) => Promise<CadBounds | null>;
+  readonly boundsOf: (featureId: string) => Promise<CadFeatureBox | null>;
   /** Every face and edge at least partly in sight inside a closed outline. */
   readonly pickInside: (
     outline: ReadonlyArray<ScreenPoint>,
   ) => Promise<ReadonlyArray<CadEditFound>>;
+  /** Null when the model has no such part. */
+  readonly crossings: (
+    partId: string,
+    rays: ReadonlyArray<CadRay>,
+  ) => Promise<ReadonlyArray<ReadonlyArray<CadCrossing>> | null>;
+  /** The closed loops around a flat face, the outer one first. Null for any other face. */
+  readonly outlineOf: (faceId: string) => Promise<ReadonlyArray<ReadonlyArray<Vec3>> | null>;
+  /** Shows what a size would change, until it is called again or another model is shown. */
+  readonly setHint: (volumes: ReadonlyArray<CadHintVolume> | null) => void;
 }
 
 export type UpdateDraft = (

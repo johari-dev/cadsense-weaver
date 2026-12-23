@@ -59,7 +59,8 @@ export interface FeatureSize {
 type Inputs = ReadonlyMap<string, Json | undefined>;
 type SizeRule = readonly [parameterId: string, label: SizeLabel, used?: boolean];
 
-const inputsOf = (feature: OnshapeFeature): Inputs =>
+/** The settings of a feature by their id. Sizes and picks are not among them. */
+export const inputsOf = (feature: OnshapeFeature): Inputs =>
   new Map(
     objectsIn(feature.parameters).flatMap((parameter) =>
       typeof parameter.parameterId === "string" ? [[parameter.parameterId, parameter.value]] : [],
@@ -346,6 +347,26 @@ const TOKEN = new RegExp(
   String.raw`\s*(?:(?<number>${NUMBER})|(?<unit>${UNIT}(?!\w))|(?<value>#${NAME}|PI(?!\w))|(?<open>[a-z]\w*\s*\(|\()|(?<other>[-+*/^%),]))\s*`,
   "iuy",
 );
+
+/** One part of an expression. Exactly one of them is there. */
+export interface ExpressionToken {
+  readonly number?: string | undefined;
+  readonly unit?: string | undefined;
+  /** A variable with its `#`, or `PI`. */
+  readonly value?: string | undefined;
+  /** An opening bracket, after a function's name if it has one. */
+  readonly open?: string | undefined;
+  readonly other?: string | undefined;
+}
+
+/** The parts of `expression`, or null when it does not read as a size. */
+export const readExpression = (expression: string): ReadonlyArray<ExpressionToken> | null => {
+  if (!isReadable(expression)) return null;
+  const tokens: Array<ExpressionToken> = [];
+  TOKEN.lastIndex = 0;
+  while (TOKEN.lastIndex < expression.length) tokens.push(TOKEN.exec(expression)?.groups ?? {});
+  return tokens;
+};
 
 /**
  * Whether `expression` has the form of a size, as far as anyone but Onshape can tell. False for `9 mm mm`,
