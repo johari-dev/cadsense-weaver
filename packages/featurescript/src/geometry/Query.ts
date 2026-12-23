@@ -11,11 +11,13 @@ import {
   type FsValue,
 } from "../runtime/Value.ts";
 import {
+  flatNormal,
   ordered,
   topology,
   topologyNamesOf,
   type Entity,
   type EntityType,
+  type Frame,
   type GeometryState,
 } from "./Model.ts";
 import {
@@ -262,10 +264,14 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   if (!(map instanceof FsMap)) return env.fail("Expected a Query.");
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
-    const alone = untag(map.getField("replayedAlone")) === true;
-    const picked = map.set("replayedPick", undefined).set("replayedAlone", undefined);
-    const found = evaluateQuery({ ...env, pick }, picked);
-    if (alone && found.length > 1 && !inOrder(env, picked, true))
+    const only = untag(map.getField("replayedAs"));
+    const found = evaluateQuery({ ...env, pick }, unlabelled(map));
+    if (
+      only !== undefined &&
+      found.length > 1 &&
+      !inOrder(env, unlabelled(map), true) &&
+      !found.every((one) => alike(env.oc, found[0]!, one, only === "DIRECTION"))
+    )
       return env.unsupported(tooMany(pick, found));
     env.picked?.(pick, found.length > 0);
     return found;
@@ -314,14 +320,57 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   return found;
 }
 
-/** The labels of the feature's picks anywhere in a query (see `QueryEnv.pick`). */
-export function picksIn(query: FsValue | undefined): string[] {
+/** One of a feature's picks, somewhere in a query a builtin gets (see `QueryEnv.pick`). */
+export interface PickIn {
+  readonly label: string;
+  /** Only the way things face matters for its input. */
+  readonly direction: boolean;
+  readonly query: FsMap;
+}
+export function picksIn(query: FsValue | undefined): PickIn[] {
   const value = query === undefined ? undefined : untag(query);
   if (Array.isArray(value)) return (value as FsArray).flatMap(picksIn);
   if (!(value instanceof FsMap)) return [];
   const label = value.getField("replayedPick");
-  return typeof label === "string" ? [label] : value.entries().flatMap(([, item]) => picksIn(item));
+  if (typeof label !== "string") return value.entries().flatMap(([, item]) => picksIn(item));
+  const direction = untag(value.getField("replayedAs")) === "DIRECTION";
+  return [{ label, direction, query: unlabelled(value) }];
 }
+const unlabelled = (pick: FsMap) =>
+  pick.set("replayedPick", undefined).set("replayedAs", undefined);
+
+/**
+ * Whether two things give the same plane or point: flat faces of one plane that face one way, the
+ * parts of a mate connector, or corners at one place. With `onlyDirection`, whether they face the
+ * same way, wherever they are.
+ */
+export function alike(oc: Oc, one: Entity, other: Entity, onlyDirection: boolean): boolean {
+  const near = (a: readonly number[], b: readonly number[]) =>
+    a.every((value, i) => Math.abs(value - b[i]!) < 1e-9);
+  const point = ({ type, frame, shape }: Entity) =>
+    type === "VERTEX" && !frame ? oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape)) : null;
+  const [p, q] = [point(one), point(other)];
+  if (p && q) return !onlyDirection && near([p.X(), p.Y(), p.Z()], [q.X(), q.Y(), q.Z()]);
+  const placed = ({ type, frame, shape }: Entity): Frame | null => {
+    if (frame) return frame;
+    const zAxis = type === "FACE" ? flatNormal(oc, shape) : null;
+    if (!zAxis) return null;
+    const at = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true).Plane().Position();
+    const [origin, x] = [at.Location(), at.XDirection()];
+    return {
+      origin: [origin.X(), origin.Y(), origin.Z()],
+      xAxis: [x.X(), x.Y(), x.Z()],
+      zAxis,
+    };
+  };
+  const [a, b] = [placed(one), placed(other)];
+  if (!a || !b || !near(a.zAxis, b.zAxis)) return false;
+  if (onlyDirection) return true;
+  if (one.frame || other.frame) return near(a.origin, b.origin) && near(a.xAxis, b.xAxis);
+  const apart = a.zAxis.reduce((sum, v, i) => sum + v * (a.origin[i]! - b.origin[i]!), 0);
+  return near(a.xAxis, b.xAxis) && Math.abs(apart) < 1e-9;
+}
+
 /** The feature and the input a pick's label names, and which of the input's picks it is. */
 export function pickedFor(pick: string) {
   const [, feature = "", input = "", index = ""] = /^([^/]*)\/(.*) (\d+)$/.exec(pick) ?? [];

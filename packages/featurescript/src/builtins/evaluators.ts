@@ -3,6 +3,7 @@ import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
 import { flatNormal } from "../geometry/Model.ts";
+import { pickedFor, picksIn } from "../geometry/Query.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import { faceRegion, filletRadius, insideOther, onFace, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
@@ -723,7 +724,21 @@ export const EVALUATOR_BUILTINS = {
       candidates.every((one) => one.type === "FACE" && flatNormal(input.oc, one.shape))
     )
       return call.fail("CANNOT_RESOLVE_AXIS: flat faces have no axis.");
-    const entity = resolveFirst(call, input.model, input.oc, axis);
+    // Of several picks std would throw too, but one of them finding several says more.
+    const entity = resolveFirst(call, input.model, input.oc, axis, {
+      pieces: true,
+      // A mate connector's body and point have one axis.
+      alike: candidates.every(({ frame }) => frame),
+    });
+    const from = input.model.exact
+      ? picksIn(axis).filter(({ query }) => resolve(call, input.model, input.oc, query).length)
+      : [];
+    if (from.length > 1 && candidates.length > 1) {
+      const { feature, input: name } = pickedFor(from[0]!.label);
+      return call.unsupported(
+        `Feature ${feature}, input "${name}": its ${from.length} picks find ${candidates.length} things where one axis is needed. Keep one pick.`,
+      );
+    }
     if (!entity) return call.fail("CANNOT_RESOLVE_AXIS: axis resolves to nothing.");
     // With allowSketchPoints, a sketch point's axis runs along its sketch's normal (std's Hole
     // places holes at sketch points so).
@@ -860,12 +875,7 @@ export const EVALUATOR_BUILTINS = {
           entity.type === "VERTEX" ||
           (entity.type === "BODY" &&
             (entity.bodyType === "MATE_CONNECTOR" || entity.bodyType === "POINT")),
-        same: (one, other) => {
-          const [a, b] = [one, other].map(({ shape }) =>
-            xyz(input.oc.BRep_Tool.Pnt(input.oc.TopoDS.Vertex(shape))),
-          );
-          return Math.hypot(...a!.map((v, i) => v - b![i]!)) < 1e-9;
-        },
+        alike: true,
       }) ?? call.fail("vertex resolves to no vertex.");
     return lengthVector(call, xyz(input.oc.BRep_Tool.Pnt(input.oc.TopoDS.Vertex(vertex.shape))));
   },
@@ -946,7 +956,13 @@ export const EVALUATOR_BUILTINS = {
    */
   evFaceTangentPlanes: ([ctx, args], call) => {
     const input = open(call, ctx, args);
-    const face = first(call, input, "face", "FACE");
+    const query = input.definition.getField("face");
+    const face = resolveFirst(call, input.model, input.oc, query, {
+      fits: ({ type }) => type === "FACE",
+      // draft.fs: "only used to find pullVec and to locate draft manipulators".
+      alike: picksIn(query).every(({ label }) => pickedFor(label).input === "neutralPlane"),
+    });
+    if (!face) return call.fail("face resolves to no face.");
     const { oc } = input;
     const bounds = oc.BRepTools.UVBounds(oc.TopoDS.Face(face.shape));
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);

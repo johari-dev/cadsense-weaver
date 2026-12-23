@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  featureListModule,
   functionName,
   sketchReferences,
   type FeatureJson,
@@ -126,16 +125,11 @@ const plateTop = made("CAP_FACE", "FACE", "Plate_2/opExtrude", {
 const PLATE = (60 * 40 + (Math.PI * 100) / 2) * 10;
 
 const runtime = await FeatureScriptRuntime.withGeometry();
-const std = runtime.load(
-  "test/replayScope.fs",
-  'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
-);
 let modules = 0;
 function replay(features: readonly FeatureJson[], representation?: unknown) {
   const list: FeatureListJson = { features };
-  const { source, features: steps } = featureListModule(
+  const { source, features: steps } = runtime.readFeatureList(
     list,
-    (name) => runtime.loader.lookup(std, name).some((found) => found.kind === "enum"),
     representation === undefined ? undefined : sketchReferences(representation),
   );
   const module = runtime.load(`test/replay${modules++}.fs`, source);
@@ -2570,14 +2564,16 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       const result = replay([...block, ...features]);
       return result.last.status === "OK" ? "OK" : why(result);
     };
-    const sketchOn = (plane: string) => ({
-      ...sketch("On_1", TOP, [circle("dot", [0, 0], 1)]),
-      parameters: [written("sketchPlane", plane)],
+    const sketchOn = (...planes: string[]) => ({
+      ...sketch("On_1", TOP, [circle("dot", [5, 5], 1)]),
+      parameters: [written("sketchPlane", ...planes)],
     });
     expect(last(sketchOn(facesOf))).toMatch(
       /^Feature On_1, input "sketchPlane": pick 1 finds 6 faces where one is needed/,
     );
     expect(last(sketchOn(right))).toBe("OK");
+    // It says which of two picks to change.
+    expect(last(sketchOn(right, across("true")))).toMatch(/pick 2 finds 2 faces/);
     // Two halves of a top lie in one plane, so either gives the same sketch.
     const groove = [
       rectangle("Groove_1", top, [10, -1], [15, 21]),
@@ -2593,6 +2589,12 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const grooved = replay([...block, ...groove, sketchOn(tops)]);
     expect(grooved.last.status, why(grooved)).toBe("OK");
     expect(last(...groove, sketchOn(upward))).toMatch(/pick 1 finds 3 faces/);
+    // Unless it's drawn across an edge of one, which cuts its regions.
+    const acrossEdge = {
+      ...sketchOn(tops),
+      entities: [circle("dot", [9.5, 5], 1)],
+    };
+    expect(last(...groove, acrossEdge)).toMatch(/pick 1 finds 2 faces/);
 
     const row = (direction: string) =>
       feature("Row_1", "linearPattern", [
@@ -2612,6 +2614,53 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(last(row(right))).toBe("OK");
     // For a direction only the way they face matters: the groove's floor is lower than the tops.
     expect(last(...groove, row(upward))).toBe("OK");
+
+    // Moves that std reads one by one: along two corners, the way a face faces, about a point.
+    const move = (type: string, ...inputs: ParameterJson[]) =>
+      feature("Shift_1", "transform", [
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        choice("transformType", "TransformType", type),
+        amount("distance", "100 mm"),
+        flag("oppositeDirectionEntity", false),
+        flag("oppositeDirection", false),
+        flag("makeCopy", false),
+        ...inputs,
+      ]);
+    const vertices = `qAdjacent(${right}, AdjacencyType.VERTEX, EntityType.VERTEX)`;
+    expect(last(move("TRANSLATION_ENTITY", written("transformLine", vertices)))).toMatch(
+      /input "transformLine": pick 1 finds 4 vertices/,
+    );
+    expect(
+      last(move("TRANSLATION_DISTANCE", written("transformDirection", across("true")))),
+    ).toMatch(/input "transformDirection": pick 1 finds 2 faces/);
+    expect(last(move("TRANSLATION_DISTANCE", written("transformDirection", right)))).toBe("OK");
+    expect(
+      last(
+        move(
+          "SCALE_UNIFORMLY",
+          flag("uniform", true),
+          amount("scale", "2"),
+          written("scalePoint", vertices),
+        ),
+      ),
+    ).toMatch(/input "scalePoint": pick 1 finds 4 vertices/);
+
+    // A mate connector has a body and a point, which are one place.
+    const connector = feature("Mate_1", "mateConnector", [
+      choice("originType", "OriginCreationType", "ON_ENTITY"),
+      written("originQuery", right),
+      choice("entityInferenceType", "EntityInferenceType", "CENTROID"),
+      flag("flipPrimary", false),
+      choice("secondaryAxisType", "MateConnectorAxisType", "PLUS_X"),
+      flag("realign", false),
+      flag("transform", false),
+      flag("requireOwnerPart", false),
+      flag("specifyNormal", false),
+      written("ownerPart", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+    ]);
+    const mate = 'qCreatedBy(makeId("Mate_1"))';
+    expect(last(connector, sketchOn(mate))).toBe("OK");
+    expect(last(connector, row(mate))).toBe("OK");
 
     const plane = (type: string, ...picked: string[]) =>
       feature("Mid_1", "cPlane", [

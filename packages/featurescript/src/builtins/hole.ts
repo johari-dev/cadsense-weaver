@@ -592,7 +592,10 @@ export const HOLE_BUILTINS = {
     const subtract = untag(field("subtractFromTargets")) !== false;
     const keepTools = !subtract || untag(field("keepTools")) === true;
     const endBounds = field("endBoundEntity");
-    const endBound = endBounds === undefined ? undefined : resolveFirst(call, model, oc, endBounds);
+    const endBound =
+      endBounds === undefined
+        ? undefined
+        : resolveFirst(call, model, oc, endBounds, { alike: true });
     const radius = Math.max(...profiles.map((profile) => profile.radius));
     if (!(radius > TOLERANCE)) return regenError(call, "HOLE_TOOL_CONSTRUCTION_FAILED");
 

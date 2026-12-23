@@ -384,11 +384,13 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   that a cut takes nothing from stays as it was, and isn't in doubt if the tool only stands against it
   along one plane (`cutEach`). A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
   which follow them through operations and patterns.
-- Where a builtin takes one entity (`evPlane`, `evAxis`, a sketch's plane), a replayed pick that finds
-  several stops (`resolveFirst`), and the message names the feature, the input and how many. Not where
-  they all give the same: faces of one plane that face one way, or for a direction any that face one
-  way. std's `evAxis` asks for exactly one. Planes that std builds from `entities` one by one (all but
-  offset ones) need a pick for each.
+- A replayed feature stops where it needs one thing and one of its picks finds several, and names the
+  feature, the input, the pick and how many. Which inputs take one comes from std's dialogs
+  (`MaxNumberOfPicks`, read by `readFeatureList`), plus those std reads one by one (`ONE_BY_ONE`),
+  and builtins that take one entity check too (`resolveFirst`). It goes on where they all come to the
+  same (`alike`): faces of one plane that face one way, for a direction any that face one way, a mate
+  connector's body and point. A sketch on several faces of one plane also needs their edges away from
+  what's drawn, since they'd cut its regions. std's `evAxis` asks for exactly one.
 - Bezier faces can't arrive locally (STEP converts them to B-splines); a kernel-level test covers
   them.
 - Face and body operations: direct edits heal the way Parasolid's local operations do. A box around

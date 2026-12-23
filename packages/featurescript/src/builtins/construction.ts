@@ -205,6 +205,7 @@ export const CONSTRUCTION_BUILTINS = {
     const definition = map(call, args, "definition");
     const connector = resolveFirst(call, model, oc, definition.getField("mateConnector"), {
       fits: (entity) => entity.frame !== undefined,
+      alike: true,
     });
     if (!connector?.frame) return call.fail("mateConnector resolves to no mate connector.");
     return stdCoordSystem(

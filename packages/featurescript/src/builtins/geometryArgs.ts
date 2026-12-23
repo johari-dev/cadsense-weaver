@@ -1,7 +1,7 @@
 import {
+  alike,
   evaluateQuery,
   inOrder,
-  pickedFor,
   picksIn,
   tooMany,
   type QueryEnv,
@@ -78,36 +78,39 @@ const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => (
 export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue): Entity[] =>
   evaluateQuery(queryEnv(call, model, oc), query);
 
-/** How a builtin that takes one entity tells what it can use. */
+/** How a builtin that takes one entity tells what will do. */
 interface Taking {
   /** Which entities it looks at; the rest are passed over. */
   readonly fits?: (entity: Entity) => boolean;
-  /** Whether two give the same result, for the feature's input called `input`. */
-  readonly same?: (one: Entity, other: Entity, input: string) => boolean;
+  /** It only reads their plane, frame or point, so any of several with the same will do. */
+  readonly alike?: boolean;
+  /** Any piece of one thing will do, like for the axis of a round edge (see `inOrder`). */
+  readonly pieces?: boolean;
 }
 
 /**
  * The first entity a query finds that `fits`, for what takes one, like a plane or an axis. Which one
- * is first in Onshape isn't known where a feature's pick finds several, so a replay stops there,
- * unless they all give the same.
+ * is first in Onshape isn't known where one of the feature's picks finds several, so a replay stops
+ * there, unless any of them will do.
  */
 export function resolveFirst(
   call: BuiltinCall,
   model: ModelContext,
   oc: Oc,
   query: FsValue,
-  { fits = () => true, same = () => false }: Taking = {},
+  { fits = () => true, alike: planes = false, pieces = false }: Taking = {},
 ): Entity | undefined {
   const env = queryEnv(call, model, oc);
-  const found = evaluateQuery(env, query).filter(fits);
-  const [first, ...others] = found;
+  const [first, ...others] = evaluateQuery(env, query).filter(fits);
   if (!first || others.length === 0 || !model.exact) return first;
-  const [pick] = picksIn(query);
-  if (pick === undefined || inOrder(env, query, true)) return first;
-  const { input } = pickedFor(pick);
-  return others.every((other) => same(first, other, input))
-    ? first
-    : call.unsupported(tooMany(pick, found));
+  const ids = new Set([first, ...others].map(({ id }) => id));
+  for (const pick of picksIn(query)) {
+    const found = evaluateQuery(env, pick.query).filter(({ id }) => ids.has(id));
+    const same = planes && found.every((one) => alike(oc, found[0]!, one, pick.direction));
+    if (found.length > 1 && !same && !inOrder(env, pick.query, pieces))
+      return call.unsupported(tooMany(pick.label, found));
+  }
+  return first;
 }
 
 export const idOf = (value: FsValue): readonly string[] =>
