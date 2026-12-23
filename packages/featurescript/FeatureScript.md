@@ -58,7 +58,8 @@ The other way round, a rebuild's `pick(entityId)` gives the query for a face or 
 the local shape (`WritePick.ts`), or says why there's none. It's resolved as a feature's input would
 be and must find that entity alone. It never goes by position. By default it only uses forms Onshape
 is known to take from a new feature: planes, sketch curves, points and a sketch's only region, and
-the end faces of an extrude that adds material. `pick(id, { saved: true })` writes Onshape's own
+the end faces of an extrude that adds material and only ever made one. If a later size cuts such a
+face in two, or a sketch in more regions, the query means all the pieces, as in Onshape. `pick(id, { saved: true })` writes Onshape's own
 saved text, which also covers sides and edges. Whether Onshape takes that from a new feature isn't
 recorded yet, so don't send it there.
 

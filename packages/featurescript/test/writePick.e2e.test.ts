@@ -17,7 +17,8 @@ import { amount, choice, circle, feature, flag, line, regionsOf, written } from 
  *
  * And for the queries by a feature's name, which are all a caller gets unless it asks for more: one
  * is written in a form Onshape hasn't been seen to take; it finds more once there's a second face or
- * region (it must be refused as soon as it does); it's resolved without the checks a feature's own
+ * region (it must be refused as soon as it does); it turns into another face once a size changes,
+ * because the one it names is gone and one that wasn't there is; it's resolved without the checks a feature's own
  * input gets, so it's written where a replayed feature would stop.
  */
 
@@ -142,6 +143,32 @@ describe("writing a pick", () => {
     expect(Object.keys(resized).toSorted()).toEqual(Object.keys(written).toSorted());
     expect(resized[cap("Plate_2", "END")]![2]).toBe(14);
     expect(resized[cap("Boss_2", "END")]![2]).toBe(19);
+  });
+
+  it("refuses an end that could turn into another one once a size changes", () => {
+    // Two pins from one sketch, one under a low block and one under a tall one. Only the pin that
+    // stands out of its block has an end to pick; with other heights it's the other one.
+    const pins = (left: string, right: string) =>
+      rebuild([
+        box("Left_1", [0, 0], [30, 30]),
+        extrude("Left_2", "Left_1", "NEW", left),
+        box("Right_1", [30, 0], [60, 30]),
+        extrude("Right_2", "Right_1", "ADD", right),
+        sketchOn("Pins_1", TOP, [circle("a", [15, 15], 4), circle("b", [45, 15], 4)]),
+        extrude("Pins_2", "Pins_1", "ADD", "10 mm"),
+      ]);
+    for (const [left, right, x] of [
+      ["5 mm", "20 mm", 15],
+      ["20 mm", "7 mm", 45],
+    ] as const) {
+      const run = pins(left, right);
+      const tops = solidParts(run).filter(
+        (entity) => entity.type === "FACE" && measured(run, entity)[3] === round(16 * Math.PI),
+      );
+      expect(tops.map((top) => measured(run, top)[0])).toEqual([x]);
+      expect(run.pick(tops[0]!.id)).toEqual({ refused: expect.stringMatching(/several ends/) });
+      expect(run.pick(tops[0]!.id, { saved: true })).toHaveProperty("query");
+    }
   });
 
   it("refuses a name that fits more than what was picked", () => {
@@ -338,6 +365,11 @@ describe("writing a pick", () => {
     const saved =
       "%B5$QueryM6S12$disambiguationDataA1M2S12$disambiguationTypeS13$ORIGINAL_DEPENDENCYS9$originalsA1C0M5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S11.6$F0e6NETG1EIktxA_1wireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS1$cR4C6S4$FACER6R7S7$isStartFR8CbA1S11.9$FY8eGwEqn96FmJ0_1opExtrudeRbS8$CAP_FACE";
     expect(writeSavedPick(readSavedPick(saved))).toBe(saved);
+    // Numbers count by value.
+    expect(readSavedPick("%A3D1.0S1$xD1.0E-5")).toEqual({
+      kind: "array",
+      items: [1, "x", 0.00001],
+    });
     // The same boss, built here under the same ids.
     const run = rebuild([
       box("Plate_1", [0, 0], [60, 40]),

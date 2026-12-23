@@ -134,6 +134,9 @@ export function readSavedPick(packed: string): SavedValue {
   /** The values and characters read so far, repeats in full. */
   let size = 0;
   let depth = 0;
+  /** The text read up to `copied`, with its numbers the way `writeSavedPick` puts them. */
+  let asWritten = "%";
+  let copied = 0;
   const fail = (what: string): never => {
     throw new SavedPickError(`${what} at character ${at}`);
   };
@@ -194,8 +197,12 @@ export function readSavedPick(packed: string): SavedValue {
       switch (kind) {
         case "S":
           return string();
-        case "D":
-          return Number(match(/-?\d+(?:\.\d+)?(?:E-?\d+)?/y, "a number"));
+        case "D": {
+          const written = match(/-?\d+(?:\.\d+)?(?:E-?\d+)?/y, "a number");
+          asWritten += source.slice(copied, at - written.length) + String(Number(written));
+          copied = at;
+          return Number(written);
+        }
         case "T":
           return true;
         case "F":
@@ -234,6 +241,7 @@ export function readSavedPick(packed: string): SavedValue {
   const pick = value();
   if (at !== source.length) fail("more text than one value");
   // Written back, a pick that was understood comes out exactly as it was saved.
-  if (writeSavedPick(pick) !== `%${source}`) fail("text Onshape would write another way");
+  if (writeSavedPick(pick) !== asWritten + source.slice(copied))
+    fail("text Onshape would write another way");
   return pick;
 }

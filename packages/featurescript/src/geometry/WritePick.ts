@@ -63,11 +63,13 @@ export interface PickOptions {
  * sizes change.
  *
  * By default it names the feature, as an agent would: a plane or the origin, a sketch's curves,
- * points and only region, and the end faces of an extrude that added material. With `saved` it's
- * what Onshape saves for a pick (PickQuery.ts reads these): also the sides and edges an extrude or
- * revolve made from sketch curves, and the edges its boolean left where it met a part. The rest is
- * refused: what a later feature cut in pieces or merged, copies, and blends. The caller must still
- * resolve the query and see that it finds `entity` and nothing else.
+ * points and only region, and the end faces of an extrude that added material. If a later size cuts
+ * what it names in pieces, it names them all, in Onshape too.
+ *
+ * With `saved` it's what Onshape saves for a pick (PickQuery.ts reads these): also the sides and
+ * edges an extrude or revolve made from sketch curves, and the edges its boolean left where it met a
+ * part. The rest is refused: what a later feature cut in pieces or merged, copies, and blends. The
+ * caller must still resolve the query and see that it finds `entity` and nothing else.
  */
 export function writePick(
   source: PickSource,
@@ -120,6 +122,16 @@ function named(source: PickSource, entity: Entity): string {
     return refuse(
       "Whether Onshape takes a pick of this from a new feature hasn't been checked yet.",
     );
+  // The query doesn't say which end. Where the extrude made others, even ones that are gone inside a
+  // part or cut away, a changed size could bring them back in place of this one.
+  const ends = [...source.state.origins.values()].filter((made) =>
+    made.some(
+      ({ kind, type, operation }) =>
+        kind === origin.kind && type === "FACE" && operation.join(".") === featureId,
+    ),
+  );
+  if (ends.length !== 1)
+    return refuse("Its extrude has several ends like this, so a pick can't tell them apart.");
   return `qCapEntity(makeId(${JSON.stringify(featureId)}), CapType.${origin.kind}, EntityType.FACE)`;
 }
 
