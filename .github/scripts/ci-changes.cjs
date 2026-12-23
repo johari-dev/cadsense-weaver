@@ -40,7 +40,11 @@ function readWorkspace() {
     if (entry) patterns.push(entry[1]);
   }
 
+  // Missing a package would skip its tests, so fail on any form this does not read.
   if (patterns.length === 0) throw new Error("No packages found in pnpm-workspace.yaml");
+  const unread = patterns.find((pattern) => /[*?!{[(]/.test(pattern.replace(/\/\*$/, "")));
+  if (unread) throw new Error(`Unsupported pattern in pnpm-workspace.yaml: ${unread}`);
+
   const dirs = patterns.flatMap((pattern) => {
     if (!pattern.endsWith("/*")) return [pattern];
     const parent = pattern.slice(0, -2);
