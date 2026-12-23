@@ -2046,7 +2046,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
   it.effect("G8 going to and fro keeps one copy when the ids are missing by now", () =>
     Effect.gen(function* () {
-      const { onshape, mirror } = yield* makeWorld;
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
       onshape.edit([...base, pickingAll("edge1")]);
       yield* importFrom(mirror, URL);
       const { revision } = yield* addFeature(mirror, "First");
@@ -2054,9 +2055,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         { threadId, revision, name: "Kept" },
         "user",
       );
-      onshape.losesIds = true;
-      yield* importFrom(mirror, URL, revision);
-      let now = (yield* mirror.readDraft({ threadId })).revision;
+      const unread = yield* readAgainWithoutIds(world, revision);
+      expect(unread.baseFeatures.at(-1)).toEqual(pickingAll(""));
+      let now = unread.revision;
       const goTo = Effect.fnUntraced(function* (to: typeof milestoneId) {
         now = (yield* mirror.restoreMilestone({ threadId, milestoneId: to, revision: now }))
           .revision;
