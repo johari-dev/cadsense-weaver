@@ -31,7 +31,7 @@ const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
     `/documents/d/${ID}/m/${ID}/elements`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
     `/parts/d/${ID}/m/${ID}/e/${ID}`,
-    `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|gltf|tessellatededges)`,
+    `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|gltf|tessellatededges|featurescriptrepresentation)`,
   ),
   // Evaluates a script against the model and cannot change it.
   POST: paths(`/partstudios/d/${ID}/[wvm]/${ID}/e/${ID}/featurescript`),

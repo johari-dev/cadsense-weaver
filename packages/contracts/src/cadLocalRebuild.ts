@@ -100,7 +100,10 @@ export type CadLocalResult = typeof CadLocalResult.Type;
 export const CadLocalRebuild = Schema.Struct({
   /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
   rebuilding: Schema.NullOr(NonNegativeInt),
-  /** The last one that finished, which can be of an older draft. Null before the first. */
+  /**
+   * The last one that finished, which can be of an older draft. Null before the first, and again
+   * after an import or a sync that changed the features.
+   */
   result: Schema.NullOr(CadLocalResult),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;

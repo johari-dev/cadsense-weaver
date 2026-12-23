@@ -499,6 +499,9 @@ importers:
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
+      replicad-opencascadejs:
+        specifier: 1.1.0
+        version: 1.1.0
       saxes:
         specifier: 6.0.0
         version: 6.0.0
@@ -530,6 +533,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/featurescript':
+        specifier: workspace:*
+        version: link:../../packages/featurescript
       '@t3tools/provider-testing':
         specifier: workspace:*
         version: link:../../packages/provider-testing

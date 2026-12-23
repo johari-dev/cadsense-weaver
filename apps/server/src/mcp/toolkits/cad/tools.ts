@@ -2,6 +2,7 @@ import { NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -13,6 +14,7 @@ const shared = {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     CadMirror.CadMirror,
+    CadLocalRebuilds.CadLocalRebuilds,
   ],
 };
 
@@ -86,7 +88,7 @@ export type CadEdit = typeof CadEdit.Type;
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    "Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable's feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Only the draft changes: nothing is rebuilt or sent to Onshape, and only the user can apply it.",
+    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can apply it. Use cad_check to rebuild it on this computer.',
   parameters: Schema.Struct({
     revision: Revision,
     edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
@@ -107,11 +109,12 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, and sketch dimensions that point the wrong way. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
+    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, and `rebuilt`: how a rebuild on this computer went, and where it stopped. Run it after each step of your work and fix what it finds. This computer cannot build everything Onshape can, and only Onshape decides, after the user applies. When you are done, summarize the changes, say what was not rebuilt here, and say the user can click Apply. Only the user can apply, so never say a change is applied, or that Onshape rebuilt it.",
   success: Schema.Struct({
     revision: NonNegativeInt,
     changes: Lines,
     problems: Problems,
+    rebuilt: Lines,
     notChecked: Lines,
   }),
 })

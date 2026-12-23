@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CadRequestError,
   type OnshapeCall,
@@ -208,6 +208,9 @@ const makeModels = () => {
         Effect.sync(() => void drops.push(threadId)).pipe(
           Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
         ),
+      saveLocal: () => Effect.void,
+      dropLocal: () => Effect.void,
+      onshapeShape: () => Effect.succeed(null),
       dropBatch: () => Effect.void,
     }),
   };
@@ -2423,6 +2426,74 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* milestonesIn(mirror);
       }
       expect(reads).toBe(3);
+
+  /** A sketch as Onshape lists it: what its constraint refers to is only an id. */
+  const wordless = (featureId: string, edge = "JFB"): OnshapeFeature => ({
+    ...added(featureId),
+    featureType: "newSketch",
+    constraints: [
+      {
+        btType: "BTMSketchConstraint-2",
+        entityId: "pinned",
+        parameters: [{ parameterId: "externalSecond", queries: [{ deterministicIds: [edge] }] }],
+      },
+    ],
+  });
+  const isTextRead = ({ path }: OnshapeCall) => path.endsWith("/featurescriptrepresentation");
+
+  it.effect(
+    "asks for the text of sketch references only when one lacks it, last, once a sync",
+    () =>
+      Effect.gen(function* () {
+        const { onshape, mirror, fs, import: importMain } = yield* makeWorld;
+        yield* importMain();
+        assert.isNull(yield* mirror.sketchText({ threadId }));
+        assert.isFalse(onshape.calls.some(isTextRead));
+
+        onshape.edit([...base, wordless("Pin")]);
+        yield* mirror.sync({ threadId });
+        const first = yield* mirror.sketchText({ threadId });
+        assert.include(yield* fs.readFileString(first!), onshape.microversion);
+        assert.isTrue(isTextRead(onshape.calls.at(-1)!));
+        yield* mirror.sync({ threadId });
+        assert.strictEqual(onshape.calls.filter(isTextRead).length, 1);
+        // The draft holds what Onshape listed, so nothing of the text can be sent.
+        const { baseFeatures, workingFeatures } = yield* mirror.readDraft({ threadId });
+        assert.deepEqual(baseFeatures.at(-1), wordless("Pin"));
+        assert.deepEqual(workingFeatures, baseFeatures);
+
+        // Opened again at the same version.
+        yield* importMain();
+        assert.strictEqual(yield* mirror.sketchText({ threadId }), first);
+        assert.strictEqual(onshape.calls.filter(isTextRead).length, 1);
+
+        onshape.edit([...base, wordless("Pin", "JFC")]);
+        yield* mirror.sync({ threadId });
+        const second = yield* mirror.sketchText({ threadId });
+        assert.notStrictEqual(second, first);
+        assert.isFalse(yield* fs.exists(first!));
+      }),
+  );
+
+  it.effect("an import is complete when the text is refused or never comes", () =>
+    Effect.gen(function* () {
+      for (const how of ["refused", "blocked", "silent"] as const) {
+        const { onshape, mirror, import: importMain } = yield* makeWorld;
+        onshape.edit([...base, wordless("Pin")]);
+        onshape.status = (path) =>
+          how === "refused" && path.endsWith("/featurescriptrepresentation") ? 403 : 200;
+        onshape.fails = (call) =>
+          how === "blocked" && isTextRead(call)
+            ? new OnshapeBlockedError({ reason: "blocked" })
+            : null;
+        onshape.before = (path) =>
+          how === "silent" && path.endsWith("/featurescriptrepresentation")
+            ? Effect.never
+            : Effect.void;
+        yield* importMain();
+        assert.lengthOf((yield* mirror.readDraft({ threadId })).baseFeatures, base.length + 1);
+        if (how !== "silent") assert.isNull(yield* mirror.sketchText({ threadId }));
+      }
     }),
   );
 

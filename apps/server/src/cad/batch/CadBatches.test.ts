@@ -309,6 +309,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        sketchText: () => Effect.succeed(null),
         importPartStudio: () => Effect.void,
         startPart: () => Effect.void,
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
@@ -358,6 +359,9 @@ const startWorld = Effect.fn("startWorld")(function* (
             } as never);
           }),
         dropSynced: () => Effect.void,
+        saveLocal: () => Effect.void,
+        dropLocal: () => Effect.void,
+        onshapeShape: () => Effect.succeed(null),
         dropBatch: ({ batchId }) =>
           Effect.suspend(() => {
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));

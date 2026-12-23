@@ -11,6 +11,7 @@ import { changeLines, featureLine, featurePage, variableLines } from "./describe
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
+import { rebuildLines } from "./rebuilt.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -216,10 +217,11 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         revision: draft.revision,
         changes: bounded(changeLines(draft)),
         problems: boundedProblems(problems),
+        rebuilt: bounded(yield* rebuildLines(yield* threadId, draft)),
         notChecked: [
           draft.manifest === null
-            ? "Whether Onshape can rebuild the part. It is only on this computer, so the user cannot apply it yet."
-            : "Whether Onshape can rebuild the part. That is only known after the user applies.",
+            ? "Whether Onshape rebuilds the part the same way. It is only on this computer, so the user cannot apply it yet."
+            : "Whether Onshape rebuilds the part the same way. That is only known after the user applies.",
           ...(problems.length > MAX_LINES
             ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
             : []),

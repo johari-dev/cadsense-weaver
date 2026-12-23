@@ -478,9 +478,38 @@ export const make = Effect.gen(function* () {
       : yield* storageFailed(Cause.squash(features.failure));
   });
 
+  const sketchTextFile = (threadId: ThreadId, microversionId: string) =>
+    path.join(path.dirname(pathsOf(threadId).stored), `sketch-text-${microversionId}.json`);
+
+  /** Keeps the text for one version of main, and drops the one before. */
+  const saveSketchText = Effect.fn("LocalCopies.saveSketchText")(function* (
+    threadId: ThreadId,
+    microversionId: string,
+    bytes: Uint8Array,
+  ) {
+    const file = sketchTextFile(threadId, microversionId);
+    const folder = path.dirname(file);
+    yield* fs.writeFile(`${file}.new`, bytes);
+    yield* fs.rename(`${file}.new`, file);
+    for (const name of yield* fs.readDirectory(folder))
+      if (name.startsWith("sketch-text-") && name !== path.basename(file))
+        yield* fs.remove(path.join(folder, name));
+  });
+
+  /** Null when there is none for this version. */
+  const sketchTextPath = Effect.fn("LocalCopies.sketchTextPath")(function* (
+    threadId: ThreadId,
+    microversionId: string,
+  ) {
+    const file = sketchTextFile(threadId, microversionId);
+    return (yield* fs.exists(file)) ? file : null;
+  });
+
   return {
     open,
     readVersion,
+    saveSketchText,
+    sketchTextPath,
     save,
     touch,
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,

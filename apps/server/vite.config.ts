@@ -52,7 +52,14 @@ export default mergeConfig(
           },
         },
       ],
-      entry: ["src/bin.ts", "src/claude-history-worker.ts", "src/cad-model-worker.ts"],
+      entry: [
+        "src/bin.ts",
+        "src/claude-history-worker.ts",
+        "src/cad-model-worker.ts",
+        "src/cad-local-worker.ts",
+      ],
+      // The standard library that cad-local-worker reads.
+      copy: [{ from: "../../packages/featurescript/std", to: "dist", rename: "featurescript-std" }],
       outDir: "dist",
       sourcemap: true,
       // V8 keeps every loaded module's source resident.

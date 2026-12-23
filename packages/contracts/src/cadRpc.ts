@@ -442,8 +442,8 @@ export const CadModelRpcGroup = RpcGroup.make(CadReadModelRpc);
 
 /**
  * Sends the current state first, then every change. While someone is subscribed, each edit to the
- * draft is rebuilt on this computer. Never contacts Onshape. Until `apps/server/src/cad/local` exists
- * it fails with `CadNotAvailableError`.
+ * draft is rebuilt on this computer. Never contacts Onshape. Stays
+ * open without a local copy, or with one that cannot be read.
  */
 const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuild, {
   payload: CadThreadInput,
@@ -452,5 +452,5 @@ const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuil
   stream: true,
 });
 
-/** The draft rebuilt on this computer. */
+/** The draft rebuilt on this computer. Served by `apps/server/src/cad/local`. */
 export const CadLocalRpcGroup = RpcGroup.make(CadSubscribeLocalRebuildRpc);
