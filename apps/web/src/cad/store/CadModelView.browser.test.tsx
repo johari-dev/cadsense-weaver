@@ -221,23 +221,20 @@ it("shows a thread's text and its model's picture in the same frame", async () =
   await vi.waitFor(() => expect(onScreen()).toBe("cad-second, blue"), SLOW);
   const asked = app.asked.length;
   await app.row("cad-first").hover();
-  await vi.waitFor(() => expect(app.asked.length).toBeGreaterThan(asked));
+  await vi.waitFor(() => expect(app.asked.length).toBeGreaterThan(asked), SLOW);
 
   // Every frame is looked at, because one frame with the wrong picture is the failure.
   // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const switched = app.row("cad-first").click();
   const frames: Array<string> = [];
-  let watching = true;
-  const watched = (async () => {
-    while (watching) {
-      frames.push(onScreen());
-      await frame();
-    }
-  })();
-  await app.row("cad-first").click();
-  await vi.waitFor(() => expect(frames.at(-1)).toBe("cad-first, red"));
-  watching = false;
-  await watched;
+  // By frames and not by time, because a slow machine draws only a few a second.
+  while (frames.at(-1) !== "cad-first, red") {
+    if (frames.length > 600) throw new Error(`Saw only ${[...new Set(frames)].join(" and ")}.`);
+    frames.push(onScreen());
+    await frame();
+  }
+  await switched;
   expect([...new Set(frames)]).toEqual(["cad-second, blue", "cad-first, red"]);
 });
 

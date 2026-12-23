@@ -56,6 +56,23 @@ const stillKey = (thread: ScopedThreadRef, source: CadModelSource) =>
 const versionOf = (source: CadModelSource, revision: string) =>
   JSON.stringify([source._tag === "batch" ? source.batchId : null, revision]);
 
+/**
+ * Resolves once `view` has painted the page as it is now, or shows nothing at all. A window that is
+ * hidden or closed draws no frames to wait for.
+ */
+const painted = (view: Window | null) =>
+  new Promise<void>((resolve) => {
+    if (!view || view.document.hidden) return resolve();
+    const waiting = new AbortController();
+    const finish = () => {
+      waiting.abort();
+      resolve();
+    };
+    view.document.addEventListener("visibilitychange", finish, { signal: waiting.signal });
+    // The browser starts a second frame only after it has handed over the first.
+    view.requestAnimationFrame(() => view.requestAnimationFrame(finish));
+  });
+
 export interface OpenCadModel {
   /**
    * Shows one of the thread's models. Call it again for another one, or when this one may have
@@ -86,6 +103,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
   }> = [];
   /** When a viewer first drew since the last loss, `Infinity` until one does. The first loss is free. */
   let drawingSince = -Infinity;
+  /**
+   * Until the page has painted without the live model. The viewer draws on its own thread, so on a
+   * busy page its next picture would appear beside the text of the thread that is being left.
+   */
+  let hidden = Promise.resolve();
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -221,6 +243,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
       live = null;
+      hidden = painted(host.ownerDocument.defaultView);
     };
 
     const capture = async () => {
@@ -249,7 +272,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (current === null) onState({ phase: "loading" });
       }
 
-      const { viewer, models } = await getViewer();
+      // Before loading too, because dropping the model that was shown blanks the canvas.
+      const [{ viewer, models }] = await Promise.all([getViewer(), hidden]);
       if (signal.aborted) return;
       // Loading may have to drop the model on screen to make room.
       if (live) view = viewer.camera() ?? view;
