@@ -18,7 +18,11 @@ import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contrac
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as CadBatches from "../cad/batch/CadBatches.ts";
 import { CAD_ENABLED } from "../cad/enabled.ts";
+import * as CadMirror from "../cad/mirror/CadMirror.ts";
+import * as CadModels from "../cad/models/CadModels.ts";
+import * as CadPictures from "../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -36,6 +40,7 @@ import { resolveAppMcpToolId, type AppMcpToolId } from "@t3tools/shared/appMcpTo
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
+import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
 import { McpServersToolkit } from "./toolkits/mcpServers/tools.ts";
 import * as McpServersHandlers from "./toolkits/mcpServers/handlers.ts";
@@ -582,7 +587,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 
 interface ImageToolResult {
   readonly screenshot: {
-    readonly mimeType: "image/png";
+    readonly mimeType: "image/png" | "image/jpeg";
     readonly data: string;
     readonly width: number;
     readonly height: number;
@@ -741,7 +746,31 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
-const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set(["preview_snapshot", "html_preview"]);
+const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () {
+  const services = yield* Effect.context<
+    CadMirror.CadMirror | CadModels.CadModels | CadBatches.CadBatches | CadPictures.CadPictures
+  >();
+  const built = yield* decodeAsAdvertised(CadView.CadViewToolkit);
+  yield* registerImageTool(
+    CadView.CadViewTool,
+    (payload) =>
+      built
+        .handle("cad_view", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    Effect.provideContext(services),
+    "view",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The picture failed.",
+  );
+});
+
+const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
+  "preview_snapshot",
+  "html_preview",
+  "cad_view",
+]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
@@ -986,6 +1015,8 @@ const layerMcpServersToolkit = servedToolkitRegistration(
 
 export const layerCadToolkit = servedToolkitRegistration(CadToolkit, CadHandlers.layer);
 
+export const layerCadViewToolkit = imageToolRegistration(registerCadView(), CadView.layer);
+
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
     name: "Cadsense Weaver",
@@ -1003,7 +1034,9 @@ export const layerTools = Layer.mergeAll(
   layerMcpServersToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  CAD_ENABLED ? layerCadToolkit : Layer.empty,
+  CAD_ENABLED
+    ? Layer.merge(layerCadToolkit, layerCadViewToolkit.pipe(Layer.provide(CadPictures.layer)))
+    : Layer.empty,
 );
 
 /**
