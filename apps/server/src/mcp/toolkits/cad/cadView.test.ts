@@ -110,9 +110,11 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           }),
           Layer.succeed(CadModels.CadModels)({
             read: ({ threadId: of, source }) => {
+              const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
+              if (source._tag === "local") return noModel;
               const version = source._tag === "synced" ? world.synced : world.branch;
               return version === null
-                ? Effect.fail(new CadRequestError({ reason: "no-model" }))
+                ? noModel
                 : Effect.succeed({ ...file(`${of} ${source._tag}`, version), source });
             },
             save: () => Effect.die("unused"),

@@ -1,4 +1,4 @@
-import type { CadBatch, CadDraft, CadOperation, ThreadId } from "@t3tools/contracts";
+import type { CadBatch, CadDraft, CadModelFile, CadOperation, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -29,6 +29,9 @@ export interface LatestShape {
  */
 const checkedVersion = ({ state, checkedBranch }: CadBatch) =>
   state._tag === "discarded" || state._tag.startsWith("merged") ? null : checkedBranch;
+
+/** Null for a shape rebuilt on this computer, which Onshape has not seen. */
+const versionOf = (file: CadModelFile) => ("microversionId" in file ? file.microversionId : null);
 
 /** What the branch's checked shape no longer says for sure. */
 const branchDoubts = ({ state, checkedAgainst }: CadBatch, draft: CadDraft) => [
@@ -72,7 +75,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
             error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
         }),
       );
-    if (branch?.microversionId === checked) {
+    if (branch && versionOf(branch) === checked) {
       const { operations } = batch.plan;
       const has = (list: ReadonlyArray<CadOperation>, wanted: CadOperation) =>
         list.some((one) => sameJson(one, wanted));
@@ -100,7 +103,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     outdated: [],
     doubts: [
       ...refused,
-      ...(synced.microversionId === source.microversionId
+      ...(versionOf(synced) === source.microversionId
         ? []
         : ["This shape and the feature list are from different versions of the Part Studio."]),
       ...(checked === null
