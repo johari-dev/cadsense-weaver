@@ -32,6 +32,7 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "src/cad-model-worker.ts!",
+        "src/cad-local-worker.ts!",
         "scripts/cli.ts",
         "src/cad/testing/onshapeBridgeServer.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -44,7 +45,13 @@
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
       // desktop package stages them from this manifest.
-      "ignoreDependencies": ["@effect/platform-node-shared", "@t3tools/web", "ffi-rs", "koffi"],
+      "ignoreDependencies": [
+        "@effect/platform-node-shared",
+        "@t3tools/web",
+        "ffi-rs",
+        "koffi",
+        "replicad-opencascadejs",
+      ],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.

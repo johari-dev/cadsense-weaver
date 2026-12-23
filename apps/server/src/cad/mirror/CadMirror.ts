@@ -7,6 +7,7 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadManifest,
   type CadMilestone,
   type CadMilestoneDraft,
   CadMilestoneId,
@@ -32,6 +33,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -51,6 +53,7 @@ import {
   regainIds,
   sameJson,
   withIdsFrom,
+  wordlessReferences,
   workingListProblem,
 } from "./featureList.ts";
 import * as LocalCopies from "./LocalCopies.ts";
@@ -105,8 +108,17 @@ export class CadMirror extends Context.Service<
     readonly milestones: (
       input: CadThreadInput,
     ) => Stream.Stream<ReadonlyArray<CadMilestone>, CadLocalError>;
+    /**
+     * A file with the text of what the base's sketches refer to, for rebuilding it on this computer.
+     * Null when there is none, or none is needed. Its text must never go into a feature. Waits for it
+     * a while when an import or sync has only just finished.
+     */
+    readonly sketchText: (input: CadThreadInput) => Effect.Effect<string | null>;
   }
 >()("t3/cad/mirror/CadMirror") {}
+
+/** Its rebuild waits for this. Recorded answers took a quarter of a second. */
+const TEXT_TIMEOUT = "10 seconds";
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -151,6 +163,8 @@ const make = Effect.gen(function* () {
   const syncLock = yield* KeyedLock.make<ThreadId>();
   const changes = yield* PubSub.unbounded<ThreadId>();
   const syncing = new Map<ThreadId, number>();
+  const scope = yield* Effect.scope;
+  const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
 
@@ -182,6 +196,36 @@ const make = Effect.gen(function* () {
       () => count(-1),
     );
   };
+
+  /**
+   * Reads the text for a copy that was just saved, if its sketches need it. Afterwards and apart from
+   * the import, because a refusal can stop every read that follows, and the import is complete without.
+   */
+  const readSketchText = Effect.fn("CadMirror.readSketchText")(function* (
+    threadId: ThreadId,
+    reads: ReturnType<typeof PartStudioReads.make>,
+    source: CadManifest["source"],
+    features: LocalCopies.OpenCopy["baseFeatures"],
+  ) {
+    const older = readingText.get(threadId);
+    if (older !== undefined) yield* Fiber.interrupt(older);
+    readingText.delete(threadId);
+    if (wordlessReferences(features).size === 0) return;
+    // The same version can be synced again, and its text is the same.
+    const known = yield* Effect.orElseSucceed(copies.sketchTextPath(threadId, source), () => null);
+    if (known !== null) return;
+    const reading = yield* reads.sketchText(source.microversionId).pipe(
+      Effect.timeout(TEXT_TIMEOUT),
+      Effect.flatMap((bytes) =>
+        bytes === null ? Effect.void : copies.saveSketchText(threadId, source, bytes),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Onshape did not say what the sketches refer to.", { cause }),
+      ),
+      Effect.forkIn(scope),
+    );
+    readingText.set(threadId, reading);
+  });
 
   /** Nobody can know a damaged copy's revision, so agreeing to lose any revision allows replacing it. */
   const openToReplace = (threadId: ThreadId, discardRevision: number | undefined) =>
@@ -310,6 +354,7 @@ const make = Effect.gen(function* () {
         },
         { author: "user", history },
       );
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
     }).pipe((replace) => copyLock.withLock(threadId, replace));
   });
 
@@ -668,11 +713,28 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const sketchText: CadMirror["Service"]["sketchText"] = Effect.fn("CadMirror.sketchText")(
+    function* ({ threadId }) {
+      const reading = readingText.get(threadId);
+      if (reading !== undefined) yield* Fiber.await(reading);
+      const { manifest } = yield* copyLock.withLock(threadId, openExisting(threadId));
+      // A part started here has no sketches that Onshape listed.
+      if (manifest === null) return null;
+      return yield* copies.sketchTextPath(threadId, manifest.source);
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Could not find what the CAD sketches refer to.", { error }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
   return CadMirror.of({
     saveMilestone,
     readMilestone,
     restoreMilestone,
     milestones,
+    sketchText,
     importPartStudio,
     startPart,
     setTarget,

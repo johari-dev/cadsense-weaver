@@ -1,0 +1,434 @@
+import {
+  type CadDraft,
+  type CadLocalError,
+  type CadLocalFeature,
+  type CadLocalRebuild,
+  type CadLocalResult,
+  type CadLocalStop,
+  CadRequestError,
+  type CadThreadInput,
+  type OnshapeFeature,
+  type OnshapeFeatureId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as ServerConfig from "../../config.ts";
+import { isEdited } from "../batch/sameFeatureJson.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
+import * as CadModels from "../models/CadModels.ts";
+import * as LocalBuilder from "./LocalBuilder.ts";
+import type { BuildRequest, Comparison } from "./workerMessages.ts";
+
+/**
+ * Rebuilds each thread's draft on this computer. Never contacts Onshape and never changes the draft.
+ * What it says is about this computer only: see `CadLocalResult`.
+ */
+export class CadLocalRebuilds extends Context.Service<
+  CadLocalRebuilds,
+  {
+    /**
+     * The current state, then every change. Rebuilds the draft after each edit while anyone listens.
+     * Stays open without a local copy, or with one that cannot be read.
+     */
+    readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
+    /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
+    readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
+  }
+>()("t3/cad/local/CadLocalRebuilds") {}
+
+/** Moving the mouse across the sidebar listens to each thread for a moment, and edits come in bursts. */
+const SETTLE_TIME = "400 millis";
+
+type Features = ReadonlyArray<OnshapeFeature>;
+
+/** Everything the comparison of the unedited part with Onshape's shape depends on. */
+type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText"> & {
+  readonly onshape: NonNullable<BuildRequest["onshape"]>;
+};
+
+/** What a draft was made from. What was found for one request says nothing about any other. */
+interface Base {
+  readonly request: BaseRequest;
+  /** Null while nothing is known. */
+  comparison: Comparison | null;
+  /**
+   * The feature at which the worker ended instead, the last time. Null when it was loading or drawing,
+   * undefined when it did not end yet.
+   */
+  endedAt: OnshapeFeatureId | null | undefined;
+  /** It ended there twice, so trying again would only cost time. */
+  isInVain: boolean;
+}
+
+interface Rebuilding {
+  /** Its own, because another thread may be building before this one's is stored. */
+  readonly modelPath: string;
+  readonly state: SubscriptionRef.SubscriptionRef<CadLocalRebuild>;
+  base: Base | null;
+  /** The last rebuild, which may be done. */
+  running: Fiber.Fiber<void> | null;
+}
+
+const EMPTY: CadLocalRebuild = { rebuilding: null, result: null };
+
+const changedIds = ({ operations }: CadDraft) =>
+  new Set(
+    operations.map((operation) =>
+      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId,
+    ),
+  );
+
+/** The draft's changes that a shape with only `built` in it does not show. See `CadLocalResult`. */
+const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasShape: boolean) => {
+  const kept = new Set(draft.workingFeatures.map(({ featureId }) => featureId));
+  const isAfterMissing = (deleted: OnshapeFeatureId) =>
+    draft.baseFeatures
+      .slice(
+        0,
+        draft.baseFeatures.findIndex(({ featureId }) => featureId === deleted),
+      )
+      .some(({ featureId }) => kept.has(featureId) && !built.has(featureId));
+
+  return draft.operations.flatMap((operation): Array<CadLocalResult["leftOut"][number]> => {
+    if (operation._tag === "delete-feature") {
+      const { featureId } = operation;
+      if (hasShape && !isAfterMissing(featureId)) return [];
+      const name = draft.baseFeatures.find((one) => one.featureId === featureId)?.name ?? featureId;
+      return [{ featureId, name, change: "deleted" }];
+    }
+    const { featureId, name } = operation.feature;
+    if (hasShape && built.has(featureId)) return [];
+    return [{ featureId, name, change: operation._tag === "add-feature" ? "added" : "edited" }];
+  });
+};
+
+const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
+  "out-of-time": "This took too long to build on this computer, so it was stopped.",
+  "out-of-memory": "This needs more memory than a rebuild on this computer may use.",
+  crashed: "The rebuild on this computer stopped working here.",
+};
+
+/**
+ * Whether the draft got past where the unedited part ended, built from the same features up to there.
+ * Then it ended by chance. Past loading and drawing means that all of the draft was built.
+ */
+const isBuiltAsInBase = (
+  { baseFeatures, workingFeatures }: CadDraft,
+  { features, stop }: Pick<CadLocalResult, "features" | "stop">,
+  endedAt: Base["endedAt"],
+) => {
+  if (endedAt === undefined || endedAt === null) return endedAt === null && stop === null;
+  const end = baseFeatures.findIndex(({ featureId }) => featureId === endedAt) + 1;
+  return (
+    features[end - 1]?.status !== "NOT_BUILT" &&
+    sameJson(baseFeatures.slice(0, end), workingFeatures.slice(0, end))
+  );
+};
+
+/** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
+const withoutShape = (
+  { comparison, request }: Base,
+  draftStop: CadLocalStop | null,
+): CadLocalStop => {
+  const why =
+    comparison?.result === "differs"
+      ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
+      : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+  const instead =
+    request.onshape.path === null
+      ? "So there is no shape to show."
+      : "So you see its shape from Onshape, without your changes.";
+  if (draftStop === null) {
+    const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
+    return { featureId: null, reason, message: `${why} ${instead}` };
+  }
+  const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
+  return { ...draftStop, message: `${own} ${why} ${instead}` };
+};
+
+const make = Effect.fn("CadLocalRebuilds.make")(function* (
+  options: LocalBuilder.LocalBuilderOptions,
+) {
+  const mirror = yield* CadMirror.CadMirror;
+  const models = yield* CadModels.CadModels;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scope = yield* Effect.scope;
+  const builder = yield* LocalBuilder.make(options);
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  // On the disk the models are kept on, so that a finished file can be renamed into place.
+  const folder = path.join(stateDir, "cad", "local-builds");
+  // What a server that was killed left behind. Without it, nothing is lost but some space.
+  yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
+
+  /** Two that ask at once, such as the panel and an agent, start one rebuild. */
+  const starting = yield* KeyedLock.make<ThreadId>();
+  const threads = new Map<ThreadId, Rebuilding>();
+  const entryOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const known = threads.get(threadId);
+    if (known !== undefined) return known;
+    const state = yield* SubscriptionRef.make(EMPTY);
+    const entry = threads.get(threadId) ?? {
+      modelPath: path.join(folder, `${threads.size}.cadm`),
+      state,
+      base: null,
+      running: null,
+    };
+    threads.set(threadId, entry);
+    return entry;
+  });
+
+  interface ToBuild {
+    readonly threadId: ThreadId;
+    readonly modelPath: string;
+    readonly features: Features;
+    readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
+    readonly sketchText: BuildRequest["sketchText"];
+  }
+
+  /** Builds the unedited part and compares it with Onshape's shape. */
+  const compareBase = Effect.fn("CadLocalRebuilds.compareBase")(function* (
+    threadId: ThreadId,
+    modelPath: string,
+    base: Base,
+  ) {
+    const request = { ...base.request, draft: threadId, modelPath };
+    const first = yield* builder.build(request);
+    // A crash can be chance.
+    const last =
+      first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
+    if (last.type === "built") {
+      base.comparison = last.comparison;
+      return;
+    }
+    base.isInVain = last.featureId === base.endedAt;
+    base.endedAt = last.featureId;
+  });
+
+  /** Builds `features`, and once more without the feature that ended the worker, if one did. */
+  const build = Effect.fn("CadLocalRebuilds.build")(function* (input: ToBuild) {
+    const { threadId, features, ...rest } = input;
+    const request = { ...rest, draft: threadId, onshape: null };
+    const first = yield* builder.build({ ...request, features });
+    if (first.type === "built") return first;
+    const { reason, featureId } = first;
+    const ended: CadLocalStop = { featureId, reason, message: ENDED[reason] };
+    const notBuilt = (from: number) =>
+      features.slice(from).map((feature): CadLocalFeature => ({
+        featureId: feature.featureId,
+        status: "NOT_BUILT",
+        message: null,
+        parameterId: null,
+      }));
+    const nothing = {
+      features: notBuilt(0),
+      stop: { ...ended, featureId: features[0]?.featureId ?? null },
+      modelId: null,
+    };
+    const at = features.findIndex((feature) => feature.featureId === featureId);
+    if (at <= 0) return at === 0 ? nothing : { ...nothing, stop: ended };
+    const before = yield* builder.build({ ...request, features: features.slice(0, at) });
+    // It ended before that feature this time, so nothing it says can be relied on.
+    if (before.type === "ended") return { ...nothing, stop: { ...ended, featureId: null } };
+    return {
+      ...before,
+      features: [...before.features, ...notBuilt(at)],
+      stop: before.stop ?? ended,
+    };
+  });
+
+  /** Rebuilds what `draft` holds. The unedited part is checked against Onshape's shape first. */
+  const rebuildDraft = Effect.fn("CadLocalRebuilds.rebuildDraft")(function* (
+    threadId: ThreadId,
+    { modelPath, state }: Rebuilding,
+    base: Base,
+    draft: CadDraft,
+  ) {
+    const { baseFeatures, workingFeatures, revision } = draft;
+    const { sketchText, onshape, mayFail } = base.request;
+    const inBase = wordlessReferences(baseFeatures);
+    const inDraft = wordlessReferences(workingFeatures);
+    const changed = changedIds(draft);
+    yield* fs.makeDirectory(folder, { recursive: true });
+    if (baseFeatures.length === 0) {
+      // Nothing is built from no features, here as in Onshape. A part started here begins like this.
+      base.comparison = { result: onshape.path === null ? "same" : "not-compared" };
+    }
+    if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
+    const built = yield* build({
+      threadId,
+      modelPath,
+      features: workingFeatures,
+      mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
+      // The text says what the base referred to, which is wrong for a reference that was changed.
+      sketchText: sketchText && {
+        path: sketchText.path,
+        keys: [...inDraft].flatMap(([key, reference]) =>
+          isEdited(inBase.get(key), reference) ? [] : [key],
+        ),
+      },
+    });
+
+    if (isBuiltAsInBase(draft, built, base.endedAt)) {
+      base.endedAt = undefined;
+      base.isInVain = false;
+    }
+
+    // Only a part that is known to be built here as in Onshape has a shape to show.
+    let isTrusted = base.comparison?.result === "same";
+    const modelId = isTrusted ? built.modelId : null;
+    if (modelId === null) yield* models.dropLocal(threadId);
+    else
+      isTrusted = yield* models.saveLocal({
+        threadId,
+        draftRevision: revision,
+        modelPath,
+        modelId,
+        comparedWith: onshape.path,
+      });
+    const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
+    const inShape = new Set(
+      built.features.flatMap(({ featureId, status }) =>
+        status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
+      ),
+    );
+    const result: CadLocalResult = {
+      draftRevision: revision,
+      features: built.features,
+      stop,
+      // Without a feature to blame, nothing that was built can be relied on.
+      leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
+      hasModel: isTrusted && modelId !== null,
+    };
+    yield* SubscriptionRef.set(state, { rebuilding: null, result });
+  });
+
+  const baseRequest = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { baseFeatures: features, manifest }: CadDraft,
+    onshapePath: string | null,
+  ): Effect.fn.Return<BaseRequest, CadLocalError> {
+    const wordless = wordlessReferences(features);
+    const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
+    return {
+      features,
+      mayFail: features
+        .map(({ featureId }) => featureId)
+        .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
+      sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
+      onshape: { path: onshapePath },
+    };
+  });
+
+  /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
+  const take = Effect.fn("CadLocalRebuilds.take")(function* (
+    threadId: ThreadId,
+    entry: Rebuilding,
+    draft: CadDraft,
+  ) {
+    const { revision } = draft;
+    const { onshapePath, localRevision } = yield* models.shapesOf(threadId);
+    const request = yield* baseRequest(threadId, draft, onshapePath);
+    const known = entry.base;
+    const isSameBase = known !== null && sameJson(known.request, request);
+    const base: Base = isSameBase
+      ? known
+      : { request, comparison: null, endedAt: undefined, isInVain: false };
+    const { rebuilding } = yield* SubscriptionRef.get(entry.state);
+    if (isSameBase && rebuilding === revision) return;
+    // Before anything is changed for the new one, or the older could still have the last word.
+    if (entry.running !== null) yield* Fiber.interrupt(entry.running);
+    const last = (yield* SubscriptionRef.get(entry.state)).result;
+    // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
+    const isKept = !last?.hasModel || localRevision === last.draftRevision;
+    const result = isSameBase && isKept ? last : null;
+    if (result?.draftRevision === revision) return;
+
+    entry.base = base;
+    yield* SubscriptionRef.set(entry.state, {
+      rebuilding: revision,
+      result,
+    });
+    const work = rebuildDraft(threadId, entry, base, draft).pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("Could not rebuild a CAD draft on this computer.", { cause }).pipe(
+            Effect.andThen(
+              SubscriptionRef.update(entry.state, (state) => ({ ...state, rebuilding: null })),
+            ),
+          ),
+      ),
+      // Only interruption is left, but its type still names the errors handled above.
+      Effect.orDie,
+    );
+    entry.running = yield* Effect.forkIn(Effect.interruptible(work), scope);
+  }, Effect.uninterruptible);
+
+  /** Starts on the draft as it is now, and says which one that is. */
+  const start = Effect.fn("CadLocalRebuilds.start")(
+    function* (threadId: ThreadId) {
+      const entry = yield* entryOf(threadId);
+      const draft = yield* mirror.readDraft({ threadId });
+      yield* take(threadId, entry, draft);
+      return draft.revision;
+    },
+    (effect, threadId) => starting.withLock(threadId, effect),
+  );
+
+  const watch: CadLocalRebuilds["Service"]["watch"] = ({ threadId }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const entry = yield* entryOf(threadId);
+        yield* mirror.status({ threadId }).pipe(
+          Stream.tapError((error) => Effect.logWarning("Could not follow a CAD draft.", { error })),
+          // An unreadable copy can be imported again, and a full disk passes. Ends with the listener.
+          Stream.retry(Schedule.spaced("5 seconds")),
+          Stream.debounce(SETTLE_TIME),
+          Stream.runForEach(({ copy }) =>
+            copy === null ? Effect.void : Effect.ignore(start(threadId), { log: true }),
+          ),
+          Effect.forkScoped,
+        );
+        return SubscriptionRef.changes(entry.state);
+      }),
+    );
+
+  const rebuild: CadLocalRebuilds["Service"]["rebuild"] = Effect.fn("CadLocalRebuilds.rebuild")(
+    function* ({ threadId }) {
+      const revision = yield* start(threadId);
+      const { state } = yield* entryOf(threadId);
+      const done = yield* SubscriptionRef.changes(state).pipe(
+        Stream.filter(
+          ({ rebuilding, result }) =>
+            rebuilding === null || (result !== null && result.draftRevision >= revision),
+        ),
+        Stream.runHead,
+      );
+      const result = Option.getOrUndefined(done)?.result;
+      // It failed for a reason that is in the log, such as a full disk.
+      if (!result || result.draftRevision < revision)
+        return yield* new CadRequestError({ reason: "storage-failed" });
+      return result;
+    },
+  );
+
+  return CadLocalRebuilds.of({ watch, rebuild });
+});
+
+export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>
+  Layer.effect(CadLocalRebuilds, make(options));
+export const layer = layerWith(LocalBuilder.DEFAULT_OPTIONS);

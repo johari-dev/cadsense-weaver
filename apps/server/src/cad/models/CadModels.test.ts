@@ -570,6 +570,36 @@ it.layer(layerTest)("CadModels", (it) => {
     }),
   );
 
+  // Its own disk, with nothing on it yet.
+  it.effect("keeps a local model only with the Onshape model it was compared with", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const fs = yield* FileSystem.FileSystem;
+      const threadId = thread("started here");
+      const source = { _tag: "local", draftRevision: 3 } as const;
+      const saveLocal = Effect.fn("saveLocal")(function* (comparedWith: string | null) {
+        const modelPath = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(modelPath, "shape");
+        const modelId = "a".repeat(64);
+        const input = { threadId, draftRevision: 3, modelPath, modelId, comparedWith };
+        return yield* models.saveLocal(input);
+      });
+      expect(yield* saveLocal(null)).toBe(true);
+      expect((yield* read("started here", source)).byteLength).toBe(5);
+
+      yield* saveRecorded("started here");
+      expect(yield* reasonOf(read("started here", source))).toBe("no-model");
+      expect(yield* saveLocal(null)).toBe(false);
+      expect(yield* reasonOf(read("started here", source))).toBe("no-model");
+
+      expect(yield* saveLocal((yield* models.shapesOf(threadId)).onshapePath)).toBe(true);
+      expect((yield* models.shapesOf(threadId)).localRevision).toBe(3);
+      yield* models.dropSynced({ threadId });
+      expect(yield* reasonOf(read("started here", source))).toBe("no-model");
+      expect(yield* models.shapesOf(threadId)).toEqual({ onshapePath: null, localRevision: null });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("keeps a batch's model beside the synced one until that batch is dropped", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;

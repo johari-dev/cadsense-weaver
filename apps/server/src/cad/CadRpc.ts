@@ -4,14 +4,13 @@ import {
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
-  CadNotAvailableError,
   CadSessionRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 
 import * as CadBatches from "./batch/CadBatches.ts";
+import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
 import * as CadModels from "./models/CadModels.ts";
 import * as OnshapeBridge from "./OnshapeBridge.ts";
@@ -54,9 +53,11 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadLocalRpcGroup.toLayer(
-    CadLocalRpcGroup.of({
-      [CAD_WS_METHODS.subscribeLocalRebuild]: () => Stream.fail(new CadNotAvailableError()),
-    }),
+    Effect.map(CadLocalRebuilds.CadLocalRebuilds, (rebuilds) =>
+      CadLocalRpcGroup.of({
+        [CAD_WS_METHODS.subscribeLocalRebuild]: (input) => rebuilds.watch(input),
+      }),
+    ),
   ),
   CadModelRpcGroup.toLayer(
     Effect.map(CadModels.CadModels, (models) =>
@@ -68,7 +69,7 @@ export const layer = Layer.mergeAll(
 );
 
 /** The CAD services behind the RPCs and the agent tools, one instance each for the whole server. */
-export const layerServices = CadBatches.layer.pipe(
+export const layerServices = Layer.mergeAll(CadBatches.layer, CadLocalRebuilds.layer).pipe(
   Layer.provideMerge(CadMirror.layer),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),

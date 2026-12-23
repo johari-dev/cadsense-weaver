@@ -1,0 +1,191 @@
+import type {
+  CadLocalFeature,
+  CadLocalStop,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
+import {
+  entitiesByBody,
+  type Entity,
+  type FeatureListJson,
+  type FeatureScriptRuntime,
+  type PartStudio,
+  type Rebuild,
+  type SketchReferences,
+  tessellate,
+} from "@t3tools/featurescript";
+
+import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
+import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
+
+export interface DraftToBuild {
+  /** Names the draft. Another draft than the last one is built from its first feature. */
+  readonly draft: string;
+  readonly features: ReadonlyArray<OnshapeFeature>;
+  /** What a sketch refers to where the list has only Onshape's ids, by the engine's own key. */
+  readonly references: ReadonlyArray<readonly [string, string]>;
+  /** Features that fail in Onshape too, and are unchanged since. */
+  readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
+}
+
+export interface BuiltDraft {
+  readonly features: ReadonlyArray<CadLocalFeature>;
+  readonly stop: CadLocalStop | null;
+  /** The model file's bytes, null when no solid came out. */
+  readonly model: Uint8Array | null;
+  /** How many leading features were kept from the last build. */
+  readonly reused: number;
+}
+
+/** Drawn in the default gray, which is what white means to `writeModelFile`. */
+const NO_COLOR = [255, 255, 255, 255] as const;
+
+const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) => {
+  // An operation's id starts with its feature's.
+  const features = [createdBy, ...alsoCreatedBy].flatMap(([feature]) => feature ?? []);
+  return [...new Set(features)] as Array<OnshapeFeatureId>;
+};
+
+/** The shape so far as a model file. Its face and edge ids are the engine's own. */
+const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => string) => {
+  if (geometry === null || oc === null) return null;
+  const meshes = tessellate(oc, geometry);
+  if (meshes.length === 0) return null;
+  // Leaving one out would pass for a part that is not there.
+  if (meshes.some(({ groups }) => groups.length === 0)) return "undrawable";
+  const entitiesOf = entitiesByBody(geometry);
+  const edges = new Map<string, TessellatedEdges>();
+  const faceFeatureIds: Record<string, ReadonlyArray<OnshapeFeatureId>> = {};
+
+  const bodies = meshes.map(({ bodyId, groups, outline }): TessellatedBody => {
+    const owned = entitiesOf(bodyId);
+    for (const face of owned.FACE) faceFeatureIds[face.id] = makersOf(face);
+    // Nothing is highlighted, so there is one group, with the faces one after another.
+    const [group] = groups;
+    const { positions = [], normals = [], indices = [], faces: faceOf = [] } = group ?? {};
+    const faceVertexEnds = owned.FACE.map(() => 0);
+    const faceEnds = owned.FACE.map(() => 0);
+    faceOf.forEach((face) => (faceVertexEnds[face]! += 1));
+    for (let at = 0; at < indices.length; at += 3) faceEnds[faceOf[indices[at]!]!]! += 3;
+    for (let face = 1; face < owned.FACE.length; face += 1) {
+      faceVertexEnds[face]! += faceVertexEnds[face - 1]!;
+      faceEnds[face]! += faceEnds[face - 1]!;
+    }
+    edges.set(bodyId, linesOf(owned.EDGE, outline));
+    const maker = geometry.entities.get(bodyId)?.createdBy[0] ?? "";
+    return {
+      id: bodyId,
+      name: nameOf(maker),
+      faces: owned.FACE.map(({ id }) => ({ id, color: NO_COLOR })),
+      positions: [...positions],
+      normals: [...normals],
+      faceVertexEnds,
+      indices: [...indices],
+      faceEnds,
+    };
+  });
+  const details: ModelDetails = { partColors: {}, faceFeatureIds };
+  return writeModelFile(bodies, edges, details);
+};
+
+/** Joins each edge's segments, which follow each other, into one line. */
+const linesOf = (
+  entities: ReadonlyArray<Entity>,
+  outline: ReturnType<typeof tessellate>[number]["outline"],
+): TessellatedEdges => {
+  const ids: Array<string> = [];
+  const points: Array<number> = [];
+  const ends: Array<number> = [];
+  if (outline === undefined) return { ids, points, ends };
+  let last = -1;
+  for (let end = 0; end < outline.edgeOf.length; end += 2) {
+    const edge = outline.edgeOf[end]!;
+    if (edge !== last) {
+      if (last !== -1) ends.push(points.length / 3);
+      ids.push(entities[edge]!.id);
+      points.push(...outline.edges.subarray(end * 3, end * 3 + 3));
+      last = edge;
+    }
+    points.push(...outline.edges.subarray(end * 3 + 3, end * 3 + 6));
+  }
+  if (last !== -1) ends.push(points.length / 3);
+  return { ids, points, ends };
+};
+
+const readable = (code: string) => {
+  const words = code.replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
+export const makeBuilder = (
+  runtime: FeatureScriptRuntime,
+  on: {
+    readonly onFeature: (featureId: OnshapeFeatureId) => void;
+    /** After the last feature, before the model file is made. */
+    readonly onDrawing: () => void;
+  },
+) => {
+  let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
+
+  return ({ draft, features, references, mayFail }: DraftToBuild): BuiltDraft => {
+    if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
+    const sketchReferences: SketchReferences = new Map(references);
+    const rebuild = current.studio.rebuild(
+      // The engine checks what it reads, and stops at anything it does not know.
+      { features: features as unknown as FeatureListJson["features"] },
+      {
+        references: sketchReferences,
+        mayFail: new Set<string>(mayFail),
+        onFeature: (_index, featureId) => on.onFeature(featureId as OnshapeFeatureId),
+      },
+    );
+    const last = rebuild.complete ? undefined : rebuild.features.at(-1);
+    const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
+    let isPastStop = false;
+
+    const states = features.map(({ featureId: id }): CadLocalFeature => {
+      const featureId = id as OnshapeFeatureId;
+      const run = ran.get(id);
+      const isStop = last?.featureId === id;
+      if (isPastStop || (isStop && run?.fault)) {
+        isPastStop = true;
+        return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
+      }
+      isPastStop = isStop;
+      return {
+        featureId,
+        // Without a run it is suppressed, which is how it should be.
+        status: run?.status ?? "OK",
+        message: run?.message ?? (run?.statusEnum ? readable(run.statusEnum) : null),
+        parameterId: run?.faultyParameters[0] ?? null,
+      };
+    });
+    const stop: CadLocalStop | null = last
+      ? {
+          featureId: last.featureId as OnshapeFeatureId,
+          reason: last.fault ? "not-supported" : "failed",
+          message:
+            last.fault?.message.replace(/^Uncaught: /, "") ??
+            last.message ??
+            (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+        }
+      : null;
+    const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
+    on.onDrawing();
+    const model = modelOf(
+      rebuild,
+      (featureId) => names.get(featureId as OnshapeFeatureId) ?? "Part",
+    );
+    if (model === "undrawable") {
+      const message = "This computer built the part, but could not draw all of it.";
+      return {
+        features: states,
+        stop: stop ?? { featureId: null, reason: "crashed", message },
+        model: null,
+        reused: rebuild.reused,
+      };
+    }
+    return { features: states, stop, model, reused: rebuild.reused };
+  };
+};

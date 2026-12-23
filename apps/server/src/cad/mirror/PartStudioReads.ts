@@ -197,7 +197,7 @@ export const make = (
    * not to blame, because the features are read first. Other refusals, such as a timeout, say nothing
    * about the model.
    */
-  const bytes = Effect.fnUntraced(function* (path: string, accept: Accept, query: Query) {
+  const bytes = Effect.fnUntraced(function* (path: string, accept: Accept, query?: Query) {
     const response = yield* bridge.call(getCall(path, query, accept));
     const { status } = response;
     if (status === 400 || status === 404 || response.bytes?.length === 0) return null;
@@ -302,5 +302,12 @@ export const make = (
     ),
   );
 
-  return { microversion, variables, features, name, geometry, faceMakers };
+  /**
+   * The Part Studio as FeatureScript, unparsed. It has the text of what sketches refer to, which the
+   * feature list leaves out. Null when Onshape does not give it.
+   */
+  const sketchText = (microversionId: OnshapeMicroversionId) =>
+    bytes(`${pinned(microversionId)}/featurescriptrepresentation`, "application/json");
+
+  return { microversion, variables, features, name, geometry, faceMakers, sketchText };
 };

@@ -26,6 +26,32 @@ export const sameJson = (left: unknown, right: unknown): boolean => {
 
 type Json = Schema.Json;
 type JsonObject = { readonly [key: string]: Json };
+
+const listIn = (value: Json | undefined): ReadonlyArray<Json> =>
+  Array.isArray(value) ? value : [];
+
+/**
+ * What sketches refer to by Onshape's ids alone, as `<feature>/<constraint>/<parameter>`, which is how
+ * the local engine names them. Onshape leaves the text of these out of a feature list.
+ */
+export const wordlessReferences = (features: Features): ReadonlyMap<string, Json> =>
+  new Map(
+    features.flatMap(({ featureId, constraints }) =>
+      listIn(constraints).flatMap((constraint) =>
+        !isJsonObject(constraint)
+          ? []
+          : listIn(constraint.parameters).flatMap((parameter) => {
+              if (!isJsonObject(parameter)) return [];
+              const isWordless = listIn(parameter.queries).some(
+                (query) => isJsonObject(query) && !hasQuery(query),
+              );
+              const key = `${featureId}/${String(constraint.entityId)}/${String(parameter.parameterId)}`;
+              return isWordless ? [[key, parameter] as const] : [];
+            }),
+      ),
+    ),
+  );
+
 const idsOf = ({ deterministicIds }: JsonObject): ReadonlyArray<Json> =>
   Array.isArray(deterministicIds) ? deterministicIds : [];
 

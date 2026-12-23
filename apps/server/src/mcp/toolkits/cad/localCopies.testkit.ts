@@ -76,6 +76,9 @@ export const importParts = Effect.fn("importParts")(function* (
             }),
           dropSynced: () => Effect.void,
           dropBatch: () => Effect.void,
+          saveLocal: () => Effect.succeed(true),
+          dropLocal: () => Effect.void,
+          shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
         }),
       ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
@@ -83,11 +86,13 @@ export const importParts = Effect.fn("importParts")(function* (
     ),
   );
   const real = Context.get(context, CadMirror.CadMirror);
-  for (const [index, threadId] of [...parts.keys()].entries())
-    yield* real.importPartStudio({
+  /** Imports the part at this place in `parts`. */
+  const importInto = (threadId: ThreadId, index: number) =>
+    real.importPartStudio({
       threadId,
       url: `https://cad.onshape.com/documents/${hexId(1)}/w/${hexId(2)}/e/${hexId(index)}`,
     });
+  for (const [index, threadId] of [...parts.keys()].entries()) yield* importInto(threadId, index);
 
   /** What the user does in the panel, on the draft as it is now. */
   const editAsUser = Effect.fn("editAsUser")(function* (
@@ -108,6 +113,7 @@ export const importParts = Effect.fn("importParts")(function* (
     /** Paths asked of Onshape so far. */
     calls,
     editAsUser,
+    importInto,
     /** Adds every feature as the user, for a draft whose base has none of them. */
     drawAsUser: (threadId: ThreadId, features: unknown) => {
       const list = decodeFeatures(features);

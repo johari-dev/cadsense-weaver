@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads recorded lists from a local folder
 import * as NodeFS from "node:fs";
 
-import { NodeHttpServer } from "@effect/platform-node";
+import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
@@ -18,7 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as CadModels from "../../../cad/models/CadModels.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -77,6 +81,7 @@ interface Result {
   readonly nextCursor?: number | null;
   readonly changes: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<Problem>;
+  readonly rebuilt: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
   readonly warning?: string;
 }
@@ -99,8 +104,36 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
     threadId: mine,
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
+  const onshapeShape = yield* makeOnshapeShape(mirror);
+  let localRevision: number | null = null;
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
+      Layer.provide(
+        // The real engine. Only where the models are kept is stood in for.
+        CadLocalRebuilds.layer.pipe(
+          Layer.provide(
+            Layer.succeed(CadModels.CadModels)({
+              read: () => Effect.die("unused"),
+              save: () => Effect.die("unused"),
+              dropBatch: () => Effect.void,
+              dropSynced: () => Effect.void,
+              saveLocal: ({ draftRevision }) =>
+                Effect.sync(() => {
+                  localRevision = draftRevision;
+                  return true;
+                }),
+              dropLocal: () => Effect.void,
+              shapesOf: (threadId) =>
+                Effect.map(onshapeShape(threadId), (onshapePath) => ({
+                  onshapePath,
+                  localRevision,
+                })),
+            }),
+          ),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
       Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
       Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
       Layer.provide(ServerSettings.layerTest()),
@@ -242,8 +275,64 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       edits: [{ action: "delete", featureId: ids.bore }],
     });
     const { notChecked } = yield* agent.call("cad_check");
-    expect(notChecked[0]).toContain("Whether Onshape can rebuild");
+    expect(notChecked[0]).toContain("Whether Onshape rebuilds");
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("an agent finds the feature its edit broke, and fixes it, without Onshape", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const asked = agent.copies.calls.length;
+    const check = Effect.map(agent.call("cad_check"), ({ rebuilt }) => rebuilt);
+    expect(yield* check).toEqual([
+      "The whole draft was rebuilt on this computer.",
+      expect.stringContaining("Onshape has not seen it."),
+    ]);
+
+    // The boss no longer reaches the plate's top, so the fillet around its foot has no edge left.
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(ids.boss, quantity("depth", "2 mm"))],
+    });
+    const [broken = "", ...more] = yield* check;
+    expect(broken).toMatch(/^The rebuild on this computer (?:failed|stopped) at "/);
+    expect(more.at(-1)).toContain("tell the user");
+    expect([broken, ...more].join(" ")).not.toMatch(/Onshape (?:rebuilt|failed|refused)/);
+
+    yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [update(ids.boss, quantity("depth", "#thk + 20 mm"))],
+    });
+    expect((yield* check)[0]).toMatch(/^The whole draft was rebuilt/);
+    expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("says which changes this computer could not rebuild", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const foreign = { ...bracket.features[3], namespace: "d0123::e4567" };
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        update(ids.thickness, quantity("lengthValue", "14 mm")),
+        {
+          action: "add",
+          afterFeatureId: ids.boss,
+          feature: { ...foreign, featureId: "FMine_1", name: "Someone's feature" },
+        },
+      ],
+    });
+    const { rebuilt } = yield* agent.call("cad_check");
+    expect(rebuilt).toEqual([
+      expect.stringContaining(
+        'stopped at "Someone\'s feature" (FMine_1): A custom feature from another',
+      ),
+      expect.stringContaining("First look for a cause you can fix"),
+      expect.stringMatching(/leave the feature as it is and tell the user\.$/),
+      'Not rebuilt, so not checked: "Someone\'s feature" (added).',
+    ]);
   }),
 );
 
