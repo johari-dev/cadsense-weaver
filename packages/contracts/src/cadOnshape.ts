@@ -10,19 +10,24 @@ const callFields = {
   /** Below `/api/<version>`, with ids already percent-encoded and no `.` or `..` segments. */
   path: Schema.String.check(Schema.isPattern(/^(?:\/(?!(?:\.|%2e){1,2}(?:\/|$))[^/?#\\\s]+)+$/i)),
   query: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  /** Fails with `OnshapeWrongAccountError` when someone else is signed in. */
-  accountId: Schema.optionalKey(OnshapeUserId),
 };
 
 /**
- * A call to Onshape. The caller names the route because the same GET belongs to either one:
+ * A call to Onshape, failing with `OnshapeWrongAccountError` unless `accountId` is signed in. Only a
+ * read may omit it, before the account is known. The caller names the route because the same GET belongs to either one:
  * `apply` covers everything from Apply to Merge or Discard, `read` covers the rest and cannot write.
  */
 export const OnshapeCall = Schema.Union([
-  Schema.Struct({ ...callFields, route: Schema.Literal("read"), method: Schema.Literal("GET") }),
+  Schema.Struct({
+    ...callFields,
+    route: Schema.Literal("read"),
+    accountId: Schema.optionalKey(OnshapeUserId),
+    method: Schema.Literal("GET"),
+  }),
   Schema.Struct({
     ...callFields,
     route: Schema.Literal("apply"),
+    accountId: OnshapeUserId,
     method: Schema.Literals(["GET", "POST", "DELETE"]),
     body: Schema.optionalKey(Schema.Json),
   }),
@@ -66,7 +71,8 @@ export class OnshapeWrongAccountError extends Schema.TaggedError<OnshapeWrongAcc
   }
 }
 
-/** Onshape refused to serve us; `limited` is a 402 or 429. Stop calling it until the user acts or `retryAfterSeconds` passes. */
+/** Onshape refused to serve us; `limited` is a 402 or 429. Stop calling it until the user acts:
+ * `retryAfterSeconds` is there to show them, not to retry on. */
 export class OnshapeBlockedError extends Schema.TaggedError<OnshapeBlockedError>()(
   "OnshapeBlockedError",
   {
@@ -90,12 +96,12 @@ export class OnshapeVersionMismatchError extends Schema.TaggedError<OnshapeVersi
   }
 }
 
+/** Carries no cause: a transport error can hold session headers, and this reaches clients and saved batches. */
 export class OnshapeUnavailableError extends Schema.TaggedError<OnshapeUnavailableError>()(
   "OnshapeUnavailableError",
   {
     /** False only when Onshape cannot have received the call. Otherwise a write may have landed: check before retrying it. */
     maybeSent: Schema.Boolean,
-    cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message() {

@@ -95,8 +95,11 @@ export type CadConflict = typeof CadConflict.Type;
 
 export const CadBatchFailure = Schema.Union([
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
-  Schema.TaggedStruct("operation-rejected", {
-    operationIndex: NonNegativeInt,
+  /** Onshape answered, and refused. */
+  Schema.TaggedStruct("rejected", {
+    step: Schema.Literals(["create-branch", "operation", "check", "merge"]),
+    /** Set for the `operation` step only. */
+    operationIndex: Schema.NullOr(NonNegativeInt),
     status: Schema.Int,
     message: Schema.NullOr(Schema.String),
   }),
@@ -122,6 +125,9 @@ export const CadBatchState = Schema.Union([
   Schema.TaggedStruct("ready-to-merge", { problems: Schema.Array(CadFeatureProblem) }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),
+  /** Main has the changes, and its features have not been read back yet. */
+  Schema.TaggedStruct("merged-unverified", mergedFields),
+  /** Main has the changes, and everything that rebuilt before still does. */
   Schema.TaggedStruct("merged", mergedFields),
   /** Main has the changes, and features in it that worked before now fail. */
   Schema.TaggedStruct("merged-broken", {

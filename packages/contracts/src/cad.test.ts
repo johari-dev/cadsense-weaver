@@ -8,7 +8,7 @@ import { WsRpcGroup } from "./rpc.ts";
 
 // Failures these guard against: a feature loses a field we do not type on its way to a client and
 // back, so Apply writes a damaged feature; the read route accepts a write before the user clicked
-// Apply; a path reaches another host or slips past the bridge's allowlist.
+// Apply, or the apply route takes a write for no particular account; a path reaches another host or slips past the bridge's allowlist.
 
 const updateDraft = WsRpcGroup.requests.get(CAD_WS_METHODS.updateDraft);
 if (updateDraft === undefined) throw new Error("cad.updateDraft is not registered");
@@ -38,6 +38,8 @@ const feature = {
   addedByAFutureVersion: { nested: [1, "two", { three: true }] },
 };
 
+const accountId = "0123456789abcdef01234567";
+
 describe("CAD contracts", () => {
   it("keeps every field of a feature across the RPC", () => {
     const payload = {
@@ -62,8 +64,9 @@ describe("CAD contracts", () => {
       );
 
     expect(accepts({ route: "read", method: "GET" })).toBe(true);
-    expect(accepts({ route: "apply", method: "GET" })).toBe(true);
-    expect(accepts({ route: "apply", method: "POST", body: { feature } })).toBe(true);
+    expect(accepts({ route: "apply", accountId, method: "GET" })).toBe(true);
+    expect(accepts({ route: "apply", accountId, method: "POST", body: { feature } })).toBe(true);
+    expect(accepts({ route: "apply", method: "POST", body: { feature } })).toBe(false);
     expect(accepts({ route: "read", method: "POST", body: { feature } })).toBe(false);
     expect(accepts({ route: "read", method: "DELETE" })).toBe(false);
   });

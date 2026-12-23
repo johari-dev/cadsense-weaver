@@ -92,19 +92,25 @@ const error = Schema.Union([CadError, EnvironmentAuthorizationError]);
 export const CadThreadInput = Schema.Struct({ threadId: ThreadId });
 export type CadThreadInput = typeof CadThreadInput.Type;
 
+const discardFields = {
+  /**
+   * The draft revision whose edits the user agreed to lose. Without it, replacing a draft that has
+   * edits fails with `draft-has-edits`. An edit made since, even mid-sync, fails with `draft-changed`.
+   */
+  discardRevision: Schema.optionalKey(NonNegativeInt),
+};
+
 export const CadImportInput = Schema.Struct({
   ...CadThreadInput.fields,
   /** The Part Studio's address in Onshape. */
   url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
-  /** Without it, replacing a local copy whose draft has edits fails with `draft-has-edits`. */
-  discardEdits: Schema.Boolean,
+  ...discardFields,
 });
 export type CadImportInput = typeof CadImportInput.Type;
 
 export const CadSyncInput = Schema.Struct({
   ...CadThreadInput.fields,
-  /** Without it, syncing over a draft that has edits fails with `draft-has-edits`. */
-  discardEdits: Schema.Boolean,
+  ...discardFields,
 });
 export type CadSyncInput = typeof CadSyncInput.Type;
 
