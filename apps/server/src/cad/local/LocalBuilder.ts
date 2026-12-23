@@ -22,6 +22,8 @@ export interface BuildEnded {
   readonly reason: Extract<CadLocalStop["reason"], "out-of-time" | "out-of-memory" | "crashed">;
   /** The feature it was building. Null when it was loading or making the model file. */
   readonly featureId: OnshapeFeatureId | null;
+  /** Every feature was built by then, none stopping it. */
+  readonly isBuilt: boolean;
 }
 
 export interface LocalBuilderOptions {
@@ -140,6 +142,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   const run = Effect.fnUntraced(function* (request: Omit<BuildRequest, "id">) {
     const id = ++lastId;
     let featureId: OnshapeFeatureId | null = null;
+    let isBuilt = false;
     /** A worker from an earlier build may have died since. That says nothing about this draft. */
     let mayBeDead = current !== null;
     let running = (current ??= yield* start);
@@ -173,12 +176,13 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
           featureId,
           errors: running.errors(),
         });
-        return { type: "ended", reason, featureId } satisfies BuildEnded;
+        return { type: "ended", reason, featureId, isBuilt } satisfies BuildEnded;
       }
       if (answer.type === "ready" || answer.id !== id) continue;
       mayBeDead = false;
       if (answer.type === "drawing") {
         featureId = null;
+        isBuilt = answer.isComplete;
         yield* SubscriptionRef.set(state, { buildingId: null });
         continue;
       }
@@ -200,7 +204,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         Effect.catch((error) =>
           Effect.logError("The local CAD rebuild could not start.", { error }).pipe(
             Effect.andThen(stop),
-            Effect.as<BuildEnded>({ type: "ended", reason: "crashed", featureId: null }),
+            Effect.as<BuildEnded>({
+              type: "ended",
+              reason: "crashed",
+              featureId: null,
+              isBuilt: false,
+            }),
           ),
         ),
       );

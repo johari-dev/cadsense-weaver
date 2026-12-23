@@ -6,25 +6,18 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
-import * as NodeWorkerThreads from "node:worker_threads";
 
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
 import { makeBuilder } from "./cad/local/buildDraft.ts";
+import { endWithParent } from "./cad/local/endWithParent.ts";
 import { shapeDifference } from "./cad/local/shapeDifference.ts";
 import type { BuildAnswer, BuildRequest, Comparison } from "./cad/local/workerMessages.ts";
 
 // Written at once, or the last line before a feature that never ends would not get out.
 const send = (answer: BuildAnswer) => NodeFS.writeSync(1, `${JSON.stringify(answer)}\n`);
 
-// Inside a feature that never ends, this process cannot notice that the server is gone. A thread can.
-new NodeWorkerThreads.Worker(
-  `const { workerData } = require("node:worker_threads");
-   setInterval(() => {
-     try { process.kill(workerData, 0); } catch { process.kill(process.pid, "SIGKILL"); }
-   }, 2_000);`,
-  { eval: true, workerData: process.ppid },
-).unref();
+endWithParent();
 
 const [stdDir] = process.argv.slice(2);
 const runtime = await FeatureScriptRuntime.withGeometry(
@@ -55,7 +48,7 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
 let id = 0;
 const build = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
-  onDrawing: () => send({ type: "drawing", id }),
+  onDrawing: (isComplete) => send({ type: "drawing", id, isComplete }),
 });
 
 const compare = (

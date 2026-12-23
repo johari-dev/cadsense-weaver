@@ -2426,6 +2426,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* milestonesIn(mirror);
       }
       expect(reads).toBe(3);
+    }),
+  );
 
   /** A sketch as Onshape lists it: what its constraint refers to is only an id. */
   const wordless = (featureId: string, edge = "JFB"): OnshapeFeature => ({

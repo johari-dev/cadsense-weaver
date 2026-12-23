@@ -651,12 +651,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return CadMirror.of({
-    saveMilestone,
-    readMilestone,
-    restoreMilestone,
-    milestones,
-
   const sketchText: CadMirror["Service"]["sketchText"] = Effect.fn("CadMirror.sketchText")(
     function* ({ threadId }) {
       const reading = readingText.get(threadId);
@@ -672,6 +666,10 @@ const make = Effect.gen(function* () {
   );
 
   return CadMirror.of({
+    saveMilestone,
+    readMilestone,
+    restoreMilestone,
+    milestones,
     sketchText,
     importPartStudio,
     startPart,

@@ -170,9 +170,17 @@ const startWorld = Effect.fn("startWorld")(function* (
         .pipe(Effect.tap((result) => Effect.sync(() => assert.isTrue(isResult(result))))),
     /** From now on Onshape's own shape is the one last built for this thread. */
     onshapeHas: Effect.fn("onshapeHas")(function* (threadId: ThreadId) {
-      const file = path.join(folder, "onshape.cadm");
+      // Named after its content, as the real ones are.
+      const file = path.join(folder, `onshape-${threadId}.cadm`);
       onshape = { path: file };
       yield* fs.writeFile(file, Buffer.from(saved.get(threadId)!.bytes, "base64"));
+    }),
+    /** Gives Onshape a model file with this in it, and says where it is. */
+    onshapeHasText: Effect.fn("onshapeHasText")(function* (text: string) {
+      const file = path.join(folder, "onshape-text.cadm");
+      onshape = { path: file };
+      yield* fs.writeFileString(file, text);
+      return file;
     }),
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
@@ -604,4 +612,45 @@ it.live(
         assert.isNull((yield* world.rebuild()).stop);
       }),
     ),
+);
+
+it.live("W3 a new model from Onshape under the same features is compared again", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+        [empty, bracket],
+      ]);
+      yield* world.rebuild(empty);
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(empty);
+      assert.isNull((yield* world.rebuild()).stop);
+
+      yield* world.onshapeHas(other);
+      yield* world.edit(mine, [thickness("20 mm")]);
+      assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+    }),
+  ),
+);
+
+it.live("W3 shows nothing when the comparison itself fails, and tries it again", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, bracket],
+      ]);
+      yield* world.rebuild(other);
+      const fs = yield* FileSystem.FileSystem;
+      const file = yield* world.onshapeHasText("not a model");
+      const failed = yield* world.rebuild();
+      assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
+      assert.isFalse(failed.hasModel);
+
+      yield* fs.writeFile(file, Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      yield* world.edit(mine, [thickness("20 mm")]);
+      assert.isNull((yield* world.rebuild()).stop);
+    }),
+  ),
 );
