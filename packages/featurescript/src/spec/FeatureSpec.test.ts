@@ -132,6 +132,18 @@ export const shapes = defineFeature(function(context is Context, id is Id, defin
             annotation { "Name" : "Width" }
             isLength(profile.width, LENGTH_BOUNDS);
         }
+        if (definition.finish == Finish.MATTE)
+        {
+            annotation { "Name" : "Grit" }
+            isReal(definition.grit, POSITIVE_REAL_BOUNDS);
+        }
+        else
+        {
+            annotation { "Name" : "Sheen" }
+            isReal(definition.sheen, POSITIVE_REAL_BOUNDS);
+        }
+        annotation { "Name" : "Clocking" }
+        isLength(definition.clocking, LENGTH_BOUNDS);
     }
     {
     });
@@ -140,6 +152,17 @@ export const shapes = defineFeature(function(context is Context, id is Id, defin
   const [spec] = featureSpecs(runtime.interpreter, module);
   const byId = new Map(spec!.inputs.map((input) => [input.id, input]));
 
+  it("lists both branches of a condition in order, then the inputs after it", () => {
+    expect(spec!.inputs.map(({ id, conditions }) => [id, conditions])).toEqual([
+      ["finish", []],
+      ["label", []],
+      ["scale", []],
+      ["profiles", []],
+      ["grit", ["definition.finish == Finish.MATTE"]],
+      ["sheen", ["!(definition.finish == Finish.MATTE)"]],
+      ["clocking", []],
+    ]);
+  });
   it("enum inputs default to the annotated member", () => {
     expect(byId.get("finish")!.kind).toBe("enum");
     expect(byId.get("finish")!.enumType?.members).toEqual(["MATTE", "GLOSS"]);
