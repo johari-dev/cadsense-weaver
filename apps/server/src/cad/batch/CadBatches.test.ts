@@ -2975,6 +2975,25 @@ scenario("GO trying again at once waits until a lost request can no longer arriv
   }),
 );
 
+scenario("AP a change is refused, and the check runs into a limit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(setValue("Boss", "depth", "#gone"), setValue("Vheight", "lengthValue", "35 mm")),
+    );
+    const error = new OnshapeBlockedError({ reason: "limited" });
+    onshape.interfere({ on: isListRead, fail: error });
+    yield* world.apply;
+    // While checking would mean that every change is on the branch.
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "onshape", error, during: "applying" },
+    });
+    yield* world.apply;
+    assert.deepEqual(causesOf((yield* world.settled).state), [["Boss", null]]);
+  }),
+);
+
 scenario("AP a change is refused, and the check is cut off", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -3113,6 +3132,34 @@ for (const [title, isTouched, isQuiet] of [
       const { first, left } = yield* mergeAfterMainMoved(world);
       assert.deepEqual(left, isTouched ? [first] : []);
     }),
+  );
+}
+
+for (const isTouched of [false, true]) {
+  scenario(
+    `M4 the check runs into a limit${isTouched ? ", and someone works in another tab until the user goes on" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(everyKind);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          onshape.interfere({
+            on: isListRead,
+            fail: new OnshapeBlockedError({ reason: "limited" }),
+          });
+          yield* world.apply;
+          assert.strictEqual((yield* world.settled).state._tag, "failed");
+        }
+        if (isTouched) yield* workInAnotherTab(onshape);
+        yield* world.restart;
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isTouched) return assert.strictEqual(state._tag, "ready-to-merge");
+        assert.deepEqual(state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "branch-changed" },
+        });
+      }),
   );
 }
 
@@ -3455,14 +3502,14 @@ scenario("the plain path makes the number of calls the scenarios above cut off",
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 18, () => undefined],
+  ["a batch that merges", 19, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 18 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 19 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -3479,7 +3526,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 18) {
+          if (saveCount === 19) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;

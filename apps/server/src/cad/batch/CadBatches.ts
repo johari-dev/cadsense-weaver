@@ -154,6 +154,8 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
+  /** The branch at the first look after our last write. Absent before that, and after another write. */
+  firstSeen: Schema.optionalKey(OnshapeMicroversionId),
   /** When contact was lost while applying, or the latest it can have been. Absent once that is settled. */
   lostAt: Schema.optionalKey(Schema.Number),
   /** What it answered to each add and update, by Onshape's feature id. The check rests on these. */
@@ -218,12 +220,13 @@ const encodeRecord = Schema.encodeEffect(StepRecordJson);
 const decodeRecord = Schema.decodeUnknownOption(StepRecordJson);
 
 /** The batch once that step is known. Unchanged by a record that is not its next one. */
-const withRecord = (saved: SavedBatch, record: StepRecord): SavedBatch => {
+const withRecord = (known: SavedBatch, record: StepRecord): SavedBatch => {
+  const { firstSeen: _seen, ...saved } = known;
   const { batch, landedSteps } = saved;
   const { batchId, branchId, index, result, version } = record;
   const isNext =
     batchId === batch.batchId && branchId === batch.branchWorkspaceId && index === landedSteps;
-  if (!isNext) return saved;
+  if (!isNext) return known;
   if (result._tag === "bar-moved") return { ...saved, versionAfter: version };
   const counted = { ...saved, landedSteps: landedSteps + 1 };
   if (result._tag === "not-applied") {
@@ -299,7 +302,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
-  const { versionAfter: _version, lostAt: _time, ...rest } = saved;
+  const { versionAfter: _version, firstSeen: _seen, lostAt: _time, ...rest } = saved;
   return {
     ...rest,
     batch: { ...batch, branchWorkspaceId: null, checkedAgainst: null, featureIds: {} },
@@ -1112,6 +1115,9 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
   ) {
     const microversionId = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (job.saved.firstSeen === undefined) {
+      yield* job.set({ ...job.saved, firstSeen: microversionId });
+    }
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     return { microversionId, now };
   });
@@ -1156,6 +1162,9 @@ const make = Effect.gen(function* () {
     // Settled first: whatever turns out not to be lost has to be stored as it was sent.
     const stillLost = yield* findLost(job, start, now.features);
     yield* verifyBranch(job, start, now, stillLost);
+    // This Part Studio is as sent, so someone has worked in another tab since. A merge would bring that along.
+    if (microversionId !== (saved.firstSeen ?? microversionId))
+      return yield* stopped("branch-changed");
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
 
@@ -1492,12 +1501,14 @@ const make = Effect.gen(function* () {
           ? mayHaveLanded(error)
           : error._tag === "OnshapeUnavailableError" && error.maybeSent;
         const { _tag } = job.saved.batch.state;
+        // The card says of a check that every change is on the branch. Not when Onshape has refused one.
+        const isAllSent = (job.saved.notApplied ?? []).length === 0;
         return isUnknown
           ? interrupted(merging() ? "merging" : "applying")
           : fail({
               _tag: "onshape",
               error,
-              during: _tag === "checking" || _tag === "merging" ? _tag : "applying",
+              during: _tag === "merging" || (_tag === "checking" && isAllSent) ? _tag : "applying",
             });
       }),
       // Saving itself may be what failed, so this only frees the batch in memory.
