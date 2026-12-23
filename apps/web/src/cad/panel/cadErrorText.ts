@@ -20,6 +20,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-feature":
       return resolve(msg("This edit is for a feature the draft no longer has."));
     case "invalid-edit":
+    case "reordered":
       return resolve(msg("This edit does not fit the draft's features."));
     case "unknown-version":
       return resolve(msg("That version of the draft is no longer available."));
@@ -34,6 +35,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "batch-in-progress":
       return resolve(msg("Merge or discard the changes you already applied first."));
     case "batch-not-ready":
+    case "already-merged":
+    case "edited-since-merge":
       return resolve(msg("These changes have moved on, so this can no longer be done."));
   }
 }

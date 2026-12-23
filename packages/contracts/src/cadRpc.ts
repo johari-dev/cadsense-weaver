@@ -55,7 +55,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "main-keeps-changing",
     "storage-failed",
     "no-model",
+    "reordered",
     "nothing-to-apply",
+    "already-merged",
+    "edited-since-merge",
     "batch-in-progress",
     "batch-not-ready",
   ]),
@@ -82,8 +85,14 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The local copy could not be read or saved on this computer.";
       case "no-model":
         return "This model is not ready to view.";
+      case "reordered":
+        return "The draft moves an existing feature, which Onshape's API cannot do. Move it back, or delete it and add a new one.";
       case "nothing-to-apply":
         return "The draft has no changes to apply.";
+      case "already-merged":
+        return "This draft's changes are already in Onshape. Sync before applying again.";
+      case "edited-since-merge":
+        return "The draft was edited after its earlier changes were applied, and those are now in Onshape. Syncing brings them in, but drops the newer edits.";
       case "batch-in-progress":
         return "Merge or discard the current batch first.";
       case "batch-not-ready":

@@ -84,6 +84,10 @@ export const CadFeatureProblem = Schema.Struct({
   featureId: OnshapeFeatureId,
   name: Schema.String,
   featureType: Schema.String,
+  /**
+   * As Onshape reports it, except that a new feature which silently lost a pick is an `ERROR` here
+   * and `OK` there.
+   */
   status: OnshapeFeatureStatus,
   /** Readable, null when Onshape gives no reason. */
   reason: Schema.NullOr(Schema.String),
@@ -127,15 +131,44 @@ export const CadBatchFailure = Schema.Union([
     status: Schema.Int,
     message: Schema.NullOr(Schema.String),
   }),
-  Schema.TaggedStruct("onshape", { error: OnshapeError }),
+  Schema.TaggedStruct("onshape", {
+    error: OnshapeError,
+    /**
+     * What it stopped. While `checking`, every change is on the branch and only the check could not
+     * run. Applying the same draft again goes on from there.
+     */
+    during: Schema.Literals(["applying", "checking", "merging"]),
+  }),
+  Schema.TaggedStruct("stopped", {
+    reason: Schema.Literals([
+      /** Main's rollback bar is not at the end, so features after it cannot be checked. */
+      "rolled-back",
+      /** Someone else deleted the temporary branch. */
+      "branch-missing",
+      /** Someone else edited the temporary branch. */
+      "branch-changed",
+      /** Onshape accepted every step, but the branch does not match the draft. */
+      "unexpected-result",
+      /**
+       * Onshape's feature list left out which geometry some picks refer to, as it sometimes does.
+       * Applying the same draft again reads it once more.
+       */
+      "picks-unreadable",
+    ]),
+  }),
 ]);
 export type CadBatchFailure = typeof CadBatchFailure.Type;
 
 const mergedFields = {
-  /** The main the merge really used. Someone saved in between if it is not the batch's `checkedAgainst`. */
-  mergedInto: OnshapeMicroversionId,
+  /** The main the merge really used, null when Onshape's answer was lost. */
+  mergedInto: Schema.NullOr(OnshapeMicroversionId),
   /** Main after the merge. */
   microversionId: OnshapeMicroversionId,
+  /**
+   * Main may hold more or less than what was checked: someone saved main or the branch around the
+   * merge, or Onshape's answer was lost.
+   */
+  unchecked: Schema.Boolean,
 };
 
 export const CadBatchState = Schema.Union([
@@ -162,7 +195,10 @@ export const CadBatchState = Schema.Union([
   Schema.TaggedStruct("failed", { failure: CadBatchFailure }),
   /** Contact was lost partway. What landed is unknown until Onshape is read again. */
   Schema.TaggedStruct("interrupted", { during: Schema.Literals(["applying", "merging"]) }),
-  Schema.TaggedStruct("discarded", {}),
+  Schema.TaggedStruct("discarded", {
+    /** A merge's answer was lost and main has changed since, so main may hold part of this batch. */
+    mayBeInMain: Schema.Boolean,
+  }),
 ]);
 export type CadBatchState = typeof CadBatchState.Type;
 

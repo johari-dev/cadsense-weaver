@@ -1,0 +1,271 @@
+import {
+  type CadPartStudioRef,
+  type OnshapeCall,
+  OnshapeBlockedError,
+  OnshapeFeature,
+  type OnshapeFeatureId,
+  OnshapeFeatureStatus,
+  OnshapeMicroversionId,
+  OnshapeUnavailableError,
+  type OnshapeUserId,
+  OnshapeVersionMismatchError,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import type * as OnshapeBridge from "../OnshapeBridge.ts";
+
+/** Onshape answered a call with a 4xx, so the call did nothing. */
+export class OnshapeRejected extends Schema.TaggedError<OnshapeRejected>()("OnshapeRejected", {
+  status: Schema.Int,
+  message: Schema.NullOr(Schema.String),
+}) {}
+
+export const isRejected = Schema.is(OnshapeRejected);
+
+const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
+
+const FeatureList = Schema.Struct({
+  features: Schema.Array(OnshapeFeature),
+  featureStates: Schema.Record(Schema.String, Schema.Struct({ featureStatus: Schema.String })),
+  rollbackIndex: Schema.Int,
+  isComplete: Schema.Literal(true),
+  sourceMicroversion: OnshapeMicroversionId,
+});
+
+/** A Part Studio's features. One without a state Onshape and we both know is `UNKNOWN`. */
+export interface BranchFeatures {
+  readonly features: ReadonlyArray<OnshapeFeature>;
+  readonly statuses: Readonly<Record<OnshapeFeatureId, OnshapeFeatureStatus>>;
+  /** False when features sit below the rollback bar. Those are not rebuilt, yet report `OK`. */
+  readonly isRolledToEnd: boolean;
+  /** The workspace's microversion this list belongs to. */
+  readonly microversionId: OnshapeMicroversionId;
+}
+
+const Workspace = Schema.Struct({
+  id: OnshapeWorkspaceId,
+  name: Schema.String,
+  /** A branch nobody has written to still has the microversion of the main it came from. */
+  microversion: OnshapeMicroversionId,
+});
+
+const MergeAnswer = Schema.Struct({
+  sourceDocumentMicroversionId: OnshapeMicroversionId,
+  parentDocumentMicroversionId: OnshapeMicroversionId,
+  resultDocumentMicroversionId: OnshapeMicroversionId,
+});
+
+const mapOf = <V extends Schema.Top>(value: V) =>
+  Schema.Struct({
+    value: Schema.Array(Schema.Struct({ key: Schema.Struct({ value: Schema.String }), value })),
+  });
+/** Each failed feature's evaluated `FeatureStatus`, by feature id. */
+const FailureReasons = Schema.Struct({
+  result: mapOf(mapOf(Schema.Struct({ value: Schema.Json }))),
+});
+const decodeNames = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ value: Schema.String })),
+);
+const decodeMessage = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
+
+const sentence = (code: string) => {
+  const words = code.replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** For reads a user action needs before it can change the batch. */
+export const refusedMeansBlocked = <A, E>(
+  effect: Effect.Effect<A, E | OnshapeRejected>,
+): Effect.Effect<A, E | OnshapeBlockedError> =>
+  Effect.catchIf(effect, isRejected, () =>
+    Effect.fail(new OnshapeBlockedError({ reason: "blocked" })),
+  );
+
+type ApplyCall = Omit<Extract<OnshapeCall, { readonly route: "apply" }>, "route" | "accountId">;
+
+/** The calls one batch may make. Those that write take the branch, except `merge`. */
+export const make = (input: {
+  readonly bridge: OnshapeBridge.OnshapeBridge["Service"];
+  readonly source: CadPartStudioRef;
+  readonly accountId: OnshapeUserId;
+  readonly apiVersion: string;
+}) => {
+  const { documentId, elementId, workspaceId: mainId } = input.source;
+  const workspaces = `/documents/d/${documentId}/workspaces`;
+  const studio = (workspaceId: OnshapeWorkspaceId) =>
+    `/partstudios/d/${documentId}/w/${workspaceId}/e/${elementId}`;
+
+  const send = Effect.fn("BatchOnshape.send")(function* (call: ApplyCall) {
+    const { status, headers, body } = yield* input.bridge.call({
+      ...call,
+      route: "apply",
+      accountId: input.accountId,
+    });
+    // The write may have landed even though its answer cannot be used.
+    if (status >= 500) return yield* new OnshapeUnavailableError({ maybeSent: true });
+    if (status < 200 || status >= 300) {
+      return yield* new OnshapeRejected({
+        status,
+        message: Option.getOrNull(Option.map(decodeMessage(body), ({ message }) => message)),
+      });
+    }
+    const actual = headers["x-api-version"];
+    if (actual !== undefined && actual !== input.apiVersion) {
+      return yield* new OnshapeVersionMismatchError({ expected: input.apiVersion, actual });
+    }
+    return body;
+  });
+
+  /** The branch's Part Studio. A batch that got hold of main's id must stop before it writes. */
+  const branchStudio = (branchId: OnshapeWorkspaceId) => {
+    if (branchId === mainId) throw new Error("A CAD batch tried to write to the main workspace.");
+    return studio(branchId);
+  };
+
+  const sendFor = <S extends Schema.Top & { readonly DecodingServices: never }>(
+    schema: S,
+    call: ApplyCall,
+  ) =>
+    send(call).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+      Effect.catchTags({
+        // Landed or not, an answer we cannot read proves nothing.
+        SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+      }),
+    );
+
+  const readFeatures = (workspaceId: OnshapeWorkspaceId) =>
+    sendFor(FeatureList, { method: "GET", path: `${studio(workspaceId)}/features` }).pipe(
+      Effect.map(
+        ({ features, featureStates, rollbackIndex, sourceMicroversion }): BranchFeatures => ({
+          features,
+          isRolledToEnd: rollbackIndex === features.length,
+          microversionId: sourceMicroversion,
+          statuses: Object.fromEntries(
+            features.map(({ featureId, suppressed }) => {
+              const status = featureStates[featureId]?.featureStatus;
+              const missing = suppressed === true ? "OK" : "UNKNOWN";
+              return [featureId, isFeatureStatus(status) ? status : missing];
+            }),
+          ),
+        }),
+      ),
+    );
+
+  return {
+    microversion: (workspaceId: OnshapeWorkspaceId) =>
+      sendFor(Schema.Struct({ microversion: OnshapeMicroversionId }), {
+        method: "GET",
+        path: `/documents/d/${documentId}/w/${workspaceId}/currentmicroversion`,
+      }).pipe(Effect.map(({ microversion }) => microversion)),
+
+    /** Onshape allows a user few of these, so a batch reads a list only where nothing else can tell. */
+    features: readFeatures,
+
+    findBranch: (name: string) =>
+      sendFor(Schema.Array(Workspace), { method: "GET", path: workspaces }).pipe(
+        Effect.map((all) => all.find((one) => one.name === name && one.id !== mainId)),
+      ),
+
+    createBranch: (name: string) =>
+      sendFor(Workspace, {
+        method: "POST",
+        path: workspaces,
+        body: { name, workspaceId: mainId },
+      }),
+
+    /** Succeeds when the branch is already gone. */
+    deleteBranch: (branchId: OnshapeWorkspaceId) =>
+      branchId === mainId
+        ? Effect.die(new Error("A batch tried to delete the main workspace."))
+        : send({ method: "DELETE", path: `${workspaces}/${branchId}` }).pipe(
+            Effect.catchIf(
+              (error) => error._tag === "OnshapeRejected" && error.status === 404,
+              () => Effect.void,
+            ),
+            Effect.asVoid,
+          ),
+
+    addFeature: (branchId: OnshapeWorkspaceId, { featureId: _ours, ...feature }: OnshapeFeature) =>
+      sendFor(Schema.Struct({ feature: OnshapeFeature }), {
+        method: "POST",
+        path: `${branchStudio(branchId)}/features`,
+        body: { btType: "BTFeatureDefinitionCall-1406", feature },
+      }).pipe(Effect.map((answer) => answer.feature)),
+
+    updateFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
+      send({
+        method: "POST",
+        path: `${branchStudio(branchId)}/features/updates`,
+        body: { btType: "BTUpdateFeaturesCall-1748", features: [feature] },
+      }),
+
+    deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
+      send({
+        method: "DELETE",
+        path: `${branchStudio(branchId)}/features/featureid/${encodeURIComponent(featureId)}`,
+      }),
+
+    /** New features go in at the rollback bar. */
+    moveRollbackBar: (branchId: OnshapeWorkspaceId, rollbackIndex: number) =>
+      send({
+        method: "POST",
+        path: `${branchStudio(branchId)}/features/rollback`,
+        body: { rollbackIndex },
+      }),
+
+    /**
+     * Why each feature failed. Changes nothing, although it is a POST. Onshape allows few of these, so
+     * one call covers them all.
+     */
+    failureReasons: (
+      workspaceId: OnshapeWorkspaceId,
+      featureIds: ReadonlyArray<OnshapeFeatureId>,
+    ) =>
+      sendFor(FailureReasons, {
+        method: "POST",
+        path: `${studio(workspaceId)}/featurescript`,
+        body: {
+          btType: "BTFeatureScriptEvalCall-2377",
+          script: `function(context is Context, queries) { var reasons = {}; for (var id in ${JSON.stringify(featureIds)}) { reasons[id] = getFeatureStatus(context, makeId(id)); } return reasons; }`,
+        },
+      }).pipe(
+        Effect.map(
+          ({ result }) =>
+            new Map(
+              result.value.map(({ key, value: status }) => {
+                const values = new Map(
+                  status.value.map((entry) => [entry.key.value, entry.value.value]),
+                );
+                const code = values.get("statusEnum");
+                const faulty = Option.getOrUndefined(decodeNames(values.get("faultyParameters")));
+                return [
+                  key.value,
+                  {
+                    reason: typeof code === "string" ? sentence(code) : null,
+                    parameterId: faulty?.[0]?.value ?? null,
+                  },
+                ];
+              }),
+            ),
+        ),
+      ),
+
+    merge: (branchId: OnshapeWorkspaceId) =>
+      sendFor(MergeAnswer, {
+        method: "POST",
+        path: `/documents/${documentId}/workspaces/${mainId}/merge`,
+        body: { type: "workspace", id: branchId },
+      }).pipe(
+        Effect.map((answer) => ({
+          mergedFrom: answer.sourceDocumentMicroversionId,
+          mergedInto: answer.parentDocumentMicroversionId,
+          microversionId: answer.resultDocumentMicroversionId,
+        })),
+      ),
+  };
+};
+export type BatchOnshape = ReturnType<typeof make>;

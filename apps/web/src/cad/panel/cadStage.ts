@@ -9,9 +9,12 @@ export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
 /** Names a batch in the state it was put away in, so that a later result shows again. */
 export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state._tag}`;
 
-/** Someone else's save went into the merge, so main may not hold the draft's version of everything. */
-export const isMixedMerge = ({ state, checkedAgainst }: CadBatch) =>
-  "mergedInto" in state && state.mergedInto !== checkedAgainst;
+/** Main may not hold the draft's version of everything, or may hold something nobody checked. */
+export const isMixedMerge = ({ state }: CadBatch) => "unchecked" in state && state.unchecked;
+
+/** Someone else's save went into the merge. Unknown, so false, when Onshape's answer was lost. */
+export const isSavedMeanwhile = ({ state, checkedAgainst }: CadBatch) =>
+  "mergedInto" in state && state.mergedInto !== null && state.mergedInto !== checkedAgainst;
 
 /** The batch the panel is about, or null when it is about the draft. */
 export function shownBatch(

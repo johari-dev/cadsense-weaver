@@ -17,7 +17,7 @@ import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText } from "./cadErrorText";
-import { isCopyBehind, isMixedMerge, isNewFailure } from "./cadStage";
+import { isCopyBehind, isMixedMerge, isSavedMeanwhile, isNewFailure } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -63,6 +63,7 @@ function useFailureTitle() {
       case "rejected":
         return rejectedTitle(failure.step);
       case "onshape":
+      case "stopped":
         return gt`The changes were not applied`;
     }
   };
@@ -543,6 +544,27 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           {props.notices}
         </Card>
       );
+    case "stopped":
+      return (
+        <Card
+          tone="error"
+          title={title}
+          buttons={
+            <>
+              {/* The others stay as they are however often they are tried. */}
+              {failure.reason === "picks-unreadable" ? (
+                <ResumeButton {...props} label={gt`Try again`} />
+              ) : null}
+              {back}
+            </>
+          }
+        >
+          <p>
+            <MainUnchanged />
+          </p>
+          {props.notices}
+        </Card>
+      );
   }
 }
 
@@ -762,7 +784,7 @@ export function CadBatchCard(props: BatchCardProps) {
 }
 
 const SavedMeanwhile = ({ batch }: Pick<BatchCardProps, "batch">) =>
-  isMixedMerge(batch) ? (
+  isSavedMeanwhile(batch) ? (
     <p className="text-warning-foreground">
       <T>
         Someone saved to Onshape just before the merge. Where you both changed the same thing, only

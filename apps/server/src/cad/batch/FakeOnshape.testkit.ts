@@ -1,0 +1,483 @@
+import {
+  type OnshapeCall,
+  type OnshapeError,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  type OnshapeFeatureStatus,
+  OnshapeMicroversionId,
+  type OnshapeResponse,
+  OnshapeUnavailableError,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+/**
+ * One Onshape document that behaves as the real service was observed to: merges that silently pick a
+ * side and answer 200, failed rebuilds behind a 200, ids that replace the caller's, readable picks
+ * frozen when their ids come back, and one document-wide microversion per workspace.
+ */
+
+export interface Studio {
+  readonly features: ReadonlyArray<OnshapeFeature>;
+  readonly rollbackIndex: number;
+}
+interface Workspace {
+  readonly id: OnshapeWorkspaceId;
+  readonly name: string;
+  readonly microversion: OnshapeMicroversionId;
+  readonly studio: Studio;
+  /** What the branch started from, for the three-way merge. */
+  readonly origin: Studio;
+}
+
+/** Interferes with the next call that matches, once. */
+export interface Interference {
+  readonly on: (call: OnshapeCall) => boolean;
+  readonly before?: Effect.Effect<void>;
+  readonly after?: Effect.Effect<void>;
+  /** `request` never arrives, `answer` is lost after the call took effect. */
+  readonly lose?: "request" | "answer";
+  /** Answers this without doing anything. */
+  readonly answer?: Partial<OnshapeResponse> & { readonly status: number };
+  readonly fail?: OnshapeError;
+}
+
+type Parameter = { readonly parameterId: string; readonly [key: string]: Schema.Json };
+const decodeParameters = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.StructWithRest(Schema.Struct({ parameterId: Schema.String }), [
+      Schema.Record(Schema.String, Schema.Json),
+    ]),
+  ),
+);
+const parametersOf = (feature: OnshapeFeature): ReadonlyArray<Parameter> =>
+  decodeParameters(feature.parameters ?? []);
+export const valueOf = (feature: OnshapeFeature | undefined, parameterId: string) => {
+  const parameter = feature && parametersOf(feature).find((one) => one.parameterId === parameterId);
+  return parameter?.expression ?? parameter?.value ?? parameter?.queries;
+};
+export const withParameter = (
+  feature: OnshapeFeature,
+  parameterId: string,
+  change: { readonly [key: string]: Schema.Json },
+): OnshapeFeature => ({
+  ...feature,
+  parameters: parametersOf(feature).map((one) =>
+    one.parameterId === parameterId ? { ...one, ...change } : one,
+  ),
+});
+
+const decodeFeatureCall = Schema.decodeUnknownSync(
+  Schema.Struct({ feature: Schema.Record(Schema.String, Schema.Json) }),
+);
+const decodeUpdateCall = Schema.decodeUnknownSync(
+  Schema.Struct({ features: Schema.Array(OnshapeFeature) }),
+);
+const decodeRollbackCall = Schema.decodeUnknownSync(Schema.Struct({ rollbackIndex: Schema.Int }));
+const decodeCreateCall = Schema.decodeUnknownSync(
+  Schema.Struct({ name: Schema.String, workspaceId: OnshapeWorkspaceId }),
+);
+const decodeMergeCall = Schema.decodeUnknownSync(Schema.Struct({ id: OnshapeWorkspaceId }));
+const decodeScriptCall = Schema.decodeUnknownSync(Schema.Struct({ script: Schema.String }));
+
+const decodeFeature = Schema.decodeUnknownSync(OnshapeFeature);
+const decodeIds = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+const text = (value: unknown) => JSON.stringify(value) ?? "";
+
+export const isAskWhy = (call: OnshapeCall) => call.path.endsWith("/featurescript");
+const isWrite = (call: OnshapeCall) => call.method !== "GET" && !isAskWhy(call);
+export const isListRead = (call: OnshapeCall) =>
+  call.method === "GET" && call.path.endsWith("/features");
+export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
+export const isAdd = (call: OnshapeCall) =>
+  call.method === "POST" && call.path.endsWith("/features");
+export const isUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
+export const isDeleteFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
+export const isCreateBranch = (call: OnshapeCall) =>
+  call.method === "POST" && call.path.endsWith("/workspaces");
+export const isDeleteBranch = (call: OnshapeCall) =>
+  call.method === "DELETE" && /\/workspaces\/[0-9a-f]{24}$/.test(call.path);
+
+export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
+  let counter = 0;
+  const nextHex = () => (++counter).toString(16).padStart(24, "0");
+  const nextMicroversion = () => OnshapeMicroversionId.make(nextHex());
+
+  const mainId = OnshapeWorkspaceId.make("a".repeat(24));
+  const workspaces = new Map<OnshapeWorkspaceId, Workspace>();
+  const interferences: Array<Interference> = [];
+  const events: Array<string> = [];
+  const calls: Array<OnshapeCall> = [];
+  const hiddenStates = new Set<string>();
+  const goneGeometry = new Set<string>();
+  let unreadLists = 0;
+  const forcedStates = new Map<string, OnshapeFeatureStatus>();
+  let onWrite: (call: OnshapeCall) => void = () => undefined;
+
+  /** What saving does to a feature: new node ids, filled-in ids, and frozen picks. */
+  const stored = (feature: { readonly [key: string]: Schema.Json }): Schema.JsonObject => {
+    const visit = (value: Schema.Json): Schema.Json => {
+      if (Array.isArray(value)) return value.map((item: Schema.Json) => visit(item));
+      if (typeof value !== "object" || value === null) return value;
+      const object = value as Schema.JsonObject;
+      const visited = Object.fromEntries(
+        Object.entries(object).map(([key, item]) => [key, visit(item)]),
+      );
+      const ids = object.deterministicIds;
+      const sentIds = Array.isArray(ids) && ids.length > 0;
+      const query = object.queryString;
+
+      // A pick by id alone gets a query of its own, except in a sketch.
+      if (sentIds && (typeof query !== "string" || query === "")) {
+        const isSketch = feature.featureType === "newSketch";
+        return {
+          ...visited,
+          nodeId: `M${nextHex()}`,
+          queryString: isSketch ? "" : `query=qCompressed(1.0,"made from ${ids.join()}",id);`,
+        };
+      }
+      if (typeof query !== "string" || query === "") {
+        return Array.isArray(ids) ? { ...visited, nodeId: `M${nextHex()}` } : visited;
+      }
+      return {
+        ...visited,
+        nodeId: `M${nextHex()}`,
+        queryString:
+          sentIds && !query.includes("qCompressed(")
+            ? `query=qCompressed(1.0,"frozen from ${query.replaceAll('"', "'")}",id);`
+            : query,
+        deterministicIds: sentIds ? ids : [`J${nextHex()}`],
+      };
+    };
+    return { ...(visit(feature) as Schema.JsonObject), nodeId: `M${nextHex()}` };
+  };
+
+  /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */
+  const resolved = (feature: OnshapeFeature, { isUnread } = { isUnread: false }) =>
+    decodeFeature(
+      JSON.parse(JSON.stringify(feature), (_key, value: unknown) => {
+        if (typeof value !== "object" || value === null || !("deterministicIds" in value)) {
+          return value;
+        }
+        const pick = JSON.stringify(value);
+        const isGone = isUnread || [...goneGeometry].some((geometry) => pick.includes(geometry));
+        return isGone ? { ...value, deterministicIds: [] } : value;
+      }),
+    );
+
+  const statusesOf = (studio: Studio) => {
+    const earlier = new Set<string>();
+    const variables = new Set<string>();
+    return new Map(
+      studio.features.map((feature): [string, OnshapeFeatureStatus] => {
+        const body = text(feature.parameters ?? []);
+        const references = [...body.matchAll(/makeId\(\\"([^"\\]+)\\"\)/g)].map(([, id]) => id!);
+        const used = [...body.matchAll(/"expression":"[^"]*#(\w+)/g)].map(([, name]) => name!);
+        const works =
+          references.every((id) => earlier.has(id)) &&
+          used.every((name) => variables.has(name)) &&
+          !body.includes("999 mm");
+        if (works) earlier.add(feature.featureId);
+        const variable = valueOf(feature, "name");
+        if (feature.featureType === "assignVariable" && typeof variable === "string") {
+          variables.add(variable);
+        }
+        return [
+          feature.featureId,
+          forcedStates.get(feature.name) ??
+            (works ? (body.includes("77 mm") ? "WARNING" : "OK") : "ERROR"),
+        ];
+      }),
+    );
+  };
+
+  const save = (workspace: Workspace, studio: Studio) => {
+    const next = { ...workspace, studio, microversion: nextMicroversion() };
+    workspaces.set(workspace.id, next);
+    return next;
+  };
+
+  const start: Studio = {
+    features: initial.map((feature) => stored(feature) as OnshapeFeature),
+    rollbackIndex: initial.length,
+  };
+  const create = (
+    id: OnshapeWorkspaceId,
+    name: string,
+    from: Studio,
+    at: OnshapeMicroversionId,
+  ) => {
+    const workspace = { id, name, microversion: at, studio: from, origin: from };
+    workspaces.set(id, workspace);
+    return workspace;
+  };
+  create(mainId, "Main", start, nextMicroversion());
+
+  /** Field by field, the branch winning ties and any deletion winning outright. Never complains. */
+  const merged = (main: Studio, branch: Workspace): Studio => {
+    const find = (studio: Studio, id: string) =>
+      studio.features.find((feature) => feature.featureId === id);
+    const features = main.features.flatMap((ours) => {
+      const theirs = find(branch.studio, ours.featureId);
+      const origin = find(branch.origin, ours.featureId);
+      if (theirs === undefined) return origin === undefined ? [ours] : [];
+      if (origin === undefined) return [theirs];
+      const parameters = parametersOf(ours).map((parameter) => {
+        const id = parameter.parameterId;
+        const changed = text(valueOf(theirs, id)) !== text(valueOf(origin, id));
+        return changed
+          ? (parametersOf(theirs).find((one) => one.parameterId === id) ?? parameter)
+          : parameter;
+      });
+      const suppressed = theirs.suppressed !== origin.suppressed ? theirs : ours;
+      const { name } = theirs.name !== origin.name ? theirs : ours;
+      return [{ ...ours, name, suppressed: suppressed.suppressed ?? false, parameters }];
+    });
+    branch.studio.features.forEach((feature, index) => {
+      if (find(branch.origin, feature.featureId) || find(main, feature.featureId)) return;
+      const previous = branch.studio.features[index - 1];
+      const at = features.findIndex((one) => one.featureId === previous?.featureId);
+      features.splice(at === -1 && previous !== undefined ? features.length : at + 1, 0, feature);
+    });
+    return { features, rollbackIndex: features.length };
+  };
+
+  const ok = (body?: unknown): OnshapeResponse => ({
+    status: 200,
+    headers: { "x-api-version": "v17" },
+    ...(body === undefined ? {} : { body }),
+  });
+  const refuse = (status: number, message: string): OnshapeResponse => ({
+    status,
+    headers: { "x-api-version": "v17" },
+    body: { message, status },
+  });
+
+  const perform = (call: OnshapeCall): OnshapeResponse => {
+    const body = "body" in call ? call.body : undefined;
+    if (isCreateBranch(call)) {
+      const { name, workspaceId } = decodeCreateCall(body);
+      const from = workspaces.get(workspaceId)!;
+      return ok(create(OnshapeWorkspaceId.make(nextHex()), name, from.studio, from.microversion));
+    }
+    if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
+
+    const id = /\/(?:w|workspaces)\/([0-9a-f]{24})/.exec(call.path)?.[1];
+    const workspace = workspaces.get(OnshapeWorkspaceId.make(id ?? ""));
+    if (workspace === undefined) return refuse(404, "Not found.");
+    const { studio } = workspace;
+
+    if (call.path.endsWith("/currentmicroversion")) {
+      return ok({ microversion: workspace.microversion });
+    }
+    if (isDeleteBranch(call)) {
+      workspaces.delete(workspace.id);
+      return ok();
+    }
+    if (isMerge(call)) {
+      const branch = workspaces.get(decodeMergeCall(body).id);
+      if (branch === undefined) return refuse(404, "Not found.");
+      const result = save(workspace, merged(studio, branch));
+      return ok({
+        overwrittenElements: [],
+        sourceDocumentMicroversionId: branch.microversion,
+        parentDocumentMicroversionId: workspace.microversion,
+        resultDocumentMicroversionId: result.microversion,
+      });
+    }
+    if (isAskWhy(call)) {
+      const { script } = decodeScriptCall(body);
+      const asked = decodeIds(/ in (\[.*?\])\)/.exec(script)?.[1]);
+      const status = {
+        value: [
+          { key: { value: "statusEnum" }, value: { value: "EXTRUDE_NO_SELECTED_REGION" } },
+          { key: { value: "faultyParameters" }, value: { value: [{ value: "entities" }] } },
+        ],
+      };
+      return ok({ result: { value: asked.map((id) => ({ key: { value: id }, value: status })) } });
+    }
+    if (isAdd(call)) {
+      const { feature } = decodeFeatureCall(body);
+      const added = {
+        ...stored(feature),
+        featureId: OnshapeFeatureId.make(`F${nextHex()}/+0`),
+      } as OnshapeFeature;
+      const next = {
+        features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
+        rollbackIndex: studio.rollbackIndex + 1,
+      };
+      save(workspace, next);
+      const featureStatus = statusesOf(next).get(added.featureId);
+      return ok({ feature: resolved(added), featureState: { featureStatus, inactive: false } });
+    }
+    if (isUpdate(call)) {
+      const { features } = decodeUpdateCall(body);
+      const update = features[0]!;
+      const variables = new Set(studio.features.map((feature) => valueOf(feature, "name")));
+      const unknown = [...text(update.parameters).matchAll(/"expression":"[^"]*#(\w+)/g)].find(
+        ([, name]) => !variables.has(name),
+      );
+      if (unknown) return refuse(400, "A parameter does not match its feature spec");
+      const next = {
+        ...studio,
+        features: studio.features.map((feature) =>
+          feature.featureId === update.featureId ? (stored(update) as OnshapeFeature) : feature,
+        ),
+      };
+      save(workspace, next);
+      return ok({ features: [update] });
+    }
+    if (call.path.endsWith("/features/rollback")) {
+      const { rollbackIndex } = decodeRollbackCall(body);
+      save(workspace, { ...studio, rollbackIndex });
+      return ok({});
+    }
+    if (isDeleteFeature(call)) {
+      const featureId = decodeURIComponent(call.path.split("/featureid/")[1]!);
+      const index = studio.features.findIndex((feature) => feature.featureId === featureId);
+      if (index === -1) return refuse(404, "Not found.");
+      save(workspace, {
+        features: studio.features.toSpliced(index, 1),
+        rollbackIndex: Math.min(studio.rollbackIndex, studio.features.length - 1),
+      });
+      return ok({});
+    }
+    if (call.path.endsWith("/features")) {
+      const states = [...statusesOf(studio)].filter(([key]) => !hiddenStates.has(key));
+      const isUnread = unreadLists > 0;
+      if (isUnread) unreadLists -= 1;
+      return ok({
+        ...studio,
+        features: studio.features.map((feature) => resolved(feature, { isUnread })),
+        isComplete: true,
+        featureStates: Object.fromEntries(
+          states.map(([key, featureStatus]) => [key, { featureStatus, inactive: false }]),
+        ),
+        sourceMicroversion: workspace.microversion,
+      });
+    }
+    return refuse(400, `The stand-in does not know ${call.method} ${call.path}`);
+  };
+
+  const describe = (call: OnshapeCall) => {
+    const where = call.path.includes(mainId) ? "main" : "branch";
+    if (isCreateBranch(call)) return "create the temporary branch";
+    if (isDeleteBranch(call)) return `delete workspace (${where})`;
+    if (isMerge(call)) return "MERGE the branch into main";
+    if (isAdd(call)) return `add a feature (${where})`;
+    if (isUpdate(call)) return `update a feature (${where})`;
+    if (isDeleteFeature(call)) return `delete a feature (${where})`;
+    if (call.path.endsWith("/rollback")) return `move the rollback bar (${where})`;
+    if (isAskWhy(call)) return `ask why features failed (${where})`;
+    if (call.path.endsWith("/features")) return `read every feature (${where})`;
+    if (call.path.endsWith("/currentmicroversion")) return `read the microversion (${where})`;
+    return "list workspaces";
+  };
+
+  const call = (request: OnshapeCall): Effect.Effect<OnshapeResponse, OnshapeError> =>
+    Effect.gen(function* () {
+      calls.push(request);
+      if (isWrite(request)) onWrite(request);
+      const at = interferences.findIndex((one) => one.on(request));
+      const [interference] = at === -1 ? [] : interferences.splice(at, 1);
+      const log = (result: string) => events.push(`Weaver: ${describe(request)} -> ${result}`);
+      if (interference?.before) yield* interference.before;
+      if (interference?.fail) {
+        log(`refused, ${interference.fail._tag}`);
+        return yield* interference.fail;
+      }
+      if (interference?.lose === "request") {
+        log("connection lost (it never arrived)");
+        return yield* new OnshapeUnavailableError({ maybeSent: true });
+      }
+      const answered = interference?.answer;
+      const response = answered ? { headers: {}, ...answered } : perform(request);
+      if (interference?.lose === "answer") log("connection lost (it took effect)");
+      else log(String(response.status));
+      if (interference?.after) yield* interference.after;
+      if (interference?.lose === "answer") {
+        return yield* new OnshapeUnavailableError({ maybeSent: true });
+      }
+      return response;
+    });
+
+  /** Someone else working in Onshape. */
+  const edit = (
+    workspaceId: OnshapeWorkspaceId,
+    what: string,
+    change: (features: ReadonlyArray<OnshapeFeature>) => ReadonlyArray<OnshapeFeature>,
+  ) => {
+    const workspace = workspaces.get(workspaceId)!;
+    const features = change(workspace.studio.features);
+    save(workspace, { features, rollbackIndex: features.length });
+    events.push(`Someone else: ${what}`);
+  };
+
+  return {
+    mainId,
+    call,
+    calls,
+    events,
+    edit,
+    interfere: (interference: Interference) => void interferences.push(interference),
+    clearInterference: () => void interferences.splice(0),
+    beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
+    workspace: (id: OnshapeWorkspaceId) => workspaces.get(id),
+    branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId),
+    addWorkspace: (name: string) => {
+      const main = workspaces.get(mainId)!;
+      return create(OnshapeWorkspaceId.make(nextHex()), name, main.studio, main.microversion);
+    },
+    removeWorkspace: (id: OnshapeWorkspaceId) => {
+      workspaces.delete(id);
+      events.push("Someone else: deletes the temporary branch");
+    },
+    main: () => workspaces.get(mainId)!,
+    setRollback: (id: OnshapeWorkspaceId, rollbackIndex: number) => {
+      const workspace = workspaces.get(id)!;
+      save(workspace, { ...workspace.studio, rollbackIndex });
+      events.push(
+        `Someone else: leaves the rollback bar at ${rollbackIndex} (${id === mainId ? "main" : "branch"})`,
+      );
+    },
+    /** Onshape reports other ids for a feature's picks, as an earlier edit can cause. */
+    renumberIds: (name: string) => {
+      for (const workspace of workspaces.values()) {
+        const features = workspace.studio.features.map((feature) =>
+          feature.name === name
+            ? decodeFeature(
+                JSON.parse(
+                  JSON.stringify(feature).replaceAll(
+                    /"deterministicIds":\["\w+"\]/g,
+                    `"deterministicIds":["${nextHex()}"]`,
+                  ),
+                ),
+              )
+            : feature,
+        );
+        workspaces.set(workspace.id, { ...workspace, studio: { ...workspace.studio, features } });
+      }
+    },
+    /** From now on nothing is left of this geometry. Features that also pick something else still say OK. */
+    removeGeometry: (geometry: string) => {
+      goneGeometry.add(geometry);
+      events.push(`Onshape: nothing is left of ${geometry}`);
+    },
+    restoreGeometry: (geometry: string) => {
+      goneGeometry.delete(geometry);
+      events.push(`Onshape: ${geometry} is back`);
+    },
+    /** The next list comes back with no ids at all, as one recorded list did for an unchanged model. */
+    answerNextListUnread: () => void (unreadLists += 1),
+    hideState: (id: string) => void hiddenStates.add(id),
+    forceState: (name: string, status: OnshapeFeatureStatus) => void forcedStates.set(name, status),
+    /** What a sync would save about main. */
+    reportedStatuses: () =>
+      Object.fromEntries(
+        [...statusesOf(workspaces.get(mainId)!.studio)].filter(([id]) => !hiddenStates.has(id)),
+      ),
+  };
+};
+export type FakeOnshape = ReturnType<typeof makeFakeOnshape>;
