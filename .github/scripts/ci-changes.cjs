@@ -24,6 +24,7 @@ const RUST = /^native\/resource-monitor\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
+  t3: ["@t3tools/client-runtime"],
   "@t3tools/scripts": ["@t3tools/desktop", "@t3tools/web", "t3", "@t3tools/provider-cursor"],
 };
 // The server bundles the web build without importing it.
