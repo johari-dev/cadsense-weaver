@@ -45,10 +45,14 @@ const CIRCLE = EDGES.length;
 /**
  * A model file in which every part is the same 10 mm cube, so they are all instances of one mesh.
  * Each cube also has a circular edge of radius 3 mm on its top face. With `bent`, a cube has two
- * faces of three sides each instead of six flat ones.
+ * faces of three sides each instead of six flat ones. `depth` is how far it reaches along Y.
  */
-function cubes(parts: ReadonlyArray<TestPart>, bent = false): ArrayBuffer {
-  const place = (corner: number) => CORNERS[corner]!.map((v) => (v - 0.5) * 0.01);
+function cubes(
+  parts: ReadonlyArray<TestPart>,
+  { bent = false, depth = 0.01 }: { bent?: boolean; depth?: number } = {},
+): ArrayBuffer {
+  const size = [0.01, depth, 0.01];
+  const place = (corner: number) => CORNERS[corner]!.map((v, axis) => (v - 0.5) * size[axis]!);
   const positions = SIDES.flatMap((side) => side.flatMap(place));
   const normals = SIDES.flatMap((_, side) => {
     const normal = [0, 0, 0, 0];
@@ -295,7 +299,7 @@ it("says which features made a picked face, and which way it faces if it is flat
   viewer.setPickMode("part");
   expect(await pickAt(210, 145)).toMatchObject({ kind: "part", featureIds: [], normal: null });
 
-  await viewer.load("bent", cubes(THREE_CUBES.slice(0, 1), true));
+  await viewer.load("bent", cubes(THREE_CUBES.slice(0, 1), { bent: true }));
   await viewer.show("bent", FRONT_CAMERA);
   viewer.setPickMode("geometry");
   expect(await pickAt(210, 145)).toMatchObject({ kind: "face", id: "near-face0", normal: null });
@@ -432,6 +436,33 @@ it("finds every face and edge in sight inside an outline, and nothing hidden", a
   viewer.resume();
   viewer.release("cubes");
   expect(await idsIn(box(0, 0, 400, 300))).toEqual([]);
+});
+
+it("does not see a block's edges through the thin sheet in front of it", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  // Half a thousandth of the distance to the eye, and far less than a pixel is wide there.
+  const depth = 0.00006;
+  const parts = [
+    { id: "sheet", at: [0, 0, 0] as const, color: RED },
+    { id: "block", at: [0.005, depth, 0] as const, color: GREEN },
+  ];
+  await viewer.load("sheet", cubes(parts, { depth }));
+  await viewer.show("sheet", { ...FRONT_CAMERA, target: [0, 0, 0] });
+  const box = [
+    { x: 190, y: 140 },
+    { x: 215, y: 140 },
+    { x: 215, y: 160 },
+    { x: 190, y: 160 },
+  ];
+  expect((await viewer.pickInside(box)).map(({ id }) => id)).toEqual([`sheet-face${FRONT}`]);
+});
+
+it("copes with a scribble that crosses every row thousands of times", async () => {
+  using opened = await openCubes();
+  const scribble = Array.from({ length: 3000 }, (_, i) => ({ x: i * 0.132, y: i % 2 ? 299 : 1 }));
+  const found = await opened.viewer.pickInside(scribble);
+  expect(found.map(({ id }) => id)).toContain(`near-face${FRONT}`);
 });
 
 it("has no place for points while exploded, and says when that changes", async () => {

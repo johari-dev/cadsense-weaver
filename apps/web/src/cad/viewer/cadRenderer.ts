@@ -7,6 +7,7 @@ import {
   entityRange,
   partCorners,
   sampleModel,
+  SIGHT_SLACK,
   type CadEntity,
   type CadGeometry,
 } from "./cadGeometry";
@@ -439,20 +440,27 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     }
   }
 
-  // What the shadow textures currently hold, and where.
-  let shadows: ReturnType<typeof drawShadows> | null = null;
-  function drawShadows(model: CadGpuModel, explode: number) {
-    const { size, contactSize, shadowMap, shadowBuffer, contacts, contactBuffers } =
-      (shadowTargets ??= createShadowTargets());
+  /** The box around a model as exploded, and the height of the floor under it. */
+  function measureModel({ geometry }: CadGpuModel, explode: number) {
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    for (const corner of partCorners(model.geometry, explode))
+    for (const corner of partCorners(geometry, explode))
       for (const axis of [0, 1, 2] as const) {
         min[axis] = Math.min(min[axis], corner[axis]);
         max[axis] = Math.max(max[axis], corner[axis]);
       }
     const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
     const radius = Math.max(1e-6, Math.hypot(...subtract(max, min)) / 2);
+    return { min, max, center, radius, floor: min[2] - radius * 0.003 };
+  }
+
+  // What the shadow textures currently hold, and where.
+  let shadows: ReturnType<typeof drawShadows> | null = null;
+  function drawShadows(model: CadGpuModel, explode: number) {
+    const { size, contactSize, shadowMap, shadowBuffer, contacts, contactBuffers } =
+      (shadowTargets ??= createShadowTargets());
+    const bounds = measureModel(model, explode);
+    const { min, max, center, radius, floor } = bounds;
     const drawDepth = (matrix: Float32Array) => {
       const at = use("depth");
       gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
@@ -481,7 +489,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.disable(gl.DEPTH_TEST);
 
     // The contact shadow is how low the model hangs over each spot of the floor, blurred.
-    const floor = min[2] - radius * 0.003;
     const reach = Math.max(max[0] - min[0], max[1] - min[1], 1e-6) * 0.85;
     const height = Math.max(max[2] - floor, 1e-6) / 2;
     gl.bindFramebuffer(gl.FRAMEBUFFER, contactBuffers[0]!);
@@ -518,12 +525,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       contact: contacts[0]!,
       model,
       explode,
-      min,
-      max,
-      center,
-      radius,
+      bounds,
       matrix,
-      floor,
       reach,
     };
   }
@@ -597,39 +600,36 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return { model, explode, highlights, faces, lines, occluded };
   }
 
-  /** How a camera sees a model, with its shadows ready. */
+  /** How a camera sees a model with these bounds. */
   function lookAt(
-    model: CadGpuModel,
+    { geometry }: CadGpuModel,
+    { min, max, center, radius, floor }: ReturnType<typeof measureModel>,
     camera: CadCamera,
-    explode: number,
-    { width, height }: { width: number; height: number },
+    aspect: number,
   ) {
-    if (shadows?.model !== model || shadows.explode !== explode)
-      shadows = drawShadows(model, explode);
-    const aspect = width / height;
     const { eye, up, back } = cameraFrame(camera);
-    const floorRadius = model.geometry.diagonal * (CAD_LOOK.floor?.radius ?? 0);
-    const away = Math.hypot(...subtract(eye, shadows.center));
-    const far = away + Math.max(shadows.radius, floorRadius * Math.SQRT2) * 1.05;
+    const floorRadius = geometry.diagonal * (CAD_LOOK.floor?.radius ?? 0);
+    const away = Math.hypot(...subtract(eye, center));
+    const far = away + Math.max(radius, floorRadius * Math.SQRT2) * 1.05;
     // As far out as the model and the floor in view allow, because depth is then most precise.
     let nearest = Infinity;
-    for (const x of [shadows.min[0], shadows.max[0]])
-      for (const y of [shadows.min[1], shadows.max[1]])
-        for (const z of [shadows.min[2], shadows.max[2]])
+    for (const x of [min[0], max[0]])
+      for (const y of [min[1], max[1]])
+        for (const z of [min[2], max[2]])
           nearest = Math.min(nearest, dot(subtract(eye, [x, y, z]), back));
-    const aboveFloor = eye[2] - shadows.floor;
+    const aboveFloor = eye[2] - floor;
     // The floor comes closest at the bottom of the picture.
     const drop = back[2] + up[2] * TAN_HALF_FOV;
     if (floorRadius > 0 && aboveFloor > 0 && drop > 0)
       nearest = Math.min(nearest, aboveFloor / drop);
     const near = Math.max(nearest * 0.99, camera.distance * 0.005);
     const matrix = viewProjection(camera, aspect, near, far);
-    return { shadows, eye, aspect, floorRadius, near, far, matrix };
+    return { eye, floorRadius, near, far, matrix };
   }
 
   /**
    * Which corners of which parts are in sight inside an area, given as runs of pixels per row, from
-   * the bottom of the picture. Draws numbers instead of colors, so not even a sliver is missed.
+   * the bottom of the picture. Draws numbers instead of colors, one for the center of every pixel.
    */
   function look(
     model: CadGpuModel,
@@ -637,11 +637,22 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     { width, height }: { width: number; height: number },
     rows: ReadonlyArray<{ y: number; from: number; to: number }>,
   ) {
-    const left = Math.min(...rows.map(({ from }) => from));
-    const bottom = Math.min(...rows.map(({ y }) => y));
-    const wide = Math.max(...rows.map(({ to }) => to)) - left;
-    const tall = Math.max(...rows.map(({ y }) => y)) + 1 - bottom;
-    const { matrix, eye } = lookAt(model, camera, explode, { width, height });
+    let [left, right, bottom, top] = [width, 0, height, 0];
+    for (const { y, from, to } of rows) {
+      left = Math.min(left, from);
+      right = Math.max(right, to);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y + 1);
+    }
+    const [wide, tall] = [right - left, top - bottom];
+    let pixels: Uint32Array<ArrayBuffer>;
+    try {
+      pixels = new Uint32Array(wide * tall * 4);
+    } catch {
+      throw new CadViewerError({ reason: "out-of-memory" });
+    }
+    const bounds = measureModel(model, explode);
+    const { matrix, eye } = lookAt(model, bounds, camera, width / height);
     const numbers = texture(wide, tall, gl.RG32UI);
     const depth = texture(wide, tall, gl.DEPTH24_STENCIL8);
     const buffer = framebuffer(numbers, null);
@@ -664,29 +675,29 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
     gl.uniform1f(at("explode"), explode);
     gl.uniform3f(at("eye"), ...eye);
-    const pixels = new Uint32Array(wide * tall * 4);
+    gl.uniform1f(at("nudge"), 0);
+    const drawNumbers = (batches: ReadonlyArray<Batch>, mode: number) => {
+      for (const batch of batches) {
+        gl.uniform1i(at("firstPart"), batch.first);
+        drawBatches([batch], mode);
+      }
+    };
     /** How many pixels show each corner of each part. */
     const see = (batches: ReadonlyArray<Batch>, mode: number) => {
       if (batches.length === 0) return [];
       gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
-      const drawNumbers = () => {
-        for (const batch of batches) {
-          gl.uniform1i(at("firstPart"), batch.first);
-          drawBatches([batch], mode);
-        }
-      };
-      // At an outline the front of a part is as deep as its back, which rounding must not favor.
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      drawNumbers();
       if (mode === gl.TRIANGLES) {
+        // At an outline the front of a part is as deep as its back, which rounding must not favor.
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        drawNumbers(batches, mode);
         gl.cullFace(gl.FRONT);
         gl.enable(gl.POLYGON_OFFSET_FILL);
         gl.polygonOffset(0, 16);
-        drawNumbers();
+        drawNumbers(batches, mode);
         gl.disable(gl.POLYGON_OFFSET_FILL);
-      }
-      gl.disable(gl.CULL_FACE);
+        gl.disable(gl.CULL_FACE);
+      } else drawNumbers(batches, mode);
       gl.readPixels(0, 0, wide, tall, gl.RGBA_INTEGER, gl.UNSIGNED_INT, pixels);
       const seen = new Map<number, Map<number, number>>();
       const count = (instance: number, corner: number, more: number) => {
@@ -709,14 +720,25 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       count(instance, corner, same);
       return [...seen].map(([index, corners]) => ({ part: model.partOf[index]!, corners }));
     };
-    // In the picture's own order: edges show through see-through surfaces, and so do solid ones.
-    gl.uniform1f(at("nudge"), 0);
-    const solid = see(model.opaque, gl.TRIANGLES);
-    // An edge is as deep as the faces beside it. A pixel's width toward the eye, it wins over them.
-    gl.uniform1f(at("nudge"), (2 * TAN_HALF_FOV) / height);
-    // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
-    // second look keeps the first one at every pixel instead.
+    // Solid faces show through see-through ones, so both count.
+    const faces = [...see(model.opaque, gl.TRIANGLES), ...see(model.translucent, gl.TRIANGLES)];
+
+    // Edges show through those too, so only solid faces hide them. As in the picture, faces sit back
+    // by their slope, because an edge is as deep as the faces beside it. The rest is rounding.
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.colorMask(false, false, false, false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1, 1);
+    drawNumbers(model.opaque, gl.TRIANGLES);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    // Then the edges themselves, so that one hides those behind it.
+    gl.uniform1f(at("nudge"), SIGHT_SLACK);
+    drawNumbers(model.edges, gl.LINES);
+    gl.colorMask(true, true, true, true);
     gl.depthMask(false);
+    // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
+    // second look keeps the first one at every pixel instead. Rounding must not tell them apart.
+    gl.uniform1f(at("nudge"), 2 * SIGHT_SLACK);
     const last = see(model.edges, gl.LINES);
     gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.EQUAL, 0, 0xff);
@@ -724,11 +746,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const first = see(model.edges, gl.LINES);
     gl.disable(gl.STENCIL_TEST);
     gl.depthMask(true);
-    gl.uniform1f(at("nudge"), 0);
-    const seeThrough = see(model.translucent, gl.TRIANGLES);
     gl.disable(gl.DEPTH_TEST);
+    // Whatever went wrong on the way left the numbers at zero, which would read as an empty area.
+    checkMemory(free);
     free();
-    return { faces: [...solid, ...seeThrough], edges: [first, last] };
+    if (gl.isContextLost()) throw new CadViewerError({ reason: "lost" });
+    return { faces, edges: [first, last] };
   }
 
   /** Draws one frame. The size is in device pixels, `ratio` of them per CSS pixel. */
@@ -749,15 +772,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     )
       highlighted = writeHighlights(model, explode, highlights);
 
-    const { shadows, eye, aspect, floorRadius, near, far, matrix } = lookAt(
-      model,
-      camera,
-      explode,
-      {
-        width,
-        height,
-      },
-    );
+    if (shadows?.model !== model || shadows.explode !== explode)
+      shadows = drawShadows(model, explode);
+    const { bounds } = shadows;
+    const aspect = width / height;
+    const { eye, floorRadius, near, far, matrix } = lookAt(model, bounds, camera, aspect);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
     gl.viewport(0, 0, width, height);
@@ -797,10 +816,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     };
     drawFaces(false);
 
-    if (CAD_LOOK.floor && eye[2] > shadows.floor) {
+    if (CAD_LOOK.floor && eye[2] > bounds.floor) {
       const at = use("floor");
       gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
-      gl.uniform4f(at("disc"), shadows.center[0], shadows.center[1], shadows.floor, floorRadius);
+      gl.uniform4f(at("disc"), bounds.center[0], bounds.center[1], bounds.floor, floorRadius);
       gl.uniform1f(at("contactScale"), floorRadius / shadows.reach);
       bindTexture(0, shadows.contact, at("contact"));
       gl.bindVertexArray(empty);
@@ -912,7 +931,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   };
 
   // The graphics driver finishes a program only when something is drawn with it, which takes much
-  // longer than a frame. Drawing a sample in every way now keeps that out of the first picture. It
+  // longer than a frame. Drawing a sample in every way a picture does now keeps that out of the first picture. It
   // needs textures of the right kinds, not of the right sizes.
   let sample: CadGpuModel | null = null;
   try {

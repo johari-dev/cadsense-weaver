@@ -204,7 +204,9 @@ export function pixelsInside(
       if (turns === 0 || !next) continue;
       const from = Math.max(0, Math.ceil(x - 0.5));
       const to = Math.min(width, Math.ceil(next.x - 0.5));
-      if (from < to) rows.push({ y, from, to });
+      const last = rows.at(-1);
+      if (last?.y === y && last.to >= from) last.to = Math.max(last.to, to);
+      else if (from < to) rows.push({ y, from, to });
     }
   }
   return rows;

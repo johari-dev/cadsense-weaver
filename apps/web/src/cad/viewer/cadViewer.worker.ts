@@ -318,7 +318,6 @@ function answer(message: CadViewerCall) {
       if (!onCanvas || !rows?.length) return post({ type: "answer", call, output: [] });
       const { model, size: drawn } = onCanvas;
       const output = describeCorners(model.geometry, renderer.look(model, onCanvas, drawn, rows));
-      if (suspended) renderer.freeTargets();
       return post({ type: "answer", call, output });
     }
     case "boundsOf": {

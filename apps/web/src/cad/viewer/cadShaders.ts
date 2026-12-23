@@ -6,6 +6,7 @@ export const CONTACT_SIZE = 1024;
 
 const HEAD = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler2DShadow;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
