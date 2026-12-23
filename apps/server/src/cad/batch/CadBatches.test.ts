@@ -259,6 +259,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let draft: CadDraft;
   const importMain = (revision: number) => {
     const main = onshape.main();
+    const features = onshape.readMain();
     draft = {
       manifest: {
         formatVersion: 1,
@@ -276,8 +277,8 @@ const startWorld = Effect.fn("startWorld")(function* (
         featureStatuses: onshape.reportedStatuses(),
         syncedAt: "2026-12-23T00:00:00.000Z",
       },
-      baseFeatures: main.studio.features,
-      workingFeatures: main.studio.features,
+      baseFeatures: features,
+      workingFeatures: features,
       variableTables: [],
       revision,
       operations: [],
@@ -842,7 +843,7 @@ const twoPicks = (id: string, name: string) =>
     quantity("radius", "1 mm"),
   ]);
 const lostPick = {
-  reason: "An earlier change removed something this feature was attached to.",
+  reason: "Onshape cannot find something this feature is attached to.",
   parameterId: "entities",
   brokenBefore: false,
 };
@@ -892,6 +893,400 @@ for (const comesBack of [true, false]) {
           status: "ERROR",
         });
       }),
+  );
+}
+
+const resizeTwo = setValue("Two", "radius", "2 mm");
+const pickInstead =
+  (query: string): Change =>
+  (features) =>
+    features.map((one) =>
+      one.featureId === "Two"
+        ? withParameter(one, "entities", { queries: [{ queryString: query }] })
+        : one,
+    );
+const editedPicks: ReadonlyArray<{
+  readonly title: string;
+  readonly change: Change;
+  /** Before the draft was synced, so main had already lost it. */
+  readonly goneInMain?: string;
+  readonly gone?: string;
+  readonly isLost: boolean;
+}> = [
+  { title: "one of its two picks is gone", change: resizeTwo, gone: "qNthElement", isLost: true },
+  {
+    title: "main had already lost it",
+    change: resizeTwo,
+    goneInMain: "qNthElement",
+    isLost: false,
+  },
+  {
+    title: "main had lost one, and now the other goes too",
+    change: resizeTwo,
+    goneInMain: "qNthElement",
+    gone: "Boss",
+    isLost: true,
+  },
+  {
+    title: "the draft picks what is not there",
+    change: pickInstead("query=qNothing();"),
+    gone: "qNothing",
+    isLost: true,
+  },
+  {
+    title: "the draft picks what is not there, where main had lost one",
+    change: pickInstead("query=qNothing();"),
+    goneInMain: "Boss",
+    gone: "qNothing",
+    isLost: true,
+  },
+  {
+    title: "it is suppressed",
+    change: (features) =>
+      features.map((one) => (one.featureId === "Two" ? { ...one, suppressed: true } : one)),
+    gone: "qNthElement",
+    isLost: false,
+  },
+];
+for (const { title, change, goneInMain, gone, isLost } of editedPicks) {
+  scenario(
+    `R15 an edited feature, and ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(change);
+        if (gone !== undefined) world.onshape.removeGeometry(gone);
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isLost) {
+          return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        }
+        if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
+          return assert.fail(describeState(state));
+        }
+        assert.strictEqual(state.failure.problems.length, 1);
+        assert.include(state.failure.problems[0], {
+          ...lostPick,
+          name: "Two edges",
+          operationIndex: 0,
+        });
+      }),
+    [...plate, twoPicks("Two", "Two edges")],
+    (onshape) => {
+      if (goneInMain !== undefined) onshape.removeGeometry(goneInMain, { inMain: true });
+    },
+  );
+}
+
+/** A sketch keeps a pick without a query. Everything else gets a query for it. */
+const drawn = (ids: ReadonlyArray<string>, name = "On a face") =>
+  feature("Drawn", "newSketch", name, [
+    { parameterId: "projected", queries: [{ queryString: "", deterministicIds: ids }] },
+  ]);
+const twoLists = (first: string, second: string) =>
+  feature("Two", "fillet", "Two edges", [
+    { parameterId: "entities", queries: [{ queryString: `query=${first};` }] },
+    { parameterId: "faces", queries: [{ queryString: `query=${second};` }] },
+    quantity("radius", "1 mm"),
+  ]);
+const swapPicks: Change = (features) =>
+  features.map((one) =>
+    one.featureId === "Two"
+      ? decodeFeature(
+          JSON.parse(JSON.stringify(one), (key, value: unknown) =>
+            key === "queries" && Array.isArray(value) ? value.toReversed() : value,
+          ),
+        )
+      : one,
+  );
+
+for (const { title, start, change, prepare, isLost } of [
+  {
+    title: "the draft fills in an empty pick, and that geometry goes",
+    start: drawn([]),
+    change: (features) =>
+      features.map((one) => (one.featureId === "Drawn" ? drawn(["JB"], "Renamed") : one)),
+    prepare: ({ onshape }) => onshape.removeGeometry("JB"),
+    isLost: true,
+  },
+  {
+    title: "it is built again after main lost a pick while it was suppressed",
+    start: { ...twoPicks("Two", "Two edges"), suppressed: true },
+    change: (features) =>
+      features.map((one) => (one.featureId === "Two" ? { ...one, suppressed: false } : one)),
+    prepare: ({ onshape }) => onshape.removeGeometry("qNthElement", { inMain: true }),
+    isLost: true,
+  },
+  {
+    title: "a pick main had lost moves up in its list",
+    start: twoPicks("Two", "Two edges"),
+    change: all(swapPicks, resizeTwo),
+    prepare: ({ onshape }) => onshape.removeGeometry("qNthElement", { inMain: true }),
+    isLost: false,
+  },
+  {
+    title: "the draft was synced before main lost the pick",
+    start: twoPicks("Two", "Two edges"),
+    change: resizeTwo,
+    prepare: ({ onshape }) =>
+      onshape.interfere({
+        on: isUpdate,
+        before: Effect.sync(() => onshape.removeGeometry("qNthElement", { inMain: true })),
+      }),
+    isLost: false,
+  },
+  {
+    title: "its answer and the list each leave out another pick",
+    start: twoLists("qNthElement", "qLargest"),
+    change: resizeTwo,
+    prepare: ({ onshape }) =>
+      onshape.interfere({
+        on: isUpdate,
+        before: Effect.sync(() => onshape.removeGeometry("qNthElement")),
+        after: Effect.sync(() => {
+          onshape.restoreGeometry("qNthElement");
+          onshape.removeGeometry("qLargest");
+        }),
+      }),
+    isLost: false,
+  },
+  {
+    title: "it already failed before for another reason",
+    start: twoPicks("Two", "Two edges"),
+    change: resizeTwo,
+    prepare: ({ onshape }) => onshape.removeGeometry("qNthElement"),
+    isLost: true,
+  },
+] satisfies ReadonlyArray<{
+  readonly title: string;
+  readonly start: OnshapeFeature;
+  readonly change: Change;
+  readonly prepare: (world: World) => void;
+  readonly isLost: boolean;
+}>) {
+  const isFailing = title.startsWith("it already failed");
+  scenario(
+    `R15 an edited feature: ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        // What the draft was synced from, before anything goes.
+        if (title.includes("while it was suppressed") || title.includes("moves up")) {
+          prepare(world);
+          world.sync();
+          world.change(change);
+        } else {
+          world.change(change);
+          prepare(world);
+        }
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isLost) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
+          return assert.fail(describeState(state));
+        }
+        assert.include(state.failure.problems[0], {
+          reason: lostPick.reason,
+          operationIndex: 0,
+          brokenBefore: false,
+        });
+      }),
+    [...plate, start],
+    (onshape) => {
+      if (isFailing) onshape.forceState("Two edges", "ERROR");
+    },
+  );
+}
+
+/** A sketch with references by id alone, as Onshape keeps them in constraints. */
+const constrained = (ids: ReadonlyArray<string>) =>
+  decodeFeature({
+    ...feature("Drawn", "newSketch", "On a face", []),
+    constraints: ids.map((id, at) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId: `c${at + 1}`,
+      parameters: [
+        { parameterId: "external", queries: [{ queryString: "", deterministicIds: [id] }] },
+      ],
+    })),
+  });
+
+for (const isBlamed of [false, true]) {
+  scenario(
+    `R15 main lost one reference of a sketch, and the draft ${isBlamed ? "points it at something that is gone too" : "only adds another"}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.removeGeometry("JOLD", { inMain: true });
+        onshape.removeGeometry("JGONE", { inMain: true });
+        world.change((features) =>
+          features.map((one) => {
+            if (one.featureId !== "Drawn") return one;
+            const drawn = constrained(isBlamed ? ["JGONE", "JB"] : ["JOLD", "JB", "JC"]);
+            return { ...one, constraints: drawn.constraints ?? [] };
+          }),
+        );
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isBlamed) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        assert.strictEqual(state._tag, "failed", describeState(state));
+      }),
+    [...plate, constrained(["JOLD", "JB"])],
+  );
+}
+
+const goneQuery = { queryString: "query=qGone();" };
+const bossQuery = { queryString: 'query=qCreatedBy(makeId("Boss"), EntityType.EDGE);' };
+for (const [title, picks, isLost] of [
+  ["copied into another input that worked", { faces: [goneQuery] }, true],
+  ["moved to another input", { entities: [bossQuery], faces: [goneQuery] }, true],
+  ["there twice now", { entities: [goneQuery, goneQuery, bossQuery] }, true],
+  ["typed again as it was", { entities: [goneQuery, bossQuery] }, false],
+] as const) {
+  scenario(
+    `R15 a pick that main had lost is ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change((features) =>
+          features.map((one) =>
+            one.featureId !== "Two"
+              ? one
+              : Object.entries(picks).reduce(
+                  (now, [input, queries]) => withParameter(now, input, { queries }),
+                  withParameter(one, "radius", { expression: "2 mm" }),
+                ),
+          ),
+        );
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.strictEqual(state._tag, isLost ? "failed" : "ready-to-merge", describeState(state));
+      }),
+    [
+      ...plate,
+      feature("Two", "fillet", "Two lists", [
+        { parameterId: "entities", queries: [goneQuery, bossQuery] },
+        { parameterId: "faces", queries: [bossQuery] },
+        quantity("radius", "1 mm"),
+      ]),
+    ],
+    (onshape) => onshape.removeGeometry("qGone", { inMain: true }),
+  );
+}
+
+scenario(
+  "R15 an edit loses a pick, and neither the synced list nor the branch's has any ids",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change(resizeTwo);
+      onshape.removeGeometry("qNthElement");
+      onshape.answerNextListUnread();
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "picks-unreadable" },
+      });
+      // The next list has them, and shows the loss.
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
+        return assert.fail(describeState(state));
+      }
+      assert.include(state.failure.problems[0], { ...lostPick, name: "Two edges" });
+    }),
+  [...plate, twoPicks("Two", "Two edges")],
+);
+
+scenario(
+  "R15 main gained a reference that is dead already, and the draft renames the sketch",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.removeGeometry("JGONE", { inMain: true });
+      onshape.edit(onshape.mainId, "adds a constraint", (features) =>
+        features.map((one) =>
+          one.featureId === "Drawn"
+            ? { ...one, constraints: constrained(["JB", "JGONE"]).constraints ?? [] }
+            : one,
+        ),
+      );
+      world.change((features) =>
+        features.map((one) => (one.featureId === "Drawn" ? { ...one, name: "Renamed" } : one)),
+      );
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
+  [...plate, constrained(["JB"])],
+);
+
+scenario(
+  "R15 every pick there is was lost in main already",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(resizeTwo);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    }),
+  [variable("Vheight", "height", "20 mm"), twoPicks("Two", "Two edges")],
+  (onshape) => {
+    onshape.removeGeometry("queryString", { inMain: true });
+    onshape.forceState("Two edges", "OK");
+  },
+);
+
+scenario(
+  "R15 the answer to an edit leaves out ids for no reason",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(resizeTwo);
+      onshape.interfere({
+        on: isUpdate,
+        before: Effect.sync(() => onshape.removeGeometry("qNthElement")),
+        after: Effect.sync(() => onshape.restoreGeometry("qNthElement")),
+      });
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    }),
+  [...plate, twoPicks("Two", "Two edges")],
+);
+
+scenario(
+  "R15 an edited feature lost a pick, and the draft was synced without ids",
+  (world) =>
+    Effect.gen(function* () {
+      world.forgetIds();
+      world.change(resizeTwo);
+      world.onshape.removeGeometry("qNthElement");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") return assert.fail();
+      assert.include(state.failure.problems[0], { ...lostPick, name: "Two edges" });
+    }),
+  [...plate, twoPicks("Two", "Two edges")],
+);
+
+for (const comesBack of [true, false]) {
+  scenario(
+    `R15 an edited feature's edge ${comesBack ? "comes back" : "stays gone"} with a delete`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(all(resizeTwo, remove("Fillet")));
+        onshape.removeGeometry("qNthElement");
+        onshape.interfere({
+          on: isDeleteFeature,
+          after: Effect.sync(() => {
+            if (comesBack) onshape.restoreGeometry("qNthElement");
+          }),
+        });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (comesBack) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
+          return assert.fail(describeState(state));
+        }
+        assert.include(state.failure.problems[0], { ...lostPick, name: "Two edges" });
+      }),
+    [...plate, twoPicks("Two", "Two edges")],
   );
 }
 
@@ -1197,7 +1592,7 @@ scenario(
       assert.strictEqual(world.onshape.main().studio.features.at(-1)!.name, "Renamed");
     }),
   [...plate, drawnSketch],
-  (onshape) => onshape.removeGeometry("JDC"),
+  (onshape) => onshape.removeGeometry("JDC", { inMain: true }),
 );
 
 const copyReference = (features: ReadonlyArray<OnshapeFeature>) =>

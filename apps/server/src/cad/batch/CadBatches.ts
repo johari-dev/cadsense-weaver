@@ -33,6 +33,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as Schema from "effect/Schema";
@@ -105,13 +106,6 @@ const SavedBatch = Schema.Struct({
   start: Schema.NullOr(Features),
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
   statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
-  /** Added features that came back with an empty pick, and the parameter it is in. */
-  emptyPicks: Schema.Array(
-    Schema.Struct({
-      featureId: OnshapeFeatureId,
-      parameterId: Schema.NullOr(Schema.String),
-    }),
-  ),
   /** This batch moved the branch's rollback bar, so a bar off the end is not main's doing. */
   movedRollbackBar: Schema.Boolean,
   /** How many steps Onshape has answered. A step whose answer is lost is never sent again. */
@@ -271,11 +265,38 @@ const lostPickProblem = (
   name,
   featureType,
   status: "ERROR",
-  reason: "An earlier change removed something this feature was attached to.",
+  reason: "Onshape cannot find something this feature is attached to.",
   parameterId,
   operationIndex,
   brokenBefore: false,
 });
+
+/**
+ * The written features that lost a pick, although Onshape may call them `OK`. Both its answer to the
+ * write and the branch as it is now have to show that about the same pick, because it sometimes leaves
+ * out ids for no reason.
+ */
+const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
+  const { batch, answers = {}, baseFeatures } = saved;
+  // Then main's list cannot tell what was lost before.
+  const isStartUnread = lacksIds(start);
+  const present = new Map(now.map((feature) => [feature.featureId, feature]));
+  return stepsOf(saved, start).steps.flatMap((step) => {
+    if (step._tag === "delete") return [];
+    const { featureId } = step._tag === "add" ? step.feature : step.to;
+    const id = batch.featureIds[featureId] ?? featureId;
+    const [answer, feature] = [answers[id], present.get(id)];
+    if (answer === undefined || feature === undefined) return [];
+    const isEdit = step._tag === "update";
+    const base = baseFeatures.find((one) => one.featureId === featureId);
+    const edit = isEdit && base !== undefined && !isStartUnread ? { ...step, base } : null;
+    const lostNow = new Set(lostPicks(feature, edit).map(({ path }) => path.join()));
+    const lost = lostPicks(answer, edit).find(({ path }) => lostNow.has(path.join()));
+    return lost === undefined
+      ? []
+      : [{ featureId: id, parameterId: lost.parameterId, isNew: step._tag === "add" }];
+  });
+};
 
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
 
@@ -409,7 +430,7 @@ const make = Effect.gen(function* () {
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     now: BatchOnshape.BranchFeatures,
-    emptyPicks: SavedBatch["emptyPicks"] = [],
+    stillLost: ReturnType<typeof lostIn> = [],
   ) {
     const { batch, statuses } = job.saved;
     const operationIndexes = new Map(
@@ -424,12 +445,13 @@ const make = Effect.gen(function* () {
       const { featureId, name, featureType } = feature;
       const status = now.statuses[featureId] ?? "UNKNOWN";
       const operationIndex = operationIndexes.get(featureId) ?? null;
-      const lost = emptyPicks.find((pick) => pick.featureId === featureId);
-      if (lost !== undefined && !isBroken(status)) {
+      const lost = stillLost.find((one) => one.featureId === featureId);
+      const before = statuses[featureId];
+      // Onshape's own reason says more, unless it is an old one.
+      if (lost !== undefined && (!isBroken(status) || before === "ERROR")) {
         return [lostPickProblem(feature, operationIndex, lost.parameterId)];
       }
       if (status === "OK" || status === "INFO") return [];
-      const before = statuses[featureId];
       return [
         {
           featureId,
@@ -581,13 +603,8 @@ const make = Effect.gen(function* () {
           .addFeature(branchId, toSend(step.feature, featureIds))
           .pipe(sent);
         const { featureId } = added;
-        const lost = lostPicks(added);
         yield* job.set({
           ...job.saved,
-          emptyPicks: [
-            ...job.saved.emptyPicks,
-            ...lost.slice(0, 1).map(({ parameterId }) => ({ featureId, parameterId })),
-          ],
           landedSteps: index + 1,
           answers: { ...job.saved.answers, [featureId]: added },
           createdFeatureIds: [...job.saved.createdFeatureIds, featureId],
@@ -599,8 +616,9 @@ const make = Effect.gen(function* () {
         // A delete still to come may bring the geometry back, as when a chamfer replaces a fillet. The
         // check of the whole branch decides then.
         const mayComeBack = steps.slice(index + 1).some(({ _tag }) => _tag === "delete");
-        if (lost[0] !== undefined && !mayComeBack) {
-          const problems = [lostPickProblem(added, step.operationIndex, lost[0].parameterId)];
+        const [lost] = lostPicks(added, null);
+        if (lost !== undefined && !mayComeBack) {
+          const problems = [lostPickProblem(added, step.operationIndex, lost.parameterId)];
           return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
         }
         if (inMiddle) {
@@ -685,6 +703,26 @@ const make = Effect.gen(function* () {
     return { microversionId, now };
   });
 
+  /**
+   * The draft may know ids of picks that main has lost since. So before an edit is blamed, main itself
+   * is read, if it is still what the branch was made from.
+   */
+  const findLost = Effect.fn("CadBatches.findLost")(function* (
+    job: Job,
+    start: Features,
+    now: Features,
+  ) {
+    const lost = lostIn(job.saved, start, now);
+    if (lost.every(({ isNew }) => isNew)) return lost;
+    // Only another look at the branch can tell more.
+    if (lacksIds(now) && !lacksIds(start)) return lost;
+    const main = Option.getOrNull(yield* Effect.option(job.onshape.features(job.mainId)));
+    if (main === null || main.microversionId !== job.saved.batch.checkedAgainst) return lost;
+    // Main has lost every pick there is, so no list will ever show one, and no edit is to blame.
+    if (lacksIds(main.features) && lacksIds(now)) return lost.filter(({ isNew }) => isNew);
+    return lostIn(job.saved, main.features, now);
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -698,17 +736,13 @@ const make = Effect.gen(function* () {
 
     const { saved } = job;
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
-    // Only a list that shows the geometry again clears an empty pick.
-    const stillEmpty = saved.emptyPicks.filter(({ featureId }) =>
-      now.features.some(
-        (feature) => feature.featureId === featureId && lostPicks(feature).length > 0,
-      ),
-    );
+
     yield* verifyBranch(job, start, now);
-    if (lacksIds(now.features) && stillEmpty.length > 0) return yield* stopped("picks-unreadable");
+    const stillLost = yield* findLost(job, start, now.features);
+    if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
 
-    const { problems } = yield* findProblems(job, branchId, now, stillEmpty);
+    const { problems } = yield* findProblems(job, branchId, now, stillLost);
     if (problems.some(blocks)) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
@@ -1116,7 +1150,6 @@ const make = Effect.gen(function* () {
         workingFeatures: draft.workingFeatures,
         start: null,
         statuses: draft.manifest.featureStatuses,
-        emptyPicks: [],
         movedRollbackBar: false,
         landedSteps: 0,
         checked: null,
@@ -1142,7 +1175,6 @@ const make = Effect.gen(function* () {
       },
       retiredBranches: [...job.saved.retiredBranches, checkedBranch],
       start: null,
-      emptyPicks: [],
       movedRollbackBar: false,
       landedSteps: 0,
       answers: {},
