@@ -1,0 +1,98 @@
+import type { Vec3 } from "./cadViewerTypes";
+
+/**
+ * Everything about how a model looks. Replace this file to change the look; nothing else holds a
+ * color, a light or a material. Colors are sRGB hex.
+ */
+export interface CadLook {
+  readonly background: string;
+  /** A disc of light under the model that fades into the background. Null draws no floor. */
+  readonly floor: {
+    readonly color: string;
+    /** In model diagonals. */
+    readonly radius: number;
+    /** How dark the contact shadow gets, from 0 to 1. */
+    readonly contactShadow: number;
+  } | null;
+  /** `shadow` is how much of the first light a part blocks, from 0 to 1. */
+  readonly shadow: number;
+  readonly lights: readonly [CadLight, ...Array<CadLight>];
+  /** Reaches every surface from every direction. */
+  readonly ambient: { readonly color: string; readonly power: number };
+  readonly exposure: number;
+  /**
+   * GLSL. `surface` turns a part's linear color into a material, and `tone` turns linear light,
+   * already multiplied by `exposure`, into linear display color.
+   */
+  readonly shader: string;
+  /** Darkens creases closer together than `radius`, in model diagonals. */
+  readonly occlusion: { readonly radius: number; readonly strength: number };
+  readonly edges: {
+    readonly color: string;
+    readonly opacity: number;
+    /** Parts smaller than this many CSS pixels get fainter lines, so fasteners do not turn into scribble. */
+    readonly fullAtSize: number;
+    readonly faintest: number;
+  };
+  /** The cut faces of a section take this much of `color`. */
+  readonly section: { readonly color: string; readonly mix: number };
+  readonly hover: CadHighlight;
+  readonly selection: CadHighlight;
+  readonly measure: { readonly color: string; readonly width: number };
+}
+
+interface CadLight {
+  /** From the model toward the light. */
+  readonly direction: Vec3;
+  readonly color: string;
+  /** How bright a white surface facing it gets, where 3.14 is white. */
+  readonly power: number;
+  /** Solid angle in steradians. A larger light gives softer shading and wider highlights. */
+  readonly size: number;
+}
+
+interface CadHighlight {
+  readonly color: string;
+  /** How much of a part's or face's own color is replaced, from 0 to 1. */
+  readonly mix: number;
+  readonly edgeColor: string;
+  /** Of a highlighted edge, in CSS pixels. */
+  readonly edgeWidth: number;
+}
+
+/** Studio: real part colors on black, under a large soft light from above. */
+export const CAD_LOOK: CadLook = {
+  background: "#050506",
+  floor: { color: "#3a3e47", radius: 1.05, contactShadow: 0.92 },
+  shadow: 0.9,
+  lights: [
+    { direction: [2.2, -3, 5], color: "#fff6ea", power: 1.7, size: 0.02 },
+    { direction: [-4, 4, 2.2], color: "#c8d8ff", power: 1, size: 0.02 },
+    { direction: [0, 0, 1], color: "#ffffff", power: 3.1, size: 1 },
+    { direction: [-7, -3, 2.5], color: "#e4ecff", power: 0.8, size: 0.29 },
+    { direction: [6, -5, 2], color: "#fff0dd", power: 0.5, size: 0.15 },
+    { direction: [2, 7, 2], color: "#c3d3ff", power: 0.45, size: 0.25 },
+  ],
+  ambient: { color: "#c8d0e0", power: 0.12 },
+  exposure: 0.92,
+  shader: /* glsl */ `
+    Material surface(vec3 color) {
+      // Onshape's default for unpainted aluminum is a light blue gray.
+      vec3 shown = toSrgb(color);
+      bool aluminum = shown.r > 0.6 && shown.b >= shown.r && shown.b - shown.r < 0.25;
+      if (aluminum) return Material(vec3(0.42, 0.456, 0.509), 0.55, 0.42);
+      return Material(color, 0.05, 0.6);
+    }
+    // The ACES filmic curve, as fitted by Stephen Hill.
+    vec3 tone(vec3 light) {
+      vec3 v = mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * light / 0.6;
+      v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+      return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * v, 0.0, 1.0);
+    }`,
+  occlusion: { radius: 0.03, strength: 1 },
+  edges: { color: "#05070a", opacity: 0.8, fullAtSize: 65, faintest: 0.12 },
+  section: { color: "#4c7dff", mix: 0.3 },
+  hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
+  selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
+  measure: { color: "#ffffff", width: 1.5 },
+};

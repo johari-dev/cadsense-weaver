@@ -1,0 +1,137 @@
+import * as Schema from "effect/Schema";
+
+/** Meters, in the Part Studio's axes. Z is up. */
+export type Vec3 = readonly [number, number, number];
+
+/**
+ * Where the viewer looks from. Plain JSON that does not depend on the canvas size: the vertical
+ * field of view is fixed, so a taller panel scales the picture and a wider one only shows more.
+ */
+export interface CadCamera {
+  readonly target: Vec3;
+  /** Radians around Z, from +X toward +Y, of the direction from the target to the eye. */
+  readonly azimuth: number;
+  /** Radians above the XY plane, from -PI/2 to PI/2. */
+  readonly elevation: number;
+  /** From the target to the eye. */
+  readonly distance: number;
+}
+
+export type CadStandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "isometric";
+
+/** What the pointer picks: whole parts, or the edge near it and otherwise the face under it. */
+export type CadPickMode = "part" | "geometry";
+
+export interface CadPick {
+  readonly kind: "part" | "face" | "edge";
+  /** Onshape's id for the part, face or edge. */
+  readonly id: string;
+  readonly partId: string;
+  /** The picked spot on the model as Onshape places it, even while exploded. */
+  readonly point: Vec3;
+}
+
+/** Hides everything on the side of the plane that `normal` points to. */
+export interface CadSection {
+  readonly normal: Vec3;
+  /** Distance from the origin to the plane, along `normal`. */
+  readonly offset: number;
+}
+
+/** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
+export interface CadMeasurement {
+  /** One pick measures itself, two measure between them. */
+  readonly picks: readonly [CadPick] | readonly [CadPick, CadPick];
+  /** Of a single edge. */
+  readonly length: number | null;
+  /** Of a single edge that is a circle or an arc. */
+  readonly radius: number | null;
+  /** Of a single face or part. */
+  readonly area: number | null;
+  /** The shortest distance between two picks, and the points it spans. */
+  readonly distance: { readonly value: number; readonly from: Vec3; readonly to: Vec3 } | null;
+  /** Between the centers of two picks that are both circles or arcs. */
+  readonly centerDistance: number | null;
+}
+
+type Unsubscribe = () => void;
+
+/** What the viewer's calls reject with. */
+export class CadViewerError extends Schema.TaggedError<CadViewerError>()("CadViewerError", {
+  reason: Schema.Literals([
+    /** The device has no WebGL 2, or too little of it. */
+    "unsupported",
+    /** The bytes are not a model file this build reads. */
+    "invalid-model",
+    "not-loaded",
+    /** A newer `show` or a `release` took its place. */
+    "superseded",
+    /** See `onLost`. */
+    "lost",
+    "disposed",
+  ]),
+  detail: Schema.optionalKey(Schema.String),
+}) {
+  /** For logs, not for the user. */
+  override get message() {
+    return `CAD viewer: ${this.reason}. ${this.detail ?? ""}`;
+  }
+}
+export const isCadViewerError = Schema.is(CadViewerError);
+export type CadViewerFailure = CadViewerError["reason"];
+
+/**
+ * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
+ * Pick mode is a setting of the viewer. Selection, section, explode and measuring belong to the
+ * model on screen and reset when another one is shown.
+ */
+export interface CadViewer {
+  /** Fills its parent. Can move between parents. */
+  readonly canvas: HTMLCanvasElement;
+  /** Uploads a model file without drawing it. Takes ownership of `bytes`. */
+  load(modelId: string, bytes: ArrayBuffer): Promise<{ readonly gpuBytes: number }>;
+  /**
+   * Draws a loaded model, from a view that fits it if `camera` is null. Resolves once that frame is
+   * on the canvas, which needs the canvas to have a size. Rejects if a newer call replaces it.
+   */
+  show(modelId: string, camera: CadCamera | null): Promise<void>;
+  /**
+   * The current view at the canvas's resolution and look, without hover, selection or measurements.
+   * Null when `camera` alone would not bring the same picture back: nothing is shown, the view is
+   * sectioned or exploded, or the camera is still moving.
+   */
+  capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
+  /** Stops drawing and frees everything but the loaded models. */
+  suspend(): void;
+  resume(): void;
+  /** Frees a model. The canvas goes blank if it was showing. */
+  release(modelId: string): void;
+  dispose(): void;
+
+  /** Moves to a standard view, or with `fit` frames the model from the current direction. */
+  setView(view: CadStandardView | "fit"): void;
+  setPickMode(mode: CadPickMode): void;
+  /** Highlights parts, faces and edges by Onshape id. Ids the model does not have are ignored. */
+  select(ids: ReadonlyArray<string>): void;
+  setSection(section: CadSection | null): void;
+  /** From 0, assembled, to 1. */
+  setExplode(amount: number): void;
+  /** While on, clicks collect up to two picks to measure instead of selecting. */
+  setMeasuring(on: boolean): void;
+
+  /**
+   * Where a point of the assembled model was in the last picture drawn, in CSS pixels from the
+   * canvas's top left corner. Null behind the camera, and before the first picture.
+   */
+  project(point: Vec3): { readonly x: number; readonly y: number } | null;
+  /** The answers of `project` changed. At most once per picture. */
+  onViewChange(listener: () => void): Unsubscribe;
+  /** The camera came to rest after the user or `setView` moved it. */
+  onCameraSettled(listener: () => void): Unsubscribe;
+  onHover(listener: (pick: CadPick | null) => void): Unsubscribe;
+  /** The user clicked. A click on nothing reports null. */
+  onSelect(listener: (pick: CadPick | null) => void): Unsubscribe;
+  onMeasure(listener: (measurement: CadMeasurement | null) => void): Unsubscribe;
+  /** The GPU context or the worker died, and every model with it. Dispose this viewer and make another. */
+  onLost(listener: () => void): Unsubscribe;
+}
