@@ -31,7 +31,7 @@ export class CadModels extends Context.Service<
       /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
       readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
     }) => Effect.Effect<CadModelFile, CadLocalError>;
-    /** Drops a merged or discarded batch's model. Does nothing when it has none. */
+    /** Call when a batch is merged or discarded, and before it rebuilds on a new branch. Does nothing without a model. */
     readonly dropBatch: (input: CadBatchInput) => Effect.Effect<void, CadLocalError>;
   }
 >()("t3/cad/models/CadModels") {}

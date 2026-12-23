@@ -53,7 +53,12 @@ export const CadPart = Schema.Struct({
    * Made, not last changed: a fillet or cut claims only its new faces, and a copy names its pattern.
    */
   faceFeatureIds: Schema.Array(Schema.Array(OnshapeFeatureId)),
-});
+}).check(
+  Schema.makeFilter(
+    ({ faceIds, faceFeatureIds }) =>
+      faceIds.length === faceFeatureIds.length || "Every face needs its own faceFeatureIds entry.",
+  ),
+);
 export type CadPart = typeof CadPart.Type;
 
 /** A typed array in the file: `byteOffset` counts from the end of the header, `length` in numbers. */

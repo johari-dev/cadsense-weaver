@@ -219,7 +219,10 @@ const CadReadHistoryRpc = Rpc.make(CAD_WS_METHODS.readHistory, {
   error: localError,
 });
 
-/** To restore a version, send `updateDraft` the operations that lead back to it. */
+/**
+ * To restore a version, read the draft, then the version, then send `updateDraft` the operations that
+ * lead back to it with that draft's revision. In this order, a sync in between makes the restore fail.
+ */
 const CadReadDraftVersionRpc = Rpc.make(CAD_WS_METHODS.readDraftVersion, {
   payload: CadReadDraftVersionInput,
   success: CadDraftVersion,
@@ -284,7 +287,8 @@ export const CadBatchRpcGroup = RpcGroup.make(
 
 /**
  * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
- * `checking`, if it could be read at all, and dropped once the batch is merged or discarded.
+ * `checking`, if it could be read at all. It is dropped once the batch is merged or discarded, and
+ * before the batch rebuilds on a new branch, so an earlier rebuild's shape is never shown.
  */
 const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
   payload: CadReadModelInput,
