@@ -44,18 +44,54 @@ const EDGES = CORNERS.flatMap((_, a) =>
 );
 const CIRCLE = EDGES.length;
 
+/** What a mesh stores, for a cylinder as wide and tall as a cube. Its first edge is the top rim. */
+function cylinder() {
+  const steps = Array.from({ length: 33 }, (_, i) => (i / 32) * 2 * Math.PI);
+  const rim = (z: number) =>
+    steps.map((angle) => [0.005 * Math.cos(angle), 0.005 * Math.sin(angle), z]);
+  const [top, bottom] = [rim(0.005), rim(-0.005)];
+  const wall = steps.flatMap((_, i) => (i === 32 ? [] : [i, i + 1, i + 34, i, i + 34, i + 33]));
+  const lid = (first: number, flip: boolean) =>
+    steps.flatMap((_, i) =>
+      i === 0 || i > 30
+        ? []
+        : flip
+          ? [first, first + i + 1, first + i]
+          : [first, first + i, first + i + 1],
+    );
+  const indices = [...wall, ...lid(66, false), ...lid(99, true)];
+  return {
+    positions: [bottom, top, top, bottom].flat(2),
+    normals: [
+      ...[...steps, ...steps].flatMap((angle) => [
+        32767 * Math.cos(angle),
+        32767 * Math.sin(angle),
+        0,
+        0,
+      ]),
+      ...steps.flatMap(() => [0, 0, 32767, 0]),
+      ...steps.flatMap(() => [0, 0, -32767, 0]),
+    ],
+    indices,
+    faceEnds: [wall.length, (wall.length + indices.length) / 2, indices.length],
+    edgePoints: [top, bottom].flat(2),
+    edgeEnds: [33, 66],
+  };
+}
+
 /**
  * A model file of 10 mm cubes, each with a circle of radius 3 mm on top. `bent` gives them two faces of
- * three sides each, and `depth` is their size along Y. `halfFirst` stores the mesh of the `half` ones
- * before the other.
+ * three sides each, and `depth` is their size along Y. `round` makes them cylinders. `halfFirst` stores
+ * the mesh of the `half` ones before the other.
  */
 function cubes(
   parts: ReadonlyArray<TestPart>,
   {
     bent = false,
     depth = 0.01,
+    round = false,
     halfFirst = false,
-  }: { bent?: boolean; depth?: number; halfFirst?: boolean } = {},
+  }: { bent?: boolean; depth?: number; round?: boolean; halfFirst?: boolean } = {},
 ): ArrayBuffer {
   const size = [0.01, depth, 0.01];
   const place = (corner: number) => CORNERS[corner]!.map((v, axis) => (v - 0.5) * size[axis]!);
@@ -72,7 +108,7 @@ function cubes(
   });
   const straight = EDGES.flatMap((edge) => edge.flatMap(place));
   const faceEnds = bent ? [18, 36] : SIDES.map((_, side) => (side + 1) * 6);
-  const whole = {
+  const cube = {
     positions,
     normals,
     indices,
@@ -80,6 +116,7 @@ function cubes(
     edgePoints: [...straight, ...circle.flat()],
     edgeEnds: [...EDGES.map((_, edge) => (edge + 1) * 2), CIRCLE * 2 + 17],
   };
+  const whole = round ? cylinder() : cube;
   /** The other way around, so that taking one mesh's data for the other's shows. */
   const half = {
     positions: positions.map((_, i) => positions.at(-3 - i + 2 * (i % 3))! / 2),
@@ -692,6 +729,77 @@ it("reports what the pointer enters and leaves", async () => {
   );
   await userEvent.hover(viewer.canvas, { position: { x: 60, y: 40 } });
   await until(() => expect(picks.hover).toHaveBeenLastCalledWith(null));
+});
+
+it("picks a round edge by the side in sight, also where the other side is closer", async () => {
+  using opened = open();
+  const { viewer, picks } = opened;
+  await viewer.load("round", cubes([{ id: "pin", at: [0, 0, 0], color: RED }], { round: true }));
+  // Slightly from below, the back of the top rim is just under its front, and behind the wall. In the
+  // middle the two are apart, and near the sides the edge runs from one to the other within reach.
+  await viewer.show("round", {
+    ...FRONT_CAMERA,
+    target: [0, 0, 0],
+    elevation: -0.1,
+    distance: 0.4,
+  });
+  const spots = [0, 0.0045].map((x) => {
+    const y = Math.sqrt(0.005 ** 2 - x ** 2);
+    const [front, back] = [viewer.project([x, -y, 0.005])!, viewer.project([x, y, 0.005])!];
+    expect(Math.hypot(front.x - back.x, front.y - back.y)).toBeLessThan(4);
+    return back;
+  });
+  // And one from which the edge only gets farther on its way to the side in sight.
+  for (const { x, y } of [...spots, { x: 192, y: 142 }]) {
+    picks.select.mockClear();
+    await click(viewer, x, y);
+    await until(() =>
+      expect(picks.select).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: "edge", id: "pin-edge0" }),
+      ),
+    );
+    // The spot picked is one in sight, on the front or right at the side.
+    expect(picks.select.mock.lastCall![0]!.point[1]).toBeLessThan(1e-6);
+  }
+});
+
+it("looks through invisible parts, and no others", async () => {
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  const visible = [{ face: FRONT, color: GREEN }];
+  const unseen = SIDES.map((_, face) => ({ face, color: [0, 0, 0, 0] as const }));
+  for (const [opacity, paint, behind, id] of [
+    [0, [], 255, `behind-face${FRONT}`],
+    [0, [], 128, `behind-face${FRONT}`],
+    [255, unseen, 255, `behind-face${FRONT}`],
+    [1, [], 255, `near-face${FRONT}`],
+    [0, visible, 255, `near-face${FRONT}`],
+  ] as const) {
+    using opened = await openCubes([
+      { id: "near", at: [0, 0, 0], color: [220, 30, 30, opacity], paint },
+      { ...THREE_CUBES[2]!, color: [30, 60, 220, behind] },
+    ]);
+    const { viewer, picks } = opened;
+    expect(hueAt(viewer, 200, 150)).toBe(paint === visible ? "green" : "blue");
+    const clicked = async () => {
+      picks.select.mockClear();
+      await click(viewer, 210, 145);
+      await until(() => expect(picks.select).toHaveBeenCalled());
+      return picks.select.mock.lastCall![0]!;
+    };
+    expect(await clicked()).toMatchObject({ kind: "face", id });
+    viewer.setPickMode("part");
+    expect(await clicked()).toMatchObject({ kind: "part", id: id.split("-")[0] });
+    const faces = (await viewer.pickInside(all)).filter(({ kind }) => kind === "face");
+    const near = faces.filter(({ partId }) => partId === "near").map((face) => face.id);
+    expect(near).toEqual(id.startsWith("near") ? [`near-face${FRONT}`] : []);
+    // The painted face is solid, so it hides what is behind it.
+    expect(faces.some(({ partId }) => partId === "behind")).toBe(paint !== visible);
+  }
 });
 
 it("highlights selected ids, ignores unknown ones, and leaves highlights out of a capture", async () => {
