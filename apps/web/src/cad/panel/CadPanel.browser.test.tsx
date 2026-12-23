@@ -782,8 +782,8 @@ it("asks for the link when the discard is known, however its answer goes", async
     await expect.element(button("Use another link")).not.toBeInTheDocument();
     await expect.element(linkField).not.toBeInTheDocument();
   }
-  // Going back to the draft is no wish for another link.
-  await button("Back to draft").click();
+  // By now the user only wants the branch gone.
+  await button("Try again").click();
   await button("Delete branch").click();
   await expect.element(button("Apply")).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
@@ -831,7 +831,7 @@ it("sends to the link in the field and to no other", async () => {
   ]);
   // It did arrive, and the form makes way for it.
   await act(() => cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 1 }) }));
-  await expect.element(page.getByText("Create a temporary branch")).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Checking in Onshape" })).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
   await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }, cleared) }));
   await expect.element(button("Apply")).toBeVisible();
@@ -1146,6 +1146,7 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   );
 
   // The server found no merge and then could not delete the branch. The state changed, the refusal stays.
+  await act(() => cad.set({ batch: batchOf({ _tag: "interrupted", during: "merging" }) }));
   cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
   await button("Back to draft").click();
   await dialog.getByRole("button", { name: "Go back" }).click();
