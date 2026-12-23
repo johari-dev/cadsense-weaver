@@ -621,9 +621,9 @@ const currentBatch = async (page: Page) => {
   );
   return Option.getOrThrow(latest);
 };
-/** Nobody knows what landed on the branch that was cut off, so it is left alone until the end. */
 /** Weaver first waits half a minute for a request that may still be on its way. */
 const LATE = { timeout: 45_000 };
+/** Nobody knows what landed on the branch that was cut off, so it is left alone until the end. */
 const goesOnOnANewBranch = async (page: Page, width: number) => {
   const { branchWorkspaceId, replacedBranchIds } = await currentBatch(page);
   const [old, next, ...others] = onshape.fake.branches();
