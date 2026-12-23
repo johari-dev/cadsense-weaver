@@ -2469,6 +2469,7 @@
   "d988300118aca95b": "Fonctions avec problèmes",
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
   "b7c7035b1f232b87": "Revenir à votre brouillon ?",
+  "d966b0ae7bd3b273": "Ce qui a été fusionné reste dans Onshape. La branche contient encore votre version de chaque modification : comparez d'abord si quelque chose semble incorrect.",
   "df08b958e8a55894": "Votre brouillon conserve ses modifications : vous pouvez les retoucher et les appliquer à nouveau. Votre espace de travail principal est inchangé.",
   "24894c6827082fb9": "Supprimer la branche",
   "2fbd421139ce3c29": "Revenir",
@@ -2484,6 +2485,7 @@
   ],
   "c48605b120b24f1f": "Fusionner dans votre espace de travail principal ?",
   "b1b9bdf047f19a96": "Toutes les personnes qui peuvent ouvrir ce document verront ces modifications.",
+  "351e448945b7d9a3": "Supprimer la branche temporaire",
   "01221f0f8bc33c79": "Revenir au brouillon",
   "db319a6f2f0a5ac9": [
     "Ces fonctions n'ont pas pu être reconstruites dans Onshape après les modifications du brouillon : ",
@@ -4008,6 +4010,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Connexion…",
   "fb4516dffeebe159": "Terminé",
+  "87ad265aed249d1e": "Le brouillon a changé depuis, cette opération ne peut donc pas continuer. Revenez-y et appliquez à nouveau.",
   "d31e8bf6d3330003": [
     "Onshape n'a pas donné de raison (code ",
     {
@@ -4025,11 +4028,12 @@
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "0f9163ebb5e8eca8": "Votre espace de travail principal contient les modifications. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
+  "88dc34e3e1d56f6b": "Toutes les fonctions qui marchaient avant se reconstruisent toujours.",
   "7eee6d4e65d04cca": "Votre espace de travail principal contient les modifications, et rien n'a été cassé.",
-  "c202af51b821f212": "Quelqu'un a enregistré dans Onshape juste avant la fusion : ses modifications et les vôtres ont été combinées. Vérifiez le résultat dans Onshape.",
   "bf7fe2c2c97f3549": "Votre espace de travail principal contient les modifications. Corrigez-les ici et appliquez à nouveau, ou restaurez la version précédente depuis l'historique du document dans Onshape.",
   "b40eb841c52ffd48": "Votre espace de travail principal contient peut-être les modifications, ou peut-être pas. Vérifiez avant de faire autre chose.",
   "d16debbaee65e143": "Certaines modifications sont peut-être sur la branche temporaire.",
+  "f25315c0fa93b677": "Quelqu'un a enregistré dans Onshape juste avant la fusion. Là où vous avez modifié la même chose, une seule version a été gardée. Vérifiez le résultat dans Onshape.",
   "0da81292839ee215": "Votre copie locale date d'avant la fusion. Synchronisez pour la mettre à jour.",
   "1df41176a3a54517": "Votre brouillon contient des modifications plus récentes qui ne sont pas dans Onshape. La synchronisation les supprime.",
   "09763c231b8c2625": ["Avant : ", ["value"]],
@@ -4084,6 +4088,7 @@
   "e6a5d291a38344f1": "Sans vos modifications",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
+  "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
   "97aa021f60c451e1": "Abandonner vos modifications plus récentes et synchroniser ?",
   "ac6dea871fbb98e0": "Abandonner vos modifications et synchroniser ?",
   "a06b930b2948b089": [
@@ -4097,6 +4102,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Votre brouillon sera remplacé par la version actuelle d'Onshape. Les modifications non fusionnées seront perdues, ainsi que celles des fichiers de travail qui n'ont pas pu être lues.",
+  "5450fdff194131ec": "Quelqu'un a enregistré dans Onshape juste avant la fusion : sa version a peut-être remplacé la vôtre. Votre brouillon contient encore votre version, et la synchronisation la supprime.",
   "36a6af9bad36aae5": "Les modifications fusionnées sont en sécurité dans Onshape. Tout ce que vous ou un agent avez modifié dans le brouillon depuis l'application est perdu.",
   "683dc366889aea12": "Votre brouillon sera remplacé par la version actuelle d'Onshape. Les modifications non fusionnées seront perdues.",
   "8a578eea54700f6e": "Abandonner et synchroniser",

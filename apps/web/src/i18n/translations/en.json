@@ -2459,6 +2459,7 @@
   "d988300118aca95b": "Features with problems",
   "3fc5c982f4e884b2": "Delete the temporary branch?",
   "b7c7035b1f232b87": "Go back to your draft?",
+  "d966b0ae7bd3b273": "What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.",
   "df08b958e8a55894": "Your draft keeps its changes, so you can edit them and apply again. Your main workspace is unchanged.",
   "24894c6827082fb9": "Delete branch",
   "2fbd421139ce3c29": "Go back",
@@ -2474,6 +2475,7 @@
   ],
   "c48605b120b24f1f": "Merge into your main workspace?",
   "b1b9bdf047f19a96": "Everyone who can open this document will see these changes.",
+  "351e448945b7d9a3": "Delete temporary branch",
   "01221f0f8bc33c79": "Back to draft",
   "db319a6f2f0a5ac9": [
     "These features failed to rebuild in Onshape after the draft's changes: ",
@@ -3950,6 +3952,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Connecting…",
   "fb4516dffeebe159": "Done",
+  "87ad265aed249d1e": "The draft has changed since, so this cannot continue. Go back to it and apply again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
     {
@@ -3967,11 +3970,12 @@
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "0f9163ebb5e8eca8": "Your main workspace has the changes. Weaver has not confirmed yet that every feature still rebuilds there.",
+  "88dc34e3e1d56f6b": "Every feature that worked before still rebuilds.",
   "7eee6d4e65d04cca": "Your main workspace has the changes, and nothing broke.",
-  "c202af51b821f212": "Someone saved to Onshape just before the merge, so their edits and yours were combined. Look it over in Onshape.",
   "bf7fe2c2c97f3549": "Your main workspace has the changes. Fix them here and apply again, or restore the earlier version from the document's history in Onshape.",
   "b40eb841c52ffd48": "Your main workspace may or may not have the changes. Check before you do anything else.",
   "d16debbaee65e143": "Some changes may be on the temporary branch.",
+  "f25315c0fa93b677": "Someone saved to Onshape just before the merge. Where you both changed the same thing, only one version was kept. Look it over in Onshape.",
   "0da81292839ee215": "Your local copy is from before the merge. Sync to catch it up.",
   "1df41176a3a54517": "Your draft has newer changes that are not in Onshape. Syncing drops them.",
   "09763c231b8c2625": ["Was ", ["value"]],
@@ -4026,6 +4030,7 @@
   "e6a5d291a38344f1": "Without your changes",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
+  "93907bfdcd618aba": "Replace your draft with what is in Onshape?",
   "97aa021f60c451e1": "Drop your newer changes and sync?",
   "ac6dea871fbb98e0": "Drop your edits and sync?",
   "a06b930b2948b089": [
@@ -4039,6 +4044,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "This replaces your draft with the current version from Onshape. Changes you have not merged are lost, and so are the edits to the working files that could not be read.",
+  "5450fdff194131ec": "Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.",
   "36a6af9bad36aae5": "The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.",
   "683dc366889aea12": "This replaces your draft with the current version from Onshape. Changes you have not merged are lost.",
   "8a578eea54700f6e": "Drop changes and sync",

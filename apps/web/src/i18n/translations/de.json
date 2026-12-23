@@ -2486,6 +2486,7 @@
   "d988300118aca95b": "Features mit Problemen",
   "3fc5c982f4e884b2": "Temporären Branch löschen?",
   "b7c7035b1f232b87": "Zurück zu deinem Entwurf?",
+  "d966b0ae7bd3b273": "Was zusammengeführt wurde, bleibt in Onshape. Der Branch enthält noch deine Version jeder Änderung. Vergleiche sie zuerst, falls etwas falsch aussieht.",
   "df08b958e8a55894": "Dein Entwurf behält seine Änderungen, du kannst sie also bearbeiten und erneut anwenden. Dein Hauptarbeitsbereich ist unverändert.",
   "24894c6827082fb9": "Branch löschen",
   "2fbd421139ce3c29": "Zurück",
@@ -2501,6 +2502,7 @@
   ],
   "c48605b120b24f1f": "In deinen Hauptarbeitsbereich zusammenführen?",
   "b1b9bdf047f19a96": "Alle, die dieses Dokument öffnen können, sehen diese Änderungen.",
+  "351e448945b7d9a3": "Temporären Branch löschen",
   "01221f0f8bc33c79": "Zurück zum Entwurf",
   "db319a6f2f0a5ac9": [
     "Diese Features ließen sich in Onshape nach den Änderungen des Entwurfs nicht neu aufbauen: ",
@@ -4021,6 +4023,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Verbinde…",
   "fb4516dffeebe159": "Fertig",
+  "87ad265aed249d1e": "Der Entwurf wurde seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zu ihm zurück und wende ihn erneut an.",
   "d31e8bf6d3330003": [
     "Onshape hat keinen Grund genannt (Code ",
     {
@@ -4038,11 +4041,12 @@
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "0f9163ebb5e8eca8": "Dein Hauptarbeitsbereich enthält die Änderungen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
+  "88dc34e3e1d56f6b": "Alle Features, die vorher funktionierten, lassen sich weiterhin neu aufbauen.",
   "7eee6d4e65d04cca": "Dein Hauptarbeitsbereich enthält die Änderungen, und nichts wurde beschädigt.",
-  "c202af51b821f212": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, daher wurden beide Bearbeitungen kombiniert. Sieh es dir in Onshape an.",
   "bf7fe2c2c97f3549": "Dein Hauptarbeitsbereich enthält die Änderungen. Behebe sie hier und wende sie erneut an, oder stelle die frühere Version über den Dokumentverlauf in Onshape wieder her.",
   "b40eb841c52ffd48": "Dein Hauptarbeitsbereich enthält die Änderungen vielleicht, vielleicht auch nicht. Prüfe das, bevor du etwas anderes tust.",
   "d16debbaee65e143": "Einige Änderungen sind möglicherweise auf dem temporären Branch.",
+  "f25315c0fa93b677": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert. Wo ihr beide dasselbe geändert habt, blieb nur eine Version erhalten. Sieh es dir in Onshape an.",
   "0da81292839ee215": "Deine lokale Kopie stammt von vor dem Zusammenführen. Synchronisiere, um sie zu aktualisieren.",
   "1df41176a3a54517": "Dein Entwurf enthält neuere Änderungen, die nicht in Onshape sind. Beim Synchronisieren gehen sie verloren.",
   "09763c231b8c2625": ["Vorher ", ["value"]],
@@ -4097,6 +4101,7 @@
   "e6a5d291a38344f1": "Ohne deine Änderungen",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "93907bfdcd618aba": "Entwurf durch den Stand in Onshape ersetzen?",
   "97aa021f60c451e1": "Deine neueren Änderungen verwerfen und synchronisieren?",
   "ac6dea871fbb98e0": "Deine Bearbeitungen verwerfen und synchronisieren?",
   "a06b930b2948b089": [
@@ -4110,6 +4115,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Dadurch wird dein Entwurf durch die aktuelle Version aus Onshape ersetzt. Nicht zusammengeführte Änderungen gehen verloren, ebenso die Änderungen an den Arbeitsdateien, die nicht gelesen werden konnten.",
+  "5450fdff194131ec": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, daher hat diese Version deine möglicherweise ersetzt. Dein Entwurf enthält noch deine Version, und das Synchronisieren verwirft sie.",
   "36a6af9bad36aae5": "Die zusammengeführten Änderungen sind sicher in Onshape. Alles, was du oder ein Agent seit dem Anwenden am Entwurf geändert hat, geht verloren.",
   "683dc366889aea12": "Dadurch wird dein Entwurf durch die aktuelle Version aus Onshape ersetzt. Nicht zusammengeführte Änderungen gehen verloren.",
   "8a578eea54700f6e": "Änderungen verwerfen und synchronisieren",

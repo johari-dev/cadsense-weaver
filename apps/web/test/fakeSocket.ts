@@ -40,7 +40,8 @@ const RealWebSocket = globalThis.WebSocket;
  * Answers every socket the app opens to its environment, for as long as the test file's page lives:
  * the app waits longer before each reconnect, so one connection serves all the file's tests.
  */
-export function installFakeSocket(): void {
+export function installFakeSocket() {
+  let latest: SocketEnd | null = null;
   const accepted = Effect.runSync(Queue.unbounded<SocketEnd>());
 
   const layerSocketServer = Layer.succeed(SocketServer.SocketServer)({
@@ -92,7 +93,12 @@ export function installFakeSocket(): void {
         near.dispatchEvent(new Event("open"));
       });
     Effect.runSync(Queue.offer(accepted, far));
+    latest = near;
     return near;
   }
   Object.assign(globalThis, { WebSocket: Object.assign(connect, RealWebSocket) });
+  return {
+    /** Loses the connection, as when the network goes away. The app connects again on its own. */
+    drop: () => latest?.close(1006),
+  };
 }

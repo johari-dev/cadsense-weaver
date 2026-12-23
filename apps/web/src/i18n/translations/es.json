@@ -2464,6 +2464,7 @@
   "d988300118aca95b": "Operaciones con problemas",
   "3fc5c982f4e884b2": "¿Eliminar la rama temporal?",
   "b7c7035b1f232b87": "¿Volver a tu borrador?",
+  "d966b0ae7bd3b273": "Lo que se fusionó permanece en Onshape. La rama aún tiene tu versión de cada cambio, así que compáralas primero si algo no parece correcto.",
   "df08b958e8a55894": "Tu borrador conserva los cambios, así que puedes editarlos y volver a aplicarlos. Tu espacio de trabajo principal no ha cambiado.",
   "24894c6827082fb9": "Eliminar rama",
   "2fbd421139ce3c29": "Volver",
@@ -2479,6 +2480,7 @@
   ],
   "c48605b120b24f1f": "¿Fusionar en tu espacio de trabajo principal?",
   "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
+  "351e448945b7d9a3": "Eliminar rama temporal",
   "01221f0f8bc33c79": "Volver al borrador",
   "db319a6f2f0a5ac9": [
     "Estas operaciones no se pudieron reconstruir en Onshape tras los cambios del borrador: ",
@@ -3986,6 +3988,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Conectando…",
   "fb4516dffeebe159": "Terminado",
+  "87ad265aed249d1e": "El borrador ha cambiado desde entonces, así que esto no puede continuar. Vuelve a él y aplícalo de nuevo.",
   "d31e8bf6d3330003": [
     "Onshape no dio ningún motivo (código ",
     {
@@ -4003,11 +4006,12 @@
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "0f9163ebb5e8eca8": "Tu espacio de trabajo principal tiene los cambios. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
+  "88dc34e3e1d56f6b": "Todas las operaciones que funcionaban antes se siguen reconstruyendo.",
   "7eee6d4e65d04cca": "Tu espacio de trabajo principal tiene los cambios y nada se rompió.",
-  "c202af51b821f212": "Alguien guardó en Onshape justo antes de la fusión, así que se combinaron sus ediciones y las tuyas. Revísalo en Onshape.",
   "bf7fe2c2c97f3549": "Tu espacio de trabajo principal tiene los cambios. Corrígelos aquí y vuelve a aplicar, o restaura la versión anterior desde el historial del documento en Onshape.",
   "b40eb841c52ffd48": "Puede que tu espacio de trabajo principal tenga los cambios o puede que no. Compruébalo antes de hacer cualquier otra cosa.",
   "d16debbaee65e143": "Es posible que algunos cambios estén en la rama temporal.",
+  "f25315c0fa93b677": "Alguien guardó en Onshape justo antes de la fusión. Donde ambos cambiasteis lo mismo, solo se conservó una versión. Revísalo en Onshape.",
   "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",
   "1df41176a3a54517": "Tu borrador tiene cambios más recientes que no están en Onshape. Al sincronizar se pierden.",
   "09763c231b8c2625": ["Antes ", ["value"]],
@@ -4062,6 +4066,7 @@
   "e6a5d291a38344f1": "Sin tus cambios",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "93907bfdcd618aba": "¿Sustituir tu borrador por lo que hay en Onshape?",
   "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",
   "ac6dea871fbb98e0": "¿Descartar tus ediciones y sincronizar?",
   "a06b930b2948b089": [
@@ -4075,6 +4080,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado y también las ediciones de los archivos de trabajo que no se pudieron leer.",
+  "5450fdff194131ec": "Alguien guardó en Onshape justo antes de la fusión, así que su versión puede haber sustituido a la tuya. Tu borrador aún tiene tu versión, y al sincronizar se pierde.",
   "36a6af9bad36aae5": "Los cambios fusionados están a salvo en Onshape. Se pierde todo lo que tú o un agente hayáis cambiado en el borrador desde que lo aplicaste.",
   "683dc366889aea12": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado.",
   "8a578eea54700f6e": "Descartar cambios y sincronizar",

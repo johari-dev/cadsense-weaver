@@ -1,7 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type CadBatch,
-  CadBatchId,
   type CadLocalCopyStatus,
   type CadModelSource,
   type ScopedThreadRef,
@@ -26,7 +25,7 @@ import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
-import { isWorking, openingSource, shownBatch } from "./cadStage";
+import { dismissalOf, isWorking, openingSource, shownBatch } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -46,7 +45,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   /** The batch whose rebuilt model the user turned off, to look at the synced one. */
-  const [comparing, setComparing] = useState<CadBatchId | null>(null);
+  const [comparing, setComparing] = useState<CadBatch["batchId"] | null>(null);
   const threadKey = scopedThreadKey(threadRef);
 
   const content = () => {
@@ -89,6 +88,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             key={threadKey}
             threadRef={threadRef}
             syncing={syncing}
+            syncedAt={copy.syncedAt}
             workingFilesProblem={copy.workingFilesProblem}
             localCopy={localCopy}
             batchQuery={batchQuery}
@@ -249,12 +249,13 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
   );
 }
 
-const DismissedBatch = Schema.NullOr(CadBatchId);
+const DismissedBatch = Schema.NullOr(Schema.String);
 
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
+  readonly syncedAt: string;
   readonly workingFilesProblem: string | null;
   readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
@@ -360,12 +361,13 @@ function OpenedPartStudio(props: {
         />
       )}
       <BatchAnnouncement batch={batch} />
-      <div className="absolute inset-x-2.5 top-2.5 flex flex-col items-end gap-1.5 *:pointer-events-auto">
+      <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Applying before the last batch is known could start on top of unfinished work. */}
         {batch !== null || draft === null || batchQuery.error !== null ? null : (
           <DraftControls
             draft={draft}
             syncing={syncing}
+            syncedAt={props.syncedAt}
             signedOut={signedOut}
             unreadableEdits={unreadableEdits}
             actions={actions}
@@ -375,7 +377,7 @@ function OpenedPartStudio(props: {
           <div
             className={cn(
               CAD_SURFACE_CLASS,
-              "flex max-h-full w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
+              "flex min-h-0 w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
             )}
           >
             {notices}
@@ -408,7 +410,7 @@ function OpenedPartStudio(props: {
               actions={actions}
               unreadableEdits={unreadableEdits}
               notices={notices}
-              onDismiss={() => setDismissed(batch.batchId)}
+              onDismiss={() => setDismissed(dismissalOf(batch))}
             />
           </div>
         )}
@@ -430,6 +432,8 @@ function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
 function DraftControls(props: {
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
+  /** From the local copy: a sync that finds nothing new leaves the draft as it was. */
+  readonly syncedAt: string;
   readonly signedOut: boolean;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
@@ -444,6 +448,7 @@ function DraftControls(props: {
       draft={draft}
       syncing={syncing}
       actions={actions}
+      syncedAt={props.syncedAt}
       unreadableEdits={unreadableEdits}
     />
   );

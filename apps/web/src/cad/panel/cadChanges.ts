@@ -92,15 +92,18 @@ export function cadChanges(
           const from = old.get(id);
           return from === undefined || from === to ? [] : [{ field: id, from, to }];
         });
-        const suppressed = feature.suppressed ?? false;
+        if (before.name !== feature.name) {
+          values.push({ field: "name", from: before.name, to: feature.name });
+        }
+        const isSuppressed = feature.suppressed ?? false;
+        const suppressed = isSuppressed === (before.suppressed ?? false) ? null : isSuppressed;
         return {
           ...change,
-          values:
-            before.name === feature.name
-              ? values
-              : [...values, { field: "name", from: before.name, to: feature.name }],
-          suppressed: suppressed === (before.suppressed ?? false) ? null : suppressed,
-          other: !Equal.equals(otherSettings(before), otherSettings(feature)),
+          values,
+          suppressed,
+          other:
+            (values.length === 0 && suppressed === null) ||
+            !Equal.equals(otherSettings(before), otherSettings(feature)),
         };
       }
     }

@@ -2485,6 +2485,7 @@
   "d988300118aca95b": "Recursos com problemas",
   "3fc5c982f4e884b2": "Excluir a ramificação temporária?",
   "b7c7035b1f232b87": "Voltar ao seu rascunho?",
+  "d966b0ae7bd3b273": "O que foi mesclado permanece no Onshape. A ramificação ainda tem sua versão de cada alteração, então compare primeiro se algo parecer errado.",
   "df08b958e8a55894": "Seu rascunho mantém as alterações, então você pode editá-las e aplicar de novo. Seu espaço de trabalho principal não mudou.",
   "24894c6827082fb9": "Excluir ramificação",
   "2fbd421139ce3c29": "Voltar",
@@ -2500,6 +2501,7 @@
   ],
   "c48605b120b24f1f": "Mesclar no seu espaço de trabalho principal?",
   "b1b9bdf047f19a96": "Todos que podem abrir este documento verão estas alterações.",
+  "351e448945b7d9a3": "Excluir ramificação temporária",
   "01221f0f8bc33c79": "Voltar ao rascunho",
   "db319a6f2f0a5ac9": [
     "Estes recursos não puderam ser reconstruídos no Onshape após as alterações do rascunho: ",
@@ -4007,6 +4009,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Conectando…",
   "fb4516dffeebe159": "Concluído",
+  "87ad265aed249d1e": "O rascunho mudou desde então, por isso não é possível continuar. Volte a ele e aplique de novo.",
   "d31e8bf6d3330003": [
     "O Onshape não informou o motivo (código ",
     {
@@ -4024,11 +4027,12 @@
   "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "0f9163ebb5e8eca8": "Seu espaço de trabalho principal tem as alterações. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
+  "88dc34e3e1d56f6b": "Todos os recursos que funcionavam antes continuam sendo reconstruídos.",
   "7eee6d4e65d04cca": "Seu espaço de trabalho principal tem as alterações, e nada quebrou.",
-  "c202af51b821f212": "Alguém salvou no Onshape logo antes da mesclagem, então as edições dessa pessoa e as suas foram combinadas. Confira no Onshape.",
   "bf7fe2c2c97f3549": "Seu espaço de trabalho principal tem as alterações. Corrija-as aqui e aplique de novo, ou restaure a versão anterior pelo histórico do documento no Onshape.",
   "b40eb841c52ffd48": "Seu espaço de trabalho principal pode ou não ter as alterações. Verifique antes de fazer qualquer outra coisa.",
   "d16debbaee65e143": "Algumas alterações podem estar na ramificação temporária.",
+  "f25315c0fa93b677": "Alguém salvou no Onshape logo antes da mesclagem. Onde os dois lados alteraram a mesma coisa, só uma versão foi mantida. Confira no Onshape.",
   "0da81292839ee215": "Sua cópia local é de antes da mesclagem. Sincronize para atualizá-la.",
   "1df41176a3a54517": "Seu rascunho tem alterações mais recentes que não estão no Onshape. A sincronização as descarta.",
   "09763c231b8c2625": ["Antes ", ["value"]],
@@ -4083,6 +4087,7 @@
   "e6a5d291a38344f1": "Sem suas alterações",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "93907bfdcd618aba": "Substituir seu rascunho pelo que está no Onshape?",
   "97aa021f60c451e1": "Descartar suas alterações mais recentes e sincronizar?",
   "ac6dea871fbb98e0": "Descartar suas edições e sincronizar?",
   "a06b930b2948b089": [
@@ -4096,6 +4101,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas, assim como as edições nos arquivos de trabalho que não puderam ser lidas.",
+  "5450fdff194131ec": "Alguém salvou no Onshape logo antes da mesclagem, então a versão dessa pessoa pode ter substituído a sua. Seu rascunho ainda tem a sua versão, e a sincronização a descarta.",
   "36a6af9bad36aae5": "As alterações mescladas estão seguras no Onshape. Tudo o que você ou um agente alterou no rascunho desde que aplicou será perdido.",
   "683dc366889aea12": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas.",
   "8a578eea54700f6e": "Descartar alterações e sincronizar",

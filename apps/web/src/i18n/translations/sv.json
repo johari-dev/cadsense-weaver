@@ -2464,6 +2464,7 @@
   "d988300118aca95b": "Funktioner med problem",
   "3fc5c982f4e884b2": "Ta bort den tillfälliga grenen?",
   "b7c7035b1f232b87": "Gå tillbaka till ditt utkast?",
+  "d966b0ae7bd3b273": "Det som slagits samman finns kvar i Onshape. Grenen har fortfarande din version av varje ändring, så jämför först om något ser fel ut.",
   "df08b958e8a55894": "Ditt utkast behåller sina ändringar, så du kan redigera dem och tillämpa igen. Din huvudarbetsyta är oförändrad.",
   "24894c6827082fb9": "Ta bort gren",
   "2fbd421139ce3c29": "Gå tillbaka",
@@ -2479,6 +2480,7 @@
   ],
   "c48605b120b24f1f": "Slå samman till din huvudarbetsyta?",
   "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
+  "351e448945b7d9a3": "Ta bort tillfällig gren",
   "01221f0f8bc33c79": "Tillbaka till utkastet",
   "db319a6f2f0a5ac9": [
     "De här funktionerna gick inte att bygga om i Onshape efter utkastets ändringar: ",
@@ -3982,6 +3984,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Ansluter…",
   "fb4516dffeebe159": "Klar",
+  "87ad265aed249d1e": "Utkastet har ändrats sedan dess, så det här kan inte fortsätta. Gå tillbaka till det och tillämpa igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
     {
@@ -3999,11 +4002,12 @@
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "0f9163ebb5e8eca8": "Din huvudarbetsyta har ändringarna. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
+  "88dc34e3e1d56f6b": "Alla funktioner som fungerade tidigare går fortfarande att bygga om.",
   "7eee6d4e65d04cca": "Din huvudarbetsyta har ändringarna, och inget gick sönder.",
-  "c202af51b821f212": "Någon sparade i Onshape precis före sammanslagningen, så deras ändringar och dina kombinerades. Granska resultatet i Onshape.",
   "bf7fe2c2c97f3549": "Din huvudarbetsyta har ändringarna. Rätta dem här och tillämpa igen, eller återställ den tidigare versionen från dokumentets historik i Onshape.",
   "b40eb841c52ffd48": "Din huvudarbetsyta kanske har ändringarna, kanske inte. Kontrollera innan du gör något annat.",
   "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
+  "f25315c0fa93b677": "Någon sparade i Onshape precis före sammanslagningen. Där ni båda ändrade samma sak behölls bara en version. Granska resultatet i Onshape.",
   "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
   "1df41176a3a54517": "Ditt utkast har nyare ändringar som inte finns i Onshape. De försvinner när du synkroniserar.",
   "09763c231b8c2625": ["Tidigare ", ["value"]],
@@ -4058,6 +4062,7 @@
   "e6a5d291a38344f1": "Utan dina ändringar",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "93907bfdcd618aba": "Ersätta ditt utkast med det som finns i Onshape?",
   "97aa021f60c451e1": "Kassera dina nyare ändringar och synkronisera?",
   "ac6dea871fbb98e0": "Kassera dina ändringar och synkronisera?",
   "a06b930b2948b089": [
@@ -4071,6 +4076,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade, liksom de ändringar i arbetsfilerna som inte kunde läsas.",
+  "5450fdff194131ec": "Någon sparade i Onshape precis före sammanslagningen, så deras version kan ha ersatt din. Ditt utkast har fortfarande din version, och den försvinner när du synkroniserar.",
   "36a6af9bad36aae5": "De sammanslagna ändringarna finns säkert i Onshape. Allt som du eller en agent har ändrat i utkastet sedan du tillämpade går förlorat.",
   "683dc366889aea12": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade.",
   "8a578eea54700f6e": "Kassera ändringar och synkronisera",

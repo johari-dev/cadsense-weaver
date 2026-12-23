@@ -46,7 +46,7 @@ export interface CadEditSlotProps {
 export interface CadPanelSlots {
   /**
    * Fills the panel with the viewer or the stored picture (`cad/viewer`, `cad/store`). Stays mounted
-   * when the panel goes to another thread.
+   * when the panel goes to another thread whose status it already has.
    */
   readonly Model: ComponentType<CadModelSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */

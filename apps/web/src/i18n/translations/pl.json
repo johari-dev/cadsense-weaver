@@ -2640,6 +2640,7 @@
   "d988300118aca95b": "Operacje z problemami",
   "3fc5c982f4e884b2": "Usunąć tymczasową gałąź?",
   "b7c7035b1f232b87": "Wrócić do wersji roboczej?",
+  "d966b0ae7bd3b273": "To, co scalono, pozostaje w Onshape. Gałąź nadal zawiera Twoją wersję każdej zmiany, więc najpierw porównaj, jeśli coś wygląda źle.",
   "df08b958e8a55894": "Wersja robocza zachowuje zmiany, więc możesz je edytować i zastosować ponownie. Główny obszar roboczy pozostaje bez zmian.",
   "24894c6827082fb9": "Usuń gałąź",
   "2fbd421139ce3c29": "Wróć",
@@ -2657,6 +2658,7 @@
   ],
   "c48605b120b24f1f": "Scalić z głównym obszarem roboczym?",
   "b1b9bdf047f19a96": "Te zmiany zobaczą wszyscy, którzy mogą otworzyć ten dokument.",
+  "351e448945b7d9a3": "Usuń tymczasową gałąź",
   "01221f0f8bc33c79": "Wróć do wersji roboczej",
   "db319a6f2f0a5ac9": [
     "Po zmianach z wersji roboczej tych operacji nie udało się przebudować w Onshape: ",
@@ -4233,6 +4235,7 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Łączenie…",
   "fb4516dffeebe159": "Gotowe",
+  "87ad265aed249d1e": "Wersja robocza od tego czasu się zmieniła, więc nie można kontynuować. Wróć do niej i zastosuj ponownie.",
   "d31e8bf6d3330003": [
     "Onshape nie podał przyczyny (kod ",
     {
@@ -4250,11 +4253,12 @@
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "0f9163ebb5e8eca8": "Główny obszar roboczy zawiera zmiany. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
+  "88dc34e3e1d56f6b": "Wszystkie operacje, które wcześniej działały, nadal się przebudowują.",
   "7eee6d4e65d04cca": "Główny obszar roboczy zawiera zmiany i nic się nie zepsuło.",
-  "c202af51b821f212": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, więc połączono je z Twoimi. Obejrzyj wynik w Onshape.",
   "bf7fe2c2c97f3549": "Główny obszar roboczy zawiera zmiany. Popraw je tutaj i zastosuj ponownie albo przywróć wcześniejszą wersję z historii dokumentu w Onshape.",
   "b40eb841c52ffd48": "Główny obszar roboczy może zawierać zmiany, ale nie musi. Sprawdź to, zanim zrobisz cokolwiek innego.",
   "d16debbaee65e143": "Niektóre zmiany mogą być na tymczasowej gałęzi.",
+  "f25315c0fa93b677": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Tam, gdzie obie strony zmieniły to samo, zachowano tylko jedną wersję. Obejrzyj wynik w Onshape.",
   "0da81292839ee215": "Kopia lokalna pochodzi sprzed scalenia. Zsynchronizuj ją, aby była aktualna.",
   "1df41176a3a54517": "Wersja robocza zawiera nowsze zmiany, których nie ma w Onshape. Synchronizacja je usunie.",
   "09763c231b8c2625": ["Wcześniej ", ["value"]],
@@ -4311,6 +4315,7 @@
   "e6a5d291a38344f1": "Bez Twoich zmian",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
+  "93907bfdcd618aba": "Zastąpić wersję roboczą tym, co jest w Onshape?",
   "97aa021f60c451e1": "Odrzucić nowsze zmiany i zsynchronizować?",
   "ac6dea871fbb98e0": "Odrzucić Twoje zmiany i zsynchronizować?",
   "a06b930b2948b089": [
@@ -4326,6 +4331,7 @@
     ]
   ],
   "9e9c65c3fdf541d4": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone, podobnie jak zmiany w plikach roboczych, których nie udało się odczytać.",
+  "5450fdff194131ec": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, więc jego wersja mogła zastąpić Twoją. Wersja robocza nadal zawiera Twoje zmiany, a synchronizacja je usunie.",
   "36a6af9bad36aae5": "Scalone zmiany są bezpieczne w Onshape. Wszystko, co Ty lub agent zmieniliście w wersji roboczej od czasu zastosowania, zostanie utracone.",
   "683dc366889aea12": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone.",
   "8a578eea54700f6e": "Odrzuć zmiany i zsynchronizuj",

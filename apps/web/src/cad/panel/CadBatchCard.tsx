@@ -17,7 +17,7 @@ import { fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText } from "./cadErrorText";
-import { isCopyBehind, isNewFailure } from "./cadStage";
+import { isCopyBehind, isMixedMerge, isNewFailure } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -297,6 +297,7 @@ function DiscardButton(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const hasBranch = props.batch.branchWorkspaceId !== null;
+  const landed = "mergedInto" in props.batch.state;
   return (
     <>
       <Button
@@ -311,7 +312,11 @@ function DiscardButton(props: {
         open={open}
         onOpenChange={setOpen}
         title={hasBranch ? gt`Delete the temporary branch?` : gt`Go back to your draft?`}
-        description={gt`Your draft keeps its changes, so you can edit them and apply again. Your main workspace is unchanged.`}
+        description={
+          landed
+            ? gt`What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.`
+            : gt`Your draft keeps its changes, so you can edit them and apply again. Your main workspace is unchanged.`
+        }
         confirmLabel={hasBranch ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
         onConfirm={() => void props.actions.discard(props.batch.batchId)}
@@ -407,23 +412,38 @@ function CheckMergeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "ac
   );
 }
 
-/** After a merge: catch the local copy up if it could not do so itself, or put the card away. */
+/** After a merge: catch the local copy up, clear away the branch, or put the card away. */
 function AfterMergeButtons(props: BatchCardProps) {
   const { batch, draft, syncing, actions, onDismiss } = props;
-  return draft !== null && isCopyBehind(batch, draft) ? (
-    <CadSyncButton
-      draft={draft}
-      syncing={syncing}
-      actions={actions}
-      mergedRevision={batch.plan.draftRevision}
-      unreadableEdits={props.unreadableEdits}
-    />
-  ) : (
+  const gt = useGT();
+  if (draft !== null && isCopyBehind(batch, draft)) {
+    return (
+      <CadSyncButton
+        draft={draft}
+        syncing={syncing}
+        actions={actions}
+        syncedAt={null}
+        merged={{ revision: batch.plan.draftRevision, mixed: isMixedMerge(batch) }}
+        unreadableEdits={props.unreadableEdits}
+      />
+    );
+  }
+  if (batch.branchWorkspaceId !== null) {
+    return <DiscardButton batch={batch} actions={actions} label={gt`Delete temporary branch`} />;
+  }
+  return (
     <Button size="xs" variant="outline" onClick={onDismiss}>
       <T>Done</T>
     </Button>
   );
 }
+
+const CannotContinue = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
+  hasNewerChanges(batch, draft) ? (
+    <p>
+      <T>The draft has changed since, so this cannot continue. Go back to it and apply again.</T>
+    </p>
+  ) : null;
 
 function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure }) {
   const { batch, actions, failure } = props;
@@ -503,6 +523,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           <p>
             {cadFailureText(failure.error, messages)} <MainUnchanged />
           </p>
+          <CannotContinue batch={batch} draft={props.draft} />
           {props.notices}
         </Card>
       );
@@ -626,17 +647,26 @@ export function CadBatchCard(props: BatchCardProps) {
               still rebuilds there.
             </T>
           </p>
+          <SavedMeanwhile batch={batch} />
           <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
       );
     case "merged":
       return (
-        <Card tone="success" title={title} buttons={<AfterMergeButtons {...props} />}>
+        <Card
+          tone={isMixedMerge(batch) ? "warning" : "success"}
+          title={title}
+          buttons={<AfterMergeButtons {...props} />}
+        >
           <p>
-            <T>Your main workspace has the changes, and nothing broke.</T>
+            {isMixedMerge(batch) ? (
+              <T>Every feature that worked before still rebuilds.</T>
+            ) : (
+              <T>Your main workspace has the changes, and nothing broke.</T>
+            )}
           </p>
-          {state.mergedInto === batch.checkedAgainst ? null : <SavedMeanwhile />}
+          <SavedMeanwhile batch={batch} />
           <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
@@ -649,9 +679,12 @@ export function CadBatchCard(props: BatchCardProps) {
           title={title}
           buttons={
             <>
-              <AskAgent
-                text={gt`After merging, these features are broken in Onshape's main workspace: ${{ names: names.join(", ") }}. Find out why and fix them in the draft.`}
-              />
+              {/* A fix made in a draft from before the merge could not be applied. */}
+              {isCopyBehind(batch, draft) ? null : (
+                <AskAgent
+                  text={gt`After merging, these features are broken in Onshape's main workspace: ${{ names: names.join(", ") }}. Find out why and fix them in the draft.`}
+                />
+              )}
               <AfterMergeButtons {...props} />
             </>
           }
@@ -663,7 +696,7 @@ export function CadBatchCard(props: BatchCardProps) {
             </T>
           </p>
           <ProblemList problems={state.problems} merged />
-          {state.mergedInto === batch.checkedAgainst ? null : <SavedMeanwhile />}
+          <SavedMeanwhile batch={batch} />
           <CopyBehind batch={batch} draft={draft} />
           {notices}
         </Card>
@@ -701,6 +734,7 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>Some changes may be on the temporary branch.</T> <MainUnchanged />
           </p>
+          <CannotContinue batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -709,14 +743,15 @@ export function CadBatchCard(props: BatchCardProps) {
   }
 }
 
-const SavedMeanwhile = () => (
-  <p>
-    <T>
-      Someone saved to Onshape just before the merge, so their edits and yours were combined. Look
-      it over in Onshape.
-    </T>
-  </p>
-);
+const SavedMeanwhile = ({ batch }: Pick<BatchCardProps, "batch">) =>
+  isMixedMerge(batch) ? (
+    <p className="text-warning-foreground">
+      <T>
+        Someone saved to Onshape just before the merge. Where you both changed the same thing, only
+        one version was kept. Look it over in Onshape.
+      </T>
+    </p>
+  ) : null;
 
 function CopyBehind({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
   if (!isCopyBehind(batch, draft)) return null;

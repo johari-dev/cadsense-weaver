@@ -103,7 +103,7 @@ const threads = {
 const thread = threads[WIDE];
 const CAD_THREAD = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 
-installFakeSocket();
+const socket = installFakeSocket();
 
 async function openPanel(width: keyof typeof threads) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, threads[width].id);
@@ -148,6 +148,8 @@ const during = (state: CadBatchState, fields = {}): Partial<CadWorld> => ({
 });
 const failed = (failure: CadBatchFailure) => during({ _tag: "failed", failure });
 const merge = { mergedInto: SYNCED, microversionId: MOVED };
+const raced = { mergedInto: MOVED, microversionId: MOVED };
+const cleared = { branchWorkspaceId: null };
 
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
 const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
@@ -236,13 +238,32 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   ],
   merging: [{ show: during({ _tag: "merging" }), says: "This cannot be cancelled." }],
   "merged-unverified": [
-    { show: during({ _tag: "merged-unverified", ...merge }), says: "Merged, not checked yet" },
+    {
+      show: during({ _tag: "merged-unverified", ...merge }),
+      says: "Weaver has not confirmed yet that every feature still rebuilds there.",
+      next: "Check what happened",
+    },
   ],
   merged: [
     {
-      show: { ...during({ _tag: "merged", ...merge }), draft: synced },
+      show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
       says: "Your main workspace has the changes, and nothing broke.",
       next: "Done",
+    },
+    {
+      name: "merged-with-other-edits",
+      show: during({ _tag: "merged", ...raced }),
+      says: "Where you both changed the same thing, only one version was kept.",
+      next: "Sync",
+    },
+    {
+      name: "merged-branch-left",
+      show: {
+        ...during({ _tag: "merged", ...merge }),
+        draft: draftOf(CHANGES.slice(0, 1), 7, MOVED),
+      },
+      says: "Your main workspace has the changes, and nothing broke.",
+      next: "Delete temporary branch",
     },
   ],
   "merged-broken": [
@@ -508,7 +529,9 @@ it("does not offer merged changes again before the local copy has caught up", as
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 3 } }]),
   );
-  await act(() => cad.set({ draft: synced }));
+  await act(() =>
+    cad.set({ draft: synced, batch: batchOf({ _tag: "merged", ...merge }, cleared) }),
+  );
   await button("Done").click();
   await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
 
@@ -541,6 +564,41 @@ it("asks before a sync drops what changed in the draft since the merge", async (
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 5 } }]),
   );
+});
+
+it("asks before a sync drops a version that another save may have replaced", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...raced }));
+  await using _app = await openPanel(WIDE);
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/their version may have replaced yours/);
+  await userEvent.keyboard("{Enter}");
+  expect(cad.calls).toEqual([]);
+});
+
+it("finds out what became of a merge, and shows a worse result even after Done", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    ...during({ _tag: "merged-unverified", ...merge }, cleared),
+    draft: draftOf([], 8, MOVED),
+  });
+  await using _app = await openPanel(WIDE);
+  await button("Check what happened").click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
+  await button("Done").click();
+  await expect.element(button(/Sync$/)).toBeVisible();
+  await act(() =>
+    cad.set({
+      batch: batchOf({ _tag: "merged-broken", ...merge, problems: [problem()] }, cleared),
+    }),
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Merged, but Bore lead-in is now broken" }))
+    .toBeVisible();
 });
 
 it("lets the user agree to lose edits the draft does not have", async () => {
@@ -611,4 +669,22 @@ it("does not render while a reply streams", async () => {
   }
   await expect.element(page.getByText("Starting and at step 20")).toBeVisible();
   expect(renders.length - before).toBe(0);
+});
+
+// Last, because the app waits before it connects again.
+it("does not call a merge failed when only its answer was lost", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
+  await using _app = await openPanel(WIDE);
+  await button("Merge 3 changes").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await act(() => socket.drop());
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await expect.element(page.getByText(/Could not merge/)).not.toBeInTheDocument();
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(page.getByText("This cannot be cancelled.")).toBeVisible();
 });

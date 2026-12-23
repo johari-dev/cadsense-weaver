@@ -12,11 +12,18 @@ export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft.manifest.source.elementId === batch.plan.source.elementId &&
   draft.manifest.source.microversionId === batch.plan.source.microversionId;
 
+/** Names a batch in the state it was put away in, so that a later result shows again. */
+export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state._tag}`;
+
+/** Someone else's save went into the merge, so main may not hold the draft's version of everything. */
+export const isMixedMerge = ({ state, checkedAgainst }: CadBatch) =>
+  "mergedInto" in state && state.mergedInto !== checkedAgainst;
+
 /** The batch the panel is about, or null when it is about the draft. */
 export function shownBatch(
   batch: CadBatch | null,
   draft: CadDraft | null,
-  dismissedBatchId: string | null,
+  dismissed: string | null,
 ): CadBatch | null {
   if (batch === null) return null;
   switch (batch.state._tag) {
@@ -35,8 +42,10 @@ export function shownBatch(
       if (draft === null) return null;
       // Until the local copy catches up, its changes are already in Onshape and must not look pending.
       if (isCopyBehind(batch, draft)) return batch;
+      // The server refuses to apply anything else while this batch still has a branch.
+      if (batch.branchWorkspaceId !== null) return batch;
       const movedOn = draft.operations.length > 0;
-      return movedOn || batch.batchId === dismissedBatchId ? null : batch;
+      return movedOn || dismissalOf(batch) === dismissed ? null : batch;
     }
     case "discarded":
       return null;

@@ -13,28 +13,27 @@ export function CadSyncButton(props: {
   readonly draft: CadDraft;
   readonly syncing: boolean;
   readonly actions: CadActions;
-  /** The draft whose changes are already in Onshape, so nothing is lost with it. */
-  readonly mergedRevision?: number;
+  /** When it was last synced, null where that does not matter. */
+  readonly syncedAt: string | null;
+  /** The draft that was merged. Nothing is lost with it, unless the merge was `mixed` with other edits. */
+  readonly merged?: { readonly revision: number; readonly mixed: boolean };
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
 }) {
-  const { draft, actions } = props;
+  const { draft, actions, merged } = props;
   const gt = useGT();
-  const synced = useRelativeTimeState(draft.manifest.syncedAt);
+  const synced = useRelativeTimeState(props.syncedAt);
   // Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen.
   const [asked, setAsked] = useState<{ revision: number; count: number } | null>(null);
   const [open, setOpen] = useState(false);
   const count = draft.operations.length;
-  const catchingUp = draft.revision === props.mergedRevision;
-  const editedSinceMerge = props.mergedRevision !== undefined && !catchingUp;
-  // After a merge the time says nothing useful: the copy is behind whenever it was made.
-  const time =
-    synced.status === "relative" && props.mergedRevision === undefined ? synced.label : null;
+  const editedSinceMerge = merged !== undefined && draft.revision !== merged.revision;
+  const time = synced.status === "relative" ? synced.label : null;
 
   const onClick = () => {
     if (!props.unreadableEdits) {
       if (count === 0) return void actions.sync();
-      if (catchingUp) return void actions.sync(draft.revision);
+      if (merged && !merged.mixed && !editedSinceMerge) return void actions.sync(draft.revision);
     }
     setAsked({ revision: draft.revision, count });
     setOpen(true);
@@ -74,24 +73,28 @@ export function CadSyncButton(props: {
           open={open}
           onOpenChange={setOpen}
           title={
-            editedSinceMerge
-              ? gt`Drop your newer changes and sync?`
-              : asked.count === 0
-                ? gt`Drop your edits and sync?`
-                : gt`${plural(
-                    { count: asked.count },
-                    {
-                      one: part`Drop ${{ count: asked.count }} change and sync?`,
-                      other: part`Drop ${{ count: asked.count }} changes and sync?`,
-                    },
-                  )}`
+            merged?.mixed
+              ? gt`Replace your draft with what is in Onshape?`
+              : editedSinceMerge
+                ? gt`Drop your newer changes and sync?`
+                : asked.count === 0
+                  ? gt`Drop your edits and sync?`
+                  : gt`${plural(
+                      { count: asked.count },
+                      {
+                        one: part`Drop ${{ count: asked.count }} change and sync?`,
+                        other: part`Drop ${{ count: asked.count }} changes and sync?`,
+                      },
+                    )}`
           }
           description={
             props.unreadableEdits
               ? gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost, and so are the edits to the working files that could not be read.`
-              : editedSinceMerge
-                ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
-                : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`
+              : merged?.mixed
+                ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
+                : editedSinceMerge
+                  ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
+                  : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`
           }
           confirmLabel={gt`Drop changes and sync`}
           variant="destructive"
