@@ -2647,31 +2647,36 @@ for (const [title, interference] of [
   );
 }
 
-for (const [title, interfere] of [
-  ["", () => undefined],
-  [
-    ", and main cannot be read right then",
-    ({ onshape }: World) =>
-      onshape.interfere({
-        on: (call) => isMainVersionRead(onshape)(call) && onshape.calls.some(isMerge),
-        fail: new OnshapeUnavailableError({ maybeSent: true }),
-      }),
-  ],
+const refused = { answer: { status: 409, body: { message: "Already merged" } } };
+const limited = { fail: new OnshapeBlockedError({ reason: "limited" }) };
+for (const [title, second, canReadMain] of [
+  ["is refused", refused, true],
+  ["is refused, and main cannot be read right then", refused, false],
+  ["is over the limit", limited, true],
+  ["is over the limit, and main cannot be read right then", limited, false],
 ] as const) {
-  scenario(`R6 M6 a merge arrives twice, and the second one is refused${title}`, (world) =>
+  scenario(`R6 M6 a merge arrives twice, and the second one ${title}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(setValue("Fillet", "radius", "4 mm"));
       yield* world.apply;
       yield* world.settled;
-      const answer = { status: 409, body: { message: "Already merged" } };
-      onshape.interfere({ on: isMerge, twice: true, answer });
-      interfere(world);
+      onshape.interfere({ on: isMerge, twice: true, ...second });
+      if (!canReadMain) {
+        onshape.interfere({
+          on: (call) => isMainVersionRead(onshape)(call) && onshape.calls.some(isMerge),
+          fail: new OnshapeUnavailableError({ maybeSent: true }),
+        });
+      }
       yield* world.merge;
-      assert.strictEqual((yield* world.settled).state._tag, "failed");
+      const failed = yield* world.settled;
+      assert.strictEqual(failed.state._tag, "failed");
+      assert.strictEqual(failed.mayBeInMain, canReadMain ? true : undefined);
       // Main holds the whole batch, so Discard has nothing to throw away.
       yield* world.discard;
-      assert.strictEqual((yield* world.read)!.state._tag, "merged");
+      const { state, ...batch } = (yield* world.read)!;
+      assert.strictEqual(state._tag, "merged");
+      assert.notProperty(batch, "mayBeInMain");
     }),
   );
 }

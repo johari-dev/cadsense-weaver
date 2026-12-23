@@ -1251,13 +1251,13 @@ const make = Effect.gen(function* () {
             if (error._tag !== "BatchStopped" && mayHaveLanded(error)) return;
             // Refused. A browser may have sent it twice, though, and this may be the answer to the
             // second. Only an unchanged main holds no merge.
-            const didNothing =
-              error._tag !== "BatchStopped" ||
-              (yield* job.onshape.microversion(job.mainId).pipe(
-                Effect.map((now) => now === checkedAgainst),
-                Effect.orElseSucceed(() => false),
-              ));
-            if (didNothing) yield* job.set({ ...job.saved, mergeSentAt });
+            const mayBeTheSecond =
+              error._tag === "BatchStopped" || error._tag === "OnshapeBlockedError";
+            const now = mayBeTheSecond
+              ? yield* job.onshape.microversion(job.mainId).pipe(Effect.orElseSucceed(() => null))
+              : checkedAgainst;
+            if (now === checkedAgainst) yield* job.set({ ...job.saved, mergeSentAt });
+            else if (now !== null) yield* rememberDoubt(job);
           }),
         ),
       ),
