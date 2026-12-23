@@ -158,7 +158,7 @@ const SavedBatch = Schema.Struct({
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
   creatingBranch: Schema.Boolean,
-  /** Branches replaced because main moved, as they were checked, and any made twice, as they were made. */
+  /** Branches replaced because main moved, as Weaver left them, and any made twice, as they were made. */
   retiredBranches: Schema.Array(
     Schema.Struct({ workspaceId: OnshapeWorkspaceId, microversionId: OnshapeMicroversionId }),
   ),
@@ -1175,7 +1175,9 @@ const make = Effect.gen(function* () {
       const { version } = yield* job.onshape
         .moveRollbackBar(branchId, read.now.features.length)
         .pipe(rejected("check"));
-      yield* job.record(job.saved.landedSteps, version, { _tag: "bar-moved" });
+      // Someone may have worked in another tab while nothing went on, and this version would hide it.
+      const isAsLeft = read.microversionId === job.saved.versionAfter;
+      yield* job.record(job.saved.landedSteps, isAsLeft ? version : null, { _tag: "bar-moved" });
     } else {
       yield* sendSteps(job, branchId, start);
     }
@@ -1211,7 +1213,7 @@ const make = Effect.gen(function* () {
     return !isBlocked && isAllInMain(job.saved, main.features);
   });
 
-  /** With `onlyUnchanged`, leaves branches someone has edited since their check. */
+  /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
   const removeBranches = Effect.fn("CadBatches.removeBranches")(function* (
     job: Job,
     { onlyUnchanged }: { readonly onlyUnchanged: boolean },
