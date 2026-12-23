@@ -530,10 +530,12 @@ export function replaceBodies(
     if (pieces[index] || bodies.some((body) => ownedElsewhere(body, index))) continue;
     for (const body of bodies) sourceBodies[index]!.add(body);
   }
-  // A body that lies inside another leaves nothing of its own on their union, or on what the two
-  // share, but it was merged into it all the same.
-  if (replacement.boolean === "join" || replacement.boolean === "common")
-    for (const body of pieces.some(Boolean) ? [] : replacement.keepIds) {
+  // What bodies share is part of every one of them, whichever of their faces are left on it.
+  if (replacement.boolean === "common" && !pieces.some(Boolean))
+    for (const set of sourceBodies) for (const body of replacement.keepIds) set.add(body);
+  // A body that lies inside another leaves nothing of its own on their union, but it's in there.
+  if (replacement.boolean === "join")
+    for (const body of replacement.keepIds) {
       const shape = state.entities.get(body)?.shape;
       if (!shape || sourceBodies.some((set) => set.has(body))) continue;
       const index = replacement.results.findIndex(
@@ -764,7 +766,7 @@ export function replaceBodies(
       // A split piece carries its body's attributes, kept id or not (attributes.fs).
       attributes:
         sources.length > 1
-          ? mergedAttributes(sources, keptEntity?.attributes ?? [])
+          ? mergedAttributes(byPrimary(sources).slice(1), byPrimary(sources)[0]!.attributes)
           : ((keptEntity ?? sources[0])?.attributes ?? []),
       properties: keptEntity?.properties ?? NO_PROPERTIES,
       order: keptEntity?.order ?? next,

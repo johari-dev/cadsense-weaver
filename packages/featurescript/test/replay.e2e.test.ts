@@ -2335,6 +2335,50 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     for (const id of ["Join_1", "In_2"]) expect(without(nested, bodyOf(id))).toEqual([]);
     expect(without(nested, bodyOf("Out_2"))).toEqual([Math.round(1000 + Math.PI * 4 * 12)]);
 
+    // A bar across a fork's two prongs, all inside a larger block: what the three share comes in two
+    // pieces, and each is a part of all three.
+    const corners = [
+      [0, 0],
+      [30, 0],
+      [30, 30],
+      [20, 30],
+      [20, 10],
+      [10, 10],
+      [10, 30],
+      [0, 30],
+    ] as const;
+    const fork = [
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "2 mm"),
+      ]),
+      sketch(
+        "Fork_1",
+        made("DUMMY", "FACE", "Up_1/planeOp"),
+        corners.map((from, i) => line(`f${i}`, [...from], [...corners[(i + 1) % corners.length]!])),
+      ),
+      extrude("Fork_2", regionsOf("Fork_1"), "5 mm", "NEW"),
+      rectangle("Bar_1", TOP, [-5, 15], [35, 25]),
+      extrude("Bar_2", regionsOf("Bar_1"), "9 mm", "NEW"),
+      rectangle("Case_1", TOP, [-10, -10], [40, 40]),
+      extrude("Case_2", regionsOf("Case_1"), "12 mm", "NEW"),
+    ];
+    for (const order of [
+      ["Fork_2", "Bar_2", "Case_2"],
+      ["Case_2", "Fork_2", "Bar_2"],
+    ]) {
+      const met = feature("Meet_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "INTERSECTION"),
+        written("tools", `qUnion([${order.map(bodyOf).join(", ")}])`),
+      ]);
+      expect(replay([...fork, met]).volumes.map((volume) => Math.round(volume))).toEqual([
+        500, 500,
+      ]);
+      for (const id of ["Meet_1", ...order])
+        expect(without([...fork, met], bodyOf(id)), id).toEqual([]);
+    }
+
     // A flat tip that reaches past the block by a hundredth of a millimeter isn't inside its bottom.
     const tip = (reach: number) =>
       replay([

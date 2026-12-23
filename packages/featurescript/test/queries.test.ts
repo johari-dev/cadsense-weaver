@@ -385,6 +385,57 @@ describe("qCapEntity", () => {
     expect(numberVariable(run, "caps")).toBe(4);
   });
 
+  it("keeps the first tool's value of an attribute that merged parts both have", () => {
+    const cube = (id: string, from: number, to: number, value: number) =>
+      `fCuboid(context, id + "${id}", { "corner1" : vector(${from}, ${from}, ${from}) * millimeter, "corner2" : vector(${to}, ${to}, ${to}) * millimeter });
+       setAttribute(context, { "entities" : qCreatedBy(id + "${id}", EntityType.BODY), "name" : "tag", "attribute" : ${value} });
+       setAttribute(context, { "entities" : qCreatedBy(id + "${id}", EntityType.BODY), "name" : "${id}", "attribute" : true });`;
+    // One inside the other, the same block twice, and two that overlap.
+    for (const [from, to] of [
+      [2, 8],
+      [0, 10],
+      [5, 15],
+    ] as const)
+      for (const [first, second, value] of [
+        ["one", "two", 1],
+        ["two", "one", 2],
+      ] as const) {
+        const run = studio.run([
+          {
+            body: `${cube("two", 0, 10, 2)} ${cube("one", from, to, 1)}
+            opBoolean(context, id + "join", { "tools" : qUnion([qCreatedBy(id + "${first}", EntityType.BODY), qCreatedBy(id + "${second}", EntityType.BODY)]), "operationType" : BooleanOperationType.UNION });
+            setVariable(context, "value", size(evaluateQuery(context, qHasAttributeWithValue("tag", ${value}))));
+            setVariable(context, "both", size(evaluateQuery(context, qIntersection([qHasAttribute("one"), qHasAttribute("two")]))));`,
+          },
+        ]);
+        expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+        expect([numberVariable(run, "value"), numberVariable(run, "both")]).toEqual([1, 1]);
+      }
+  });
+
+  it("finds neighbours in the seed's own part, where two parts hold the same edge", () => {
+    const cube = (id: string, [x1, y1, z1]: number[], [x2, y2, z2]: number[]) =>
+      `fCuboid(context, id + "${id}", { "corner1" : vector(${x1}, ${y1}, ${z1}) * millimeter, "corner2" : vector(${x2}, ${y2}, ${z2}) * millimeter });`;
+    const run = studio.run([
+      {
+        body: `${cube("a", [0, 0, 0], [20, 20, 10])} ${cube("b", [2, 2, 0], [22, 22, 12])} ${cube("tool", [5, 5, 2], [10, 10, 30])}
+        const parts = qUnion([qCreatedBy(id + "a", EntityType.BODY), qCreatedBy(id + "b", EntityType.BODY)]);
+        opBoolean(context, id + "cut", { "tools" : qCreatedBy(id + "tool", EntityType.BODY), "targets" : parts, "operationType" : BooleanOperationType.SUBTRACTION });
+        // The pocket's lower edge, one in each part.
+        const seeds = qContainsPoint(qOwnedByBody(parts, EntityType.EDGE), vector(7, 5, 2) * millimeter);
+        const next = qAdjacent(seeds, AdjacencyType.VERTEX, EntityType.EDGE);
+        setVariable(context, "seeds", size(evaluateQuery(context, seeds)));
+        setVariable(context, "next", size(evaluateQuery(context, next)));
+        setVariable(context, "seedsAgain", size(evaluateQuery(context, qIntersection([next, seeds]))));`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    expect(numberVariable(run, "seeds")).toBe(2);
+    // Two along the floor and two upright ones, in each part.
+    expect(numberVariable(run, "next")).toBe(8);
+    expect(numberVariable(run, "seedsAgain")).toBe(0);
+  });
+
   it("counts a seed as adjacent when it lies against another seed", () => {
     const run = studio.run([
       {

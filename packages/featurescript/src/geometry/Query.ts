@@ -536,21 +536,20 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // they are adjacent to other seed entities".
       const kind = type === "EDGE_ADJACENT" ? "EDGE" : "VERTEX";
       const seeds = evaluateQuery(env, map.getField("query"));
-      const shared = new ShapeSet<Set<string>>(env.oc);
+      const shared = new ShapeSet<Entity[]>(env.oc);
       for (const seed of seeds)
         for (const part of seed.type === kind ? [seed.shape] : subShapes(env.oc, seed.shape, kind))
-          shared.set(part, (shared.get(part) ?? new Set()).add(seed.id));
+          shared.set(part, [...(shared.get(part) ?? []), seed]);
       const bodies = new Set(seeds.map((seed) => seed.body));
       return all(
         (entity) =>
           entity.type !== "BODY" &&
           bodies.has(entity.body) &&
           (entityType === null || entity.type === entityType) &&
+          // Parts that one tool cut can hold the same edge; only a neighbour in its own part counts.
           (entity.type === kind ? [entity.shape] : subShapes(env.oc, entity.shape, kind)).some(
-            (part) => {
-              const by = shared.get(part);
-              return by !== undefined && (by.size > 1 || !by.has(entity.id));
-            },
+            (part) =>
+              shared.get(part)?.some((seed) => seed.body === entity.body && seed.id !== entity.id),
           ),
       );
     }
