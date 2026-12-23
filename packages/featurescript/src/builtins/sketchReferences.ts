@@ -60,12 +60,24 @@ export function projected(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | n
     if (kind !== "Circle") return null;
     const circle = curve.Circle();
     const axis = xyz(circle.Axis().Direction());
-    if (Math.hypot(...cross(axis, plane.normal)) > ZERO_ANGLE) return null;
-    return {
-      kind: "circle",
-      center: flat(plane, xyz(circle.Location())),
-      radius: circle.Radius(),
-    };
+    const center = flat(plane, xyz(circle.Location()));
+    if (Math.hypot(...cross(axis, plane.normal)) < ZERO_ANGLE)
+      return { kind: "circle", center, radius: circle.Radius() };
+    if (Math.abs(dot(axis, plane.normal)) > ZERO_ANGLE) return null;
+    // Edge-on it's a straight line, as far as the arc reaches either way along it.
+    const run = cross(axis, plane.normal);
+    const middle = xyz(circle.Location());
+    const [x, y] = [xyz(circle.XAxis().Direction()), xyz(circle.YAxis().Direction())];
+    const widest = Math.atan2(dot(y, run), dot(x, run));
+    const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
+    const turns = [first, last];
+    for (let k = Math.ceil((first - widest) / Math.PI); widest + k * Math.PI < last; k++)
+      turns.push(widest + k * Math.PI);
+    const reached = turns.map((t) => dot(minus(xyz(curve.Value(t)), middle), run));
+    return lineOrPoint(
+      flat(plane, along(middle, run, Math.min(...reached))),
+      flat(plane, along(middle, run, Math.max(...reached))),
+    );
   }
   return entity.type === "FACE" ? edgeOn(oc, plane, entity) : null;
 }

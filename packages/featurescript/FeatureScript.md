@@ -50,9 +50,17 @@ was made. `src/geometry/SavedPick.ts` reads the text and `PickQuery.ts` resolves
 operation here made its entities (`GeometryState.origins`) and what became of them (`continued`). A
 pick must fit exactly one entity the operation made. If it fits none or several (even when only one
 of those is left), or says something not understood, the feature stops: the nearest face could be
-the wrong one. Resolved so far: default and construction
-planes, sketch regions, extrude and revolve sides, caps, edges and corners, boolean copies, split
-pieces and new edges, and pattern copies.
+the wrong one. Resolved so far: default and construction planes, sketch regions, extrude and revolve
+sides, caps, edges and corners, boolean copies, merges, split pieces and new edges, the faces and
+edges fillets and chamfers leave, and pattern copies.
+
+While replaying (`ModelContext.exact`), what isn't known to match Onshape stops the feature, where a
+custom feature's preview takes the likeliest answer: a round edge's axis whose direction no recorded
+rule covers (`axisSense.ts`; it decides which way a pattern turns), a solid's straight edge as an axis
+or direction, a chamfer
+where faces don't meet square or bend away from the edge (Onshape offsets the faces, OpenCascade
+measures along them), and a blend OpenCascade can't build. Two solids match within these limits: volume 0.001%, or 0.1 um over the whole surface; area
+0.001%, each face 0.02%; faces' middles and the bounding box 5 um.
 
 ## Layout
 
@@ -416,7 +424,8 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 
 Not supported locally yet (each stops the run with the calling line): extrudes up to a surface, body,
 vertex or the next face, std Boolean's offset option (derived tracking), sheet metal,
-variable/partial/conic/asymmetric fillets, chamfers other than equal offsets, healing or offsetting
+variable/partial/conic/asymmetric fillets, chamfers other than equal offsets and, on a cylinder's flat end,
+distance and angle, healing or offsetting
 faces of sheets, `opBodyDraft`, `opFaceBlend`, `opBooleanedPattern`, `opDerip`, offset and other
 curve and surface definitions, `evFaceCurvatureDerivatives`, the curve and surface cases listed
 above, sketch constraints of other types (patterns, silhouette, rho, curvature, freeze), sketch

@@ -15,6 +15,19 @@ export interface ContextState {
   readonly modifiedBy: ReadonlyMap<string, FsValue>;
   /** Operations that ran, by `keyOf` their id: which builtin and its definition. */
   readonly operations: ReadonlyMap<string, OperationRecord>;
+  /** The feature pattern instances now running, outermost first. */
+  readonly patternInstances: readonly PatternInstance[];
+}
+
+/** One instance of a feature pattern, while the pattern runs its features again under `id`. */
+export interface PatternInstance {
+  readonly id: readonly string[];
+  /** Where the instance puts them: std's `Transform`, rows of its linear part and meters. */
+  readonly transform: Placement;
+}
+export interface Placement {
+  readonly linear: readonly (readonly [number, number, number])[];
+  readonly translation: readonly [number, number, number];
 }
 
 /**
@@ -22,6 +35,7 @@ export interface ContextState {
  * given it in (its queries resolve there, as they did when it ran).
  */
 export interface OperationRecord {
+  readonly id: readonly string[];
   readonly builtin: string;
   readonly definition: FsValue;
   readonly before: GeometryState;
@@ -71,6 +85,9 @@ export function creatorOf(
   return undefined;
 }
 
+const sameId = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((part, i) => part === b[i]);
+
 const OK_STATUS = FsMap.fromEntries([["statusType", "OK"]]);
 
 /**
@@ -111,6 +128,7 @@ export class ModelContext {
     lastOperation: undefined,
     modifiedBy: new Map(),
     operations: new Map(),
+    patternInstances: [],
   };
   /** The geometry kernel, or null when the runtime was created without one. */
   readonly oc: Oc | null;
@@ -125,9 +143,16 @@ export class ModelContext {
     { readonly id: string; readonly state: ContextState; readonly version: FsValue }
   >();
   private nextToken = 1;
+  /** Every feature pattern instance entered so far. */
+  private readonly instancesRun: (readonly string[])[] = [];
+  /**
+   * Set while replaying a Part Studio, whose result must be Onshape's: what isn't known to match
+   * then stops the feature, where a custom feature's preview takes the likeliest answer.
+   */
+  exact = false;
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
-  /** Feature and subfeature ids by the order they first started, for `valuesSortedById`. */
+  /** Feature, subfeature and sketch ids by the order they first started, for `valuesSortedById`. */
   private readonly started = new Map<string, number>();
 
   constructor(version: FsValue, oc: Oc | null) {
@@ -166,7 +191,7 @@ export class ModelContext {
         ? asVersion
         : parent;
     this.transactions.set(token, { id: key, state: this.state, version });
-    if (!this.started.has(key)) this.started.set(key, this.started.size);
+    this.noteStart(id);
     if ((untag(id) as readonly FsValue[]).length === 1) this.lastActiveId = id;
     return token;
   }
@@ -197,10 +222,63 @@ export class ModelContext {
       if (closing) this.transactions.delete(key);
     }
   }
+  /** Counts `id` as started: a feature, or a sketch, which std draws without starting a feature. */
+  noteStart(id: FsValue) {
+    const key = keyOf(untag(id));
+    if (!this.started.has(key)) this.started.set(key, this.started.size);
+  }
   /** When `id` first started, counting from 0, or undefined if it never has. */
   startOrder(id: FsValue): number | undefined {
     return this.started.get(keyOf(untag(id)));
   }
+  /** The feature pattern instances now running, outermost first. */
+  get patternInstances(): readonly PatternInstance[] {
+    return this.state.patternInstances;
+  }
+  enterPatternInstance(instance: PatternInstance) {
+    this.instancesRun.push(instance.id);
+    this.state = { ...this.state, patternInstances: [...this.patternInstances, instance] };
+  }
+  /** Whether operation `id` ran inside a feature pattern's instance, which may move what it made. */
+  isPatternInstance(id: readonly string[]): boolean {
+    return this.instancesRun.some((instance) => sameId(id.slice(0, instance.length), instance));
+  }
+  /** The record of operation `id`, or undefined when it hasn't run. */
+  operation(id: readonly string[]): OperationRecord | undefined {
+    return this.state.operations.get(keyOf(id));
+  }
+  /** Whether bodies were moved outside a pattern, after which what made them isn't where they are. */
+  hasMovedBodies(): boolean {
+    return [...this.state.operations.values()].some(
+      ({ builtin, id }) => builtin === "opTransform" && !this.isPatternInstance(id),
+    );
+  }
+  /** Leaves the instance `id` and any inside it. */
+  leavePatternInstance(id: readonly string[]) {
+    const at = this.patternInstances.findIndex((instance) => sameId(instance.id, id));
+    if (at >= 0)
+      this.state = { ...this.state, patternInstances: this.patternInstances.slice(0, at) };
+  }
+  /**
+   * The feature an id means inside a pattern instance. Features run there under the instance's id,
+   * so they name every other feature under it too; one the pattern doesn't repeat is the original,
+   * or its repeat in a pattern around this one.
+   */
+  locate(id: readonly string[]): readonly string[] {
+    let found = id;
+    for (const { id: instance } of this.patternInstances.toReversed()) {
+      if (found.length <= instance.length || !sameId(found.slice(0, instance.length), instance))
+        continue;
+      if (this.startOrder(found.slice(0, instance.length + 1)) !== undefined) break;
+      const around = this.patternInstances.findLast(
+        (other) =>
+          other.id.length < instance.length && sameId(instance.slice(0, other.id.length), other.id),
+      );
+      found = [...(around?.id ?? []), ...found.slice(instance.length)];
+    }
+    return found;
+  }
+
   private find(token: number | null, id: FsValue): number | undefined {
     if (token !== null) return this.transactions.has(token) ? token : undefined;
     const key = keyOf(untag(id));
@@ -259,6 +337,7 @@ export class ModelContext {
       else if (known !== undefined) modifiedBy.set(key, known);
     }
     const operations = new Map(this.state.operations).set(keyOf(operation), {
+      id: (operation as readonly FsValue[]).map((part) => String(untag(part))),
       builtin,
       definition,
       before,

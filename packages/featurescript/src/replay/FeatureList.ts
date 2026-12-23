@@ -18,6 +18,8 @@ export interface FeatureJson {
   readonly namespace: string;
   readonly suppressed: boolean;
   readonly parameters: readonly ParameterJson[];
+  /** Features Onshape made for this one, run just before it: a point a sketch snapped to. */
+  readonly subFeatures?: readonly FeatureJson[];
   readonly entities?: readonly SketchEntityJson[];
   readonly constraints?: readonly SketchConstraintJson[];
 }
@@ -316,15 +318,18 @@ function sketchEntity(entity: SketchEntityJson): string {
       if (whole && geometry["clockwise"] === true) return unreplayable("A clockwise sketch circle");
       if (whole)
         return `skCircle(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "radius" : ${n("radius")} * meter, ${construction}});`;
-      if (geometry["clockwise"] === true) return unreplayable("A clockwise sketch arc");
-      const point = (t: number) => {
-        const [c, s] = [Math.cos(t) * n("radius"), Math.sin(t) * n("radius")];
-        return at(
-          n("xCenter") + c * n("xDir") - s * n("yDir"),
-          n("yCenter") + c * n("yDir") + s * n("xDir"),
-        );
-      };
-      return `skArc(sketch, ${id}, {"start" : ${point(start)}, "mid" : ${point((start + end) / 2)}, "end" : ${point(end)}, ${construction}});`;
+      // By Onshape's own numbers for it, which also say an arc turns clockwise.
+      const guess = [
+        n("xCenter"),
+        n("yCenter"),
+        n("xDir"),
+        n("yDir"),
+        n("radius"),
+        geometry["clockwise"] === true ? 1 : -1,
+        start,
+        end,
+      ];
+      return `skArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${guess.join(", ")}]});`;
     }
     case "CurveGeometryEllipse":
       if (!whole) return unreplayable("Part of a sketch ellipse");
@@ -393,10 +398,14 @@ export function featureListModule(
       let problem: string | null = null;
       try {
         if (feature.namespace) unreplayable("A custom feature from another document");
-        body =
-          kindOf(feature) === "Sketch"
-            ? sketchBody(feature, references)
-            : `${identifier(featureType)}(context, id + ${literal(featureId)}, ${definition(current(feature.parameters))});`;
+        const run = (one: FeatureJson): string =>
+          [
+            ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
+            kindOf(one) === "Sketch"
+              ? sketchBody(one, references)
+              : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters))});`,
+          ].join("\n    ");
+        body = run(feature);
         // A syntax error stops this feature; in the module it would stop them all.
         const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
         if (diagnostics.length) unreplayable("An input written this way");

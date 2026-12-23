@@ -36,6 +36,8 @@ export interface SketchArc extends EntityBase {
   readonly radius: number;
   readonly start: Vec2;
   readonly end: Vec2;
+  /** Drawn clockwise (only an initial guess says so): its `"<id>.start"` is `end` here, and back. */
+  readonly clockwise?: boolean;
 }
 export interface SketchEllipse extends EntityBase {
   readonly kind: "ellipse";
@@ -109,6 +111,13 @@ const PARTS: Readonly<Record<SketchEntity["kind"], readonly SketchPart[]>> = {
 /** Whether a fit spline closes on itself. */
 const isClosed = (spline: SketchFitSpline) =>
   spline.points.length > 2 && same(spline.points[0]!, spline.points.at(-1)!);
+/** The end of an entity that constraints call `part`; a clockwise arc's are swapped. */
+const storedPart = (entity: SketchEntity, part: SketchPart): SketchPart =>
+  entity.kind !== "arc" || !entity.clockwise || part === "center"
+    ? part
+    : part === "start"
+      ? "end"
+      : "start";
 const same = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < ZERO_LENGTH;
 
 /** The point at `parameter` (period 1) on an ellipse. */
@@ -178,7 +187,8 @@ export function degenerate(entity: SketchEntity): boolean {
 
 /**
  * An entity placed by an `skSetInitialGuess` entry: the solver's own numbers for it, in meters
- * and radians. Onshape documents only the elliptical arc's (center, unit major axis, major and
+ * and radians. A circle's are its center, the unit direction angles start from, its radius, and 1
+ * when it turns clockwise or -1; an arc's add its start and end angles. Onshape documents only the elliptical arc's (center, unit major axis, major and
  * minor radius, start and end angle); the point's, line's (a point, a direction and the start and
  * end parameters along it) and ellipse's follow the same pattern. Other kinds, or a guess of the
  * wrong length, return a message saying what can't be read.
@@ -187,6 +197,8 @@ export function withGuess(entity: SketchEntity, guess: readonly number[]): Sketc
   const sizes: Partial<Record<SketchEntity["kind"], number>> = {
     point: 2,
     line: 6,
+    circle: 6,
+    arc: 8,
     ellipse: 6,
     ellipticalArc: 8,
   };
@@ -203,6 +215,20 @@ export function withGuess(entity: SketchEntity, guess: readonly number[]): Sketc
     case "line": {
       const along = (t: number): Vec2 => [n(0) + t * n(2), n(1) + t * n(3)];
       return { ...entity, start: along(n(4)), end: along(n(5)) };
+    }
+    case "circle":
+    case "arc": {
+      const [center, radius, clockwise] = [[n(0), n(1)] as const, n(4), n(5) > 0];
+      if (Math.abs(n(5)) !== 1 || Math.abs(Math.hypot(n(2), n(3)) - 1) > 1e-9)
+        return `The initial guess for ${entity.id} isn't written the way circles are known to be.`;
+      if (entity.kind === "circle") return { ...entity, center, radius };
+      const at = (angle: number): Vec2 => {
+        const [c, s] = [radius * Math.cos(angle), radius * Math.sin(angle) * (clockwise ? -1 : 1)];
+        return [center[0] + c * n(2) - s * n(3), center[1] + c * n(3) + s * n(2)];
+      };
+      const [first, last] = [at(n(6)), at(n(7))];
+      const [start, end] = clockwise ? [last, first] : [first, last];
+      return { ...entity, center, radius, start, end, clockwise };
     }
     case "ellipse":
     case "ellipticalArc": {
@@ -309,14 +335,22 @@ export class Sketch {
    * The edges of the face it's drawn on, by entity id. They cut its regions too, unless imprinting
    * is off, but a region along one isn't the sketch's own (`qSketchRegion` leaves it out).
    */
-  outline: ReadonlyMap<string, Shape> = new Map();
+  readonly outline: ReadonlyMap<string, Shape>;
+  /** Drawn by a feature pattern's repeat, away from what the original's references name. */
+  readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
   /** `skSetInitialGuess` entries by entity id, applied when the sketch is solved. */
   readonly guesses = new Map<string, readonly number[]>();
   solved = false;
-  constructor(id: readonly string[], plane: SketchPlane) {
+  constructor(
+    id: readonly string[],
+    plane: SketchPlane,
+    { outline, repeated }: Pick<Sketch, "outline" | "repeated">,
+  ) {
     this.id = id;
     this.plane = plane;
+    this.outline = outline;
+    this.repeated = repeated;
   }
 
   /**
@@ -330,7 +364,7 @@ export class Sketch {
     const [id, part] = [name.slice(0, dot), name.slice(dot + 1)];
     const entity = this.entities.find((candidate) => candidate.id === id);
     const known = entity ? PARTS[entity.kind].find((candidate) => candidate === part) : undefined;
-    return known ? { entity: id, part: known } : null;
+    return entity && known ? { entity: id, part: storedPart(entity, known) } : null;
   }
 }
 
@@ -626,15 +660,20 @@ export function addSketch(
       const at = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex));
       const atStart =
         start && Math.hypot(at.X() - start[0], at.Y() - start[1], at.Z() - start[2]) < ZERO_LENGTH;
-      return atStart ? "start" : "end";
+      return storedPart(entity, atStart ? "start" : "end");
     };
     return {
       shape: new oc.BRepBuilderAPI_MakeWire(oc.TopoDS.Edge(edge)).Wire(),
       bodyType: "WIRE" as const,
       createdBy: wireOp,
       construction: entity.construction,
-      annotate: (shape: Shape, type: EntityType) =>
-        named(type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id),
+      annotate: (shape: Shape, type: EntityType) => {
+        const { sketch: origin } = named(
+          type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id,
+        );
+        const turned = entity.kind === "arc" && entity.clockwise;
+        return { sketch: turned ? { ...origin, clockwise: true } : origin };
+      },
     };
   });
   // Vertices that aren't curve ends: points, and circle, arc and ellipse centers.

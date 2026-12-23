@@ -231,6 +231,7 @@ export class FeatureScriptRuntime {
   ): PartStudioRun {
     const context = this.callStd("context.fs", "newContext");
     const model = (untag(context) as FsBuiltin<ModelContext>).native;
+    model.exact = steps.some((step) => step.id !== undefined);
     if (model.oc)
       this.callStd("defaultFeatures.fs", "addDefaultFeatures", [
         context,

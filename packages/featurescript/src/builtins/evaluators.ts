@@ -1,3 +1,4 @@
+import { axisSense } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
@@ -128,9 +129,27 @@ function axisOf(call: BuiltinCall, oc: Oc, entity: Entity): { origin: Vec3; dire
       const axis = surface.Cylinder().Axis();
       return { origin: xyz(axis.Location()), direction: xyz(axis.Direction()) };
     }
+    if (kind === "Cone") {
+      const { apex, z } = coneOf(oc, entity.shape);
+      return { origin: apex, direction: z };
+    }
   }
-  return call.fail("CANNOT_RESOLVE_AXIS: expected a line or circle edge, or a cylindrical face.");
+  return call.fail(
+    "CANNOT_RESOLVE_AXIS: expected a line or circle edge, or a cylindrical or conical face.",
+  );
 }
+
+/** A solid's cylinder, cone or circle, whose axis Onshape's kernel gives a way (see `axisSense`). */
+function isRoundOnSolid(oc: Oc, entity: Entity): boolean {
+  if (entity.bodyType !== "SOLID") return false;
+  if (entity.type === "EDGE")
+    return curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Circle";
+  return entity.type === "FACE";
+}
+
+const isStraight = (oc: Oc, entity: Entity) =>
+  entity.type === "EDGE" &&
+  curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Line";
 
 /** An infinite line or plane: two of them have a closed-form closest pair. */
 type Flat =
@@ -709,7 +728,21 @@ export const EVALUATOR_BUILTINS = {
         );
     }
     const { origin, direction } = axisOf(call, input.oc, entity);
-    return stdLine(call, origin, direction);
+    // A solid's straight edge runs the way its kernel has it, and OpenCascade's isn't Onshape's.
+    if (input.model.exact && entity.bodyType === "SOLID" && isStraight(input.oc, entity))
+      return call.unsupported(
+        "Which way Onshape takes this straight edge isn't known locally; what turns about it or runs along it could go the wrong way.",
+      );
+    if (!isRoundOnSolid(input.oc, entity) && !entity.sketch?.clockwise)
+      return stdLine(call, origin, direction);
+    const sense = axisSense(call, input.oc, input.model, entity);
+    // The rules say which of the axis's two ways; off the axis they don't apply after all.
+    const agrees = sense && Math.abs(Math.abs(dot(sense, direction)) - 1) < 1e-9;
+    if (!agrees && input.model.exact)
+      return call.unsupported(
+        "Which way Onshape takes the axis of this round face or edge isn't known locally; a pattern about it could turn the wrong way.",
+      );
+    return stdLine(call, origin, agrees ? sense : direction);
   },
   evLine: ([ctx, args], call) => {
     const input = open(call, ctx, args);

@@ -101,10 +101,28 @@ const read = (path: string): unknown => {
 /** How far apart lengths (meters) and sizes (relative) may be and still be the same shape. */
 const LENGTH = 1e-6;
 const RELATIVE = 1e-5;
+/**
+ * How far a solid's bounding box may be off, in meters. OpenCascade approximates the curves where
+ * two cylinders cross, and they stray up to 2 micrometers past the faces they end on.
+ */
+const BOX = 5e-6;
 const sameSize = (a: number, b: number) =>
   Math.abs(a - b) <= RELATIVE * Math.max(Math.abs(a), Math.abs(b)) + 1e-15;
 const samePlace = (a: readonly number[], b: readonly number[], within = LENGTH) =>
   a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) <= within);
+
+/**
+ * How far off a solid's walls may be on average, in meters: OpenCascade's own working tolerance,
+ * which the curves it approximates where walls cross are good to. Volumes may differ by this much
+ * times the solid's area.
+ */
+const WALL = 1e-7;
+
+/**
+ * How far off one face's area may be, relatively. Onshape measures small faces less exactly than
+ * their sum: it gives a cone's middle beside its axis, and 0.016% less area than the cone has.
+ */
+const FACE_AREA = 2e-4;
 
 const areaOf = (body: Body) => body.faces.reduce((sum, face) => sum + Number(face[1]), 0);
 /** What differs between two solids, or null. */
@@ -115,16 +133,23 @@ function solidDifference(ours: Body, theirs: Body): string | null {
   ] as const;
   const change = ([a, b]: readonly [number, number]) => `${(((a - b) / b) * 100).toPrecision(3)}%`;
   const parts = [
-    ...(sameSize(...volume) ? [] : [`volume off by ${change(volume)}`]),
+    ...(sameSize(...volume) || Math.abs(volume[0] - volume[1]) <= WALL * area[1]
+      ? []
+      : [`volume off by ${change(volume)}`]),
     ...(sameSize(...area) ? [] : [`area off by ${change(area)}`]),
-    ...(samePlace(ours.box ?? [], theirs.box ?? []) ? [] : ["bounding box differs"]),
+    ...(samePlace(ours.box ?? [], theirs.box ?? [], BOX) ? [] : ["bounding box differs"]),
     ...(ours.faces.length === theirs.faces.length
       ? []
       : [`${ours.faces.length} faces, not ${theirs.faces.length}`]),
   ];
   if (parts.length) return parts.join(", ");
   // The same sizes can still be another shape: a hole of the right size in the wrong place.
-  const { missing } = unmatched(ours.faces, theirs.faces, sameRow);
+  const { missing } = unmatched(ours.faces, theirs.faces, ([, a, ...p], [, b, ...q]) => {
+    const [at, there] = [p, q].map((row) => row.filter((x) => typeof x === "number"));
+    return (
+      Math.abs(Number(a) - Number(b)) <= FACE_AREA * Number(b) && samePlace(at!, there!, 5 * LENGTH)
+    );
+  });
   return missing.length ? `${missing.length} faces of another size or in another place` : null;
 }
 /** Pairs each of `theirs` with one of `ours` that is the same; the ones left over on each side. */
@@ -227,7 +252,7 @@ import(path : "onshape/std/geometry.fs", version : "3095.0");
 export const measure = ${measureSource};
 export const onEdge = function(context is Context, query is Query, index is number, point is array)
 {
-    return evDistance(context, { "side0" : evaluateQuery(context, query)[index], "side1" : vector(point) * meter }).distance / meter;
+    return evDistance(context, { "side0" : index < 0 ? query : evaluateQuery(context, query)[index], "side1" : vector(point) * meter }).distance / meter;
 };
 export const describe = function(context is Context, query is Query)
 {
@@ -264,6 +289,12 @@ function* picksOf(
     for (const item of parameter.items ?? []) yield* picksOf(item.parameters);
   }
 }
+
+/** Pieces of the one edge Onshape has (see `isOneEdge` in PickQuery.ts), as that edge. */
+const whole = (found: readonly Row[], count: number): readonly Row[] =>
+  count === 1 && found.length > 1 && found.every((row) => row[0] === "EDGE")
+    ? [["EDGE", found.reduce((sum, row) => sum + Number(row[1]), 0), ...found[0]!.slice(2)]]
+    : found;
 
 type Outcome = "match" | "WRONG" | "stop" | "after" | "no recording";
 interface Result {
@@ -338,7 +369,10 @@ for (const part of parts) {
           runtime.interpreter.topLevelValue(pickModule, "pick"),
           [root],
         );
-        const found = local(call("describe", [context, value])) as unknown as readonly Row[];
+        const found = whole(
+          local(call("describe", [context, value])) as unknown as readonly Row[],
+          pick.ids.length,
+        );
         const expected = pick.ids.map((id) => rows.get(id));
         if (expected.some((row) => !row)) note = "unknown id";
         else {
