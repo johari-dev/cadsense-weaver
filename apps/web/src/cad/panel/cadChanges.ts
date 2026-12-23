@@ -38,6 +38,17 @@ const otherSettings = (feature: OnshapeFeature) => {
   };
 };
 
+/** The unit most sizes in the Part Studio are typed in, for showing what the user measures. */
+export function lengthUnit(features: ReadonlyArray<OnshapeFeature>): "in" | "mm" {
+  let inches = 0;
+  let metric = 0;
+  for (const expression of features.flatMap((feature) => [...expressionsOf(feature).values()])) {
+    if (/\d\s*(?:in|inch|inches|ft|foot|feet)\b/.test(expression)) inches += 1;
+    else if (/\d\s*(?:mm|cm|m|millimeters?|centimeters?|meters?)\b/.test(expression)) metric += 1;
+  }
+  return inches > metric ? "in" : "mm";
+}
+
 /** Onshape's name for a setting, as words: `holeDiameterV3` is "hole diameter". */
 export const fieldLabel = (field: string) =>
   field

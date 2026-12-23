@@ -35,6 +35,8 @@ import {
   shownBatch,
 } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
+import { CadExplode, CadMeasure, CadViewTools } from "./CadViewTools";
+import { lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -299,6 +301,8 @@ function OpenedPartStudio(props: {
     null,
     DismissedBatch,
   );
+  const [measuring, setMeasuring] = useState(false);
+  const [exploded, setExploded] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
 
@@ -314,7 +318,9 @@ function OpenedPartStudio(props: {
   const batch = shownBatch(latest, draft, dismissed);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
-  const { signIn, EditLayer } = cadPanelSlots;
+  // Without the toolbar there is no way to turn these off, so they rest until it is back.
+  const toolbar = batch === null && !isLoading(phase);
+  const { signIn, EditLayer, BatchChecks } = cadPanelSlots;
   const notices = (
     <>
       {signedOut ? (
@@ -367,16 +373,32 @@ function OpenedPartStudio(props: {
           threadRef={threadRef}
           viewer={viewer}
           draft={draft}
+          batch={latest}
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
           readOnly={batch !== null && (actions.pending === "merge" || locksDraft(batch, draft))}
-          toolbar={batch === null && !isLoading(phase)}
+          toolbar={toolbar}
+          viewTools={
+            <CadViewTools
+              viewer={viewer}
+              measuring={measuring}
+              onMeasure={setMeasuring}
+              exploded={exploded}
+              onExplode={setExploded}
+            />
+          }
+          measuring={toolbar && measuring}
+          onStopMeasuring={() => setMeasuring(false)}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}
+      {viewer === null ? null : <CadExplode viewer={viewer} amount={toolbar ? exploded : 0} />}
+      {viewer !== null && draft !== null && toolbar && measuring ? (
+        <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} />
+      ) : null}
       <BatchAnnouncement batch={batch} />
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Applying before the last batch is known could start on top of unfinished work. */}
@@ -403,12 +425,18 @@ function OpenedPartStudio(props: {
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
         {/* Only what is in it takes clicks: its margins lie over the editing toolbar. */}
-        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
+        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2">
           <ModelNote phase={phase} source={source} />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
+          {toolbar && measuring && viewer !== null ? (
+            <p role="status" className={cn(NOTE_CLASS, "mb-11")}>
+              <T>Click one or two faces, edges or parts. Curves are approximate.</T>
+            </p>
+          ) : null}
           {props.onCompare === null &&
+          !(toolbar && measuring) &&
           draft !== null &&
           draft.operations.length > 0 &&
           phase === "live" ? (
@@ -428,6 +456,11 @@ function OpenedPartStudio(props: {
               actions={actions}
               unreadableEdits={unreadableEdits}
               notices={notices}
+              checks={
+                viewer !== null && source._tag === "batch" ? (
+                  <BatchChecks batch={batch} viewer={viewer} />
+                ) : null
+              }
               onDismiss={() => setDismissed(dismissalOf(batch))}
             />
           </div>

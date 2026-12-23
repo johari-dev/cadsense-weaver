@@ -1,5 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
+  CadBatch,
   CadDraft,
   CadDraftVersionSummary,
   CadModelSource,
@@ -10,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ComponentType, ReactNode } from "react";
 
+import { CadEditLayer } from "../edit/CadEditLayer";
 import { isElectron } from "../../env";
 import { openOnshapeSignIn } from "../../state/onshape";
 import { CadModelView } from "../store/CadModelView";
@@ -36,6 +38,8 @@ export interface CadEditSlotProps {
   /** For picking on the model. Null until the model shown is live. */
   readonly viewer: CadViewer | null;
   readonly draft: CadDraft;
+  /** The thread's latest batch, null when there is none. */
+  readonly batch: CadBatch | null;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** An earlier version's features, null if they could not be read. */
@@ -44,6 +48,12 @@ export interface CadEditSlotProps {
   readonly readOnly: boolean;
   /** False while a card needs the toolbar's place at the bottom. */
   readonly toolbar: boolean;
+  /** Buttons for looking at the model, for the toolbar. */
+  readonly viewTools: ReactNode;
+  /** The measure tool is on, so clicks on the model are not for editing. */
+  readonly measuring: boolean;
+  /** Call this when the user picks an editing tool. */
+  readonly onStopMeasuring: () => void;
   readonly updateDraft: (
     input: CadUpdateDraftInput,
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
@@ -58,12 +68,18 @@ export interface CadPanelSlots {
   readonly Model: ComponentType<CadModelSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */
   readonly EditLayer: ComponentType<CadEditSlotProps>;
+  /** Extra checks of the rebuilt model, shown above Merge while that model is on screen. */
+  readonly BatchChecks: ComponentType<{
+    readonly batch: CadBatch;
+    readonly viewer: CadViewer;
+  }>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
   readonly signIn: (() => void) | null;
 }
 
 export const cadPanelSlots: CadPanelSlots = {
   Model: CadModelView,
-  EditLayer: () => null,
+  EditLayer: CadEditLayer,
+  BatchChecks: () => null,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

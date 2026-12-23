@@ -1,0 +1,172 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { CAD_WS_METHODS, type CadModelFile, type CadReadModelInput } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+// Its first transform is slow; importing it here keeps that out of the tests' timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { batchOf, CHANGES, draftOf, installFakeCad, SYNCED } from "../../../test/fakeCad";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { installFakeSocket } from "../../../test/fakeSocket";
+import { act, render } from "../../../test/render";
+import blockUrl from "../store/fixtures/block.cadm?url";
+import type { CadViewer } from "../viewer/cadViewerTypes";
+import { type CadEditSlotProps, cadPanelSlots } from "./slots";
+
+// Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
+// unit, or stay after their model is gone; a click that measures also edits; the model stays pulled
+// apart where nothing can put it together.
+
+/** The viewer draws in software here, which can take seconds. */
+const SLOW = { timeout: 10_000 };
+const thread = threadWithHistory("thread-tools", 1);
+const button = (name: string) => page.getByRole("button", { name });
+
+installFakeSocket();
+
+/** The app on a block of 80 by 60 by 30 mm, with the real viewer and the real editing layer. */
+async function openBlock(width: number) {
+  const stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([thread]));
+  const cad = stack.use(installFakeCad({ draft: draftOf([], 1) }));
+  const { size } = await (await fetch(blockUrl)).blob();
+  stack.use(
+    answerRpc(CAD_WS_METHODS.readModel, ({ source }: CadReadModelInput) =>
+      Effect.succeed({
+        modelId: source._tag,
+        source,
+        microversionId: SYNCED,
+        relativeUrl: blockUrl,
+        byteLength: size,
+      } satisfies CadModelFile),
+    ),
+  );
+  const shown: { viewer: CadViewer | null } = { viewer: null };
+  const shipped = { ...cadPanelSlots };
+  stack.defer(() => void Object.assign(cadPanelSlots, shipped));
+  const { EditLayer } = shipped;
+  Object.assign(cadPanelSlots, {
+    EditLayer: (props: CadEditSlotProps) => {
+      shown.viewer = props.viewer;
+      return <EditLayer {...props} />;
+    },
+  });
+
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
+  localStorage.setItem("t3code:theme-appearance-mode", "dark");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1500, 700);
+  useRightPanelStore.getState().open(ref, "cad");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const panel = page.getByRole("region", { name: /^CAD/ });
+  const canvas = page.elementLocator(panel.element().querySelector("canvas")!);
+  return {
+    cad,
+    shown,
+    panel,
+    clickModel: () => canvas.click(),
+    view: async (name: string) => {
+      await button("Views").click();
+      await page.getByRole("menuitem", { name }).click();
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it.each([
+  ["narrow", 380],
+  ["wide", 760],
+] as const)("turns, fits and measures the model, %s", async (label, width) => {
+  await using app = await openBlock(width);
+  await app.view("Top");
+  await vi.waitFor(
+    () => expect(app.shown.viewer?.camera()?.elevation).toBeCloseTo(Math.PI / 2, 1),
+    SLOW,
+  );
+  await button("Measure").click();
+  await expect.element(page.getByText(/Click one or two faces, edges or parts/)).toBeVisible();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: "Area" });
+  await expect.element(measured, SLOW).toMatchTextContent(/7\.44 in²/);
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-measure-${label}.png` });
+  // The click measured, so it did not open the face's sizes for editing too.
+  await expect
+    .element(page.getByRole("textbox", { name: /diameter|depth/i }))
+    .not.toBeInTheDocument();
+
+  await button("Measure").click();
+  await expect.element(measured).not.toBeInTheDocument();
+  await button("Views").click();
+  await expect.element(page.getByRole("menuitem", { name: "Isometric" })).toBeVisible();
+  await page.screenshot({ path: `__screenshots__/cad-panel/tools-views-${label}.png` });
+});
+
+it("shows sizes in the unit the Part Studio uses", async () => {
+  await using app = await openBlock(760);
+  const inches = draftOf([], 2);
+  const metric = JSON.parse(JSON.stringify(inches.workingFeatures).replaceAll(' in"', ' mm"'));
+  await act(() => app.cad.set({ draft: { ...inches, workingFeatures: metric } }));
+  await app.view("Top");
+  await button("Measure").click();
+  await vi.waitFor(
+    () => expect(app.shown.viewer?.camera()?.elevation).toBeCloseTo(Math.PI / 2, 1),
+    SLOW,
+  );
+  await app.clickModel();
+  await expect
+    .element(page.getByRole("status").filter({ hasText: "Area" }), SLOW)
+    .toMatchTextContent(/4,800 mm²/);
+});
+
+it("leaves the toolbar clickable under a note about pending changes", async () => {
+  await using app = await openBlock(760);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 3) }));
+  await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+  await button("Measure").click({ timeout: 5_000 });
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("puts the model together, and stops measuring, while the toolbar is away", async () => {
+  await using app = await openBlock(760);
+  const { viewer } = app.shown;
+  // The viewer has no still of a model that is pulled apart.
+  const isWhole = async () => (await viewer!.capture()) !== null;
+  await vi.waitFor(async () => expect(await isWhole()).toBe(true), SLOW);
+  await button("Measure").click();
+  await app.clickModel();
+  await expect.element(page.getByRole("status").filter({ hasText: "Area" }), SLOW).toBeVisible();
+  await button("Pull parts apart").click();
+  await page.getByRole("slider", { name: "Pull parts apart" }).fill("0.5");
+  await vi.waitFor(async () => expect(await isWhole()).toBe(false), SLOW);
+
+  await act(() =>
+    app.cad.set({ draft: draftOf(CHANGES, 3), batch: batchOf({ _tag: "checking" }) }),
+  );
+  await expect.element(button("Measure")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("status").filter({ hasText: "Area" }))
+    .not.toBeInTheDocument();
+  await vi.waitFor(async () => expect(await isWhole()).toBe(true), SLOW);
+});

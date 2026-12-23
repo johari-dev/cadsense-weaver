@@ -39,6 +39,8 @@ interface BatchCardProps {
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
+  /** What was found on the rebuilt model, before it is merged. */
+  readonly checks: ReactNode;
 }
 
 type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
@@ -792,6 +794,7 @@ export function CadBatchCard(props: BatchCardProps) {
             <T>Merging updates your main workspace.</T>
           </p>
           <BuiltOnNewerMain batch={batch} />
+          {props.checks}
           <ProblemList problems={state.problems} />
           {hasNewerChanges(batch, draft) ? (
             <p className="text-warning-foreground">
