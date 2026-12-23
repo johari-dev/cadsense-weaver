@@ -592,9 +592,11 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* saveLocal(null)).toBe(false);
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
 
-      expect(yield* saveLocal(yield* models.onshapeShape(threadId))).toBe(true);
+      expect(yield* saveLocal((yield* models.shapesOf(threadId)).onshapePath)).toBe(true);
+      expect((yield* models.shapesOf(threadId)).localRevision).toBe(3);
       yield* models.dropSynced({ threadId });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
+      expect(yield* models.shapesOf(threadId)).toEqual({ onshapePath: null, localRevision: null });
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

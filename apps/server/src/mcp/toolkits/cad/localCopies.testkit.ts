@@ -78,7 +78,7 @@ export const importParts = Effect.fn("importParts")(function* (
           dropBatch: () => Effect.void,
           saveLocal: () => Effect.succeed(true),
           dropLocal: () => Effect.void,
-          onshapeShape: () => Effect.succeed(null),
+          shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
         }),
       ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),

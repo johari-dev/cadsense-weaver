@@ -104,6 +104,8 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
     threadId: mine,
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
+  const onshapeShape = yield* makeOnshapeShape(mirror);
+  let localRevision: number | null = null;
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
       Layer.provide(
@@ -115,9 +117,17 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               save: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
-              saveLocal: () => Effect.succeed(true),
+              saveLocal: ({ draftRevision }) =>
+                Effect.sync(() => {
+                  localRevision = draftRevision;
+                  return true;
+                }),
               dropLocal: () => Effect.void,
-              onshapeShape: yield* makeOnshapeShape(mirror),
+              shapesOf: (threadId) =>
+                Effect.map(onshapeShape(threadId), (onshapePath) => ({
+                  onshapePath,
+                  localRevision,
+                })),
             }),
           ),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),

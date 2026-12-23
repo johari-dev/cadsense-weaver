@@ -211,7 +211,7 @@ const makeModels = () => {
         ),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      onshapeShape: () => Effect.succeed(null),
+      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
       dropBatch: () => Effect.void,
     }),
   };

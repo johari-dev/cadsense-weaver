@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadLocalRebuild,
+  type CadManifest,
   CadLocalResult,
   type CadOperation,
   CadRequestError,
@@ -123,6 +124,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   /** What each thread's local model is, as its bytes. */
   const saved = new Map<ThreadId, { readonly revision: number; readonly bytes: string }>();
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let featureStatuses: CadManifest["featureStatuses"] = {};
   const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
   let onshape: string | null | undefined = puppet ? null : undefined;
@@ -140,6 +142,13 @@ const startWorld = Effect.fn("startWorld")(function* (
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
           ...copies.mirror,
+          readDraft: (input) =>
+            copies.mirror.readDraft(input).pipe(
+              Effect.map((draft) => ({
+                ...draft,
+                manifest: draft.manifest && { ...draft.manifest, featureStatuses },
+              })),
+            ),
           sketchText: () => Effect.sync(() => text && text.path),
         }),
       ),
@@ -149,11 +158,16 @@ const startWorld = Effect.fn("startWorld")(function* (
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
-          onshapeShape: (threadId) =>
+          shapesOf: (threadId) =>
             Effect.suspend(() =>
               onshape === undefined
                 ? asBuiltHere(threadId, text && text.content)
                 : Effect.succeed(onshape),
+            ).pipe(
+              Effect.map((onshapePath) => ({
+                onshapePath,
+                localRevision: saved.get(threadId)?.revision ?? null,
+              })),
             ),
           dropLocal: (threadId) => Effect.sync(() => void saved.delete(threadId)),
           saveLocal: ({ threadId, draftRevision, modelPath }) =>
@@ -201,6 +215,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** How often the puppet was asked to compare with this file. */
     timesCompared: (file: string) =>
       fs.readFileString(`${file}.asked`).pipe(Effect.map((asked) => asked.length)),
+    /** From now on Onshape says that this feature failed there, for any thread. */
+    onshapeFailsAt: (featureId: OnshapeFeatureId) => {
+      featureStatuses = { [featureId]: "ERROR" };
+    },
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
       onshape = null;
@@ -296,7 +314,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       yield* world.edit(mine, [addLast(stopAt, bracket.at(-1)!.featureId)]);
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
-      assert.match(stopped.stop!.message, /does not rebuild this part as Onshape does/);
+      assert.match(stopped.stop!.message, /does not rebuild the original part as Onshape does/);
       assert.isFalse(stopped.hasModel);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
@@ -311,6 +329,7 @@ it.live("W3 shows no solid for a part that Onshape has nothing to draw of", () =
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
       assert.isFalse(result.hasModel);
+      assert.match(result.stop!.message, /So there is no shape to show/);
     }),
   ),
 );
@@ -603,7 +622,7 @@ it.live.each(["early early", "loading loading"])(
 
         yield* world.edit(mine, [thickness("20 mm")]);
         const compared = yield* world.rebuild();
-        assert.match(compared.stop!.message, /does not rebuild this part as Onshape does/);
+        assert.match(compared.stop!.message, /does not rebuild the original part as Onshape does/);
         assert.isFalse(compared.hasModel);
       }),
     ),
@@ -617,15 +636,16 @@ it.live(
         const stuck = custom("stuck");
         const world = yield* startWorld([[mine, [...plate, stuck]]], { puppet: true });
         const file = yield* world.onshapeHasText("");
-        for (const size of ["20 mm", "25 mm"]) {
+        for (const size of ["20 mm", "25 mm", "30 mm"]) {
           yield* world.edit(mine, [thickness(size)]);
           const { stop, hasModel, leftOut } = yield* world.rebuild();
           assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
-          assert.match(stop!.message, /cannot rebuild this part completely/);
+          assert.match(stop!.message, /could not rebuild the original part completely/);
           // What was built is still said, without a shape of it.
           assert.deepInclude({ hasModel, leftOut }, { hasModel: false, leftOut: [] });
         }
-        assert.strictEqual(yield* world.timesCompared(file), 1);
+        // Once more, because the first could have been chance.
+        assert.strictEqual(yield* world.timesCompared(file), 2);
 
         // Neither an edit that cures it nor its end makes the part itself comparable.
         const cures: ReadonlyArray<CadOperation> = [
@@ -753,6 +773,33 @@ it.live("W3 a new model from Onshape under the same features is compared again",
       assert.deepInclude(changed.stop, { reason: "differs-from-onshape" });
       assert.isFalse(changed.hasModel);
       assert.isFalse(world.saved.has(mine));
+    }),
+  ),
+);
+
+it.live("W3 a comparison counts only for what Onshape said of each feature then", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, plate]], { puppet: true });
+      const file = yield* world.onshapeHasText("");
+      yield* world.rebuild();
+      yield* world.rebuild();
+      assert.strictEqual(yield* world.timesCompared(file), 1);
+      world.onshapeFailsAt(plate.at(-1)!.featureId);
+      yield* world.rebuild();
+      assert.strictEqual(yield* world.timesCompared(file), 2);
+    }),
+  ),
+);
+
+it.live("W3 S2 a shape that was dropped from the disk is not said to be there", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      assert.isTrue((yield* world.rebuild()).hasModel);
+      world.saved.delete(mine);
+      assert.isTrue((yield* world.rebuild()).hasModel);
+      assert.isTrue(world.saved.has(mine));
     }),
   ),
 );

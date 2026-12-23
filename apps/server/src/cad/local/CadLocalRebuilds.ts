@@ -25,9 +25,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
-import { isEdited, sameFeatureJson } from "../batch/sameFeatureJson.ts";
+import { isEdited } from "../batch/sameFeatureJson.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
-import { wordlessReferences } from "../mirror/featureList.ts";
+import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -54,14 +54,20 @@ const SETTLE_TIME = "400 millis";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
-/** What a draft was made from. A shape that was right for one of these says nothing about another. */
+/** Everything the comparison of the unedited part with Onshape's shape depends on. */
+type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText"> & {
+  readonly onshape: NonNullable<BuildRequest["onshape"]>;
+};
+
+/** What a draft was made from. What was found for one request says nothing about any other. */
 interface Base {
-  readonly features: Features;
-  /** Onshape's own shape of it, named by its content. Null when Onshape has nothing to draw. */
-  readonly onshapePath: string | null;
-  readonly textPath: string | null;
-  /** Null while it is still to be compared. In vain when the worker ends each time. */
-  comparison: Comparison | { readonly result: "in-vain" } | null;
+  readonly request: BaseRequest;
+  /** Null while nothing is known. */
+  comparison: Comparison | null;
+  /** The feature at which the worker ended instead, the last time. */
+  endedAt: OnshapeFeatureId | null;
+  /** It ended there twice, so trying again would only cost time. */
+  isInVain: boolean;
 }
 
 interface Rebuilding {
@@ -112,28 +118,25 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   crashed: "The rebuild on this computer stopped working here.",
 };
 
-const INSTEAD = "So you see the shape from Onshape, without your changes.";
-
 /** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
 const withoutShape = (
-  comparison: Base["comparison"],
+  { comparison, request }: Base,
   draftStop: CadLocalStop | null,
 ): CadLocalStop => {
-  const stop: CadLocalStop =
+  const why =
     comparison?.result === "differs"
-      ? {
-          featureId: null,
-          reason: "differs-from-onshape",
-          message: `This computer does not rebuild this part as Onshape does: ${comparison.how}. ${INSTEAD}`,
-        }
-      : {
-          featureId: null,
-          reason: "not-compared",
-          message: `This computer cannot rebuild this part completely. ${INSTEAD}`,
-        };
-  if (draftStop === null) return stop;
+      ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
+      : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+  const instead =
+    request.onshape.path === null
+      ? "So there is no shape to show."
+      : "So you see its shape from Onshape, without your changes.";
+  if (draftStop === null) {
+    const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
+    return { featureId: null, reason, message: `${why} ${instead}` };
+  }
   const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
-  return { ...draftStop, message: `${own} ${stop.message}` };
+  return { ...draftStop, message: `${own} ${why} ${instead}` };
 };
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
@@ -176,17 +179,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly sketchText: BuildRequest["sketchText"];
   }
 
-  /** Builds the unedited part and compares it with Onshape's shape. Null when the worker ended. */
+  /** Builds the unedited part and compares it with Onshape's shape. */
   const compareBase = Effect.fn("CadLocalRebuilds.compareBase")(function* (
-    { threadId, ...rest }: ToBuild,
-    onshape: NonNullable<BuildRequest["onshape"]>,
-  ): Effect.fn.Return<Comparison | null> {
-    const request = { ...rest, draft: threadId, onshape };
+    threadId: ThreadId,
+    modelPath: string,
+    base: Base,
+  ) {
+    const request = { ...base.request, draft: threadId, modelPath };
     const first = yield* builder.build(request);
     // A crash can be chance.
     const last =
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
-    return last.type === "built" ? last.comparison : null;
+    if (last.type === "built") {
+      base.comparison = last.comparison;
+      return;
+    }
+    base.isInVain = last.featureId !== null && last.featureId === base.endedAt;
+    base.endedAt = last.featureId;
   });
 
   /** Builds `features`, and once more without the feature that ended the worker, if one did. */
@@ -228,48 +237,38 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     base: Base,
     draft: CadDraft,
   ) {
-    const { baseFeatures, workingFeatures, manifest, revision } = draft;
-    const { onshapePath, textPath } = base;
+    const { baseFeatures, workingFeatures, revision } = draft;
+    const { sketchText, onshape, mayFail } = base.request;
     const inBase = wordlessReferences(baseFeatures);
     const inDraft = wordlessReferences(workingFeatures);
-    const textFor = (keys: Iterable<string>) =>
-      textPath === null ? null : { path: textPath, keys: [...keys] };
     const changed = changedIds(draft);
-    const failing = baseFeatures
-      .map(({ featureId }) => featureId)
-      .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR");
-
     yield* fs.makeDirectory(folder, { recursive: true });
     if (baseFeatures.length === 0) {
       // Nothing is built from no features, here as in Onshape. A part started here begins like this.
-      base.comparison = { result: onshapePath === null ? "same" : "not-compared" };
+      base.comparison = { result: onshape.path === null ? "same" : "not-compared" };
     }
-    base.comparison ??= yield* compareBase(
-      {
-        threadId,
-        modelPath,
-        features: baseFeatures,
-        mayFail: failing,
-        sketchText: textFor(inBase.keys()),
-      },
-      { path: onshapePath },
-    );
+    if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
     const built = yield* build({
       threadId,
       modelPath,
       features: workingFeatures,
-      mayFail: failing.filter((featureId) => !changed.has(featureId)),
+      mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
       // The text says what the base referred to, which is wrong for a reference that was changed.
-      sketchText: textFor(
-        [...inDraft].flatMap(([key, reference]) =>
+      sketchText: sketchText && {
+        path: sketchText.path,
+        keys: [...inDraft].flatMap(([key, reference]) =>
           isEdited(inBase.get(key), reference) ? [] : [key],
         ),
-      ),
+      },
     });
 
-    // The draft stops at a feature of the base too, so it was no chance that the worker ended.
-    if (baseFeatures.some(({ featureId }) => featureId === built.stop?.featureId))
-      base.comparison ??= { result: "in-vain" };
+    // The draft got past the feature that ended the worker, so that was chance.
+    if (
+      built.features.some((one) => one.featureId === base.endedAt && one.status !== "NOT_BUILT")
+    ) {
+      base.endedAt = null;
+      base.isInVain = false;
+    }
 
     // Only a part that is known to be built here as in Onshape has a shape to show.
     let isTrusted = base.comparison?.result === "same";
@@ -281,9 +280,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         draftRevision: revision,
         modelPath,
         modelId,
-        comparedWith: onshapePath,
+        comparedWith: onshape.path,
       });
-    const stop = isTrusted ? built.stop : withoutShape(base.comparison, built.stop);
+    const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
     const inShape = new Set(
       built.features.flatMap(({ featureId, status }) =>
         status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
@@ -300,37 +299,51 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     yield* SubscriptionRef.set(state, { rebuilding: null, result });
   });
 
+  const baseRequest = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { baseFeatures: features, manifest }: CadDraft,
+    onshapePath: string | null,
+  ): Effect.fn.Return<BaseRequest, CadLocalError> {
+    const wordless = wordlessReferences(features);
+    const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
+    return {
+      features,
+      mayFail: features
+        .map(({ featureId }) => featureId)
+        .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
+      sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
+      onshape: { path: onshapePath },
+    };
+  });
+
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
   const take = Effect.fn("CadLocalRebuilds.take")(function* (
     threadId: ThreadId,
     entry: Rebuilding,
     draft: CadDraft,
   ) {
-    const { revision, baseFeatures } = draft;
-    const onshapePath = yield* models.onshapeShape(threadId);
-    const textPath =
-      wordlessReferences(baseFeatures).size === 0 ? null : yield* mirror.sketchText({ threadId });
+    const { revision } = draft;
+    const { onshapePath, localRevision } = yield* models.shapesOf(threadId);
+    const request = yield* baseRequest(threadId, draft, onshapePath);
     const known = entry.base;
-    const isSameBase =
-      known !== null &&
-      known.onshapePath === onshapePath &&
-      known.textPath === textPath &&
-      sameFeatureJson(known.features, baseFeatures);
+    const isSameBase = known !== null && sameJson(known.request, request);
     const base: Base = isSameBase
       ? known
-      : { features: baseFeatures, onshapePath, textPath, comparison: null };
+      : { request, comparison: null, endedAt: null, isInVain: false };
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
     // Before anything is changed for the new one, or the older could still have the last word.
     if (entry.running !== null) yield* Fiber.interrupt(entry.running);
-    const { result } = yield* SubscriptionRef.get(entry.state);
-    if (isSameBase && result?.draftRevision === revision) return;
+    const last = (yield* SubscriptionRef.get(entry.state)).result;
+    // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
+    const isKept = !last?.hasModel || localRevision === last.draftRevision;
+    const result = isSameBase && isKept ? last : null;
+    if (result?.draftRevision === revision) return;
 
     entry.base = base;
     yield* SubscriptionRef.set(entry.state, {
       rebuilding: revision,
-      // A shape made from another base would pass for this part.
-      result: isSameBase ? result : null,
+      result,
     });
     const work = rebuildDraft(threadId, entry, base, draft).pipe(
       Effect.catchCauseIf(

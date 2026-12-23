@@ -122,7 +122,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
             dropLocal: () => Effect.die("unused"),
-            onshapeShape: () => Effect.die("unused"),
+            shapesOf: () => Effect.die("unused"),
           }),
           Layer.succeed(CadBatches.CadBatches)({
             latest: () => Stream.make(world.batch),

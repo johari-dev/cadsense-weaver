@@ -27,7 +27,7 @@ const builtHere = async (features: ReadonlyArray<OnshapeFeature>, sketchText: st
 };
 
 /**
- * Stands in for `CadModels.onshapeShape` where the engine is right: Onshape's shape is what this
+ * Stands in for the `onshapePath` of `CadModels.shapesOf` where the engine is right: Onshape's shape is what this
  * computer builds of the unedited part. So the comparison really runs, and passes.
  */
 export const makeOnshapeShape = Effect.fn("makeOnshapeShape")(function* (
