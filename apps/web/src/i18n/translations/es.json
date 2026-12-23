@@ -7754,11 +7754,6 @@
   "9fd5e1a67eef8abb": "Texto e imágenes. El diseño y los objetos incrustados pueden diferir del original.",
   "a50be788ea7f39dd": "Esta hoja tiene valores más allá de las columnas mostradas en la vista previa.",
   "4e847c438e6e8535": "Esta hoja está vacía.",
-  "1b663256ff527feb": "No se pudo renderizar este documento de Office.",
-  "5cf1904d8d2547e8": "No se pudo cargar el visor de Office.",
-  "77aaf74150206a69": "No se pudo leer la respuesta del visor de Office.",
-  "aabd9c9f4b98dfe1": "Ajustar al ancho",
-  "50ee53f6920ebe57": "Vista previa limitada. Guárdalo o ábrelo en otra app para leer el documento completo.",
   "3c2efcf4cb50041b": "No se pudo renderizar esta página del PDF.",
   "3a6b49a55f30b585": "Este PDF tardó demasiado en cargarse. Vuelve a intentarlo.",
   "fd18f75aef440ee9": "Vista previa limitada a 2000 páginas. Guarda este PDF para leerlo completo.",
@@ -7879,41 +7874,11 @@
   "f631f3067e75abcb": "Secuencia de escape de bytes de texto enriquecido no válida.",
   "907b5ce7da231235": "Datos binarios de texto enriquecido no válidos.",
   "2735bf6ac16b6be7": "Esta página de códigos de texto enriquecido no es compatible.",
-  "ec06bd68825fefed": "Este documento contiene declaraciones XML no compatibles.",
-  "bc39e26186df981b": "Este documento de Word tiene un anidamiento XML excesivo.",
-  "4d4e12a9d7b330a9": "Este documento de Word tiene demasiado marcado de secciones.",
-  "8d52a0a93893dd39": "Vista previa limitada: este documento de Word tiene demasiado marcado de secciones.",
-  "2307db8330ccc704": "Este documento de Word no tiene un cuerpo legible.",
-  "a76d41e9cf3b9acb": "Vista previa limitada: este documento de Word tiene una parte de documento con alias.",
-  "97e259b60e2c8d00": "Vista previa limitada: este documento de Word tiene una relación de documento no compatible.",
-  "9756821f3b194dd5": "Vista previa limitada: este documento de Word tiene un anidamiento XML excesivo.",
-  "38bddb27443e301f": "Vista previa limitada: este documento de Word tiene rutas de archivo comprimido no compatibles.",
-  "9d9ffe259f365f53": "Vista previa limitada: este documento de Word tiene demasiado marcado auxiliar.",
-  "9558c02cfcb778c0": "Vista previa limitada: este documento de Word tiene demasiado marcado expandido.",
-  "e7221c5fca5933ec": "No se pudieron preparar las fuentes del documento",
-  "04cca521aac5d7a5": "El documento no generó ninguna página",
-  "0a018e4ac9c9e885": "Este libro contiene coordenadas de celda no válidas.",
-  "b9b7be48a2b8f9bb": "Este libro contiene dimensiones de hoja no válidas.",
-  "cf8ef761653bcd8d": "Este libro contiene un anidamiento XML excesivo.",
-  "9effa1e1443e2ecd": "Este libro contiene una estructura de hoja no válida.",
-  "5075aeb0d7925b4e": "Este libro contiene coordenadas de fila no válidas.",
-  "213b53c88df4d94d": "Este libro supera el límite de vista previa: 250 000 filas.",
-  "a7108441ddd489bd": "Este libro contiene filas de celdas incoherentes.",
-  "76a47af86c88471b": "Este libro supera el límite de vista previa: 2 millones de celdas u 8 millones de posiciones de cuadrícula.",
-  "721aafb62c6c47a6": "Este libro contiene metadatos de celda no válidos.",
-  "9c66c79545c1fca3": "Este libro no tiene datos de hojas.",
-  "167b8cebbfe25923": "Este libro contiene bloques de hoja de estilos duplicados.",
-  "457e3363ea87cb16": "Este libro tiene hojas no válidas o demasiadas hojas.",
-  "6138c85625cbc814": "A este libro le falta una hoja.",
   "d256f9f183698353": "El documento descomprimido es demasiado grande para previsualizarlo con seguridad.",
   "caa4db7790be1bff": "Descifrar este documento requiere demasiado procesamiento para la vista previa.",
   "dcc1b9236fc4f330": "Este archivo está dañado o no es un documento de Office válido.",
   "73b730302b8f5dda": "Este libro electrónico requiere un lector compatible con su DRM.",
   "5fa8c0a0aa63ccbb": "Este archivo contiene demasiadas entradas comprimidas para previsualizarlo.",
-  "38ba7f6a28ec3fab": "Este no es un archivo de Office Open XML válido.",
-  "ff81197abcc7f1b3": "El motor de Office se detuvo",
-  "c252a565d232cc28": "El motor de Office envió una respuesta ilegible",
-  "b2e270059d7496e5": "Este navegador no tiene fuentes en los workers",
   "76ade71a7c9e850a": "Metadatos TIFF no válidos.",
   "129b6aa6fe8ea964": "Este TIFF tiene demasiados metadatos o están truncados.",
   "0293a0ef5d38019e": "Tipo de metadatos TIFF no compatible.",
@@ -12011,54 +11976,6 @@
   ],
   "080ef65b235039f8": "El token de emparejamiento no es válido. Revísalo e inténtalo de nuevo.",
   "eeb1387135b7fac1": "Se agotó el tiempo de espera de la sesión autenticada tras el arranque.",
-  "b10c32722fb81062": [
-    "Diapositiva ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Este navegador no puede dibujar diapositivas.",
-  "687612b219717474": "La vista previa se limita a presentaciones de 1 a 500 diapositivas.",
-  "4a1d5f1d22d4ecb4": "Notas del orador",
-  "0e8e6c1fcc13f183": "No se pudo dibujar esta diapositiva.",
-  "b8699141a765d996": "Diapositiva oculta",
-  "cc8f5047ecbc7757": "Este libro no tiene hojas visibles.",
-  "e89641b1ab544173": "No se pudo abrir esta hoja.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " hoja"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " hojas"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "No se pudieron dibujar estas celdas. Prueba a desplazarte a otra zona.",
-  "47c6aaf52712cbf0": "No se pudieron dibujar estas celdas.",
-  "949398bd7daa657e": "Redimensionando la vista previa...",
-  "77221593aa145243": "No se pudo cambiar el tamaño de esta fila o columna.",
-  "7287d28a4bf28db4": "Selecciona menos de 200 000 celdas para copiar.",
-  "ba2789c7eafe61e9": "No se pudieron copiar las celdas seleccionadas.",
-  "8a87fc86137536a5": "Hojas",
-  "397d7cee615a9376": [
-    "Más de ",
-    [
-      "count"
-    ],
-    " páginas"
-  ],
-  "36e79f10e316305e": "La vista previa se limita a 1000 páginas.",
   "d87189f4efe88d9a": "Inténtalo de nuevo en un momento.",
   "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
   "4e35f20768655e8d": "La sesión del entorno ha caducado.",

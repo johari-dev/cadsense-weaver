@@ -1550,9 +1550,9 @@ describe("assetResponseHeaders", () => {
       "Content-Type": "application/xhtml+xml",
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     });
-    expect(assetResponseHeaders("/workspace/report.docx")).toHaveProperty(
+    expect(assetResponseHeaders("/workspace/report.odt")).toHaveProperty(
       "Content-Type",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.oasis.opendocument.text",
     );
     expect(assetResponseHeaders("/attachments/upload.bin")).toHaveProperty(
       "Content-Type",

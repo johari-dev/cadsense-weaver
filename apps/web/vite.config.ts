@@ -105,21 +105,11 @@ const browserTestProject = {
       "@effect/vitest",
       "@pierre/diffs/ssr",
       "effect/testing",
-      "saxes",
       "@noble/ciphers/aes.js",
-      "@noble/hashes/hmac.js",
       "@noble/hashes/legacy.js",
       "@noble/hashes/pbkdf2.js",
       "@noble/hashes/sha2.js",
       "@noble/hashes/utils.js",
-      "@betteroffice/docx/editor",
-      "@betteroffice/docx/layout",
-      "@betteroffice/docx/layout/render",
-      "@betteroffice/docx/yrs",
-      "@betteroffice/fonts",
-      "@betteroffice/pptx",
-      "@betteroffice/xlsx",
-      "@betteroffice/xlsx/headless",
       "fast-xml-parser",
       "parse5",
       "entities",
@@ -305,22 +295,6 @@ function dropUnreferencedAssetsPlugin(): Plugin {
   };
 }
 
-// @betteroffice/fonts-cjk lists each CJK face twice: whole (`<Face>.otf.zst`) and as progressive
-// slices (`<Face>/...`), 27 MB each. Our Office previews hand the engines whole faces through
-// `loadBundledFontBytes` and never a sliced provider, so only the whole files are ever fetched.
-const CJK_SLICE_ENTRY = /^[ \t]*"[^"\n/]+\/[^"\n]*": \(\) => new URL\([^\n]*\),?[ \t]*$/gm;
-function wholeCjkFontsOnlyPlugin(): Plugin {
-  return {
-    name: "t3code:whole-cjk-fonts-only",
-    transform(code, id) {
-      if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/.test(id)) return;
-      const stripped = code.replace(CJK_SLICE_ENTRY, "");
-      if (stripped === code) this.warn("found no CJK font slice entries to drop");
-      return { code: stripped, map: null };
-    },
-  };
-}
-
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -373,7 +347,6 @@ export default defineConfig(({ command, mode }) => {
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
-      wholeCjkFontsOnlyPlugin(),
       thirdPartyLicensesPlugin({
         bundleName: "web",
         configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
@@ -483,7 +456,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es" },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

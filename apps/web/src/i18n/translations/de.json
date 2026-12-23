@@ -7722,11 +7722,6 @@
   "9fd5e1a67eef8abb": "Text und Bilder. Layout und eingebettete Objekte können vom Original abweichen.",
   "a50be788ea7f39dd": "Dieses Tabellenblatt enthält Werte jenseits der angezeigten Spalten.",
   "4e847c438e6e8535": "Dieses Tabellenblatt ist leer.",
-  "1b663256ff527feb": "Dieses Office-Dokument konnte nicht gerendert werden.",
-  "5cf1904d8d2547e8": "Der Office-Betrachter konnte nicht geladen werden.",
-  "77aaf74150206a69": "Die Antwort des Office-Betrachters konnte nicht gelesen werden.",
-  "aabd9c9f4b98dfe1": "An Breite anpassen",
-  "50ee53f6920ebe57": "Vorschau begrenzt. Speichere das Dokument oder öffne es in einer anderen App, um es vollständig zu lesen.",
   "3c2efcf4cb50041b": "Diese PDF-Seite konnte nicht gerendert werden.",
   "3a6b49a55f30b585": "Das Laden dieses PDFs hat zu lange gedauert. Versuche es erneut.",
   "fd18f75aef440ee9": "Vorschau auf 2.000 Seiten begrenzt. Speichere dieses PDF, um es vollständig zu lesen.",
@@ -7847,41 +7842,11 @@
   "f631f3067e75abcb": "Ungültige Byte-Escape-Sequenz im Rich Text.",
   "907b5ce7da231235": "Ungültige Binärdaten im Rich Text.",
   "2735bf6ac16b6be7": "Diese Rich-Text-Codepage wird nicht unterstützt.",
-  "ec06bd68825fefed": "Dieses Dokument enthält nicht unterstützte XML-Deklarationen.",
-  "bc39e26186df981b": "Dieses Word-Dokument ist übermäßig tief in XML verschachtelt.",
-  "4d4e12a9d7b330a9": "Dieses Word-Dokument hat zu viel Abschnitts-Markup.",
-  "8d52a0a93893dd39": "Vorschau eingeschränkt: Dieses Word-Dokument hat zu viel Abschnitts-Markup.",
-  "2307db8330ccc704": "Dieses Word-Dokument hat keinen lesbaren Hauptteil.",
-  "a76d41e9cf3b9acb": "Vorschau eingeschränkt: Dieses Word-Dokument hat einen Dokumentteil mit Alias.",
-  "97e259b60e2c8d00": "Vorschau eingeschränkt: Dieses Word-Dokument hat eine nicht unterstützte Dokumentbeziehung.",
-  "9756821f3b194dd5": "Vorschau eingeschränkt: Dieses Word-Dokument ist übermäßig tief in XML verschachtelt.",
-  "38bddb27443e301f": "Vorschau eingeschränkt: Dieses Word-Dokument hat nicht unterstützte Archivpfade.",
-  "9d9ffe259f365f53": "Vorschau eingeschränkt: Dieses Word-Dokument hat zu viel Hilfs-Markup.",
-  "9558c02cfcb778c0": "Vorschau eingeschränkt: Dieses Word-Dokument hat zu viel erweitertes Markup.",
-  "e7221c5fca5933ec": "Die Schriften des Dokuments konnten nicht vorbereitet werden",
-  "04cca521aac5d7a5": "Das Dokument hat keine Seiten erzeugt",
-  "0a018e4ac9c9e885": "Diese Arbeitsmappe enthält ungültige Zellkoordinaten.",
-  "b9b7be48a2b8f9bb": "Diese Arbeitsmappe enthält ungültige Tabellenabmessungen.",
-  "cf8ef761653bcd8d": "Diese Arbeitsmappe ist übermäßig tief in XML verschachtelt.",
-  "9effa1e1443e2ecd": "Diese Arbeitsmappe enthält eine ungültige Tabellenstruktur.",
-  "5075aeb0d7925b4e": "Diese Arbeitsmappe enthält ungültige Zeilenkoordinaten.",
-  "213b53c88df4d94d": "Diese Arbeitsmappe überschreitet das Vorschaulimit: 250.000 Zeilen.",
-  "a7108441ddd489bd": "Diese Arbeitsmappe enthält inkonsistente Zellzeilen.",
-  "76a47af86c88471b": "Diese Arbeitsmappe überschreitet das Vorschaulimit: 2 Millionen Zellen oder 8 Millionen Rasterpositionen.",
-  "721aafb62c6c47a6": "Diese Arbeitsmappe enthält ungültige Zellmetadaten.",
-  "9c66c79545c1fca3": "Diese Arbeitsmappe hat keine Tabellendaten.",
-  "167b8cebbfe25923": "Diese Arbeitsmappe enthält doppelte Stylesheet-Blöcke.",
-  "457e3363ea87cb16": "Diese Arbeitsmappe hat ungültige oder zu viele Tabellen.",
-  "6138c85625cbc814": "In dieser Arbeitsmappe fehlt eine Tabelle.",
   "d256f9f183698353": "Das entpackte Dokument ist zu groß für eine sichere Vorschau.",
   "caa4db7790be1bff": "Dieses Dokument erfordert zu viel Rechenaufwand, um es in der Vorschau zu entschlüsseln.",
   "dcc1b9236fc4f330": "Die Datei ist beschädigt oder kein gültiges Office-Dokument.",
   "73b730302b8f5dda": "Dieses E-Book benötigt ein Lesegerät, das sein DRM unterstützt.",
   "5fa8c0a0aa63ccbb": "Diese Datei enthält zu viele Archiveinträge für die Vorschau.",
-  "38ba7f6a28ec3fab": "Dies ist keine gültige Office Open XML-Datei.",
-  "ff81197abcc7f1b3": "Die Office-Engine wurde beendet",
-  "c252a565d232cc28": "Die Office-Engine hat eine unlesbare Antwort gesendet",
-  "b2e270059d7496e5": "Dieser Browser hat keine Schriften in Workern",
   "76ade71a7c9e850a": "Ungültige TIFF-Metadaten.",
   "129b6aa6fe8ea964": "Dieses TIFF hat zu viele oder abgeschnittene Metadaten.",
   "0293a0ef5d38019e": "Nicht unterstützter TIFF-Metadatentyp.",
@@ -11950,53 +11915,6 @@
   ],
   "080ef65b235039f8": "Ungültiges Kopplungstoken. Prüfe das Token und versuch es erneut.",
   "eeb1387135b7fac1": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
-  "b10c32722fb81062": [
-    "Folie ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Dieser Browser kann keine Folien darstellen.",
-  "687612b219717474": "Vorschau nur für Präsentationen mit 1 bis 500 Folien.",
-  "4a1d5f1d22d4ecb4": "Sprechernotizen",
-  "0e8e6c1fcc13f183": "Diese Folie konnte nicht dargestellt werden.",
-  "b8699141a765d996": "Ausgeblendete Folie",
-  "cc8f5047ecbc7757": "Diese Arbeitsmappe hat keine sichtbaren Tabellenblätter.",
-  "e89641b1ab544173": "Dieses Tabellenblatt konnte nicht geöffnet werden.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Tabellenblatt"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Tabellenblätter"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "Diese Zellen konnten nicht dargestellt werden. Scrolle zu einem anderen Bereich.",
-  "47c6aaf52712cbf0": "Diese Zellen konnten nicht dargestellt werden.",
-  "949398bd7daa657e": "Vorschau wird angepasst...",
-  "77221593aa145243": "Diese Zeile oder Spalte konnte nicht skaliert werden.",
-  "7287d28a4bf28db4": "Wähle weniger als 200.000 Zellen zum Kopieren aus.",
-  "ba2789c7eafe61e9": "Die ausgewählten Zellen konnten nicht kopiert werden.",
-  "8a87fc86137536a5": "Tabellenblätter",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ Seiten"
-  ],
-  "36e79f10e316305e": "Vorschau auf 1.000 Seiten begrenzt.",
   "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",

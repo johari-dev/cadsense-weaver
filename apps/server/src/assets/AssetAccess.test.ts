@@ -323,7 +323,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(response.headers.get("content-disposition")).toContain("attachment;");
           expect(response.headers.get("content-type")).toBe("application/octet-stream");
           expect(yield* Effect.promise(() => response.text())).toBe("shared file bytes");
-          expect(yield* resolveAsset(token, "sibling.docx")).toBeNull();
+          expect(yield* resolveAsset(token, "sibling.odt")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
           expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
           yield* fs.rename(filePath, `${filePath}.original`);
@@ -1041,9 +1041,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         "sqlite",
         "sqlite3",
         "db",
-        "docx",
-        "xlsx",
-        "pptx",
         "bmp",
         "heic",
         "tif",
@@ -1222,7 +1219,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const assetsDirectory = path.join(root, "assets");
       yield* fileSystem.makeDirectory(assetsDirectory, { recursive: true });
       yield* fileSystem.writeFileString(
-        path.join(assetsDirectory, "private.docx"),
+        path.join(assetsDirectory, "private.odt"),
         "private document",
       );
       for (const extension of [
@@ -1238,9 +1235,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         "heic",
         "tif",
         "tiff",
-        "docx",
-        "xlsx",
-        "pptx",
         "ttf",
         "otf",
         "woff",
@@ -1276,7 +1270,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           const token = suffix.slice(0, suffix.indexOf("/"));
           expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalPath });
           expect(yield* resolveAsset(token, siblingName)).toBeNull();
-          expect(yield* resolveAsset(token, "private.docx")).toBeNull();
+          expect(yield* resolveAsset(token, "private.odt")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         }
       }

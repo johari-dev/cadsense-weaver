@@ -25,9 +25,6 @@ export type FilePreviewKind =
   | "font"
   | "archive"
   | "sqlite"
-  | "docx"
-  | "xlsx"
-  | "pptx"
   | "odt"
   | "ods"
   | "odp"
@@ -128,9 +125,6 @@ export function binaryPreviewKind(file: {
 export const FILE_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 
 const OFFICE_MIME_TYPES = {
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   odt: "application/vnd.oasis.opendocument.text",
   ods: "application/vnd.oasis.opendocument.spreadsheet",
   odp: "application/vnd.oasis.opendocument.presentation",
@@ -153,8 +147,6 @@ export function officePreviewKind(file: {
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
         mime === "text/plain" ||
-        ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
-          (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)
     )

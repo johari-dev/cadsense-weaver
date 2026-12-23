@@ -7755,11 +7755,6 @@
   "9fd5e1a67eef8abb": "Text and images. Layout and embedded objects may differ from the original.",
   "a50be788ea7f39dd": "This sheet has values beyond the previewed columns.",
   "4e847c438e6e8535": "This sheet is empty.",
-  "1b663256ff527feb": "Could not render this Office document.",
-  "5cf1904d8d2547e8": "Could not load the Office viewer.",
-  "77aaf74150206a69": "Could not read the Office viewer response.",
-  "aabd9c9f4b98dfe1": "Fit to width",
-  "50ee53f6920ebe57": "Preview limited. Save it or open it in another app to read the full document.",
   "3c2efcf4cb50041b": "This PDF page could not render.",
   "3a6b49a55f30b585": "This PDF took too long to load. Try again.",
   "fd18f75aef440ee9": "Preview limited to 2,000 pages. Save this PDF to read it in full.",
@@ -7880,41 +7875,11 @@
   "f631f3067e75abcb": "Invalid rich text byte escape.",
   "907b5ce7da231235": "Invalid rich text binary data.",
   "2735bf6ac16b6be7": "This rich text code page is not supported.",
-  "ec06bd68825fefed": "This document contains unsupported XML declarations.",
-  "bc39e26186df981b": "This Word document has excessive XML nesting.",
-  "4d4e12a9d7b330a9": "This Word document has too much section markup.",
-  "8d52a0a93893dd39": "Preview limited: this Word document has too much section markup.",
-  "2307db8330ccc704": "This Word document has no readable body.",
-  "a76d41e9cf3b9acb": "Preview limited: this Word document has an aliased document part.",
-  "97e259b60e2c8d00": "Preview limited: this Word document has an unsupported document relationship.",
-  "9756821f3b194dd5": "Preview limited: this Word document has excessive XML nesting.",
-  "38bddb27443e301f": "Preview limited: this Word document has unsupported archive paths.",
-  "9d9ffe259f365f53": "Preview limited: this Word document has too much auxiliary markup.",
-  "9558c02cfcb778c0": "Preview limited: this Word document has too much expanded markup.",
-  "e7221c5fca5933ec": "The document's fonts could not be prepared",
-  "04cca521aac5d7a5": "The document produced no pages",
-  "0a018e4ac9c9e885": "This workbook contains invalid cell coordinates.",
-  "b9b7be48a2b8f9bb": "This workbook contains invalid worksheet dimensions.",
-  "cf8ef761653bcd8d": "This workbook contains excessive XML nesting.",
-  "9effa1e1443e2ecd": "This workbook contains invalid worksheet structure.",
-  "5075aeb0d7925b4e": "This workbook contains invalid row coordinates.",
-  "213b53c88df4d94d": "This workbook exceeds the preview limit: 250,000 rows.",
-  "a7108441ddd489bd": "This workbook contains inconsistent cell rows.",
-  "76a47af86c88471b": "This workbook exceeds the preview limit: 2 million cells or 8 million grid positions.",
-  "721aafb62c6c47a6": "This workbook contains invalid cell metadata.",
-  "9c66c79545c1fca3": "This workbook has no worksheet data.",
-  "167b8cebbfe25923": "This workbook contains duplicate stylesheet blocks.",
-  "457e3363ea87cb16": "This workbook has invalid or too many sheets.",
-  "6138c85625cbc814": "This workbook has a missing worksheet.",
   "d256f9f183698353": "The expanded document is too large to preview safely.",
   "caa4db7790be1bff": "This document requires too much work to decrypt in the preview.",
   "dcc1b9236fc4f330": "This file is damaged or is not a valid Office document.",
   "73b730302b8f5dda": "This ebook requires a reader that supports its DRM.",
   "5fa8c0a0aa63ccbb": "This file contains too many archive entries to preview.",
-  "38ba7f6a28ec3fab": "This is not a valid Office Open XML file.",
-  "ff81197abcc7f1b3": "The Office engine stopped",
-  "c252a565d232cc28": "The Office engine sent an unreadable reply",
-  "b2e270059d7496e5": "This browser has no fonts in workers",
   "76ade71a7c9e850a": "Invalid TIFF metadata.",
   "129b6aa6fe8ea964": "This TIFF has too much or truncated metadata.",
   "0293a0ef5d38019e": "Unsupported TIFF metadata type.",
@@ -12013,53 +11978,6 @@
   ],
   "080ef65b235039f8": "Invalid pairing token. Check the token and try again.",
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
-  "b10c32722fb81062": [
-    "Slide ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "This browser cannot draw slides.",
-  "687612b219717474": "Preview limited to presentations with 1 to 500 slides.",
-  "4a1d5f1d22d4ecb4": "Speaker notes",
-  "0e8e6c1fcc13f183": "This slide could not be drawn.",
-  "b8699141a765d996": "Hidden slide",
-  "cc8f5047ecbc7757": "This workbook has no visible sheets.",
-  "e89641b1ab544173": "This sheet could not be opened.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " sheet"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " sheets"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "These cells could not be drawn. Try scrolling to another area.",
-  "47c6aaf52712cbf0": "These cells could not be drawn.",
-  "949398bd7daa657e": "Resizing preview...",
-  "77221593aa145243": "This row or column could not be resized.",
-  "7287d28a4bf28db4": "Select fewer than 200,000 cells to copy.",
-  "ba2789c7eafe61e9": "The selected cells could not be copied.",
-  "8a87fc86137536a5": "Sheets",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ pages"
-  ],
-  "36e79f10e316305e": "Preview limited to 1,000 pages.",
   "d87189f4efe88d9a": "Try again in a moment.",
   "57b997ea239b01eb": "The environment did not receive credentials for this request.",
   "4e35f20768655e8d": "The environment session has expired.",

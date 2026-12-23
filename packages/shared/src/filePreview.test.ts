@@ -77,16 +77,8 @@ describe("workspace file previews", () => {
     ).toBe("unsupported");
   });
   it.each([
-    [
-      "quarterly-report.DOCX",
-      "docx",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ],
-    [
-      "finance#q4/operating-plan.xlsx",
-      "xlsx",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ],
+    ["quarterly-report.ODT", "odt", "application/vnd.oasis.opendocument.text"],
+    ["finance#q4/operating-plan.ods", "ods", "application/vnd.oasis.opendocument.spreadsheet"],
   ])("recognizes Office assets at literal path %s", (name, kind, mimeType) => {
     expect(officePreviewKind({ name })).toBe(kind);
     for (const genericMime of [

@@ -12,7 +12,6 @@ import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
-import { isSignedNumberDisplay } from "./office/sheet-cells";
 import {
   archivePath,
   escape,
@@ -540,6 +539,11 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   const end = start + repeat(node.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
   if (!Number.isSafeInteger(end)) throw new PreviewError({ code: "repeated-content-invalid" });
   return end;
+}
+
+/** Signed numeric text is copied as is; other text starting with a sign is escaped. */
+function isSignedNumberDisplay(text: string): boolean {
+  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
 }
 
 export type ParsedOdsWorkbook = {

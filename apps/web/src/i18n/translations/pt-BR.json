@@ -7726,11 +7726,6 @@
   "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
   "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização.",
   "4e847c438e6e8535": "Esta planilha está vazia.",
-  "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
-  "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
-  "77aaf74150206a69": "Não foi possível ler a resposta do visualizador do Office.",
-  "aabd9c9f4b98dfe1": "Ajustar à largura",
-  "50ee53f6920ebe57": "Pré-visualização limitada. Salve-o ou abra-o em outro app para ler o documento completo.",
   "3c2efcf4cb50041b": "Não foi possível renderizar esta página do PDF.",
   "3a6b49a55f30b585": "Este PDF demorou demais para carregar. Tente novamente.",
   "fd18f75aef440ee9": "Pré-visualização limitada a 2.000 páginas. Salve este PDF para lê-lo por inteiro.",
@@ -7851,41 +7846,11 @@
   "f631f3067e75abcb": "Escape de byte de rich text inválido.",
   "907b5ce7da231235": "Dados binários de rich text inválidos.",
   "2735bf6ac16b6be7": "Esta página de código de rich text não é suportada.",
-  "ec06bd68825fefed": "Este documento contém declarações XML não suportadas.",
-  "bc39e26186df981b": "Este documento do Word tem aninhamento de XML excessivo.",
-  "4d4e12a9d7b330a9": "Este documento do Word tem marcação de seção demais.",
-  "8d52a0a93893dd39": "Pré-visualização limitada: este documento do Word tem marcação de seção demais.",
-  "2307db8330ccc704": "Este documento do Word não tem corpo legível.",
-  "a76d41e9cf3b9acb": "Pré-visualização limitada: este documento do Word tem uma parte de documento com alias.",
-  "97e259b60e2c8d00": "Pré-visualização limitada: este documento do Word tem uma relação de documento não suportada.",
-  "9756821f3b194dd5": "Pré-visualização limitada: este documento do Word tem aninhamento de XML excessivo.",
-  "38bddb27443e301f": "Pré-visualização limitada: este documento do Word tem caminhos de arquivo compactado não suportados.",
-  "9d9ffe259f365f53": "Pré-visualização limitada: este documento do Word tem marcação auxiliar demais.",
-  "9558c02cfcb778c0": "Pré-visualização limitada: este documento do Word tem marcação expandida demais.",
-  "e7221c5fca5933ec": "Não foi possível preparar as fontes do documento",
-  "04cca521aac5d7a5": "O documento não gerou páginas",
-  "0a018e4ac9c9e885": "Esta pasta de trabalho contém coordenadas de célula inválidas.",
-  "b9b7be48a2b8f9bb": "Esta pasta de trabalho contém dimensões de planilha inválidas.",
-  "cf8ef761653bcd8d": "Esta pasta de trabalho contém aninhamento de XML excessivo.",
-  "9effa1e1443e2ecd": "Esta pasta de trabalho contém uma estrutura de planilha inválida.",
-  "5075aeb0d7925b4e": "Esta pasta de trabalho contém coordenadas de linha inválidas.",
-  "213b53c88df4d94d": "Esta pasta de trabalho excede o limite de pré-visualização: 250.000 linhas.",
-  "a7108441ddd489bd": "Esta pasta de trabalho contém linhas de células inconsistentes.",
-  "76a47af86c88471b": "Esta pasta de trabalho excede o limite de pré-visualização: 2 milhões de células ou 8 milhões de posições na grade.",
-  "721aafb62c6c47a6": "Esta pasta de trabalho contém metadados de célula inválidos.",
-  "9c66c79545c1fca3": "Esta pasta de trabalho não tem dados de planilha.",
-  "167b8cebbfe25923": "Esta pasta de trabalho contém blocos de folha de estilo duplicados.",
-  "457e3363ea87cb16": "Esta pasta de trabalho tem planilhas inválidas ou em excesso.",
-  "6138c85625cbc814": "Falta uma planilha nesta pasta de trabalho.",
   "d256f9f183698353": "O documento expandido é grande demais para pré-visualizar com segurança.",
   "caa4db7790be1bff": "Descriptografar este documento exige processamento demais para a prévia.",
   "dcc1b9236fc4f330": "Este arquivo está danificado ou não é um documento válido do Office.",
   "73b730302b8f5dda": "Este e-book exige um leitor compatível com seu DRM.",
   "5fa8c0a0aa63ccbb": "Este arquivo contém entradas compactadas demais para pré-visualizar.",
-  "38ba7f6a28ec3fab": "Este não é um arquivo Office Open XML válido.",
-  "ff81197abcc7f1b3": "O mecanismo do Office parou",
-  "c252a565d232cc28": "O mecanismo do Office enviou uma resposta ilegível",
-  "b2e270059d7496e5": "Este navegador não tem fontes em workers",
   "76ade71a7c9e850a": "Metadados TIFF inválidos.",
   "129b6aa6fe8ea964": "Este TIFF tem metadados demais ou truncados.",
   "0293a0ef5d38019e": "Tipo de metadados TIFF não suportado.",
@@ -11981,53 +11946,6 @@
   ],
   "080ef65b235039f8": "Token de pareamento inválido. Verifique o token e tente novamente.",
   "eeb1387135b7fac1": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
-  "b10c32722fb81062": [
-    "Slide ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Este navegador não consegue desenhar slides.",
-  "687612b219717474": "Pré-visualização limitada a apresentações de 1 a 500 slides.",
-  "4a1d5f1d22d4ecb4": "Anotações do apresentador",
-  "0e8e6c1fcc13f183": "Não foi possível desenhar este slide.",
-  "b8699141a765d996": "Slide oculto",
-  "cc8f5047ecbc7757": "Esta pasta de trabalho não tem planilhas visíveis.",
-  "e89641b1ab544173": "Não foi possível abrir esta planilha.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " planilha"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " planilhas"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "Não foi possível desenhar estas células. Tente rolar para outra área.",
-  "47c6aaf52712cbf0": "Não foi possível desenhar estas células.",
-  "949398bd7daa657e": "Redimensionando pré-visualização...",
-  "77221593aa145243": "Não foi possível redimensionar esta linha ou coluna.",
-  "7287d28a4bf28db4": "Selecione menos de 200.000 células para copiar.",
-  "ba2789c7eafe61e9": "Não foi possível copiar as células selecionadas.",
-  "8a87fc86137536a5": "Planilhas",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ páginas"
-  ],
-  "36e79f10e316305e": "Pré-visualização limitada a 1.000 páginas.",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
   "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
   "4e35f20768655e8d": "A sessão do ambiente expirou.",

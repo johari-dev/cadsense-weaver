@@ -1,7 +1,5 @@
-import { toTsv } from "@betteroffice/xlsx/headless";
-import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
-import { boundedArchive, prepareOffice } from "./officeArchive";
+import { boundedArchive } from "./officeArchive";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import type { openEpub } from "./epubPreview";
@@ -14,7 +12,12 @@ let renderingEpub = false;
 let epubAssets: string[] = [];
 let workbook: ParsedOdsWorkbook["sheets"] = [];
 function reply(result: OfficeWorkerResult) {
-  self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
+  self.postMessage(result, { transfer: [] });
+}
+/** One copied cell. A leading quote keeps pasted text such as `=1+1` or `+3` from becoming a formula. */
+function tsvField(text: string, isSignedNumber: boolean) {
+  const safe = !isSignedNumber && /^[=+\-@\t\r\n]/.test(text) ? `'${text}` : text;
+  return /[\t\n\r"]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, password?: string) {
   if (input.type === "epub-page") {
@@ -54,14 +57,15 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     const sheet = workbook[input.sheet];
     if (!sheet) throw new PreviewError({ code: "sheet-unavailable" });
     if (input.type === "sheet-copy") {
-      const cells = sheet.rows.map((row, index) => {
-        const signedColumns = sheet.signedNumberColumns[index];
-        return row.map((input, column) => ({
-          input,
-          isFormula: signedColumns?.includes(column) ?? false,
-        }));
-      });
-      reply({ type: "sheet-copy", sheet: input.sheet, text: toTsv(cells) });
+      const text = sheet.rows
+        .map((row, index) => {
+          const signedColumns = sheet.signedNumberColumns[index];
+          return row
+            .map((cell, column) => tsvField(cell, signedColumns?.includes(column) ?? false))
+            .join("\t");
+        })
+        .join("\r\n");
+      reply({ type: "sheet-copy", sheet: input.sheet, text });
       return;
     }
     reply({
@@ -75,16 +79,9 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
-  if (input.kind === "docx" || input.kind === "xlsx" || input.kind === "pptx") {
-    const bytes = isCompoundOfficeFile(input.bytes)
-      ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)
-      : input.bytes;
-    reply({ type: input.kind, ...(await prepareOffice(bytes, input.kind, password)) });
-    return;
-  }
   if (input.kind === "epub") {
     const { openEpub } = await import("./epubPreview");
-    const { archive } = await boundedArchive(input, password);
+    const archive = await boundedArchive({ kind: input.kind, bytes: input.bytes }, password);
     const { page, ...book } = await openEpub(archive);
     epub = { page, ...book };
     reply({ type: "epub", ...book });
@@ -95,7 +92,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     reply(input.kind === "ipynb" ? openNotebook(input.bytes) : openRtf(input.bytes));
     return;
   }
-  const { archive } = await boundedArchive(input, password);
+  const archive = await boundedArchive({ kind: input.kind, bytes: input.bytes }, password);
   const { unlockOpenDocument } = await import("./openDocumentEncryption");
   await unlockOpenDocument(archive, password);
   const result = await openDocument(archive, input.kind);

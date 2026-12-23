@@ -9156,11 +9156,6 @@
   "9fd5e1a67eef8abb": "Tekst i obrazy. Układ i osadzone obiekty mogą różnić się od oryginału.",
   "a50be788ea7f39dd": "Ten arkusz ma wartości poza kolumnami pokazanymi w podglądzie.",
   "4e847c438e6e8535": "Ten arkusz jest pusty.",
-  "1b663256ff527feb": "Nie udało się wyrenderować tego dokumentu Office.",
-  "5cf1904d8d2547e8": "Nie udało się wczytać przeglądarki Office.",
-  "77aaf74150206a69": "Nie udało się odczytać odpowiedzi przeglądarki Office.",
-  "aabd9c9f4b98dfe1": "Dopasuj do szerokości",
-  "50ee53f6920ebe57": "Podgląd ograniczony. Zapisz go lub otwórz w innej aplikacji, aby przeczytać cały dokument.",
   "3c2efcf4cb50041b": "Nie udało się wyrenderować tej strony PDF.",
   "3a6b49a55f30b585": "Wczytywanie tego pliku PDF trwało zbyt długo. Spróbuj ponownie.",
   "fd18f75aef440ee9": "Podgląd ograniczony do 2000 stron. Zapisz ten plik PDF, aby przeczytać go w całości.",
@@ -9301,41 +9296,11 @@
   "f631f3067e75abcb": "Nieprawidłowa sekwencja ucieczki bajtów w tekście sformatowanym.",
   "907b5ce7da231235": "Nieprawidłowe dane binarne tekstu sformatowanego.",
   "2735bf6ac16b6be7": "Ta strona kodowa dokumentu tekstu sformatowanego nie jest obsługiwana.",
-  "ec06bd68825fefed": "Ten dokument zawiera nieobsługiwane deklaracje XML.",
-  "bc39e26186df981b": "Ten dokument programu Word ma nadmierne zagnieżdżenie XML.",
-  "4d4e12a9d7b330a9": "Ten dokument programu Word ma zbyt dużo znaczników sekcji.",
-  "8d52a0a93893dd39": "Podgląd ograniczony: ten dokument programu Word ma zbyt dużo znaczników sekcji.",
-  "2307db8330ccc704": "Ten dokument programu Word nie ma czytelnej treści głównej.",
-  "a76d41e9cf3b9acb": "Podgląd ograniczony: ten dokument programu Word ma część dokumentu z aliasem.",
-  "97e259b60e2c8d00": "Podgląd ograniczony: ten dokument programu Word ma nieobsługiwane powiązanie dokumentu.",
-  "9756821f3b194dd5": "Podgląd ograniczony: ten dokument programu Word ma nadmierne zagnieżdżenie XML.",
-  "38bddb27443e301f": "Podgląd ograniczony: ten dokument programu Word ma nieobsługiwane ścieżki archiwum.",
-  "9d9ffe259f365f53": "Podgląd ograniczony: ten dokument programu Word ma zbyt dużo znaczników pomocniczych.",
-  "9558c02cfcb778c0": "Podgląd ograniczony: ten dokument programu Word ma zbyt dużo rozwiniętych znaczników.",
-  "e7221c5fca5933ec": "Nie udało się przygotować czcionek dokumentu",
-  "04cca521aac5d7a5": "Dokument nie wygenerował żadnych stron",
-  "0a018e4ac9c9e885": "Ten skoroszyt zawiera nieprawidłowe współrzędne komórek.",
-  "b9b7be48a2b8f9bb": "Ten skoroszyt zawiera nieprawidłowe wymiary arkuszy.",
-  "cf8ef761653bcd8d": "Ten skoroszyt zawiera nadmierne zagnieżdżenie XML.",
-  "9effa1e1443e2ecd": "Ten skoroszyt zawiera nieprawidłową strukturę arkuszy.",
-  "5075aeb0d7925b4e": "Ten skoroszyt zawiera nieprawidłowe współrzędne wierszy.",
-  "213b53c88df4d94d": "Ten skoroszyt przekracza limit podglądu: 250 000 wierszy.",
-  "a7108441ddd489bd": "Ten skoroszyt zawiera niespójne wiersze komórek.",
-  "76a47af86c88471b": "Ten skoroszyt przekracza limit podglądu: 2 miliony komórek lub 8 milionów pozycji siatki.",
-  "721aafb62c6c47a6": "Ten skoroszyt zawiera nieprawidłowe metadane komórek.",
-  "9c66c79545c1fca3": "Ten skoroszyt nie zawiera danych w arkuszach.",
-  "167b8cebbfe25923": "Ten skoroszyt zawiera zduplikowane bloki arkusza stylów.",
-  "457e3363ea87cb16": "Ten skoroszyt ma nieprawidłowe arkusze lub zbyt dużo arkuszy.",
-  "6138c85625cbc814": "Ten skoroszyt ma brakujący arkusz.",
   "d256f9f183698353": "Rozwinięty dokument jest zbyt duży do bezpiecznego podglądu.",
   "caa4db7790be1bff": "Ten dokument wymaga zbyt dużego nakładu pracy, aby odszyfrować go w podglądzie.",
   "dcc1b9236fc4f330": "Ten plik jest uszkodzony lub nie jest prawidłowym dokumentem Office.",
   "73b730302b8f5dda": "Ten e-book wymaga czytnika obsługującego jego DRM.",
   "5fa8c0a0aa63ccbb": "Ten plik zawiera zbyt dużo wpisów archiwum do podglądu.",
-  "38ba7f6a28ec3fab": "To nie jest prawidłowy plik Office Open XML.",
-  "ff81197abcc7f1b3": "Silnik Office przestał działać",
-  "c252a565d232cc28": "Silnik Office wysłał nieczytelną odpowiedź",
-  "b2e270059d7496e5": "Ta przeglądarka nie ma czcionek w workerach",
   "76ade71a7c9e850a": "Nieprawidłowe metadane TIFF.",
   "129b6aa6fe8ea964": "Ten plik TIFF ma zbyt dużo metadanych lub są one obcięte.",
   "0293a0ef5d38019e": "Nieobsługiwany typ metadanych TIFF.",
@@ -13835,65 +13800,6 @@
   ],
   "080ef65b235039f8": "Nieprawidłowy token parowania. Sprawdź token i spróbuj ponownie.",
   "eeb1387135b7fac1": "Przekroczono limit czasu oczekiwania na uwierzytelnioną sesję po bootstrapie.",
-  "b10c32722fb81062": [
-    "Slajd ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Ta przeglądarka nie potrafi rysować slajdów.",
-  "687612b219717474": "Podgląd ograniczony do prezentacji od 1 do 500 slajdów.",
-  "4a1d5f1d22d4ecb4": "Notatki prelegenta",
-  "0e8e6c1fcc13f183": "Nie udało się narysować tego slajdu.",
-  "b8699141a765d996": "Ukryty slajd",
-  "cc8f5047ecbc7757": "Ten skoroszyt nie ma widocznych arkuszy.",
-  "e89641b1ab544173": "Nie udało się otworzyć tego arkusza.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          [
-            "count"
-          ],
-          " arkusze"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " arkuszy"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " arkusz"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " arkuszy"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "Nie udało się narysować tych komórek. Spróbuj przewinąć do innego obszaru.",
-  "47c6aaf52712cbf0": "Nie udało się narysować tych komórek.",
-  "949398bd7daa657e": "Zmiana rozmiaru podglądu...",
-  "77221593aa145243": "Nie udało się zmienić rozmiaru tego wiersza lub kolumny.",
-  "7287d28a4bf28db4": "Zaznacz mniej niż 200 000 komórek, aby skopiować.",
-  "ba2789c7eafe61e9": "Nie udało się skopiować zaznaczonych komórek.",
-  "8a87fc86137536a5": "Arkusze",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ stron"
-  ],
-  "36e79f10e316305e": "Podgląd ograniczony do 1000 stron.",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
   "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
   "4e35f20768655e8d": "Sesja środowiska wygasła.",

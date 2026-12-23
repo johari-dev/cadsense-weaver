@@ -7701,11 +7701,6 @@
   "9fd5e1a67eef8abb": "Texte et images. La mise en page et les objets incorporés peuvent différer de l’original.",
   "a50be788ea7f39dd": "Cette feuille contient des valeurs au-delà des colonnes affichées dans l’aperçu.",
   "4e847c438e6e8535": "Cette feuille est vide.",
-  "1b663256ff527feb": "Impossible d’afficher ce document Office.",
-  "5cf1904d8d2547e8": "Impossible de charger la visionneuse Office.",
-  "77aaf74150206a69": "Impossible de lire la réponse de la visionneuse Office.",
-  "aabd9c9f4b98dfe1": "Ajuster à la largeur",
-  "50ee53f6920ebe57": "Aperçu limité. Enregistrez-le ou ouvrez-le dans une autre app pour lire le document complet.",
   "3c2efcf4cb50041b": "Impossible d’afficher cette page du PDF.",
   "3a6b49a55f30b585": "Le chargement de ce PDF a pris trop de temps. Réessayez.",
   "fd18f75aef440ee9": "Aperçu limité à 2 000 pages. Enregistrez ce PDF pour le lire en entier.",
@@ -7826,41 +7821,11 @@
   "f631f3067e75abcb": "Échappement d’octet non valide dans le texte enrichi.",
   "907b5ce7da231235": "Données binaires non valides dans le texte enrichi.",
   "2735bf6ac16b6be7": "Cette page de code du texte enrichi n’est pas prise en charge.",
-  "ec06bd68825fefed": "Ce document contient des déclarations XML non prises en charge.",
-  "bc39e26186df981b": "Ce document Word a une imbrication XML excessive.",
-  "4d4e12a9d7b330a9": "Ce document Word contient trop de balisage de section.",
-  "8d52a0a93893dd39": "Aperçu limité : ce document Word contient trop de balisage de section.",
-  "2307db8330ccc704": "Ce document Word n’a aucun corps lisible.",
-  "a76d41e9cf3b9acb": "Aperçu limité : ce document Word contient une partie de document en alias.",
-  "97e259b60e2c8d00": "Aperçu limité : ce document Word contient une relation de document non prise en charge.",
-  "9756821f3b194dd5": "Aperçu limité : ce document Word a une imbrication XML excessive.",
-  "38bddb27443e301f": "Aperçu limité : ce document Word contient des chemins d’archive non pris en charge.",
-  "9d9ffe259f365f53": "Aperçu limité : ce document Word contient trop de balisage auxiliaire.",
-  "9558c02cfcb778c0": "Aperçu limité : ce document Word contient trop de balisage développé.",
-  "e7221c5fca5933ec": "Les polices du document n’ont pas pu être préparées",
-  "04cca521aac5d7a5": "Le document n’a produit aucune page",
-  "0a018e4ac9c9e885": "Ce classeur contient des coordonnées de cellule non valides.",
-  "b9b7be48a2b8f9bb": "Ce classeur contient des dimensions de feuille non valides.",
-  "cf8ef761653bcd8d": "Ce classeur contient une imbrication XML excessive.",
-  "9effa1e1443e2ecd": "Ce classeur contient une structure de feuille non valide.",
-  "5075aeb0d7925b4e": "Ce classeur contient des coordonnées de ligne non valides.",
-  "213b53c88df4d94d": "Ce classeur dépasse la limite d’aperçu : 250 000 lignes.",
-  "a7108441ddd489bd": "Ce classeur contient des lignes de cellules incohérentes.",
-  "76a47af86c88471b": "Ce classeur dépasse la limite d’aperçu : 2 millions de cellules ou 8 millions de positions de grille.",
-  "721aafb62c6c47a6": "Ce classeur contient des métadonnées de cellule non valides.",
-  "9c66c79545c1fca3": "Ce classeur ne contient aucune donnée de feuille.",
-  "167b8cebbfe25923": "Ce classeur contient des blocs de feuille de style en double.",
-  "457e3363ea87cb16": "Ce classeur a des feuilles non valides ou trop nombreuses.",
-  "6138c85625cbc814": "Il manque une feuille dans ce classeur.",
   "d256f9f183698353": "Le document décompressé est trop volumineux pour un aperçu sûr.",
   "caa4db7790be1bff": "Le déchiffrement de ce document demande trop de calculs pour l’aperçu.",
   "dcc1b9236fc4f330": "Ce fichier est endommagé ou n’est pas un document Office valide.",
   "73b730302b8f5dda": "Ce livre numérique nécessite une liseuse compatible avec son DRM.",
   "5fa8c0a0aa63ccbb": "Ce fichier contient trop d’entrées d’archive pour l’aperçu.",
-  "38ba7f6a28ec3fab": "Ce fichier Office Open XML n’est pas valide.",
-  "ff81197abcc7f1b3": "Le moteur Office s’est arrêté",
-  "c252a565d232cc28": "Le moteur Office a envoyé une réponse illisible",
-  "b2e270059d7496e5": "Ce navigateur n’a pas de polices dans les workers",
   "76ade71a7c9e850a": "Métadonnées TIFF non valides.",
   "129b6aa6fe8ea964": "Ce TIFF a des métadonnées trop volumineuses ou tronquées.",
   "0293a0ef5d38019e": "Type de métadonnées TIFF non pris en charge.",
@@ -11953,53 +11918,6 @@
   ],
   "080ef65b235039f8": "Jeton d’appairage non valide. Vérifiez le jeton et réessayez.",
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
-  "b10c32722fb81062": [
-    "Diapositive ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Ce navigateur ne peut pas afficher les diapositives.",
-  "687612b219717474": "Aperçu limité aux présentations de 1 à 500 diapositives.",
-  "4a1d5f1d22d4ecb4": "Notes de l’orateur",
-  "0e8e6c1fcc13f183": "Cette diapositive n’a pas pu être affichée.",
-  "b8699141a765d996": "Diapositive masquée",
-  "cc8f5047ecbc7757": "Ce classeur n’a aucune feuille visible.",
-  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " feuille"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " feuilles"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "Ces cellules n’ont pas pu être affichées. Essayez de faire défiler vers une autre zone.",
-  "47c6aaf52712cbf0": "Ces cellules n’ont pas pu être affichées.",
-  "949398bd7daa657e": "Redimensionnement de l’aperçu...",
-  "77221593aa145243": "Cette ligne ou colonne n’a pas pu être redimensionnée.",
-  "7287d28a4bf28db4": "Sélectionnez moins de 200 000 cellules à copier.",
-  "ba2789c7eafe61e9": "Les cellules sélectionnées n’ont pas pu être copiées.",
-  "8a87fc86137536a5": "Feuilles",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ pages"
-  ],
-  "36e79f10e316305e": "Aperçu limité à 1 000 pages.",
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",

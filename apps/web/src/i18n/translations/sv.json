@@ -7733,11 +7733,6 @@
   "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
   "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen.",
   "4e847c438e6e8535": "Det här bladet är tomt.",
-  "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
-  "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
-  "77aaf74150206a69": "Kunde inte läsa svaret från Office-visaren.",
-  "aabd9c9f4b98dfe1": "Anpassa till bredd",
-  "50ee53f6920ebe57": "Förhandsvisningen är begränsad. Spara den eller öppna den i en annan app för att läsa hela dokumentet.",
   "3c2efcf4cb50041b": "Den här PDF-sidan kunde inte renderas.",
   "3a6b49a55f30b585": "Det tog för lång tid att läsa in PDF:en. Försök igen.",
   "fd18f75aef440ee9": "Förhandsvisningen är begränsad till 2 000 sidor. Spara PDF:en för att läsa hela.",
@@ -7858,41 +7853,11 @@
   "f631f3067e75abcb": "Ogiltig byte-escape i RTF.",
   "907b5ce7da231235": "Ogiltiga binärdata i RTF.",
   "2735bf6ac16b6be7": "Den här teckentabellen i RTF stöds inte.",
-  "ec06bd68825fefed": "Det här dokumentet innehåller XML-deklarationer som inte stöds.",
-  "bc39e26186df981b": "Det här Word-dokumentet har överdrivet djup XML-nästling.",
-  "4d4e12a9d7b330a9": "Det här Word-dokumentet har för mycket avsnittsmarkering.",
-  "8d52a0a93893dd39": "Begränsad förhandsvisning: det här Word-dokumentet har för mycket avsnittsmarkering.",
-  "2307db8330ccc704": "Det här Word-dokumentet har ingen läsbar brödtext.",
-  "a76d41e9cf3b9acb": "Begränsad förhandsvisning: det här Word-dokumentet har en aliasad dokumentdel.",
-  "97e259b60e2c8d00": "Begränsad förhandsvisning: det här Word-dokumentet har en dokumentrelation som inte stöds.",
-  "9756821f3b194dd5": "Begränsad förhandsvisning: det här Word-dokumentet har överdrivet djup XML-nästling.",
-  "38bddb27443e301f": "Begränsad förhandsvisning: det här Word-dokumentet har arkivsökvägar som inte stöds.",
-  "9d9ffe259f365f53": "Begränsad förhandsvisning: det här Word-dokumentet har för mycket extra markering.",
-  "9558c02cfcb778c0": "Begränsad förhandsvisning: det här Word-dokumentet har för mycket expanderad markering.",
-  "e7221c5fca5933ec": "Dokumentets typsnitt kunde inte förberedas",
-  "04cca521aac5d7a5": "Dokumentet gav inga sidor",
-  "0a018e4ac9c9e885": "Den här arbetsboken innehåller ogiltiga cellkoordinater.",
-  "b9b7be48a2b8f9bb": "Den här arbetsboken innehåller ogiltiga bladdimensioner.",
-  "cf8ef761653bcd8d": "Den här arbetsboken innehåller överdrivet djup XML-nästling.",
-  "9effa1e1443e2ecd": "Den här arbetsboken innehåller en ogiltig bladstruktur.",
-  "5075aeb0d7925b4e": "Den här arbetsboken innehåller ogiltiga radkoordinater.",
-  "213b53c88df4d94d": "Den här arbetsboken överskrider förhandsvisningsgränsen: 250 000 rader.",
-  "a7108441ddd489bd": "Den här arbetsboken innehåller inkonsekventa cellrader.",
-  "76a47af86c88471b": "Den här arbetsboken överskrider förhandsvisningsgränsen: 2 miljoner celler eller 8 miljoner rutnätspositioner.",
-  "721aafb62c6c47a6": "Den här arbetsboken innehåller ogiltig cellmetadata.",
-  "9c66c79545c1fca3": "Den här arbetsboken har inga bladdata.",
-  "167b8cebbfe25923": "Den här arbetsboken innehåller dubblerade formatmallsblock.",
-  "457e3363ea87cb16": "Den här arbetsboken har ogiltiga eller för många blad.",
-  "6138c85625cbc814": "Den här arbetsboken saknar ett blad.",
   "d256f9f183698353": "Det uppackade dokumentet är för stort för att förhandsvisas säkert.",
   "caa4db7790be1bff": "Det krävs för mycket bearbetning för att dekryptera dokumentet i förhandsvisningen.",
   "dcc1b9236fc4f330": "Filen är skadad eller är inte ett giltigt Office-dokument.",
   "73b730302b8f5dda": "Den här e-boken kräver en läsare som stöder dess DRM.",
   "5fa8c0a0aa63ccbb": "Den här filen innehåller för många arkivposter för att förhandsvisas.",
-  "38ba7f6a28ec3fab": "Det här är inte en giltig Office Open XML-fil.",
-  "ff81197abcc7f1b3": "Office-motorn stoppades",
-  "c252a565d232cc28": "Office-motorn skickade ett oläsligt svar",
-  "b2e270059d7496e5": "Den här webbläsaren har inga typsnitt i workers",
   "76ade71a7c9e850a": "Ogiltig TIFF-metadata.",
   "129b6aa6fe8ea964": "Den här TIFF-filen har för mycket eller avkortad metadata.",
   "0293a0ef5d38019e": "TIFF-metadatatypen stöds inte.",
@@ -11969,53 +11934,6 @@
   ],
   "080ef65b235039f8": "Ogiltig parkopplingstoken. Kontrollera token och försök igen.",
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
-  "b10c32722fb81062": [
-    "Bild ",
-    [
-      "number"
-    ]
-  ],
-  "d27c0abf15356201": "Den här webbläsaren kan inte rita bilder.",
-  "687612b219717474": "Förhandsvisningen är begränsad till presentationer med 1 till 500 bilder.",
-  "4a1d5f1d22d4ecb4": "Talaranteckningar",
-  "0e8e6c1fcc13f183": "Bilden kunde inte ritas.",
-  "b8699141a765d996": "Dold bild",
-  "cc8f5047ecbc7757": "Arbetsboken har inga synliga blad.",
-  "e89641b1ab544173": "Bladet kunde inte öppnas.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " blad"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " blad"
-        ]
-      }
-    ]
-  ],
-  "b59e148b58063f63": "Cellerna kunde inte ritas. Försök rulla till ett annat område.",
-  "47c6aaf52712cbf0": "Cellerna kunde inte ritas.",
-  "949398bd7daa657e": "Ändrar storlek på förhandsvisningen...",
-  "77221593aa145243": "Raden eller kolumnen kunde inte ändra storlek.",
-  "7287d28a4bf28db4": "Markera färre än 200 000 celler för att kopiera.",
-  "ba2789c7eafe61e9": "De markerade cellerna kunde inte kopieras.",
-  "8a87fc86137536a5": "Blad",
-  "397d7cee615a9376": [
-    [
-      "count"
-    ],
-    "+ sidor"
-  ],
-  "36e79f10e316305e": "Förhandsvisningen är begränsad till 1 000 sidor.",
   "d87189f4efe88d9a": "Försök igen om en stund.",
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",

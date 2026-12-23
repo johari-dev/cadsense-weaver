@@ -127,7 +127,7 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
     }) as never,
   };
 });
-// The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
+// These tests only need the URL the viewer loads.
 vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
@@ -187,7 +187,7 @@ function setup() {
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
   let mints = 0;
-  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
+  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.odt?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -242,11 +242,11 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
   state.file = null;
   state.assetUrl = {
     _tag: "Success",
-    url: "/assets/report.docx",
+    url: "/assets/report.odt",
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
   };
-  return filePreview("report.docx", workspaceMutationId);
+  return filePreview("report.odt", workspaceMutationId);
 }
 
 describe("source file scroll", () => {
@@ -500,7 +500,7 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
     const loaded = preview.element();
 
     await screen.rerender(documentPreview("mutation-2", "revision-1"));
@@ -513,11 +513,11 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
 
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=2");
   });
 });
 

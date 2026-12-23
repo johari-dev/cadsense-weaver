@@ -53,26 +53,6 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
   ),
 }));
 
-// The Word engine compiles about 30 MB of WebAssembly in a fresh worker per document, which took
-// 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
-// the stand-in shows the prepared body's text instead of laying it out.
-vi.mock(import("./office/WordDocument"), async () => {
-  const { use } = await import("react");
-  const { default: Zip } = await import("jszip");
-  const texts = new WeakMap<ArrayBuffer, Promise<string>>();
-  const read = (bytes: ArrayBuffer) =>
-    Zip.loadAsync(bytes)
-      .then((zip) => zip.file("word/document.xml")!.async("string"))
-      .then((xml) => xml.replace(/<[^>]+>/g, " "));
-  return {
-    default: ({ bytes }: { bytes: ArrayBuffer }) => {
-      let text = texts.get(bytes);
-      if (!text) texts.set(bytes, (text = read(bytes)));
-      return <pre>{use(text)}</pre>;
-    },
-  };
-});
-
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
@@ -721,9 +701,15 @@ it("stays in HTML source mode when the file cannot be decoded", async () => {
 it.each([
   ["NOTICE.doc", "application/octet-stream"],
   ["report.xls", "application/vnd.ms-excel"],
+  ["plan.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["slides.pptx", "application/octet-stream"],
 ] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
-  // Word and Excel both use the OLE compound file header.
-  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  // Old Word and Excel files use the OLE compound file header, new ones the ZIP header.
+  const header = new Uint8Array(
+    /x$/.test(name)
+      ? [0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0, 0, 0, 0]
+      : [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0],
+  );
   const file = new File([header], name, { type: mimeType });
   await using screen = await render(
     <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
@@ -1439,4 +1425,31 @@ it.each([
       worker.terminate();
     }
   }
+});
+
+it.each([
+  [new URL("../../../test/fixtures/file-passwords/locked.odt", import.meta.url), "odt"],
+  [new URL("../../../test/fixtures/file-passwords/locked.epub", import.meta.url), "epub"],
+] as const)("opens the password-protected document at %s", async (src, kind) => {
+  const blob = await fetch(src).then((response) => response.blob());
+  const file = new File([blob], `locked.${kind}`, { type: "application/octet-stream" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.type}
+      file={file}
+      sizeBytes={file.size}
+    />,
+  );
+  const password = screen.getByLabelText("File password");
+  await password.fill("wrong");
+  await screen.getByRole("button", { name: "Unlock" }).click();
+  await expect.element(screen.getByText("Incorrect password. Try again.")).toBeVisible();
+  await expect.element(password).toHaveFocus();
+  await password.fill("open me");
+  await screen.getByRole("button", { name: "Unlock" }).click();
+  await vi.waitFor(() => {
+    const frame = screen.container.querySelector("iframe");
+    expect(frame?.getAttribute("srcdoc")).toContain("Unlocked");
+  });
 });
