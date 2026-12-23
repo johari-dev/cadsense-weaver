@@ -547,7 +547,7 @@ it("allows no edits while a batch is running", async () => {
   await expect.element(panel.screen.getByText("9 mm", { exact: true })).toBeVisible();
   await expect.element(panel.screen.getByRole("button", { name: "Delete Bore" })).toBeDisabled();
   await expect
-    .element(panel.screen.getByRole("button", { name: "Undo", exact: true }))
+    .element(panel.screen.getByRole("button", { name: /^Undo/ }))
     .toHaveAttribute("aria-disabled", "true");
   expect(panel.screen.container.querySelector("input")).toBeNull();
 });
