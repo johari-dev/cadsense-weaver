@@ -273,7 +273,7 @@ export const backwardsDimensions = (
   );
   /**
    * Also when its sketch was deleted and added again. Onshape saves references in another form and
-   * ids may be new, so a dimension of the same size and direction counts as the same one.
+   * ids may be new, so one with the same size, direction and alignment counts as the same one.
    */
   const isOld = (sketchId: string, dimension: JsonObject) =>
     draft.baseFeatures.some(({ featureId, constraints }) =>
