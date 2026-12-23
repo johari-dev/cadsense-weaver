@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- Stands in for Onshape's API Explorer: the same client, reached the same way, with the same quirks. -->
+<meta charset="utf-8" />
+<title>Glassworks API Explorer</title>
+<div id="root"><div id="swagger"></div></div>
+<script type="module">
+  const spec = await (await fetch("/api/openapi")).json();
+  const server = spec.servers[0].url;
+  const saved = localStorage.getItem("authorized");
+  const authorized = new Map(Object.entries(saved ? JSON.parse(saved) : {}));
+
+  const buildRequest = ({ spec, operationId, parameters, requestBody, requestContentType }) => {
+    for (const [path, methods] of Object.entries(spec.paths)) {
+      for (const [method, operation] of Object.entries(methods)) {
+        if (operation.operationId !== operationId) continue;
+        const url =
+          (methods.servers?.[0].url ?? server) +
+          path.replace(/{(\w+)}/g, (_, name) => encodeURIComponent(parameters[name]));
+        const headers = requestBody ? { "Content-Type": requestContentType } : {};
+        return { url, method: method.toUpperCase(), headers, body: requestBody };
+      }
+    }
+    throw new Error(`Operation ${operationId} not found`);
+  };
+
+  const execute = async (options) => {
+    const request = await options.requestInterceptor(buildRequest(options));
+    const answer = await fetch(request.url, {
+      ...request,
+      body: request.body && JSON.stringify(request.body),
+    });
+    const isText = /json|xml|yaml|text/.test(answer.headers.get("content-type") ?? "");
+    const text = isText ? await answer.text() : await answer.blob();
+    const response = options.responseInterceptor({
+      ok: answer.ok,
+      url: answer.url,
+      status: answer.status,
+      headers: Object.fromEntries(answer.headers),
+      text,
+      data: text,
+    });
+    if (response.ok) return response;
+    throw Object.assign(new Error(answer.statusText), { status: response.status, response });
+  };
+
+  const system = {
+    fn: { buildRequest, execute },
+    getConfigs: () => ({
+      requestInterceptor: (request) => {
+        for (const [, name, value] of document.cookie.matchAll(/(XSRF-TOKEN-?\d*)=([^;]+)/g)) {
+          request.headers[`X-${name}`] = value;
+        }
+        return request;
+      },
+      responseInterceptor: (response) => response,
+    }),
+    specSelectors: { specJson: () => ({ toJS: () => structuredClone(spec) }) },
+    oas3Selectors: { selectedServer: () => server },
+    authActions: {
+      authorize: (keys) => Object.entries(keys).forEach(([name, key]) => authorized.set(name, key)),
+    },
+    authSelectors: { authorized: () => authorized },
+  };
+  document.querySelector("#swagger").__reactFiber$local = {
+    memoizedProps: {},
+    return: { memoizedProps: { getSystem: () => system } },
+  };
+</script>
