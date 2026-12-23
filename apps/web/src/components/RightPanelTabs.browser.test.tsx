@@ -63,6 +63,7 @@ function panel(
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
     previewSessions: {},
+    partStudioName: null,
     desktopByTabId: {},
     onActivate: noop,
     onCloseSurface: noop,

@@ -602,6 +602,18 @@ it("merges and discards only after a second, deliberate step", async () => {
   await vi.waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
 });
 
+it("names its tab after the Part Studio once there is one", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad();
+  await using _app = await openPanel(WIDE);
+
+  await expect.element(button("CAD")).toBeVisible();
+  await act(() => cad.set({ draft }));
+  await expect.element(button("Gearbox plate")).toBeVisible();
+  await expect.element(button("CAD")).not.toBeInTheDocument();
+});
+
 it("shows which version of the model it is, and compares them", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
