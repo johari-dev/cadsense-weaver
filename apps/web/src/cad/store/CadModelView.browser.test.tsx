@@ -1,11 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CAD_WS_METHODS,
   type CadModelFile,
   type CadReadModelInput,
   CadRequestError,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -67,6 +67,12 @@ function seen(): Color | null {
   const strongest = Math.max(red!, green!, blue!);
   if (strongest < 60) return null;
   return strongest === red ? "red" : strongest === green ? "green" : "blue";
+}
+
+/** The thread whose text is on screen, and the color of its model. */
+function onScreen() {
+  const thread = /Answer 0 for (cad-\w+)\./.exec(document.body.textContent ?? "")?.[1];
+  return `${thread ?? "no text"}, ${seen() ?? "no picture"}`;
 }
 
 /** How many stills the browser has saved. */
@@ -135,7 +141,10 @@ async function openApp(names: ReadonlyArray<string>) {
     show: async () => {
       stack.use(await render(<AppRoot router={router} />, { router: false }));
     },
-    row: (name: string) => page.getByText(`Thread ${name}`, { exact: true }).first(),
+    row: (name: string) => {
+      const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name)));
+      return page.elementLocator(document.querySelector(`[data-thread-item="${key}"]`)!);
+    },
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -175,23 +184,22 @@ it("shows a thread's text and its model's picture in the same frame", async () =
   const before = await savedStills();
   app.models.set("cad-first", "red").set("cad-second", "blue");
   await app.show();
-  await vi.waitFor(() => expect(seen()).toBe("red"), SLOW);
+  await vi.waitFor(() => expect(onScreen()).toBe("cad-first, red"), SLOW);
   await vi.waitFor(async () => expect(await savedStills()).toBe(before + 1), SLOW);
   await app.row("cad-second").click();
-  await vi.waitFor(() => expect(seen()).toBe("blue"), SLOW);
+  await vi.waitFor(() => expect(onScreen()).toBe("cad-second, blue"), SLOW);
   const asked = app.asked.length;
   await app.row("cad-first").hover();
   await vi.waitFor(() => expect(app.asked.length).toBeGreaterThan(asked));
 
   // Every frame is looked at, because one frame with the wrong picture is the failure.
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   const frames: Array<string> = [];
   let watching = true;
   const watched = (async () => {
     while (watching) {
-      const text = document.body.textContent ?? "";
-      const thread = ["cad-first", "cad-second"].find((id) => text.includes(`Answer 0 for ${id}.`));
-      frames.push(`${thread ?? "no text"}, ${seen() ?? "no picture"}`);
+      frames.push(onScreen());
       await frame();
     }
   })();
