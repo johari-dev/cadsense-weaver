@@ -3,6 +3,7 @@ import {
   isCadViewerError,
   type CadCamera,
   type CadPickMode,
+  type CadSection,
 } from "./cadViewerTypes";
 import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
 import {
@@ -75,8 +76,9 @@ let shown: Shown | null = null;
 /** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
 let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
-let onCanvas: { model: CadGpuModel; camera: CadCamera; explode: number; size: typeof size } | null =
-  null;
+let onCanvas:
+  | (Omit<CadScene, "highlights"> & { readonly model: CadGpuModel; readonly size: typeof size })
+  | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
 let ease = EASE.view;
@@ -168,14 +170,14 @@ function onFrame(now: number) {
     }
     if (showing) showing.drawn = true;
     replaced = null;
-    const { model, camera, explode } = shown;
+    const { model, camera, explode, section } = shown;
     const newModel = onCanvas?.model !== model;
     const news =
       newModel ||
       onCanvas?.camera !== camera ||
       onCanvas.explode !== explode ||
       onCanvas.size !== size;
-    onCanvas = { model, camera, explode, size };
+    onCanvas = { model, camera, explode, section, size };
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
       const { header, explodeOffsets } = model.geometry;
@@ -211,6 +213,7 @@ function pick([x, y]: readonly [number, number]): CadHit | null {
   return pickModel(shown.model.geometry, ray, {
     mode: pickMode,
     explode: shown.explode,
+    section: shown.section,
     edgeReach: (EDGE_REACH * 2 * TAN_HALF_FOV) / height,
   });
 }
@@ -289,6 +292,15 @@ function upload(modelId: string, whole = false) {
   loading.delete(modelId);
 }
 
+/**
+ * Surfaces exactly on a section belong to either side by rounding alone, as where two halves meet.
+ * Moving it in by a millionth of the model removes them all, and the cut face takes their place.
+ */
+function inward({ normal, offset }: CadSection, { geometry }: CadGpuModel): CadSection {
+  const reach = geometry.diagonal + Math.hypot(...geometry.center);
+  return { normal, offset: offset - reach * 1e-6 };
+}
+
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -315,6 +327,7 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
       modelId,
       model,
       explode: kept?.explode ?? 0,
+      section: kept?.section ?? null,
       highlights: NO_HIGHLIGHTS,
       measuring: false,
       measured: [],
@@ -382,7 +395,7 @@ function answer(message: CadViewerCall) {
     case "capture": {
       // A picture that `show` has yet to draw is not the current one.
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
-      if (!shown || !hasSize() || waiting || shown.explode > 0)
+      if (!shown || !hasSize() || waiting || shown.section || shown.explode > 0)
         return post({ type: "answer", call, output: null });
       const { camera, highlights } = shown;
       renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size);
@@ -502,6 +515,10 @@ function receive(message: CadViewerMessage) {
       return requestFrame();
     case "hint":
       shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
+      return requestFrame();
+    case "section":
+      shown = { ...shown, section: message.section && inward(message.section, shown.model) };
+      hoverPending = true;
       return requestFrame();
     case "explode":
       shown = { ...shown, explode: message.amount };

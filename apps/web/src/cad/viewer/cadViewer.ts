@@ -219,6 +219,7 @@ export function createCadViewer(): CadViewer {
         type: "hint",
         volumes: volumes?.map(({ effect, loops, along }) => ({ effect, loops, along })) ?? null,
       }),
+    setSection: (section) => send({ type: "section", section }),
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
     project: (point, partId) => {

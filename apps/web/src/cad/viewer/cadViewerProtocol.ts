@@ -7,6 +7,7 @@ import type {
   CadMeasurement,
   CadPick,
   CadPickMode,
+  CadSection,
   CadStandardView,
   CadViewerFailure,
   Vec3,
@@ -50,6 +51,7 @@ export type CadViewerMessage =
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "select"; ids: ReadonlyArray<string> }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
+  | { type: "section"; section: CadSection | null }
   | { type: "explode"; amount: number }
   | { type: "measuring"; on: boolean }
   /** Null when the pointer left. */

@@ -34,6 +34,8 @@ export interface CadLook {
   };
   /** Beside the silhouette of dark parts, which a dark panel would swallow. Width is in CSS pixels. */
   readonly rim: { readonly color: string; readonly opacity: number; readonly width: number };
+  /** The cut faces of a section take this much of `color`. */
+  readonly section: { readonly color: string; readonly mix: number };
   readonly hover: CadHighlight;
   readonly selection: CadHighlight;
   /** The casing keeps the line visible on light parts and in a light theme. */
@@ -105,6 +107,7 @@ export const CAD_LOOK: CadLook = {
   occlusion: { radius: 0.03, strength: 1 },
   edges: { color: "#05070a", opacity: 0.8, fullAtSize: 65, faintest: 0.12 },
   rim: { color: "#a3a9b4", opacity: 0.45, width: 1 },
+  section: { color: "#4c7dff", mix: 0.3 },
   hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
   selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
   measure: { color: "#ffffff", width: 1.5, casing: "#05070a" },
