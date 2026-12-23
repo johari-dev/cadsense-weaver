@@ -180,12 +180,14 @@ void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${flo
 /** Of the first part in this draw. */
 uniform int firstPart;
 uniform vec3 eye;
-/** How far to bring the depth forward. The place stays, so that every pass rounds it alike. */
-uniform float nudge;
+/** How many times to bring the depth forward. The place stays, so that every pass rounds it alike. */
+uniform float nudges;
+/** How far each time, but at least three steps of a 24-bit depth buffer. */
+uniform float rounding;
 flat out uvec2 number;
 void main() {
   gl_Position = viewProjection * vec4(placed() - eye, 1.0);
-  gl_Position.z -= nudge;
+  gl_Position.z -= nudges * max(rounding, 3.0 * exp2(-23.0) * gl_Position.w);
   number = uvec2(firstPart + gl_InstanceID, gl_VertexID) + 1u;
 }`,
       `${HEAD}

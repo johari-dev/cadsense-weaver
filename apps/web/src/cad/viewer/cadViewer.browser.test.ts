@@ -526,12 +526,27 @@ it("lists an edge for both of the parts that share it, close up and far from the
         ? [`${part}-edge${i}`]
         : [],
     );
-  for (const azimuth of [0.7044, 0.8044, 0.9044, 1.0044]) {
-    const target = [at[0] + 0.005, at[1], at[2]] as const;
-    await viewer.show("touching", { target, azimuth, elevation: -0.6483, distance: 0.05 });
-    const found = (await viewer.pickInside(all)).map(({ id }) => id);
-    expect(found).toEqual(expect.arrayContaining([...twins("a", 1), ...twins("b", 0)]));
-  }
+  const elevation = -0.65;
+  // Also with the camera's target well in front of them, where depth is less precise.
+  for (const [closer, distance] of [
+    [0, 0.05],
+    [0.03, 0.01],
+  ] as const)
+    for (let azimuth = 0.7; azimuth < 1.05; azimuth += 0.04) {
+      const across = closer * Math.cos(elevation);
+      await viewer.show("touching", {
+        target: [
+          at[0] + 0.005 + across * Math.cos(azimuth),
+          at[1] + across * Math.sin(azimuth),
+          at[2] + closer * Math.sin(elevation),
+        ],
+        azimuth,
+        elevation,
+        distance,
+      });
+      const found = (await viewer.pickInside(all)).map(({ id }) => id);
+      expect(found).toEqual(expect.arrayContaining([...twins("a", 1), ...twins("b", 0)]));
+    }
 });
 
 it("copes with a scribble that crosses every row thousands of times", async () => {

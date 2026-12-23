@@ -14,7 +14,7 @@ import { CAD_LOOK } from "./cadLook";
 import { CONTACT_SIZE, shaders, SHADOW_SIZE, type CadProgramName } from "./cadShaders";
 
 const SAMPLES = 4;
-/** How far apart two things at one depth can come out, as a share of their distance to the eye. */
+/** About how far apart two things at one depth can come out, as a share of their distance to the eye. */
 const ROUNDING = 2e-5;
 /** Three rows of the part's matrix, its explode offset, its size and its color. */
 const INSTANCE_BYTES = 68;
@@ -659,7 +659,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const atEye = { ...camera, target: subtract(camera.target, eye) };
     const matrix = viewProjection(atEye, aspect, near, far);
     // What the depth of a point changes by if it moves that share of its way to the eye.
-    const nudge = (ROUNDING * 2 * near * far) / (far - near);
+    const rounding = (ROUNDING * 2 * near * far) / (far - near);
     const numbers = texture(wide, tall, gl.RG32UI);
     const depth = texture(wide, tall, gl.DEPTH24_STENCIL8);
     const buffer = framebuffer(numbers, null);
@@ -684,7 +684,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
     gl.uniform1f(at("explode"), explode);
     gl.uniform3f(at("eye"), ...eye);
-    gl.uniform1f(at("nudge"), 0);
+    gl.uniform1f(at("rounding"), rounding);
+    gl.uniform1f(at("nudges"), 0);
     const drawNumbers = (batches: ReadonlyArray<Batch>, mode: number) => {
       for (const batch of batches) {
         gl.uniform1i(at("firstPart"), batch.first);
@@ -741,13 +742,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     drawNumbers(model.opaque, gl.TRIANGLES);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     // Then the edges themselves, so that one hides those behind it.
-    gl.uniform1f(at("nudge"), nudge);
+    gl.uniform1f(at("nudges"), 1);
     drawNumbers(model.edges, gl.LINES);
     gl.colorMask(true, true, true, true);
     gl.depthMask(false);
     // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
     // second look keeps the first one at every pixel instead. Rounding must not tell them apart.
-    gl.uniform1f(at("nudge"), 2 * nudge);
+    gl.uniform1f(at("nudges"), 2);
     const last = see(model.edges, gl.LINES);
     gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.EQUAL, 0, 0xff);
