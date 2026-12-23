@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type CadManifest,
   type CadBatch,
   CadBatchId,
   type CadBatchState,
@@ -47,6 +48,8 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
+import { referencesWithoutIds } from "./featureDiff.ts";
+import { withIdsFrom } from "../mirror/featureList.ts";
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
@@ -290,23 +293,24 @@ const startWorld = Effect.fn("startWorld")(function* (
     const { onshape: target, documentId, elementId } = places[place];
     const main = target.main();
     const features = target.readMain();
-    draft = {
-      manifest: {
-        formatVersion: 1,
-        name: "Plate",
-        source: {
-          documentId: OnshapeDocumentId.make(documentId),
-          workspaceId: target.mainId,
-          elementId: OnshapeElementId.make(elementId),
-          microversionId: main.microversion,
-        },
-        accountId,
-        apiVersion,
-        serializationVersion: "1.2.26",
-        libraryVersion: 3149,
-        featureStatuses: target.reportedStatuses(),
-        syncedAt: "2026-12-23T00:00:00.000Z",
+    const manifest: CadManifest = {
+      formatVersion: 1,
+      name: "Plate",
+      source: {
+        documentId: OnshapeDocumentId.make(documentId),
+        workspaceId: target.mainId,
+        elementId: OnshapeElementId.make(elementId),
+        microversionId: main.microversion,
       },
+      accountId,
+      apiVersion,
+      serializationVersion: "1.2.26",
+      libraryVersion: 3149,
+      featureStatuses: target.reportedStatuses(),
+      syncedAt: "2026-12-23T00:00:00.000Z",
+    };
+    draft = {
+      manifest,
       baseFeatures: features,
       workingFeatures: features,
       variableTables: [],
@@ -314,6 +318,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       operations: [],
       workingFilesProblem: null,
     };
+    return manifest;
   };
   importMain(1);
 
@@ -516,6 +521,21 @@ const startWorld = Effect.fn("startWorld")(function* (
       const { baseFeatures } = draft;
       importMain(draft.revision + 1);
       draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
+    },
+    /** A sync to a newer version that has the ids, and keeps the draft made without those of `featureId`. */
+    syncLate: (featureId: string) => {
+      const { baseFeatures: known, workingFeatures } = draft;
+      const unseenReferences = referencesWithoutIds(
+        known.filter((one) => one.featureId === featureId),
+      );
+      const manifest = importMain(draft.revision + 1);
+      const baseFeatures = withIdsFrom(draft.baseFeatures, known);
+      draft = {
+        ...draft,
+        baseFeatures,
+        workingFeatures,
+        manifest: { ...manifest, unseenReferences },
+      };
     },
     /** As if the last sync had read a list without ids, and could fill in all but those of `only`. */
     forgetIds: (only?: string) => {
@@ -6153,7 +6173,8 @@ const pointSecond = (features: ReadonlyArray<OnshapeFeature>) =>
     /("entityId":"boreOffset",.*?)"queryString":""/,
     `$1"queryString":${JSON.stringify(`query=${originQuery};`)}`,
   )(features);
-const mayUndoTheirs = "Someone may have changed what this was attached to.";
+const mayUndoTheirs =
+  "Someone may have changed what this was attached to, and merging would undo that.";
 for (const [title, prepare, change] of [
   [
     "what they picked is gone, and the draft changes a size",
@@ -6318,6 +6339,68 @@ scenario(
       yield* world.apply;
       const [warning] = warningsOf((yield* world.settled).state);
       assert.strictEqual(warning?.[2], mayUndoTheirs);
+    }),
+  [...plate, projecting(["JLIVE"])],
+);
+
+for (const act of ["points it elsewhere too", "deletes it"] as const)
+  scenario(
+    `DR L1 N1 N6 a sync learned someone else's reference only after the draft ${act}, and it can be merged`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.forgetIds();
+        world.change(act === "deletes it" ? remove("Drawn") : sketchOf("JMINE"));
+        onshape.edit(onshape.mainId, "points it elsewhere", theirSketch);
+        world.syncLate("Drawn");
+        yield* world.apply;
+        const [warning] = warningsOf((yield* world.settled).state);
+        assert.deepEqual(warning, [warning?.[0], "WARNING", mayUndoTheirs]);
+        yield* world.merge;
+        yield* world.landed;
+        assert.strictEqual((yield* world.read)!.state._tag, "merged");
+      }),
+    [...plate, projecting(["JLIVE"])],
+  );
+
+scenario(
+  "DR N3 a sketch with a dead reference beside a live one that was known all along gives no warning",
+  (world) =>
+    Effect.gen(function* () {
+      const replaced =
+        (from: string, to: string): Change =>
+        (features) =>
+          features.map((one) =>
+            one.featureId === "Drawn"
+              ? decodeFeature(JSON.parse(JSON.stringify(one).replace(from, to)))
+              : one,
+          );
+      const { onshape } = world;
+      onshape.edit(onshape.mainId, "loses what one was on", replaced('["JGONE"]', "[]"));
+      world.sync();
+      world.change(replaced("JLIVE", "JMINE"));
+      world.syncLate("Drawn");
+      yield* world.apply;
+      assert.deepEqual(warningsOf((yield* world.settled).state), []);
+    }),
+  [...plate, projecting(["JGONE", "JLIVE"])],
+);
+
+scenario(
+  "DR N4 a sync learned someone else's reference late, and the draft only renames the sketch",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      onshape.edit(onshape.mainId, "points it elsewhere", theirSketch);
+      world.syncLate("Drawn");
+      world.change((features) =>
+        features.map((one) =>
+          one.featureId === "Drawn" ? { ...projecting(["JTHEIRS"]), name: "Mine" } : one,
+        ),
+      );
+      yield* world.apply;
+      assert.deepEqual(warningsOf((yield* world.settled).state), []);
     }),
   [...plate, projecting(["JLIVE"])],
 );

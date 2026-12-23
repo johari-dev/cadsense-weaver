@@ -5,7 +5,7 @@ import {
   CadBatchId,
   type CadBatchInput,
   type CadDiscardInput,
-  type CadManifest,
+  CadManifest,
   type CadMergeInput,
   type CadPartStudioRef,
   type CadSetTargetInput,
@@ -141,6 +141,8 @@ const SavedBatch = Schema.Struct({
   workingFeatures: Features,
   /** The branch before the first step, which is main as it was at `checkedAgainst`. */
   start: Schema.NullOr(Features),
+  /** The manifest's, when the user clicked Apply. */
+  unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
   statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
   /** This batch moved the branch's rollback bar, so a bar off the end is not main's doing. */
@@ -542,6 +544,7 @@ const findDoubts = (
     return { ...problem, status: "WARNING", parameterId: null, brokenBefore: false } as const;
   };
   const isMainUnread = lacksIds(start);
+  const unseen = saved.unseenReferences ?? {};
   const written = appliedSteps(saved, start).flatMap((step) => {
     if (step._tag === "add") return [];
     const to = step._tag === "update" ? step.to : null;
@@ -551,8 +554,8 @@ const findDoubts = (
     const isIgnored = step._tag === "update" && answer !== undefined && mayBeIgnored(step, answer);
     const reasons = [
       ...(isIgnored ? ["Onshape may not have taken this change."] : []),
-      ...(mayUndo(base, main, to, isMainUnread)
-        ? ["Someone may have changed what this was attached to."]
+      ...(mayUndo(base, main, to, { isMainUnread, unseen })
+        ? ["Someone may have changed what this was attached to, and merging would undo that."]
         : []),
     ];
     return reasons.length === 0
@@ -1703,6 +1706,7 @@ const make = Effect.gen(function* () {
         baseFeatures: draft.baseFeatures,
         workingFeatures: draft.workingFeatures,
         start: null,
+        ...(manifest.unseenReferences && { unseenReferences: manifest.unseenReferences }),
         statuses: manifest.featureStatuses,
         movedRollbackBar: false,
         landedSteps: 0,
