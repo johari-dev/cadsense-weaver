@@ -5,7 +5,7 @@
  * the ordinary way through, then everything that can go wrong on it. Needs `pnpm build:desktop` first
  * and a display, which `xvfb-run -a` provides. Writes a report with a picture of every step.
  *
- *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<part of a title>] [--gpu]
+ *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles, with commas>] [--gpu]
  */
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -248,7 +248,7 @@ const untilShows = async (page: Page, picture: "live" | "still") => {
 /** Waits until the model itself is on screen, and nothing says that it is loading or missing. */
 const seesLiveModel = async (page: Page) => {
   const isLive = async () => {
-    const notes = panel().getByText(/Loading|could not|no model to show/);
+    const notes = panel().getByText(/Loading|The model could not|no model to show/);
     return (await pictures(page)).join() === "live" && (await notes.count()) === 0;
   };
   for (const deadline = Date.now() + 6_000; !(await isLive()); await page.waitForTimeout(50)) {
@@ -543,7 +543,7 @@ chapter("A feature that does not rebuild", async () => {
   });
   await step("Ask agent writes it into the chat", async (page) => {
     await button("Ask agent").click();
-    await page.getByTestId("composer-editor").getByText("failed to rebuild").waitFor();
+    await page.getByTestId("composer-editor").getByText("do not work in Onshape").waitFor();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("Delete");
   });
@@ -899,7 +899,7 @@ chapter("A restart during Apply", async () => {
     await seesLiveModel(page);
     return [check("The draft's width", await draftValue(page, "width"), 85)];
   });
-  await step("Going on starts over on a new branch with the change in it", async (page) => {
+  await step("The change never arrived, so going on finishes the same branch", async (page) => {
     const signInAgain = page.getByRole("button", { name: "Sign in to Onshape" });
     // Machines without a keyring keep no sign-in.
     if (await signInAgain.first().isVisible()) {
@@ -908,7 +908,12 @@ chapter("A restart during Apply", async () => {
     }
     await button("Check and continue").click();
     await card("Ready to merge").waitFor(LATE);
-    return goesOnOnANewBranch(page, 85);
+    const [branch, ...others] = onshape.fake.branches();
+    return [
+      check("The branch from before", branch?.id, cutOffBranch),
+      check("Other branches", others.length, 0),
+      check("Its width", Onshape.sizeOf(branch!.studio.features, "width"), 85),
+    ];
   });
   await step("Discard", async () => {
     await button("Discard").click();
@@ -1249,8 +1254,10 @@ const setUp = async () => {
 };
 
 const began = Date.now();
-const only = options.only?.toLowerCase();
-const wanted = chapters.filter(({ title }) => title.toLowerCase().includes(only ?? ""));
+const only = (options.only ?? "").toLowerCase().split(",");
+const wanted = chapters.filter(({ title }) =>
+  only.some((part) => title.toLowerCase().includes(part)),
+);
 if (wanted.length === 0) throw new Error(`No chapter has "${options.only}" in its title.`);
 running = await start();
 try {
