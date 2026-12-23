@@ -90,7 +90,10 @@ export type CadViewerFailure = CadViewerError["reason"];
 export interface CadViewer {
   /** Fills its parent. Can move between parents. */
   readonly canvas: HTMLCanvasElement;
-  /** Uploads a model file without drawing it. Takes ownership of `bytes`. */
+  /**
+   * Uploads a model file without drawing it. Takes ownership of `bytes`. An id names its content, so
+   * loading one that is already loaded, or on its way, keeps the first and resolves the same.
+   */
   load(modelId: string, bytes: ArrayBuffer): Promise<{ readonly gpuBytes: number }>;
   /**
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
