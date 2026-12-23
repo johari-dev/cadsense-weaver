@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { FeatureJson, FeatureListJson } from "../src/replay/FeatureList.ts";
+import {
+  featureListModule,
+  functionName,
+  type FeatureJson,
+  type FeatureListJson,
+} from "../src/replay/FeatureList.ts";
 import type { PartStudio, Rebuild, RebuildOptions } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import { tessellate } from "../src/geometry/Tessellate.ts";
@@ -12,6 +17,7 @@ import { solidVolumes } from "./partStudio.ts";
  *
  * Ways this goes wrong: a feature after the change is kept though the change reaches it (through a
  * variable, a pick, or a pattern that repeats a feature further down); one before it runs again;
+ * a feature finds less of the earlier ones than in a run without a studio (a hole its sketch's plane);
  * running later features again finds what the last rebuild left of them (ids, statuses, variables);
  * a feature that was moved, deleted, suppressed or put back is mistaken for the one that was there;
  * a rename counts as a change; a stop, or an error nobody allowed, is built past, or its feature
@@ -76,16 +82,47 @@ const row = feature("Row_1", "linearPattern", [
   flag("isCentered", false),
   flag("hasSecondDir", false),
 ]);
-const all = [thick, outline, plate, round, boss, dot, hole, row];
-const volume = (thickness = 10, holeRadius = 2, holes = 3, bossHeight = 5) =>
-  60 * 40 * thickness + Math.PI * 64 * bossHeight - holes * Math.PI * holeRadius ** 2 * thickness;
+/** A Hole feature's 4 mm hole on a sketch point, which it finds the sketch's plane for. */
+const spot = feature("Spot_1", "newSketch", [written("sketchPlane", TOP)], {
+  btType: "BTMSketch-151",
+  entities: [
+    { btType: "BTMSketchPoint-158", entityId: "spot", isConstruction: true, x: 0.045, y: 0.03 },
+  ],
+  constraints: [],
+});
+const drilled = feature("Drill_1", "hole", [
+  flag("isV2", true),
+  choice("holeVersion", "HoleVersion", "V3"),
+  choice("unitsSystem", "UnitsSystem", "METRIC"),
+  choice("styleV2", "HoleStyle", "SIMPLE"),
+  choice("endStyleV2", "HoleEndStyleV2", "THROUGH"),
+  choice("startStyle", "HoleStartStyle", "SKETCH"),
+  flag("oppositeDirection", true),
+  amount("holeDiameterV3", "4 mm"),
+  written(
+    "locations",
+    'qBodyType(qCreatedBy(makeId("Spot_1"), EntityType.VERTEX), BodyType.POINT)',
+  ),
+  written("scope", 'qBodyType(qCreatedBy(makeId("Plate_2"), EntityType.BODY), BodyType.SOLID)'),
+  {
+    btType: "BTMParameterLookupTablePath-1419",
+    parameterId: "isoHoleTableEx",
+    value: { size: "4", holeType: "Drilled" },
+  },
+  amount("tappedDepthV3", "10 mm"),
+]);
+const all = [thick, outline, plate, round, boss, dot, hole, row, spot, drilled];
+const volume = (thickness = 10, holeRadius = 2, holes = 3, bossHeight = 5, drills = 1) =>
+  60 * 40 * thickness +
+  Math.PI * 64 * bossHeight -
+  (holes * holeRadius ** 2 + drills * 4) * Math.PI * thickness;
 
 /** What a rebuild made, down to the ids later picks would go by. */
-const shapeOf = ({ geometry }: Rebuild) =>
+const shapeOf = ({ geometry }: Pick<Rebuild, "geometry">) =>
   [...geometry!.entities.values()].map(({ id, type, bodyType, createdBy, order }) =>
     [id, type, bodyType, createdBy.join("."), order].join(" "),
   );
-const outcomes = ({ features }: Rebuild) =>
+const outcomes = ({ features }: Pick<Rebuild, "features">) =>
   features.map(({ featureId, status, message, statusEnum, fault, variables }) => ({
     featureId,
     status,
@@ -94,6 +131,30 @@ const outcomes = ({ features }: Rebuild) =>
     fault: fault?.message,
     variables: [...variables.entries()].length,
   }));
+
+let plainRuns = 0;
+/** The same features run once, without a studio. */
+function plainly(features: readonly FeatureJson[]): Pick<Rebuild, "geometry" | "features"> {
+  const scope = runtime.load(
+    "test/scope.fs",
+    'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
+  );
+  const list = featureListModule({ features }, (name) =>
+    runtime.loader.lookup(scope, name).some((found) => found.kind === "enum"),
+  );
+  const module = runtime.load(`test/plain${plainRuns++}.fs`, list.source);
+  const run = runtime.runFeatures(
+    list.features.map(({ featureId }) => ({
+      module,
+      feature: functionName(featureId),
+      id: featureId,
+    })),
+  );
+  return {
+    geometry: run.geometry,
+    features: run.features.map((one, i) => ({ ...list.features[i]!, ...one })),
+  };
+}
 
 /** Rebuilds `studio`, checks the result against one from nothing, and says which features ran. */
 function rebuild(
@@ -108,6 +169,11 @@ function rebuild(
   expect(fresh.reused).toBe(0);
   expect(outcomes(result)).toEqual(outcomes(fresh));
   expect(shapeOf(result)).toEqual(shapeOf(fresh));
+  const plain = plainly(features);
+  // Without a studio, a run goes on after an error.
+  if (fresh.complete || fresh.features.at(-1)!.fault)
+    expect(shapeOf(fresh)).toEqual(shapeOf(plain));
+  expect(outcomes(fresh)).toEqual(outcomes(plain).slice(0, fresh.features.length));
   const volumes = solidVolumes(result);
   solidVolumes(fresh).forEach((expected, i) => expect(volumes[i]).toBeCloseTo(expected, 6));
   expect(result.reused + ran.length).toBe(result.features.length);
@@ -154,15 +220,15 @@ describe("rebuilding a Part Studio", () => {
     const studio = runtime.partStudio();
     rebuild(studio, all);
     const deleted = rebuild(studio, without(row));
-    expect(deleted.ran).toEqual([]);
+    expect(deleted.ran).toEqual(idsFrom(spot));
     expect(deleted.volumes[0]).toBeCloseTo(volume(10, 2, 1), 6);
-    expect(rebuild(studio, all).ran).toEqual(["Row_1"]);
+    expect(rebuild(studio, all).ran).toEqual(idsFrom(row));
 
     const flat = rebuild(studio, replaced({ ...boss, suppressed: true }));
     expect(flat.ran).toEqual(idsFrom(dot));
     expect(flat.volumes[0]).toBeCloseTo(volume(10, 2, 3, 0), 6);
 
-    const early = [thick, outline, plate, dot, hole, round, boss, row];
+    const early = [thick, outline, plate, dot, hole, round, boss, row, spot, drilled];
     const result = rebuild(studio, early);
     expect(result.ran).toEqual(idsFrom(dot, early));
     expect(result.volumes[0]).toBeCloseTo(volume(), 6);
@@ -185,7 +251,7 @@ describe("rebuilding a Part Studio", () => {
     expect(first.complete).toBe(false);
     expect(first.features).toHaveLength(6);
     expect(first.features[5]!.fault?.message).toMatch(/finds nothing/);
-    expect(first.volumes[0]).toBeCloseTo(volume(10, 2, 0), 6);
+    expect(first.volumes[0]).toBeCloseTo(volume(10, 2, 0, 5, 0), 6);
     // Nothing changed, so it's still where it ended.
     const again = rebuild(studio, replaced(stopped));
     expect(again.ran).toEqual([]);
@@ -199,7 +265,7 @@ describe("rebuilding a Part Studio", () => {
         old.parameterId === "entities" ? { ...old, queries: [] } : old,
       ),
     };
-    const missing = without(row, replaced(empty)).concat(
+    const missing = [thick, outline, plate, round, boss, dot, empty].concat(
       sketchOn("Last_1", TOP, [circle("last", [100, 0], 5)]),
       extrude("Last_2", "Last_1", "NEW", "1 mm"),
     );
