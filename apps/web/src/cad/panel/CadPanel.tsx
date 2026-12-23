@@ -397,8 +397,9 @@ function OpenedPartStudio(props: {
           </div>
         ) : null}
       </div>
-      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 *:pointer-events-auto @xl:contents">
-        <div className="flex max-w-full flex-col items-center gap-2 @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
+      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
+        {/* Only what is in it takes clicks: its margins lie over the editing toolbar. */}
+        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
           <ModelNote phase={phase} source={source} />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
@@ -414,7 +415,7 @@ function OpenedPartStudio(props: {
           ) : null}
         </div>
         {batch === null ? null : (
-          <div className="flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
+          <div className="pointer-events-auto flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
             <CadBatchCard
               key={batch.batchId}
               batch={batch}

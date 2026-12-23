@@ -747,7 +747,7 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Could not delete the temporary branch/);
   // Signing out and in again starts over; the old refusal must not come back with the user.
-  const signedOut = page.getByText("You are signed out of Onshape.");
+  const signedOut = button("Sign in to Onshape");
   await act(() => cad.set({ session: { _tag: "signed-out" } }));
   await expect.element(signedOut).toBeVisible();
   await act(() => cad.set({ session: signedIn }));
@@ -932,6 +932,29 @@ it("lists everything a change does", async () => {
     .element(page.getByRole("list", { name: "Changes" }))
     .toMatchTextContent(/0\.250 in.*Suppressed.*Other settings changed/);
 });
+
+it.each([NARROW, WIDE] as const)(
+  "leaves the editing toolbar clickable under a note about pending changes, %i px",
+  async (width) => {
+    using _environment = installFakeEnvironment([threads[width]]);
+    using _slots = fillSlots();
+    const pressed = vi.fn();
+    Object.assign(cadPanelSlots, {
+      EditLayer: () => (
+        <div className="absolute inset-x-2.5 bottom-2.5 flex justify-center">
+          <button type="button" className="pointer-events-auto h-8" onClick={pressed}>
+            Undo
+          </button>
+        </div>
+      ),
+    });
+    using _cad = installFakeCad({ draft });
+    await using _app = await openPanel(width);
+    await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+    await button("Undo").click({ timeout: 5_000 });
+    expect(pressed).toHaveBeenCalledOnce();
+  },
+);
 
 it("does not render while a reply streams", async () => {
   using _environment = installFakeEnvironment([thread]);
