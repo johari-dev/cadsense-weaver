@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 of a draft, as elsewhere in the server
+import * as NodeCrypto from "node:crypto";
+
 import type { CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
@@ -104,7 +107,7 @@ export const regainIds = (base: Features, working: Features) =>
  * without a query, and not simply those of the base, which may have arrived after an earlier version.
  * Then the pick's `nodeId` stands in for them, or two untouched picks could not be told apart.
  */
-export const canonicalFeatures = (base: Features, working: Features) => {
+const canonicalFeatures = (base: Features, working: Features) => {
   const edits = mapPicks(base, working, (fields, basePick) => {
     const { deterministicIds: _ids, ...pick } = fields;
     if (hasQuery(fields)) return pick;
@@ -122,6 +125,39 @@ export const canonicalFeatures = (base: Features, working: Features) => {
       : value,
   );
 };
+
+/** Each pick of `from` by its `nodeId`, with the pick in the same place of `to`. For two reads of one list. */
+const pickPairs = (from: Json | undefined, to: Json | undefined): ReadonlyMap<Json, JsonObject> => {
+  const pairs = new Map<Json, JsonObject>();
+  const visit = (left: Json | undefined, right: Json | undefined) => {
+    if (Array.isArray(left) && Array.isArray(right))
+      left.forEach((item: Json, index) => visit(item, right[index]));
+    if (!isJsonObject(left) || !isJsonObject(right)) return;
+    if (typeof left.nodeId === "string" && "deterministicIds" in left)
+      pairs.set(left.nodeId, right);
+    for (const [key, item] of Object.entries(left)) visit(item, right[key]);
+  };
+  visit(from, to);
+  return pairs;
+};
+
+/**
+ * A draft of `base`, made into the same draft of `now`, another read of the same features. A pick that
+ * nobody touched becomes the one `now` has, ids or none, so it never passes for an edit. Others stay.
+ */
+export const moveToBase = (base: Features, working: Features, now: Features) => {
+  const pairs = pickPairs(base, now);
+  return mapPicks(base, working, (pick, basePick) => {
+    const pickNow = pairs.get(pick.nodeId ?? null);
+    return basePick === undefined || pickNow === undefined || isEdited(basePick, pick)
+      ? pick
+      : { ...pick, nodeId: pickNow.nodeId ?? null, deterministicIds: idsOf(pickNow) };
+  }) as Features;
+};
+
+/** Equal for drafts with the same edits. */
+export const contentIdOf = (base: Features, working: Features) =>
+  NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working)).digest("hex");
 
 /** Why `working` cannot be a draft of `base`, or null when it can. */
 export const workingListProblem = (base: Features, working: Features): string | null => {

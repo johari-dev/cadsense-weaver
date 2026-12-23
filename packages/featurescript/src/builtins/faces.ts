@@ -13,6 +13,7 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  sectionOf,
   planeFacing,
   curveKind,
   fromList,
@@ -507,9 +508,7 @@ export const FACE_BUILTINS = {
       for (const edge of edges)
         points.set(
           edge,
-          tools.flatMap((tool) =>
-            subShapes(oc, new oc.BRepAlgoAPI_Section(edge.shape, tool, true).Shape(), "VERTEX"),
-          ),
+          tools.flatMap((tool) => subShapes(oc, sectionOf(oc, edge.shape, tool).Shape(), "VERTEX")),
         );
     } else {
       if (parameters === undefined) return regenError(call, "SPLIT_EDGE_PROVIDE_PARAMETERS");
@@ -605,7 +604,7 @@ export const FACE_BUILTINS = {
             : projected;
         }),
         ...[...surfaceTools, ...planeTools].flatMap((tool) =>
-          subShapes(oc, new oc.BRepAlgoAPI_Section(face.shape, tool, true).Shape(), "EDGE"),
+          subShapes(oc, sectionOf(oc, face.shape, tool).Shape(), "EDGE"),
         ),
       ]);
       if (cuts.length === 0) continue;

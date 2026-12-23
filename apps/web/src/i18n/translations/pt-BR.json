@@ -4232,6 +4232,8 @@
   "64cd0c5464f738b3": "Esta edição não se encaixa nos recursos do rascunho.",
   "eaa20492b128fa4a": "O rascunho move um recurso, e isso o Weaver não consegue aplicar. Mova-o de volta ou exclua-o e adicione um novo.",
   "149db350506fe249": "Essa versão do rascunho não está mais disponível.",
+  "e48f7f3b20f1b2ea": "Este marco não foi encontrado.",
+  "a8bd69dacb882f2d": "O Part Studio foi sincronizado ou aberto novamente desde este marco. Voltar a ele desfaria o que mudou no Onshape.",
   "e4d15e29411c364f": "O Part Studio continuou mudando enquanto o Weaver o lia. Tente novamente.",
   "706830d48c877577": "O Weaver não conseguiu ler ou salvar a cópia local neste computador.",
   "7117c16984e3a231": "Este modelo ainda não está pronto para visualização.",

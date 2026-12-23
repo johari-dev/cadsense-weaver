@@ -4466,6 +4466,8 @@
   "64cd0c5464f738b3": "Ta zmiana nie pasuje do operacji w wersji roboczej.",
   "eaa20492b128fa4a": "Wersja robocza przenosi operację, a tego Weaver nie może zastosować. Przenieś ją z powrotem albo usuń i dodaj nową.",
   "149db350506fe249": "Ta wersja robocza nie jest już dostępna.",
+  "e48f7f3b20f1b2ea": "Nie znaleziono tego kamienia milowego.",
+  "a8bd69dacb882f2d": "Od czasu tego kamienia milowego Part Studio zostało zsynchronizowane lub otwarte ponownie. Powrót do niego cofnąłby zmiany wprowadzone w Onshape.",
   "e4d15e29411c364f": "Part Studio ciągle się zmieniało, gdy Weaver je odczytywał. Spróbuj ponownie.",
   "706830d48c877577": "Weaver nie mógł odczytać lub zapisać kopii lokalnej na tym komputerze.",
   "7117c16984e3a231": "Tego modelu nie można jeszcze wyświetlić.",

@@ -4207,6 +4207,8 @@
   "64cd0c5464f738b3": "Den här ändringen passar inte utkastets funktioner.",
   "eaa20492b128fa4a": "Utkastet flyttar en funktion, vilket Weaver inte kan tillämpa. Flytta tillbaka den, eller ta bort den och lägg till en ny.",
   "149db350506fe249": "Den versionen av utkastet är inte längre tillgänglig.",
+  "e48f7f3b20f1b2ea": "Den här milstolpen hittades inte.",
+  "a8bd69dacb882f2d": "Part Studio har synkroniserats eller öppnats igen sedan den här milstolpen. Att gå tillbaka till den skulle ångra det som har ändrats i Onshape.",
   "e4d15e29411c364f": "Part Studio fortsatte att ändras medan Weaver läste den. Försök igen.",
   "706830d48c877577": "Weaver kunde inte läsa eller spara den lokala kopian på den här datorn.",
   "7117c16984e3a231": "Den här modellen är inte redo att visas.",

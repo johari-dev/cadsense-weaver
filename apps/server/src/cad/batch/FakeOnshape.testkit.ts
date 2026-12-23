@@ -506,12 +506,20 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     events.push(`Someone else: ${what}`);
   };
 
+  /** Someone else working in another tab. Only the version shows it here. */
+  const editElsewhere = (workspaceId: OnshapeWorkspaceId) => {
+    const workspace = workspaces.get(workspaceId)!;
+    save(workspace, workspace.studio);
+    events.push("Someone else: works in another tab");
+  };
+
   return {
     mainId,
     call,
     calls,
     events,
     edit,
+    editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),

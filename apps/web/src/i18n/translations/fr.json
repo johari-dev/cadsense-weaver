@@ -4233,6 +4233,8 @@
   "64cd0c5464f738b3": "Cette modification ne correspond pas aux fonctions du brouillon.",
   "eaa20492b128fa4a": "Le brouillon déplace une fonction, ce que Weaver ne peut pas appliquer. Remettez-la à sa place, ou supprimez-la et ajoutez-en une nouvelle.",
   "149db350506fe249": "Cette version du brouillon n'est plus disponible.",
+  "e48f7f3b20f1b2ea": "Ce jalon est introuvable.",
+  "a8bd69dacb882f2d": "Le Part Studio a été synchronisé ou rouvert depuis ce jalon. Y revenir annulerait ce qui a changé dans Onshape.",
   "e4d15e29411c364f": "Le Part Studio n'a pas cessé de changer pendant que Weaver le lisait. Réessayez.",
   "706830d48c877577": "Weaver n'a pas pu lire ou enregistrer la copie locale sur cet ordinateur.",
   "7117c16984e3a231": "Ce modèle n'est pas prêt à être affiché.",
