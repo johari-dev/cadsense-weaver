@@ -384,4 +384,30 @@ describe("qCapEntity", () => {
     expect(numberVariable(run, "around")).toBe(4);
     expect(numberVariable(run, "caps")).toBe(4);
   });
+
+  it("counts a seed as adjacent when it lies against another seed", () => {
+    const run = studio.run([
+      {
+        body: `fCuboid(context, id + "block", { "corner1" : vector(0, 0, 0) * millimeter, "corner2" : vector(20, 20, 10) * millimeter });
+        const sides = qParallelPlanes(qCreatedBy(id + "block", EntityType.FACE), vector(0, 0, 1), true);
+        const top = qFarthestAlong(sides, vector(0, 0, 1));
+        const around = qSubtraction(qCreatedBy(id + "block", EntityType.FACE), sides);
+        const count = function(q) { return size(evaluateQuery(context, q)); };
+        setVariable(context, "one", count(qAdjacent(top, AdjacencyType.EDGE, EntityType.FACE)));
+        setVariable(context, "ring", count(qAdjacent(around, AdjacencyType.EDGE, EntityType.FACE)));
+        setVariable(context, "opposite", count(qAdjacent(sides, AdjacencyType.EDGE, EntityType.FACE)));
+        setVariable(context, "edges", count(qAdjacent(qLoopEdges(top), AdjacencyType.VERTEX, EntityType.EDGE)));
+        setVariable(context, "alone", count(qAdjacent(qNthElement(qLoopEdges(top), 0), AdjacencyType.VERTEX, EntityType.EDGE)));`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    // Next to the top: the four sides. Next to the sides: each other, the top and the bottom.
+    expect(numberVariable(run, "one")).toBe(4);
+    expect(numberVariable(run, "ring")).toBe(6);
+    // Top and bottom don't touch, so neither is next to the other.
+    expect(numberVariable(run, "opposite")).toBe(4);
+    // The top's four edges meet each other, and the four upright ones. One alone meets four.
+    expect(numberVariable(run, "edges")).toBe(8);
+    expect(numberVariable(run, "alone")).toBe(4);
+  });
 });

@@ -2285,6 +2285,84 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ).toMatch(/what Slot_2 split/);
   });
 
+  it("finds what std says a query does, where it's easy to find less", () => {
+    /** What the bodies left weigh in once `query`'s are deleted. */
+    const without = (features: readonly FeatureJson[], query: string) => {
+      const result = replay([
+        ...features,
+        feature("Drop_1", "deleteBodies", [written("entities", query)]),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes.map((volume) => Math.round(volume)).toSorted((a, b) => a - b);
+    };
+    const bodyOf = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
+    const join = (id: string, ...parts: string[]) =>
+      feature(id, "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written("tools", `qUnion([${parts.map(bodyOf).join(", ")}])`),
+      ]);
+
+    // The first of an intersection is the first of what it was given first.
+    const two = [
+      rectangle("A_1", TOP, [0, 0], [10, 10]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "NEW"),
+      rectangle("B_1", TOP, [20, 0], [40, 10]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "NEW"),
+    ];
+    const first = (...ids: string[]) =>
+      `qNthElement(qIntersection([qUnion([${ids.map(bodyOf).join(", ")}]), qAllSolidBodies()]), 0)`;
+    expect(without(two, first("B_2", "A_2"))).toEqual([1000]);
+    expect(without(two, first("A_2", "B_2"))).toEqual([2000]);
+
+    // One small block inside a large one leaves nothing to see of itself, but was joined into it.
+    const nested = [
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "2 mm"),
+      ]),
+      sketch("In_1", made("DUMMY", "FACE", "Up_1/planeOp"), [
+        circle("hidden", [5, 5], 2),
+        circle("out", [30, 5], 2),
+      ]),
+      extrude("In_2", regionsOf("In_1"), "20 mm", "NEW"),
+      rectangle("Out_1", TOP, [0, 0], [10, 10]),
+      extrude("Out_2", regionsOf("Out_1"), "30 mm", "NEW"),
+      rectangle("Far_1", TOP, [25, 0], [35, 10]),
+      extrude("Far_2", regionsOf("Far_1"), "10 mm", "NEW"),
+      join("Join_1", "In_2", "Out_2", "Far_2"),
+    ];
+    for (const id of ["Join_1", "In_2"]) expect(without(nested, bodyOf(id))).toEqual([]);
+    expect(without(nested, bodyOf("Out_2"))).toEqual([Math.round(1000 + Math.PI * 4 * 12)]);
+
+    // A flat tip that reaches past the block by a hundredth of a millimeter isn't inside its bottom.
+    const tip = (reach: number) =>
+      replay([
+        ...block,
+        sketch("Tip_1", TOP, [
+          line("a", [40 + reach, 10], [25, 15]),
+          line("b", [25, 15], [10, 10]),
+          line("c", [10, 10], [25, 5]),
+          line("d", [25, 5], [40 + reach, 10]),
+        ]),
+        extrude("Tip_2", regionsOf("Tip_1"), "5 mm", "ADD", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+      ]);
+    const bottoms = (result: ReturnType<typeof replay>) => {
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, cap, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          cap === "START" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === "Tip_2"),
+      ).length;
+    };
+    expect(bottoms(tip(0.01))).toBe(1);
+    expect(bottoms(tip(-1))).toBe(0);
+  });
+
   it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {
     const body = (id: string, sketchId: string) =>
       made("SWEPT_BODY", "BODY", `${id}/opExtrude`, sides(sketchId));
@@ -2420,6 +2498,27 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect(why(replay([...block, ...bars("Bar_1", [15, 25]), plane(id)]))).toMatch(
         new RegExp(`what ${id} split, ran on from`),
       );
+
+    // Two blocks joined into a third while they stay: that body may count as theirs.
+    const besides = [
+      ...block,
+      rectangle("Side_1", TOP, [30, 5], [60, 15]),
+      extrude("Side_2", regionsOf("Side_1"), "10 mm", "NEW"),
+      feature("Join_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written(
+          "tools",
+          'qUnion([qCreatedBy(makeId("Block_2"), EntityType.BODY), qCreatedBy(makeId("Side_2"), EntityType.BODY)])',
+        ),
+        flag("keepTools", true),
+      ]),
+    ];
+    expect(replay(besides).last.status, why(replay(besides))).toBe("OK");
+    const dropping = (query: string) =>
+      feature("Drop_1", "deleteBodies", [written("entities", query)]);
+    expect(
+      why(replay([...besides, dropping('qCreatedBy(makeId("Side_2"), EntityType.BODY)')])),
+    ).toMatch(/what Side_2 split/);
 
     // A pocket up to the end of a block, where another block stands: only the first one is cut.
     const beside = replay([

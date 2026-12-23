@@ -474,12 +474,12 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         }),
       );
     case "INTERSECTION": {
-      const [first, ...rest] = (untag(map.getField("subqueries")) as FsArray).map(
-        (q) => new Set(evaluateQuery(env, q).map((entity) => entity.id)),
+      // std: "preserves the order of the first subquery".
+      const [first = [], ...rest] = (untag(map.getField("subqueries")) as FsArray).map((q) =>
+        evaluateQuery(env, q),
       );
-      return first
-        ? all((entity) => first.has(entity.id) && rest.every((set) => set.has(entity.id)))
-        : [];
+      const others = rest.map((found) => new Set(found.map((entity) => entity.id)));
+      return first.filter((entity) => others.every((set) => set.has(entity.id)));
     }
     case "SUBTRACTION": {
       // `qNonCapEntity` takes away ends of every type, but only those of its own type matter.
@@ -532,23 +532,25 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "EDGE_ADJACENT":
     case "VERTEX_ADJACENT": {
-      // Entities sharing an edge (or a vertex) with any seed, other than the seeds themselves.
+      // Entities sharing an edge (or a vertex) with any seed. std: not the seeds themselves, "unless
+      // they are adjacent to other seed entities".
       const kind = type === "EDGE_ADJACENT" ? "EDGE" : "VERTEX";
       const seeds = evaluateQuery(env, map.getField("query"));
-      const shared = new ShapeSet<true>(env.oc);
+      const shared = new ShapeSet<Set<string>>(env.oc);
       for (const seed of seeds)
         for (const part of seed.type === kind ? [seed.shape] : subShapes(env.oc, seed.shape, kind))
-          shared.set(part, true);
-      const seedIds = new Set(seeds.map((seed) => seed.id));
+          shared.set(part, (shared.get(part) ?? new Set()).add(seed.id));
       const bodies = new Set(seeds.map((seed) => seed.body));
       return all(
         (entity) =>
           entity.type !== "BODY" &&
           bodies.has(entity.body) &&
-          !seedIds.has(entity.id) &&
           (entityType === null || entity.type === entityType) &&
           (entity.type === kind ? [entity.shape] : subShapes(env.oc, entity.shape, kind)).some(
-            (part) => shared.has(part),
+            (part) => {
+              const by = shared.get(part);
+              return by !== undefined && (by.size > 1 || !by.has(entity.id));
+            },
           ),
       );
     }

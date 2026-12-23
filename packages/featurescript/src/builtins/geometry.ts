@@ -566,6 +566,16 @@ export const GEOMETRY_BUILTINS = {
           { kind, onto: parts?.onto ?? ((shape) => imagesOf(done.history, shape)) },
         )
       : replaced.state;
+    // A new body made of ones that stay may count as theirs too.
+    if (keepTools && !parts)
+      model.geometry = updateEntities(model.geometry, replaced.ids, (body) => ({
+        ...body,
+        maybeCreatedBy: [...stay].flatMap((part) => [
+          part.createdBy,
+          ...(part.alsoCreatedBy ?? []),
+          ...(part.maybeCreatedBy ?? []),
+        ]),
+      }));
     return undefined;
   },
 

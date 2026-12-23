@@ -6,8 +6,10 @@ import {
   planeFacing,
   seamEdges,
   ShapeSet,
+  runOn,
   subShapes,
   surfaceKind,
+  toList,
   type Oc,
   type Shape,
 } from "./occt.ts";
@@ -148,13 +150,14 @@ export function flatNormal(oc: Oc, face: Shape): readonly [number, number, numbe
   return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
 }
 
-/** Whether a flat face lies in another, larger one of the same plane. */
+/** Whether a flat face lies in another, larger one of the same plane, without anything left over. */
 function liesWithin(oc: Oc, face: Shape, other: Shape): boolean {
   const [area, larger] = [areaOf(oc, face), areaOf(oc, other)];
   if (area >= larger * (1 - 1e-9)) return false;
-  const shared = subShapes(oc, commonOf(oc, face, other).Shape(), "FACE");
-  const covered = shared.reduce((sum, piece) => sum + areaOf(oc, piece), 0);
-  return covered >= area * (1 - 1e-6);
+  const rest = new oc.BRepAlgoAPI_Cut();
+  rest.SetArguments(toList(oc, [face]));
+  rest.SetTools(toList(oc, [other]));
+  return !runOn(oc, rest).HasErrors() && subShapes(oc, rest.Shape(), "FACE").length === 0;
 }
 
 const areaOf = (oc: Oc, face: Shape): number => {
@@ -527,6 +530,17 @@ export function replaceBodies(
     if (pieces[index] || bodies.some((body) => ownedElsewhere(body, index))) continue;
     for (const body of bodies) sourceBodies[index]!.add(body);
   }
+  // A body that lies inside another leaves nothing of its own on their union, or on what the two
+  // share, but it was merged into it all the same.
+  if (replacement.boolean === "join" || replacement.boolean === "common")
+    for (const body of pieces.some(Boolean) ? [] : replacement.keepIds) {
+      const shape = state.entities.get(body)?.shape;
+      if (!shape || sourceBodies.some((set) => set.has(body))) continue;
+      const index = replacement.results.findIndex(
+        (result) => subShapes(oc, commonOf(oc, result.shape, shape).Shape(), "SOLID").length > 0,
+      );
+      if (index >= 0) sourceBodies[index]!.add(body);
+    }
   /**
    * Every source's attributes, each once: what a merged entity carries. A name several sources set
    * keeps the primary entity's value, and so does an unnamed attribute's type, one per entity
