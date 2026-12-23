@@ -190,16 +190,19 @@ export function pickModel(
   const candidates = partsAlong(ray, near, far, reach);
   const surface = firstSurface(candidates, near, far);
   /**
-   * The part whose solid a ray is inside at a depth: the first of its surfaces ahead is met from
-   * inside. Asked of each part alone, because parts often touch, and then their surfaces tie.
+   * The part whose solid a ray is inside at a depth: its first surface ahead is met from inside.
+   * Asked of each part alone, because parts can touch or overlap. Of several, the one that ends first.
    */
-  const solidAt = (along: Ray, from: number) =>
-    partsAlong(along, from, Infinity, 0).find(
-      ({ index, origin, direction }) =>
-        hitMesh(geometry, parts[index]!.mesh, origin, direction, from, Infinity)?.back,
-    )?.index;
+  const solidAt = (along: Ray, from: number) => {
+    let solid: { part: number; end: number } | null = null;
+    for (const { index, origin, direction } of partsAlong(along, from, Infinity, 0)) {
+      const hit = hitMesh(geometry, parts[index]!.mesh, origin, direction, from, Infinity);
+      if (hit?.back && !(solid && solid.end <= hit.depth)) solid = { part: index, end: hit.depth };
+    }
+    return solid?.part ?? null;
+  };
   // Where the ray meets the section inside a part, it meets that part's cut face.
-  const cutPart = near > 0 ? solidAt(ray, near) : undefined;
+  const cutPart = near > 0 ? solidAt(ray, near) : null;
 
   /** Whether a spot on an edge is in the picture, not cut away or behind something. */
   const inSight = (spot: Vec3) => {
@@ -208,8 +211,7 @@ export function pickModel(
     // Its own faces can seem to be this far in front of an edge.
     const slack = distance * SIGHT_SLACK;
     const { section } = view;
-    const behindCut = section ? section.offset - dot(section.normal, spot) : 0;
-    if (behindCut < -slack) return false;
+    if (section && dot(section.normal, spot) > section.offset) return false;
     const toEdge: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
     const start = uncut(toEdge, section).near;
     const end = distance - slack;
@@ -217,7 +219,7 @@ export function pickModel(
     if (start === 0 || start >= end) return true;
     // Nothing is between the cut and the edge, unless it is the solid that the cut face covers.
     const back = add([0, 0, 0], toEdge.direction, -1);
-    return solidAt({ origin: add(spot, back, slack), direction: back }, 0) === undefined;
+    return solidAt({ origin: add(spot, back, slack), direction: back }, 0) === null;
   };
 
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
@@ -238,7 +240,7 @@ export function pickModel(
 
   if (view.mode === "geometry") {
     // An edge of the surface under the pointer can be a little behind the point under it.
-    const front = cutPart === undefined ? (surface?.depth ?? far) : near;
+    const front = cutPart === null ? (surface?.depth ?? far) : near;
     const limit = Math.min(far, front * (1 + 4 * reach));
     const found = candidates
       .flatMap(({ index, origin, direction }) => {
@@ -261,7 +263,7 @@ export function pickModel(
   }
   if (!surface) return null;
   // A cut face has no id.
-  if (cutPart !== undefined) return answer({ kind: "part", part: cutPart, index: 0 }, near);
+  if (cutPart !== null) return answer({ kind: "part", part: cutPart, index: 0 }, near);
   if (view.mode === "part")
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
