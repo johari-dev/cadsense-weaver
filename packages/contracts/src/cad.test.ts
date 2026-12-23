@@ -10,9 +10,7 @@ import { WsRpcGroup } from "./rpc.ts";
 
 // Failures these guard against: a feature loses a field we do not type on its way to a client and
 // back, so Apply writes a damaged feature; the read route accepts a write before the user clicked
-// Apply, or the apply route takes a write for no particular account; a path reaches another host or slips past the bridge's allowlist;
-// a locally rebuilt shape carries a version of Onshape's, or Onshape's shape comes without one; a
-// local rebuild says it is complete with features missing, or offers a shape that cannot be trusted.
+// Apply, or the apply route takes a write for no particular account; a path reaches another host or slips past the bridge's allowlist.
 
 const updateDraft = WsRpcGroup.requests.get(CAD_WS_METHODS.updateDraft);
 if (updateDraft === undefined) throw new Error("cad.updateDraft is not registered");
@@ -100,6 +98,8 @@ describe("CAD contracts", () => {
     expect(accepts(`${studio}/featurescript`, "DELETE")).toBe(false);
   });
 
+  // Guards against a shape built on this computer that passes for Onshape's, or claims to hold more
+  // of the draft than it does.
   it("gives a version of Onshape's to its own shapes and to no local one", () => {
     const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
     const synced = { ...file, source: { _tag: "synced" } };
