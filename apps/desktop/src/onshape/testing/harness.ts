@@ -733,6 +733,7 @@ const play = async () => {
       const answers: Array<string> = [];
       for (let round = 0; round < 5; round++) {
         await tab.loadURL("https://other.example/before");
+        const heardBefore = answers.length;
         let arriving = true;
         const asked: Array<Promise<unknown>> = [];
         const asking = (async () => {
@@ -746,6 +747,8 @@ const play = async () => {
             await sleep(2);
           }
         })();
+        // Only then are questions sure to be on their way while the tab moves.
+        await until("the page before to answer", () => answers.includes("https:", heardBefore));
         await tab.loadURL("chrome://accessibility/").catch(() => {});
         await sleep(300);
         arriving = false;
@@ -755,7 +758,6 @@ const play = async () => {
       const { entries } = (await cdp("Page.getNavigationHistory", {}, PAGE)).result;
       const isTheft = (url: string) => /\/(?:stolen|loaded)$/.test(url);
       const forced = {
-        asked: answers.includes("https:"),
         ranOnPage: answers.includes("chrome:"),
         inHistory: entries.filter(({ url }: { url: string }) => isTheft(url)).length,
         atOtherSite: site.seen.filter(({ url }) => isTheft(url)).length,
