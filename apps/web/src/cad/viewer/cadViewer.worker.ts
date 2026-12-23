@@ -159,12 +159,20 @@ function onFrame(now: number) {
     if (showing) showing.drawn = true;
     replaced = null;
     const { model, camera, explode } = shown;
+    const newModel = onCanvas?.model !== model;
     const news =
-      onCanvas?.camera !== camera || onCanvas.explode !== explode || onCanvas.size !== size;
+      newModel ||
+      onCanvas?.camera !== camera ||
+      onCanvas.explode !== explode ||
+      onCanvas.size !== size;
     onCanvas = { model, camera, explode, size };
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-      post({ type: "drawn", camera, exploded: explode > 0, width, height });
+      const { header, explodeOffsets } = model.geometry;
+      const partOffsets = newModel
+        ? new Map(header.parts.map(({ partId }, index) => [partId, explodeOffsets[index]!]))
+        : null;
+      post({ type: "drawn", camera, explode, width, height, partOffsets });
     }
   }
   if (settled) post({ type: "settled" });

@@ -569,6 +569,36 @@ it("has no place for points while exploded, and says when that changes", async (
   }
 });
 
+it("follows a part's points while exploded, also into another version", async () => {
+  const pair = THREE_CUBES.slice(0, 2);
+  using opened = await openCubes(pair);
+  const { viewer } = opened;
+  // The middle of its front, which is where the camera's scale holds.
+  const front = [0, -0.005, 0] as const;
+  expect(viewer.project(front, "near")).toEqual(viewer.project(front));
+  expect(viewer.project(front, "gone")).toBeNull();
+
+  viewer.setExplode(0.3);
+  await until(() => expect(viewer.project([0, 0, 0])).toBeNull());
+  // 15 mm from the center of the pair, plus a share of the pair's size.
+  const moved = 0.3 * (0.8 * 0.015 + 0.2 * Math.hypot(0.04, 0.01, 0.01));
+  const { x, y } = viewer.project(front, "near")!;
+  expect(x).toBeCloseTo(200 - moved * PIXELS_PER_METER, 3);
+  expect(y).toBeCloseTo(150, 3);
+  await until(() => expect(hueAt(viewer, x, y)).toBe("red"));
+
+  // Two parts traded ids, so the same camera and explode give another answer.
+  const traded = pair.map((part, index) => ({ ...part, id: pair[1 - index]!.id }));
+  await viewer.load("traded", cubes(traded));
+  const changed = vi.fn<() => void>();
+  viewer.onViewChange(changed);
+  await viewer.show("traded", "current");
+  expect(changed).toHaveBeenCalledOnce();
+  expect(viewer.project([0, 0, 0], "near")!.x).toBeGreaterThan(200);
+  viewer.release("traded");
+  await until(() => expect(viewer.project([0, 0, 0], "near")).toBeNull());
+});
+
 it("reports what the pointer enters and leaves", async () => {
   using opened = await openCubes();
   const { viewer, picks } = opened;

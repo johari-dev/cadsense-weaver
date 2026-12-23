@@ -54,7 +54,15 @@ export type CadViewerReply =
   | { type: "answer"; call: number; output: CadViewerCalls[keyof CadViewerCalls]["output"] }
   | { type: "failure"; call: number; reason: CadViewerFailure; detail: string }
   /** The picture now on the canvas, whose size is in CSS pixels. */
-  | { type: "drawn"; camera: CadCamera; exploded: boolean; width: number; height: number }
+  | {
+      type: "drawn";
+      camera: CadCamera;
+      explode: number;
+      width: number;
+      height: number;
+      /** How far each part moves when fully exploded, by id. Null if the model is still the same. */
+      partOffsets: ReadonlyMap<string, Vec3> | null;
+    }
   /** The canvas shows nothing. */
   | { type: "blank" }
   | { type: "settled" }

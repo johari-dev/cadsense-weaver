@@ -148,9 +148,11 @@ export interface CadViewer {
 
   /**
    * Where a point of the assembled model was in the last picture drawn, in CSS pixels from the
-   * canvas's top left corner. Null behind the camera, while exploded, and before the first picture.
+   * canvas's top left corner. With a part's id the point moves with that part while exploded, and is
+   * null if the model has no such part. Without one it is null while exploded. Also null behind the
+   * camera, before the first picture, and after the model on screen is released.
    */
-  project(point: Vec3): { readonly x: number; readonly y: number } | null;
+  project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
   /** The camera came to rest after the user or `setView` moved it. */
