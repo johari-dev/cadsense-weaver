@@ -1888,6 +1888,57 @@ scenario("R6 Discard says so when part of a lost merge may be in main", (world) 
   }),
 );
 
+scenario("R6 a batch keeps saying that main may hold part of a lost merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    assert.notProperty(yield* world.settled, "mayBeInMain");
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+
+    // The check cannot tell what became of it.
+    const checked = yield* world.merge;
+    assert.strictEqual(checked.state._tag, "ready-to-merge");
+    assert.isTrue(checked.mayBeInMain);
+    yield* world.restart;
+    assert.isTrue((yield* world.read)!.mayBeInMain);
+    // Main has moved, so this goes to a new branch and finds their edit.
+    yield* world.merge;
+    const again = yield* world.settled;
+    assert.strictEqual(again.state._tag, "conflicted");
+    assert.isTrue(again.mayBeInMain);
+  }),
+);
+
+for (const [title, act] of [
+  ["never arrived, and main is unchanged", () => undefined],
+  [
+    "landed after all",
+    ({ onshape }: World) => {
+      const [branch] = onshape.branches();
+      onshape.edit(onshape.mainId, "(the lost merge lands now)", () => branch!.studio.features);
+    },
+  ],
+] as const) {
+  scenario(`R6 a lost merge that ${title} leaves no doubt`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      act(world);
+      yield* world.merge;
+      assert.notProperty(yield* world.settled, "mayBeInMain");
+    }),
+  );
+}
+
 for (const [title, theirBoss, recheck] of [
   ["conflicts", "9 mm", "conflicted"],
   ["passes", "5 mm", "ready-to-merge"],

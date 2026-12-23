@@ -205,8 +205,13 @@ const logOnly =
 const requestError = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
 /** The batch as clients see it. */
-const published = ({ batch, checked, retiredBranches }: SavedBatch): CadBatch => ({
+const published = ({
+  batch: { mayBeInMain, ...batch },
+  checked,
+  retiredBranches,
+}: SavedBatch): CadBatch => ({
   ...batch,
+  ...(mayBeInMain === true && !hasLanded(batch.state) ? { mayBeInMain } : {}),
   checkedBranch: checked?.microversionId ?? null,
   replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
 });
@@ -931,6 +936,11 @@ const make = Effect.gen(function* () {
         const result = { mergedInto: null, microversionId, unchecked: true };
         return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
       }
+    }
+    // Clients are told for as long as it stays open, also after a restart or on a new branch.
+    const mayBeInMain = mergeSentAt !== null && now !== mergeSentAt;
+    if (mayBeInMain && batch.mayBeInMain !== true) {
+      yield* job.set({ ...job.saved, batch: { ...batch, mayBeInMain } });
     }
     if (state._tag === "interrupted" && state.during === "merging") {
       yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
