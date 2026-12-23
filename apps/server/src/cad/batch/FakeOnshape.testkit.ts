@@ -116,6 +116,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
   const goneGeometry = new Set<string>();
+  const geometryIds = new Map<string, string>();
   let unreadLists = 0;
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
@@ -143,7 +144,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           queryString: "",
           queryStatement: null,
           // The same geometry gets the same id, and `removeGeometry` can still find it by name.
-          deterministicIds: sentIds ? ids : [`J${query.replaceAll(/\W/g, "")}`],
+          deterministicIds: sentIds
+            ? ids
+            : [geometryIds.get(query) ?? `J${query.replaceAll(/\W/g, "")}`],
         };
       }
 
@@ -166,7 +169,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           sentIds && !query.includes("qCompressed(")
             ? `query=qCompressed(1.0,"frozen from ${query.replaceAll('"', "'")}",id);`
             : query,
-        deterministicIds: sentIds ? ids : [`J${nextHex()}`],
+        deterministicIds: sentIds ? ids : [geometryIds.get(query) ?? `J${nextHex()}`],
       };
     };
     return { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
@@ -370,14 +373,15 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         ([, name]) => !variables.has(name),
       );
       if (unknown) return refuse(400, "A parameter does not match its feature spec");
+      const updated = stored(update) as OnshapeFeature;
       const next = {
         ...studio,
         features: studio.features.map((feature) =>
-          feature.featureId === update.featureId ? (stored(update) as OnshapeFeature) : feature,
+          feature.featureId === update.featureId ? updated : feature,
         ),
       };
       save(workspace, next);
-      return ok({ features: [update] });
+      return ok({ features: [resolved(updated)] });
     }
     if (call.path.endsWith("/features/rollback")) {
       const { rollbackIndex } = decodeRollbackCall(body);
@@ -531,6 +535,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       goneGeometry.delete(geometry);
       events.push(`Onshape: ${geometry} is back`);
     },
+    /** The id Onshape finds for this query. */
+    nameGeometry: (query: string, id: string) => void geometryIds.set(query, id),
     /** The next list comes back with no ids at all, as one recorded list did for an unchanged model. */
     answerNextListUnread: () => void (unreadLists += 1),
     hideState: (id: string) => void hiddenStates.add(id),

@@ -69,6 +69,9 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
+const decodeUpdated = Schema.decodeUnknownOption(
+  Schema.Struct({ features: Schema.Array(OnshapeFeature) }),
+);
 const decodeMessage = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
 
 const sentence = (code: string) => {
@@ -197,12 +200,18 @@ export const make = (input: {
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
       }).pipe(Effect.map((answer) => answer.feature)),
 
+    /** The feature as Onshape stored it, or null when the answer does not say. */
     updateFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
       send({
         method: "POST",
         path: `${branchStudio(branchId)}/features/updates`,
         body: { btType: "BTUpdateFeaturesCall-1748", features: [feature] },
-      }),
+      }).pipe(
+        Effect.map((body) => {
+          const stored = Option.getOrNull(decodeUpdated(body))?.features;
+          return stored?.find(({ featureId }) => featureId === feature.featureId) ?? null;
+        }),
+      ),
 
     deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
       send({

@@ -53,6 +53,7 @@ import {
   insertionIndex,
   lacksIds,
   lostPicks,
+  isStoredAsIds,
   needsNodeIds,
   orderAfter,
   planSteps,
@@ -531,6 +532,8 @@ const make = Effect.gen(function* () {
         count: landedSteps,
         featureIds: batch.featureIds,
         actual: now.features,
+        // The answers are gone, so this takes the branch's word. `sendSteps` sends those steps again.
+        answers: new Map(now.features.map((feature) => [feature.featureId, feature])),
       });
 
     const notAsLeft = (mismatch: CadMismatch) =>
@@ -589,21 +592,35 @@ const make = Effect.gen(function* () {
     },
   });
 
+  /**
+   * Returns what Onshape answered about each written feature. A resumed batch no longer has the
+   * answers to its earlier steps, so those that need one are sent again, as updates.
+   */
   const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
     start: Features,
   ) {
     const { steps } = stepsOf(job.saved, start);
+    const answers = new Map<OnshapeFeatureId, OnshapeFeature>();
+    const updateFeature = Effect.fn(function* (feature: OnshapeFeature) {
+      const answer = yield* job.onshape.updateFeature(branchId, feature);
+      if (answer !== null) answers.set(answer.featureId, answer);
+    });
     for (const [index, step] of steps.entries()) {
-      if (index < job.saved.landedSteps) continue;
+      const hasLanded = index < job.saved.landedSteps;
+      if (hasLanded && !isStoredAsIds(step)) continue;
       const { saved } = job;
       const { featureIds } = saved.batch;
       yield* job.setState({ _tag: "applying", appliedOperations: step.operationIndex });
 
       const sent = rejected("operation", step.operationIndex);
 
-      if (step._tag === "add") {
+      if (hasLanded) {
+        if (step._tag === "delete") continue;
+        const feature = step._tag === "add" ? step.feature : step.to;
+        yield* updateFeature(toSend(feature, featureIds)).pipe(sent);
+      } else if (step._tag === "add") {
         const placeholder = step.feature.featureId;
         const working = saved.workingFeatures;
         const current = orderAfter({
@@ -622,6 +639,7 @@ const make = Effect.gen(function* () {
         const added = yield* job.onshape
           .addFeature(branchId, toSend(step.feature, featureIds))
           .pipe(sent);
+        answers.set(added.featureId, added);
         const lost = lostPicks(added);
         yield* job.set(recordAdd(job.saved, placeholder, added.featureId, lost));
         // A delete still to come may bring the geometry back, as when a chamfer replaces a fillet. The
@@ -637,7 +655,7 @@ const make = Effect.gen(function* () {
       } else {
         yield* (
           step._tag === "update"
-            ? job.onshape.updateFeature(branchId, toSend(step.to, featureIds))
+            ? updateFeature(toSend(step.to, featureIds))
             : job.onshape.deleteFeature(branchId, step.featureId).pipe(
                 // Gone already, as when the request was sent twice. The check looks at the branch.
                 Effect.catchIf(
@@ -649,6 +667,7 @@ const make = Effect.gen(function* () {
         yield* job.set({ ...job.saved, landedSteps: index + 1 });
       }
     }
+    return answers;
   });
 
   /**
@@ -712,6 +731,7 @@ const make = Effect.gen(function* () {
     job: Job,
     branchId: OnshapeWorkspaceId,
     start: Features,
+    answers: Effect.Success<ReturnType<typeof sendSteps>>,
     alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
   ) {
     yield* job.setState({ _tag: "checking" });
@@ -726,6 +746,7 @@ const make = Effect.gen(function* () {
       count: steps.length,
       featureIds: saved.batch.featureIds,
       actual: now.features,
+      answers,
     });
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
     // Only a list that shows the geometry again clears an empty pick.
@@ -813,12 +834,12 @@ const make = Effect.gen(function* () {
         yield* job.onshape
           .moveRollbackBar(branchId, read.now.features.length)
           .pipe(rejected("check"));
-      } else if (job.saved.landedSteps === steps.length) {
-        return yield* checkBranch(job, branchId, start, read);
+      } else if (job.saved.landedSteps === steps.length && !steps.some(isStoredAsIds)) {
+        return yield* checkBranch(job, branchId, start, new Map(), read);
       }
     }
-    yield* sendSteps(job, branchId, start);
-    yield* checkBranch(job, branchId, start, null);
+    const answers = yield* sendSteps(job, branchId, start);
+    yield* checkBranch(job, branchId, start, answers, null);
   });
 
   /** Whether the draft may be replaced by main, because main holds everything in it. */

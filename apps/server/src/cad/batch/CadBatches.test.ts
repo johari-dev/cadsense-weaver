@@ -3038,8 +3038,15 @@ const changeFeature =
 const sizesOf = (features: ReadonlyArray<OnshapeFeature>) =>
   ["25 mm", "30 mm"].filter((size) => JSON.stringify(features).includes(`"${size}"`));
 
+const boreQuery =
+  'qBodyType(qCreatedBy(makeId("FO5J1NMFuyJMHAK_1"), EntityType.VERTEX), BodyType.POINT)';
 /** Reads of the branch answer what real Onshape stored, with the stand-in's ids for the new features. */
-const answerRecorded = (onshape: World["onshape"], change: Change, isRolledToEnd: boolean) =>
+const answerRecorded = (onshape: World["onshape"], change: Change, isRolledToEnd: boolean) => {
+  onshape.nameGeometry(`query=${boreQuery};`, "IR");
+  onshape.nameGeometry(
+    'query=qCapEntity(makeId("Fu0xCdVJqnUeu0z_0") + "opExtrude", CapType.END, EntityType.FACE);',
+    "JXK",
+  );
   onshape.interfere({
     on: (call) => isAdd(call) && JSON.stringify(call).includes('"Side hole"'),
     after: Effect.sync(() => {
@@ -3078,6 +3085,7 @@ const answerRecorded = (onshape: World["onshape"], change: Change, isRolledToEnd
       });
     }),
   });
+};
 
 scenario(
   "U1 an agent's hole passes the check as real Onshape stored it",
@@ -3269,16 +3277,19 @@ const pointAt = (query: string) =>
     `"queryString":${JSON.stringify(`query=${query};`)}`,
   );
 const originQuery = 'qCreatedBy(makeId("Origin"), EntityType.VERTEX)';
-const boreQuery =
-  'qBodyType(qCreatedBy(makeId("FO5J1NMFuyJMHAK_1"), EntityType.VERTEX), BodyType.POINT)';
+
 /** New node ids and nothing else. */
 const saveAgain = changeFeature("Side hole point", /"nodeId":"M/g, '"nodeId":"N');
 const isSketchUpdate = (call: OnshapeCall) =>
   isUpdate(call) && JSON.stringify(call).includes('"Side hole point"');
-const sketchInMain = (world: World) =>
-  JSON.stringify(
-    world.onshape.main().studio.features.find(({ name }) => name === "Side hole point"),
-  );
+const recordedSketchIn = ({ onshape }: World) =>
+  onshape.main().studio.features.find(({ name }) => name === "Side hole point")!;
+const sketchInMain = (world: World) => JSON.stringify(recordedSketchIn(world));
+/** Onshape says 200 and shows the sketch as it was. */
+const answersUnchanged = (world: World) => ({
+  status: 200,
+  body: { features: [recordedSketchIn(world)] },
+});
 
 for (const [where, query] of [
   ["elsewhere", originQuery],
@@ -3320,6 +3331,23 @@ scenario(
   everythingRebuilds,
 );
 
+scenario(
+  "R15 an agent points an existing constraint at nothing, and Onshape says OK",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      world.change(pointAt(originQuery));
+      world.onshape.removeGeometry("Origin");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+      assert.strictEqual(state.failure.mismatch?.field, `${constraint}.queryString`);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
 const ignoredRepicks: ReadonlyArray<
   readonly [title: string, inBranch: (world: World, branch: OnshapeWorkspaceId) => void]
 > = [
@@ -3344,7 +3372,7 @@ for (const [title, inBranch] of ignoredRepicks) {
         if (isHalf) world.change(changeFeature("Side hole point", '"25 mm"', '"30 mm"'));
         onshape.interfere({
           on: isSketchUpdate,
-          answer: { status: 200, body: {} },
+          answer: answersUnchanged(world),
           after: Effect.sync(() => onshape.branches().forEach(({ id }) => inBranch(world, id))),
         });
         yield* world.apply;
@@ -3402,7 +3430,7 @@ for (const [isLost, namesConstraint] of [
         }
         onshape.interfere({
           on: isSketchUpdate,
-          ...(isLost ? { lose: "request" } : { answer: { status: 200, body: {} } }),
+          ...(isLost ? { lose: "request" } : { answer: answersUnchanged(world) }),
         });
         yield* world.apply;
         const { state } = yield* world.settled;
@@ -3483,6 +3511,104 @@ scenario(
   partBefore,
   everythingRebuilds,
 );
+
+/** Someone picks another vertex for the sketch's first constraint, which Onshape stores by id. */
+const redirect = all(
+  saveAgain,
+  changeFeature(
+    "Side hole point",
+    /"deterministicIds":\["Jquery\w+"\]/,
+    '"deterministicIds":["JX"]',
+  ),
+);
+const redirectBranch = ({ onshape }: World) =>
+  Effect.sync(() =>
+    onshape
+      .branches()
+      .forEach(({ id }) => onshape.edit(id, "points the constraint at another vertex", redirect)),
+  );
+const isSketchAdd = (call: OnshapeCall) =>
+  isAdd(call) && JSON.stringify(call).includes('"name":"Side hole point"');
+
+for (const isNew of [true, false]) {
+  const what = isNew ? "a new sketch's constraint" : "a constraint pointed elsewhere";
+  const prepare = Effect.fn(function* (world: World) {
+    world.change(agentHole);
+    if (isNew) return;
+    yield* applyAndMerge(world);
+    world.change(pointAt(originQuery));
+  });
+
+  for (const cutOff of ["the check is cut off", "its answer is lost"]) {
+    scenario(
+      `M4 ${what} is redirected on the branch after ${cutOff}`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          yield* prepare(world);
+          const isWrite = isNew ? isSketchAdd : isSketchUpdate;
+          onshape.interfere(
+            cutOff === "its answer is lost"
+              ? { on: isWrite, lose: "answer" }
+              : {
+                  on: isWrite,
+                  // The next list is the check's, for the update's first one has been read by now.
+                  after: Effect.sync(() => onshape.interfere({ on: isListRead, lose: "request" })),
+                },
+          );
+          yield* world.apply;
+          assert.strictEqual((yield* world.settled).state._tag !== "ready-to-merge", true);
+          yield* redirectBranch(world);
+          assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+          assert.notInclude(sketchInMain(world), '"JX"', "merged the wrong geometry");
+          const query = isNew ? boreQuery : originQuery;
+          assert.include(sketchInMain(world), `Jquery${query.replaceAll(/\W/g, "")}`);
+        }),
+      partBefore,
+      everythingRebuilds,
+    );
+  }
+
+  scenario(
+    `M4 ${what} is redirected on the branch right before the check`,
+    (world) =>
+      Effect.gen(function* () {
+        yield* prepare(world);
+        world.onshape.interfere({
+          on: isNew ? isSketchAdd : isSketchUpdate,
+          after: Effect.sync(() =>
+            world.onshape.interfere({ on: isListRead, before: redirectBranch(world) }),
+          ),
+        });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+        assert.strictEqual(state.failure.reason, "unexpected-result");
+        assert.strictEqual(state.failure.mismatch?.field, `${constraint}.queryString`);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+
+  scenario(
+    `U1 ${what} is only saved again on the branch`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        yield* prepare(world);
+        const save = Effect.sync(() =>
+          onshape.branches().forEach(({ id }) => onshape.edit(id, "saves it again", saveAgain)),
+        );
+        onshape.interfere({
+          on: isNew ? isSketchAdd : isSketchUpdate,
+          after: save,
+        });
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
 
 scenario("R1 a cut-off edit that landed is not blamed for what someone else changed", (world) =>
   Effect.gen(function* () {
