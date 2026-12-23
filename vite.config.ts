@@ -218,6 +218,8 @@ const lintIgnorePatterns = [
   "pnpm-lock.yaml",
   "*.tsbuildinfo",
   "**/routeTree.gen.ts",
+  // Vendored; std/VERSION.json records each file's hash.
+  "packages/featurescript/std",
 ];
 
 // Registered always so a disable comment for intentional English counts as used.
@@ -313,6 +315,7 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
+      "packages/featurescript/std",
     ],
     sortPackageJson: {},
   },
@@ -513,6 +516,12 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
+      },
+      {
+        // Moved in with its documentation: comments list each algorithm's limits and each test's
+        // failure modes, longer than the rule allows.
+        files: ["packages/featurescript/**"],
+        rules: { "t3code/no-low-value-comments": "off" },
       },
       {
         files: ["packages/shared/src/HostProcess.ts"],

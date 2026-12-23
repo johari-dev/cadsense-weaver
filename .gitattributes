@@ -4,3 +4,5 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
+# Vendored and hash-checked: no line-ending conversion on checkout.
+packages/featurescript/std/** -text linguist-vendored
