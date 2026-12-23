@@ -8,7 +8,8 @@ import { partStudio, solidVolumes, type Step } from "./partStudio.ts";
  * Ways this goes wrong: parts that share space (a pin modelled into a block with no hole) cut each
  * other too; parts that only touch are joined, or share a face afterwards; a part the tool doesn't
  * reach changes; a part comes out as another one, or with its attributes; a part the tool takes away
- * whole stays; the faces the tool left are found in only one of the parts; what the targets' order
+ * whole stays; the faces the tool left are found in only one of the parts, where they were trimmed or where they're
+ * the tool's own as they were; a part cuts itself; what the targets' order
  * is changes the result; two parts that both hold the whole tool come out as one; a face two parts
  * share is lost, or counts as made by the cut, where only one of them changed or both did.
  */
@@ -136,6 +137,62 @@ describe("cutting several parts at once", () => {
     );
     const walls = result.features.at(-1)!.console.find((text) => text.startsWith("walls"));
     expect(walls?.trim()).toBe("walls 2 0 0 0");
+  });
+
+  it("finds the floor of a blind pocket in every part, in either order", () => {
+    // The floor and the lower edges of the walls come out of the tool unchanged, once for each part.
+    const pocketed = 1000 * 2 - 4 * 4 * 6;
+    const second = 20 * 10 * 12 - 4 * 4 * 8;
+    // Rounding the 4 x 4 floor's edge by 0.5 adds this along its 16 mm, less what two sides share
+    // in each corner.
+    const added = 16 * (1 - Math.PI / 4) * 0.5 ** 2 - 4 * (5 / 3 - Math.PI / 2) * 0.5 ** 3;
+    for (const order of [
+      ["first", "second"],
+      ["second", "first"],
+    ]) {
+      const { parts, run: result } = run(
+        ["first", "second"],
+        block("first", [0, 0, 0], [20, 10, 10]),
+        block("second", [5, 0, 0], [25, 10, 12]),
+        block("tool", [8, 2, 4], [12, 6, 30]),
+        `const floor = qParallelPlanes(qCreatedBy(id + "tool", EntityType.FACE), vector(0, 0, 1), true);`,
+        cut(order),
+        `println("floors " ~ size(evaluateQuery(context, floor)) ~ " " ~ size(evaluateQuery(context, qCreatedBy(id + "tool", EntityType.FACE))) ~ " " ~ size(evaluateQuery(context, qCreatedBy(id + "cut", EntityType.FACE))) ~ " 0");
+         opFillet(context, id + "round", { "entities" : qLoopEdges(floor), "radius" : 0.5 * millimeter });`,
+      );
+      const floors = result.features.at(-1)!.console.find((text) => text.startsWith("floors"));
+      expect(floors?.trim()).toBe("floors 2 10 0 0");
+      expect(parts["first"]![1]! - pocketed).toBeCloseTo(added, 2);
+      expect(parts["second"]![1]! - second).toBeCloseTo(added, 2);
+    }
+  });
+
+  it("keeps the makers of a space inside two parts", () => {
+    const { parts, run: result } = run(
+      ["first", "second"],
+      block("first", [0, 0, 0], [20, 10, 10]),
+      block("second", [5, 0, 0], [25, 10, 12]),
+      block("tool", [8, 2, 2], [12, 6, 6]),
+      cut(["first", "second"]),
+      `println("inside " ~ size(evaluateQuery(context, qCreatedBy(id + "tool", EntityType.FACE))) ~ " " ~ size(evaluateQuery(context, qCreatedBy(id + "tool", EntityType.EDGE))) ~ " 0 0");`,
+    );
+    expect(parts["first"]).toEqual([1, 1936, 12, 1]);
+    expect(parts["second"]).toEqual([1, 2336, 12, 1]);
+    const inside = result.features.at(-1)!.console.find((text) => text.startsWith("inside"));
+    expect(inside?.trim()).toBe("inside 12 24 0 0");
+  });
+
+  it("stops where a part would cut itself", () => {
+    const result = studio.run([
+      {
+        body: [
+          block("first", [0, 0, 0], [10, 10, 10]),
+          block("tool", [5, 2, 2], [15, 5, 5]),
+          cut(["first", "tool"], "SUBTRACT_COMPLEMENT"),
+        ].join("\n"),
+      },
+    ]);
+    expect(result.features.at(-1)!.fault?.message).toMatch(/part with itself/);
   });
 
   it("drills one hole through overlapping parts", () => {

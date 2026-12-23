@@ -82,15 +82,13 @@ export function cutEach(
     }),
   );
   const found = new ShapeSet<Shape[]>(oc);
-  /** A tool's face ends up in every part it cut. */
+  /** A tool's face ends up in every part it cut: one image for each, even where it's the same. */
   const images = (shape: Shape): Shape[] => {
     const before = found.get(shape);
     if (before) return before;
-    const seen = new ShapeSet<true>(oc);
     const out = cuts
       .filter(({ by }) => by.some((tool) => parts.get(tool)!.has(shape)))
-      .flatMap(({ history }) => imagesOf(history, shape))
-      .filter((image) => !seen.has(image) && (seen.set(image, true), true));
+      .flatMap(({ history }) => imagesOf(history, shape));
     found.set(shape, out);
     return out;
   };

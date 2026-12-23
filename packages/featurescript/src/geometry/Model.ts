@@ -573,7 +573,11 @@ export function replaceBodies(
       // fillet and chamfer report every edge and face they don't touch as deleted.
       if (history.deleted(entity.shape) && !present.has(entity.shape)) continue;
       const allModified = history.modified(entity.shape).filter((shape) => inAnyResult.has(shape));
-      const modified = allModified.filter((shape) => present.has(shape));
+      // A tool's face that's unchanged in several parts is listed once for each.
+      const modified = allModified.filter(
+        (shape, i) =>
+          present.has(shape) && !allModified.slice(0, i).some((before) => before.IsSame(shape)),
+      );
       for (const shape of modified.length ? modified : [entity.shape]) {
         cameFrom(shape, entity);
         carryOn(shape, entity);

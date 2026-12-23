@@ -466,6 +466,8 @@ export const GEOMETRY_BUILTINS = {
     let shared: { shape: Shape; history: History } | null = null;
     if (operation === "SUBTRACTION" || operation === "SUBTRACT_COMPLEMENT") {
       if (targets.length === 0) return regenError(call, "BOOLEAN_NEED_ONE_SOLID");
+      if (targets.some((target) => tools.includes(target)))
+        return call.unsupported("Cutting a part with itself is not supported locally yet.");
       // SUBTRACT_COMPLEMENT removes what's outside the tools' union: each target keeps only its
       // common part with them, and its id.
       const by = tools.map((body) => body.shape);
