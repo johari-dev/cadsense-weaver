@@ -667,6 +667,7 @@ export const HOLE_BUILTINS = {
       consumed: cut.cut,
       keepIds: cut.cut,
       results: pieces.map((piece) => ({ ...piece, bodyType: "SOLID" as const })),
+      boolean: "cut",
       history,
       historyFor,
       createdBy: idOf(id),

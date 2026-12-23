@@ -1,6 +1,7 @@
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
 import {
+  commonOf,
   fromList,
   planeFacing,
   seamEdges,
@@ -57,11 +58,14 @@ export interface Entity {
   readonly createdBy: readonly string[];
   /**
    * Its other creators, per std's `qCreatedBy`: a split piece is also created by the split (and its
-   * original's creator), and a merged entity by every merged entity's creators and the merge. A cut
-   * that splits a face isn't its creator, as recorded in Onshape.
+   * original's creator), and a merged entity by every merged entity's creators and the merge. That's
+   * for features that split; a cut that splits a face isn't its creator, as recorded in Onshape.
    */
   readonly alsoCreatedBy?: readonly (readonly string[])[];
-  /** Cuts that split this edge or vertex. Whether Onshape counts them as creators isn't recorded. */
+  /**
+   * Booleans that split it where it isn't recorded whether Onshape counts them as its creators: a
+   * cut that split an edge, a rib across a face, a pattern's copy of a slot.
+   */
   readonly splitBy?: readonly (readonly string[])[];
   readonly construction: boolean;
   readonly sketch: SketchOrigin | null;
@@ -139,6 +143,15 @@ function flatNormal(oc: Oc, face: Shape): readonly [number, number, number] | nu
   if (surfaceKind(surface) !== "Plane") return null;
   const [x, y, z] = planeFacing(surface.Plane());
   return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
+}
+
+/** Whether a flat face lies in another, larger one of the same plane. */
+function liesWithin(oc: Oc, face: Shape, other: Shape): boolean {
+  const [area, larger] = [areaOf(oc, face), areaOf(oc, other)];
+  if (area >= larger * (1 - 1e-9)) return false;
+  const shared = subShapes(oc, commonOf(oc, face, other).Shape(), "FACE");
+  const covered = shared.reduce((sum, piece) => sum + areaOf(oc, piece), 0);
+  return covered >= area * (1 - 1e-6);
 }
 
 const areaOf = (oc: Oc, face: Shape): number => {
@@ -391,6 +404,8 @@ interface Replacement {
    * identity), or the earliest in `keepIds` that contributes at all (union keeps the first tool's).
    */
   readonly keepIdBy?: "most" | "earliest";
+  /** Which boolean it is, if it's one; `common` also keeps what lies in the tools. */
+  readonly boolean?: "join" | "cut" | "common" | "pattern";
   /** Result body shapes; a moved mate connector brings its moved frame. */
   readonly results: readonly {
     readonly shape: Shape;
@@ -557,11 +572,14 @@ export function replaceBodies(
     wasSplit: boolean,
     createdBy: readonly string[],
   ): Pick<Entity, "alsoCreatedBy" | "splitBy"> => {
-    const cut = wasSplit && replacement.pieceOf !== undefined && sources[0]?.type !== "BODY";
-    const split = wasSplit && !cut;
+    const type = sources[0]?.type;
+    const byBoolean = wasSplit && replacement.boolean !== undefined && type !== "BODY";
+    const split = wasSplit && !byBoolean;
     const splitBy = [
       ...sources.flatMap((source) => source.splitBy ?? []),
-      ...(cut && sources[0]?.type !== "FACE" ? [replacement.createdBy] : []),
+      ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
+        ? [replacement.createdBy]
+        : []),
     ];
     const creators =
       sources.length > 1 || split
@@ -605,35 +623,36 @@ export function replaceBodies(
      * floor face the other way from the tool's.
      */
     const facesOn = (shape: Shape, source: Entity) => {
+      const { boolean } = replacement;
+      if (boolean !== "join" && boolean !== "cut") return true;
       if (source.type !== "FACE" || shape.IsSame(source.shape)) return true;
       const face = asFacing.get(shape);
       if (!face) return true;
       const [a, b] = [flatNormal(oc, face), flatNormal(oc, source.shape)];
       if (!a || !b) return true;
-      const tool = replacement.pieceOf !== undefined && !kept(source.body);
+      const tool = boolean === "cut" && !kept(source.body);
       return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0 !== tool;
     };
     /**
-     * Flat faces that add nothing where parts are joined: they lie within a larger one that goes on
-     * just as it was, like the bottom of a boss that runs through its plate. As recorded in Onshape,
-     * their feature isn't the larger face's creator.
+     * Flat faces that add nothing where parts are joined: they lie within a larger one, like the
+     * bottom of a boss that runs through its plate. As recorded in Onshape, their feature isn't the
+     * larger face's creator.
      */
     const within = new Set<string>();
-    if (replacement.pieceOf === undefined && replacement.consumed.length > 1) {
+    if (replacement.boolean === "join") {
       const joined = new ShapeSet<Entity[]>(oc);
       for (const entity of old)
         if (entity.type === "FACE") {
-          const modified = replacement.history.modified(entity.shape);
+          const modified = historyFor(entity).modified(entity.shape);
           for (const shape of modified.length ? modified : [entity.shape])
             if (present.has(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
         }
       for (const face of faces) {
-        const sources = joined.get(face) ?? [];
+        const sources = (joined.get(face) ?? []).filter((source) => facesOn(face, source));
         if (sources.length < 2 || !flatNormal(oc, face)) continue;
-        const whole = areaOf(oc, face);
-        const areas = sources.map((source) => areaOf(oc, source.shape) / whole);
-        if (!areas.some((area) => Math.abs(area - 1) < 1e-9)) continue;
-        sources.forEach((source, i) => areas[i]! < 1 - 1e-9 && within.add(source.id));
+        for (const source of sources)
+          if (sources.some((other) => liesWithin(oc, source.shape, other.shape)))
+            within.add(source.id);
       }
     }
     // New sub-shape -> the old entities it continues (itself or modified, not generated).

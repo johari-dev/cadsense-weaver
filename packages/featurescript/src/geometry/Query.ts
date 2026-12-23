@@ -363,12 +363,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         ).length
       )
         return env.unsupported(
-          `Whether Onshape counts the edges ${joined(locatedId("featureId"))} split as its own isn't known. Pick the edges of its faces instead.`,
+          `Whether Onshape counts what ${joined(locatedId("featureId"))} split as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
         );
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
       return all(
         (entity) =>
-          [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some(made) &&
+          [
+            entity.createdBy,
+            ...(entity.alsoCreatedBy ?? []),
+            // Outside a replay, the likeliest answer.
+            ...(env.pick === undefined ? (entity.splitBy ?? []) : []),
+          ].some(made) &&
           (entityType === null || entity.type === entityType),
       );
     }

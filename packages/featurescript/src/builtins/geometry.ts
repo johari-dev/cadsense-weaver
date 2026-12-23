@@ -541,6 +541,7 @@ export const GEOMETRY_BUILTINS = {
       results: done.results.map((result) => ({ ...result, bodyType: "SOLID" as const })),
       history: done.history,
       ...(parts ? { historyFor: parts.historyFor } : {}),
+      boolean: operation === "UNION" ? "join" : operation === "SUBTRACTION" ? "cut" : "common",
       createdBy: idOf(id),
     }).state;
     return undefined;

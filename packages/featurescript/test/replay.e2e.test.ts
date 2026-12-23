@@ -2280,6 +2280,79 @@ export const third = function(context is Context, id is Id) { println(getVariabl
           rounded("Round_1", "0.5 mm", 'qCreatedBy(makeId("Slot_2"), EntityType.EDGE)'),
         ]),
       ),
-    ).toMatch(/edges Slot_2 split/);
+    ).toMatch(/what Slot_2 split/);
+  });
+
+  it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {
+    const body = (id: string, sketchId: string) =>
+      made("SWEPT_BODY", "BODY", `${id}/opExtrude`, sides(sketchId));
+    const cap = (id: string, sketchId: string) =>
+      made("CAP_FACE", "FACE", `${id}/opExtrude`, { ...sides(sketchId), isStart: false });
+    const facesOf = (result: ReturnType<typeof replay>, id: string) => {
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === id),
+      ).length;
+    };
+
+    // Turned right over, about an edge.
+    const turned = [
+      ...block,
+      feature("Turn_1", "transform", [
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        choice("transformType", "TransformType", "ROTATION"),
+        written("transformAxis", 'sketchEntityQuery(makeId("Block_1"), EntityType.EDGE, "s1")'),
+        amount("angle", "180 deg"),
+        flag("oppositeDirection", false),
+        flag("makeCopy", false),
+      ]),
+    ];
+    expect(facesOf(replay(turned), "Block_2")).toBe(6);
+    expect(facesOf(replay(turned), "Turn_1")).toBe(0);
+    const onTop = replay([
+      ...turned,
+      sketch("On_1", cap("Block_2", "Block_1"), [circle("dot", [10, 10], 2)]),
+      extrude("On_2", regionsOf("On_1"), "5 mm", "NEW"),
+    ]);
+    expect(onTop.last.status, why(onTop)).toBe("OK");
+
+    // What two blocks share: the second one's sides are its own.
+    const shared = [
+      ...block,
+      rectangle("Both_1", TOP, [5, -5], [15, 25]),
+      extrude("Both_2", regionsOf("Both_1"), "8 mm", "INTERSECT", [body("Block_2", "Block_1")]),
+    ];
+    const wall = made("SWEPT_FACE", "FACE", "Both_2/opExtrude", from(curve("Both_1", "s2")));
+    const onWall = replay([...shared, sketch("On_1", wall, [circle("dot", [0, 4], 1)])]);
+    expect(onWall.run.features.at(-2)!.status).toBe("OK");
+    expect(onWall.last.status, why(onWall)).toBe("OK");
+
+    // An arm covers 100 mm2 of a top that grows by 100 mm2 where the next block joins it.
+    const spliced = replay([
+      rectangle("B_1", TOP, [40, 0], [50, 20]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "NEW"),
+      rectangle("Arm_1", cap("B_2", "B_1"), [30, 5], [50, 15]),
+      extrude("Arm_2", regionsOf("Arm_1"), "5 mm", "ADD", [body("B_2", "B_1")]),
+      rectangle("A_1", TOP, [0, 0], [40, 20]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "ADD", [body("B_2", "B_1")]),
+    ]);
+    // Its own end and the four faces that run on into the other block.
+    expect(facesOf(spliced, "B_2")).toBe(5);
+    expect(facesOf(spliced, "A_2")).toBe(5);
+
+    // Whether a rib across a face counts as the maker of its two halves isn't recorded.
+    const rib = [
+      ...block,
+      rectangle("Rib_1", cap("Block_2", "Block_1"), [10, 0], [15, 20]),
+      extrude("Rib_2", regionsOf("Rib_1"), "5 mm", "ADD", [body("Block_2", "Block_1")]),
+    ];
+    expect(facesOf(replay(rib), "Block_2")).toBe(7);
+    const adjacent = `qAdjacent(qCreatedBy(makeId("Rib_2"), EntityType.FACE), AdjacencyType.EDGE, EntityType.EDGE)`;
+    expect(why(replay([...rib, rounded("Round_1", "0.5 mm", adjacent)]))).toMatch(
+      /what Rib_2 split/,
+    );
   });
 });
