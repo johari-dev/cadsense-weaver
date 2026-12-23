@@ -1095,6 +1095,269 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(y).toBeCloseTo(12.5, 6);
   });
 
+  it("chamfers a round hole's mouth in a cylinder by offsetting both faces", () => {
+    // The cylinder lies along y, and the hole goes in along z.
+    const log = [
+      sketch("Log_1", FRONT, [circle("log", [0, 0], 16)]),
+      feature("Log_2", "extrude", [
+        ...extrude("Log_2", wholeSketch("Log_1"), "60 mm", "NEW").parameters,
+        flag("symmetric", true),
+      ]),
+    ];
+    const logBody = made("SWEPT_BODY", "BODY", "Log_2/opExtrude", from(curve("Log_1", "log")));
+    const logWall = made("SWEPT_FACE", "FACE", "Log_2/opExtrude", from(curve("Log_1", "log")));
+    const bore = extrude("Bore_2", wholeSketch("Bore_1"), "30 mm", "REMOVE", [logBody]);
+    const parts = [
+      ...log,
+      sketch("Bore_1", TOP, [circle("bore", [0, 0], 2.666785)]),
+      {
+        ...bore,
+        parameters: bore.parameters.map((parameter) =>
+          parameter.parameterId === "oppositeDirection"
+            ? flag("oppositeDirection", false)
+            : parameter,
+        ),
+      },
+    ];
+    const mouth = made("INTERSECT", "EDGE", "Bore_2/boolean/opBoolean", {
+      derivedFrom: [
+        logWall,
+        made("SWEPT_FACE", "FACE", "Bore_2/opExtrude", from(curve("Bore_1", "bore"))),
+      ],
+    });
+    const plain = replay(parts);
+    const result = replay([
+      ...parts,
+      feature("Chamfer_1", "chamfer", [
+        picks("entities", mouth),
+        choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+        choice("chamferType", "ChamferType", "EQUAL_OFFSETS"),
+        amount("width", "0.8 mm"),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(result.last.status, why(result)).toBe("OK");
+    expect(result.faces).toBe(plain.faces + 1);
+    // From the construction worked out apart from the engine, by summing over the angle round the
+    // hole: the offset faces cross 0.8 mm in from both, and each foot is square below that.
+    const oc = result.run.oc!;
+    const volume = ({ run }: ReturnType<typeof replay>) => {
+      const props = new oc.GProp_GProps();
+      for (const { type, bodyType, shape } of run.geometry!.entities.values())
+        if (type === "BODY" && bodyType === "SOLID")
+          oc.BRepGProp.VolumeProperties(shape, props, 1e-9, false, false);
+      return props.Mass() * 1e9;
+    };
+    expect(volume(plain) - volume(result)).toBeCloseTo(7.4425, 2);
+    const slope = [...result.run.geometry!.entities.values()].find(
+      (entity) => entity.type === "FACE" && entity.createdBy[0] === "Chamfer_1",
+    )!;
+    const area = new oc.GProp_GProps();
+    oc.BRepGProp.SurfaceProperties(slope.shape, area, 1e-9, false);
+    expect(area.Mass() * 1e6).toBeCloseTo(23.4311, 3);
+    // Points on the new face are found on it again, all round.
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(slope.shape), true);
+    const { UMin, UMax, VMin, VMax } = oc.BRepTools.UVBounds(oc.TopoDS.Face(slope.shape));
+    for (let i = 0; i < 40; i++) {
+      const on = surface.Value(UMin + ((UMax - UMin) * (i + 0.3)) / 40, (VMin + VMax) / 2);
+      const back = new oc.BRepExtrema_DistShapeShape();
+      back.LoadS1(new oc.BRepBuilderAPI_MakeVertex(on).Vertex());
+      back.LoadS2(slope.shape);
+      back.Perform(new oc.Message_ProgressRange());
+      expect(back.Value(), `point ${i}`).toBeLessThan(1e-7);
+      back.delete();
+    }
+  });
+
+  it("stops at a hole mouth's chamfer wider than the wall, or one its cut would miss", () => {
+    const wide = (width: string, angle: number) => {
+      // A 2 mm wall leaning by `angle`, with a round hole straight through.
+      const lean = Math.tan((angle * Math.PI) / 180);
+      const wall = [
+        sketch("Wall_1", FRONT, [
+          line("w1", [-20, -20 * lean], [20, 20 * lean]),
+          line("w2", [20, 20 * lean], [20, 20 * lean + 2]),
+          line("w3", [20, 20 * lean + 2], [-20, -20 * lean + 2]),
+          line("w4", [-20, -20 * lean + 2], [-20, -20 * lean]),
+        ]),
+        feature("Wall_2", "extrude", [
+          ...extrude("Wall_2", wholeSketch("Wall_1"), "40 mm", "NEW").parameters,
+          flag("symmetric", true),
+        ]),
+      ];
+      const names = ["w1", "w2", "w3", "w4"].map((name) => curve("Wall_1", name));
+      const wallBody = made("SWEPT_BODY", "BODY", "Wall_2/opExtrude", from(...names));
+      const bore = extrude("Bore_2", wholeSketch("Bore_1"), "60 mm", "REMOVE", [wallBody]);
+      const mouth = made("INTERSECT", "EDGE", "Bore_2/boolean/opBoolean", {
+        derivedFrom: [
+          made("SWEPT_FACE", "FACE", "Wall_2/opExtrude", from(curve("Wall_1", "w3"))),
+          made("SWEPT_FACE", "FACE", "Bore_2/opExtrude", from(curve("Bore_1", "bore"))),
+        ],
+      });
+      return replay([
+        ...wall,
+        sketch("Bore_1", TOP, [circle("bore", [0, 0], 3)]),
+        { ...bore, parameters: [...bore.parameters, flag("symmetric", true)] },
+        feature("Chamfer_1", "chamfer", [
+          picks("entities", mouth),
+          choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+          choice("chamferType", "ChamferType", "EQUAL_OFFSETS"),
+          amount("width", width),
+          flag("tangentPropagation", true),
+        ]),
+      ]);
+    };
+    for (const [width, angle] of [
+      ["3 mm", 10],
+      ["0.2 mm", 10],
+    ] as const)
+      expect(why(wide(width, angle)), width).toMatch(/can't be done locally at this width/);
+  });
+
+  it("finds an edge split twice when only one of the first pieces was split again", () => {
+    // A disc's rim, cut at 270 degrees and at 90, leaves two arcs; OpenCascade's own start at 0
+    // cuts the right one once more. A third notch, from 156.4 to 162.5 degrees, cuts the left one.
+    const notch = (name: string, a: readonly [number, number], b: readonly [number, number]) => [
+      rectangle(`${name}_1`, TOP, a, b),
+      extrude(`${name}_2`, wholeSketch(`${name}_1`), "10 mm", "REMOVE", [roundBody]),
+    ];
+    const roundBody = made(
+      "SWEPT_BODY",
+      "BODY",
+      "Round_2/opExtrude",
+      from(curve("Round_1", "rim")),
+    );
+    const round = [
+      sketch("Round_1", TOP, [circle("rim", [0, 0], 20)]),
+      extrude("Round_2", wholeSketch("Round_1"), "-10 mm", "NEW"),
+      ...notch("South", [-2, -25], [2, -17]),
+      ...notch("North", [-2, 17], [2, 25]),
+    ];
+    const pieceOf = (cutBy: string, derivedFrom: Saved, told: Saved) =>
+      made("SPLIT", "EDGE", `${cutBy}_2/boolean/opBoolean`, {
+        derivedFrom,
+        disambiguationData: [told],
+      });
+    const rimEdge = made("CAP_EDGE", "EDGE", "Round_2/opExtrude", {
+      ...from(curve("Round_1", "rim")),
+      isStart: true,
+    });
+    const half = pieceOf("North", rimEdge, { disambiguationType: "ORDER", order: 1 });
+    const northWall = made("COPY", "FACE", "North_2/boolean/opBoolean", {
+      derivedFrom: made("SWEPT_FACE", "FACE", "North_2/opExtrude", from(curve("North_1", "s4"))),
+    });
+    const beside = { disambiguationType: "TOPOLOGY", entities: [northWall] };
+    const bevel = (edge: Saved) =>
+      feature("Chamfer_1", "chamfer", [
+        picks("entities", edge),
+        choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+        choice("chamferType", "ChamferType", "EQUAL_OFFSETS"),
+        amount("width", "0.1 mm"),
+        flag("tangentPropagation", true),
+      ]);
+    const west = [...round, ...notch("West", [-25, 6], [-15, 8])];
+    const plain = replay(west);
+    const result = replay([...west, bevel(pieceOf("West", half, beside))]);
+    expect(result.last.status, why(result)).toBe("OK");
+    // The arc from the north notch to the west one: 95.74 to 156.42 degrees.
+    const arc = Math.PI - Math.asin(8 / 20) - (Math.PI / 2 + Math.asin(2 / 20));
+    const taken = plain.volumes[0]! - result.volumes[0]!;
+    expect(taken / ((0.1 ** 2 / 2) * (20 - 0.1 / 3) * arc)).toBeCloseTo(1, 1);
+    // A slot across both arcs leaves either to be piece number one.
+    const across = [...round, ...notch("Across", [-25, 6], [25, 8])];
+    expect(why(replay([...across, bevel(pieceOf("Across", half, beside))]))).toMatch(
+      /only by its ORDER/,
+    );
+  });
+
+  it("holds a sketch to a half circle's ends seen edge on, which are its outermost points too", () => {
+    const rim = made("CAP_EDGE", "EDGE", "Half_2/opExtrude", {
+      ...from(curve("Half_1", "bow")),
+      isStart: false,
+    });
+    const held = (which: "start" | "end") => ({
+      entityId: `held.${which}`,
+      constraintType: "PROJECTED",
+      parameters: [
+        {
+          btType: "BTMParameterString-149",
+          parameterId: "localFirst",
+          value: `span.${which}`,
+        } satisfies ParameterJson,
+        picks("externalSecond", rim),
+      ],
+    });
+    const result = replay([
+      sketch("Half_1", TOP, [
+        {
+          ...line("bow", [0, 0], [0, 0]),
+          startParam: 0,
+          endParam: Math.PI,
+          geometry: circle("bow", [0, 0], 10).geometry,
+        },
+        line("chord", [-10, 0], [10, 0]),
+      ]),
+      extrude("Half_2", wholeSketch("Half_1"), "10 mm", "NEW"),
+      sketch("Side_1", FRONT, [line("span", [-10, 10], [10, 10])], [held("start"), held("end")]),
+    ]);
+    expect(result.last.status, why(result)).toBe("OK");
+  });
+
+  it("holds a sketch to a circle seen edge on, and turns a plane about a line's middle", () => {
+    const rim = made("CAP_EDGE", "EDGE", "Post_2/opExtrude", {
+      ...from(curve("Post_1", "round")),
+      isStart: false,
+    });
+    const reference = (parameterId: string, value: string): ParameterJson => ({
+      btType: "BTMParameterString-149",
+      parameterId,
+      value,
+    });
+    const end = (which: "start" | "end") => ({
+      entityId: `held.${which}`,
+      constraintType: "PROJECTED",
+      parameters: [reference("localFirst", `span.${which}`), picks("externalSecond", rim)],
+    });
+    // From the left of the rim to the right.
+    const result = replay([
+      sketch("Post_1", TOP, [circle("round", [0, 0], 10)]),
+      extrude("Post_2", wholeSketch("Post_1"), "10 mm", "NEW"),
+      sketch("Side_1", FRONT, [line("span", [-10, 10], [10, 10])], [end("start"), end("end")]),
+      feature("Tilted_1", "cPlane", [
+        picks("entities", curve("Side_1", "span")),
+        choice("cplaneType", "CPlaneType", "LINE_ANGLE"),
+        amount("angle", "30 deg"),
+        amount("offset", "25 mm"),
+        flag("oppositeDirection", false),
+        flag("flipAlignment", false),
+        flag("flipNormal", false),
+        amount("width", "150 mm"),
+        amount("height", "150 mm"),
+      ]),
+    ]);
+    expect(["OK", "INFO"], why(result)).toContain(result.last.status);
+    const oc = result.run.oc!;
+    const entities = [...result.run.geometry!.entities.values()];
+    const ends = entities
+      .filter(
+        ({ type, sketch: drawn }) => type === "VERTEX" && drawn?.entityId?.startsWith("span."),
+      )
+      .map(({ shape }) => oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape)))
+      .map((point) => [point.X(), point.Y(), point.Z()].map((c) => c * 1000))
+      .toSorted((a, b) => a[0]! - b[0]!);
+    expect(ends).toEqual(
+      [-10, 10].map((x) => [expect.closeTo(x, 6), expect.closeTo(0, 6), expect.closeTo(10, 6)]),
+    );
+    const plane = entities.find(
+      ({ type, createdBy }) => type === "FACE" && createdBy[0] === "Tilted_1",
+    )!;
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.SurfaceProperties(plane.shape, props, false, false);
+    const middleOfPlane = props.CentreOfMass();
+    expect(middleOfPlane.X() * 1000).toBeCloseTo(0, 6);
+    expect(middleOfPlane.Z() * 1000).toBeCloseTo(10, 6);
+  });
+
   it("stops where what Onshape does isn't known, instead of doing something like it", () => {
     const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
       ...one,

@@ -123,6 +123,12 @@ const WALL = 1e-7;
  * their sum: it gives a cone's middle beside its axis, and 0.016% less area than the cone has.
  */
 const FACE_AREA = 2e-4;
+/**
+ * The same for a face Onshape has as a spline: one it fits through a few exact points. Recorded
+ * chamfers stray up to 4.3 um between those, which took 0.07% off a face measured apart from the
+ * parts replayed here.
+ */
+const SPLINE_AREA = 1e-3;
 
 const areaOf = (body: Body) => body.faces.reduce((sum, face) => sum + Number(face[1]), 0);
 /** What differs between two solids, or null. */
@@ -147,7 +153,9 @@ function solidDifference(ours: Body, theirs: Body): string | null {
   const { missing } = unmatched(ours.faces, theirs.faces, ([, a, ...p], [, b, ...q]) => {
     const [at, there] = [p, q].map((row) => row.filter((x) => typeof x === "number"));
     return (
-      Math.abs(Number(a) - Number(b)) <= FACE_AREA * Number(b) && samePlace(at!, there!, 5 * LENGTH)
+      Math.abs(Number(a) - Number(b)) <=
+        (q[0] === "SPLINE" ? SPLINE_AREA : FACE_AREA) * Number(b) &&
+      samePlace(at!, there!, 5 * LENGTH)
     );
   });
   return missing.length ? `${missing.length} faces of another size or in another place` : null;

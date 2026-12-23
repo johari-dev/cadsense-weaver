@@ -212,11 +212,34 @@ export function piercings(oc: Oc, plane: SketchPlane, entity: Entity): Vec2[] | 
   });
 }
 
-/** An edge's ends, dropped onto the plane. */
+/**
+ * An edge's ends, dropped onto the plane. A circle seen edge on is a line there, whose ends are the
+ * circle's outermost points; a whole one has no ends of its own, only OpenCascade's start.
+ */
 export function projectedEnds(oc: Oc, plane: SketchPlane, entity: Entity): Vec2[] {
-  return subShapes(oc, entity.shape, "VERTEX").map((vertex) =>
-    flat(plane, xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)))),
-  );
+  const own = oc.BRep_Tool.IsClosed(entity.shape)
+    ? []
+    : subShapes(oc, entity.shape, "VERTEX").map((vertex) =>
+        flat(plane, xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)))),
+      );
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
+  if (curveKind(curve) !== "Circle") return own;
+  const position = curve.Circle().Position();
+  const [x, y, z] = [position.XDirection(), position.YDirection(), position.Direction()].map(
+    xyz,
+  ) as unknown as [Vec3, Vec3, Vec3];
+  if (Math.abs(dot(z, plane.normal)) > ZERO_ANGLE) return own;
+  const out = cross(z, plane.normal);
+  const turn = 2 * Math.PI;
+  const outermost = [1, -1].flatMap((way) => {
+    let angle = Math.atan2(way * dot(out, y), way * dot(out, x));
+    while (angle < curve.FirstParameter() - ZERO_ANGLE) angle += turn;
+    return angle <= curve.LastParameter() + ZERO_ANGLE
+      ? [flat(plane, xyz(curve.Value(angle)))]
+      : [];
+  });
+  // A half circle's ends are its outermost points too.
+  return [...own, ...outermost.filter((p) => own.every((q) => apart(p, q) > ZERO_LENGTH))];
 }
 
 /** How far apart two pieces of flat geometry of one kind are; infinite for different kinds. */
