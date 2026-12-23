@@ -142,9 +142,9 @@ export function approach(from: CadCamera, goal: CadCamera, share: number): CadCa
   };
 }
 
-/** Whether the two draw the same picture to within a small part of a pixel. */
+/** Whether the two draw the same picture to within about a quarter of a pixel. */
 export function looksSame(a: CadCamera, b: CadCamera): boolean {
-  const near = 1e-5;
+  const near = 1e-4;
   return (
     Math.abs(Math.sin((a.azimuth - b.azimuth) / 2)) < near &&
     Math.abs(a.elevation - b.elevation) < near &&

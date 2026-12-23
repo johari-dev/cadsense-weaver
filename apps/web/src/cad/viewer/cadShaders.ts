@@ -144,7 +144,6 @@ in vec3 facing;
 flat in vec4 base;
 flat in float state;
 uniform vec3 eye;
-uniform mat4 viewProjection;
 out vec4 result;
 void main() {
   cut();
@@ -153,15 +152,12 @@ void main() {
   if (dot(n, v) < 0.0) n = -n;
 #ifdef SECTION
   // Seeing the inside of a closed part means the line of sight came in through the cut, so the
-  // cut face is what belongs here.
-  gl_FragDepth = gl_FragCoord.z;
+  // cut face is what belongs here. The renderer gives it its depth afterwards.
   float reach = (plane.w - dot(eye, plane.xyz)) / dot(world - eye, plane.xyz);
   if (!gl_FrontFacing && reach > 0.0 && reach < 1.0) {
     at = eye + (world - eye) * reach;
     n = plane.xyz;
     color = mix(color, ${color(look.section.color)}, ${float(look.section.mix)});
-    vec4 clip = viewProjection * vec4(at, 1.0);
-    gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
   }
 #endif
   result = dithered(lit(color, at, n, v), base.a);
@@ -227,6 +223,21 @@ void main() {
 uniform vec3 color;
 out vec4 result;
 void main() { cut(); result = vec4(color, 1.0); }`,
+    ],
+    /** Only the depth of a section's plane, near the model. */
+    cut: [
+      `${HEAD}
+uniform mat4 viewProjection;
+uniform vec3 center;
+uniform vec3 across;
+uniform vec3 along;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  gl_Position = viewProjection * vec4(center + across * corner.x + along * corner.y, 1.0);
+}`,
+      `${HEAD}
+out vec4 result;
+void main() { result = vec4(0.0); }`,
     ],
     floor: [
       `${HEAD}

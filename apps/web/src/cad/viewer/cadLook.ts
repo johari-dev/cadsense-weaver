@@ -72,6 +72,8 @@ export const CAD_LOOK: CadLook = {
     { direction: [-7, -3, 2.5], color: "#e4ecff", power: 0.8, size: 0.29 },
     { direction: [6, -5, 2], color: "#fff0dd", power: 0.5, size: 0.15 },
     { direction: [2, 7, 2], color: "#c3d3ff", power: 0.45, size: 0.25 },
+    // Only undersides see this one. Without it a view from below is black.
+    { direction: [0, 0, -1], color: "#aab6cc", power: 1, size: 2 },
   ],
   ambient: { color: "#c8d0e0", power: 0.12 },
   exposure: 0.92,
