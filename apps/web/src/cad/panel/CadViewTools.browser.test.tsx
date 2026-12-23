@@ -32,11 +32,9 @@ import blockUrl from "../store/fixtures/block.cadm?url";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
-// Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
-// unit, or stay after their model is gone; a click that measures also edits; measuring goes on where
-// nothing can turn it off; editing is not connected, so a size typed on the model never reaches the
-// draft; the panel and the editing layer lie over each other's buttons; undo ignores the model;
-// nothing warns about a hole that landed elsewhere.
+// Failures these guard against: numbers are wrong, in the wrong unit or stay after their model is gone;
+// a click measures and edits, or neither; a typed size never reaches the draft; controls cover each
+// other; undo ignores the model; measuring cannot be turned off; a misplaced hole gets no warning.
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
@@ -254,7 +252,7 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
       { _tag: "ready-to-merge", problems: [] },
       {
         batchId: CadBatchId.make(batchId),
-        featureIds: { "hole-4": OnshapeFeatureId.make("plate") },
+        featureIds: { [OnshapeFeatureId.make("hole-4")]: OnshapeFeatureId.make("plate") },
       },
     ),
   });
