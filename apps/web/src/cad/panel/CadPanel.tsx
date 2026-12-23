@@ -424,14 +424,19 @@ function OpenedPartStudio(props: {
         ) : null}
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
-        {/* Only what is in it takes clicks: its margins lie over the editing toolbar. */}
-        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2">
+        {/* Sits above the editing toolbar. Only what is in it takes clicks: its box can lie over that. */}
+        <div
+          className={cn(
+            "flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2",
+            toolbar && draft !== null && "mb-11",
+          )}
+        >
           <ModelNote phase={phase} source={source} />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
           {toolbar && measuring && viewer !== null ? (
-            <p role="status" className={cn(NOTE_CLASS, "mb-11")}>
+            <p role="status" className={NOTE_CLASS}>
               <T>Click one or two faces or edges. Curves are approximate.</T>
             </p>
           ) : null}
@@ -440,8 +445,7 @@ function OpenedPartStudio(props: {
           draft !== null &&
           draft.operations.length > 0 &&
           phase === "live" ? (
-            // Clear of the editing toolbar, which shows only without a batch.
-            <p className={cn(NOTE_CLASS, batch === null && "mb-11", "text-muted-foreground")}>
+            <p className={cn(NOTE_CLASS, "text-muted-foreground")}>
               <T>The model does not show your changes yet.</T>
             </p>
           ) : null}

@@ -101,6 +101,7 @@ const StandInEditLayer = ({ readOnly }: CadEditSlotProps) => (
 
 /** The panel as it ships, with the stand-in in the viewer's slot. */
 function fillSlots(): Disposable {
+  usePhase.setState({ phase: "live" });
   const shipped = { ...cadPanelSlots };
   Object.assign(cadPanelSlots, {
     Model: StandInModel,
@@ -991,9 +992,14 @@ it("lists everything a change does", async () => {
     .toMatchTextContent(/0\.250 in.*Suppressed.*Other settings changed/);
 });
 
-it.each([NARROW, WIDE] as const)(
-  "leaves the editing toolbar clickable under a note about pending changes, %i px",
-  async (width) => {
+it.each([
+  [NARROW, "live", "The model does not show your changes yet."],
+  [WIDE, "live", "The model does not show your changes yet."],
+  [NARROW, "failed", "The model could not be shown. Your draft is safe."],
+  [WIDE, "failed", "The model could not be shown. Your draft is safe."],
+] as const)(
+  "leaves the editing toolbar clickable under a note, %i px, model %s",
+  async (width, phase, note) => {
     using _environment = installFakeEnvironment([threads[width]]);
     using _slots = fillSlots();
     const pressed = vi.fn();
@@ -1008,7 +1014,8 @@ it.each([NARROW, WIDE] as const)(
     });
     using _cad = installFakeCad({ draft });
     await using _app = await openPanel(width);
-    await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+    await act(() => usePhase.setState({ phase }));
+    await expect.element(page.getByText(note)).toBeVisible();
     await button("Undo").click({ timeout: 5_000 });
     expect(pressed).toHaveBeenCalledOnce();
   },
