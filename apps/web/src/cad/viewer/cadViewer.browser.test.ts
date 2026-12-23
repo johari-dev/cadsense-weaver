@@ -447,7 +447,8 @@ it("does not see a block's edges through the thin sheet in front of it", async (
     { x: 212, y: 160 },
     { x: 190, y: 160 },
   ];
-  // Thinner than a pixel, which is 0.17 mm wide there.
+  // Thinner than a pixel, which is 0.17 mm wide there. Whether an edge that close to the sheet's own
+  // is found depends on which side of a pixel's center it falls, so a new size needs new numbers.
   for (const [depth, turn] of [
     [0.00006, 0],
     [0.0001, Math.PI / 4],
@@ -465,6 +466,39 @@ it("does not see a block's edges through the thin sheet in front of it", async (
     const found = await viewer.pickInside(box);
     expect(found.map(({ id }) => id)).toEqual([`sheet-face${FRONT}`]);
   }
+});
+
+it("finds every edge in sight close up on a small part far from the origin", async () => {
+  const at = [0.5, 0.3, 0.6] as const;
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load(
+    "far",
+    cubes([
+      { id: "far", at: [-0.5, -0.4, -0.5], color: BLUE },
+      { id: "small", at, color: RED },
+    ]),
+  );
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  // From above each corner in turn, where only the three edges at the opposite corner are hidden.
+  for (const quarter of [0, 1, 2, 3])
+    for (const turn of [0.4, 0.8, 1.2]) {
+      const azimuth = quarter * (Math.PI / 2) + turn;
+      await viewer.show("far", { target: at, azimuth, elevation: 0.5, distance: 0.05 });
+      const opposite = CORNERS.findIndex(
+        ([x, y, z]) => x === +(Math.cos(azimuth) < 0) && y === +(Math.sin(azimuth) < 0) && z === 0,
+      );
+      const inSight = EDGES.flatMap((edge, i) =>
+        edge.includes(opposite) ? [] : [`small-edge${i}`],
+      );
+      const found = (await viewer.pickInside(all)).map(({ id }) => id);
+      expect(inSight.filter((id) => !found.includes(id))).toEqual([]);
+    }
 });
 
 it("copes with a scribble that crosses every row thousands of times", async () => {

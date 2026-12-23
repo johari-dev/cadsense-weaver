@@ -128,9 +128,9 @@ export interface CadViewer {
   select(ids: ReadonlyArray<string>): void;
   /**
    * Every face and edge that is at least partly in sight inside a closed outline on the canvas, in CSS
-   * pixels from its top left corner. Whatever the outline goes around counts, however often. What
-   * is thinner than a pixel can be wrong either way: a face or a short edge can be missed, and an edge
-   * behind a sheet that thin can be listed.
+   * pixels from its top left corner. Whatever the outline goes around counts, however often. A
+   * face or edge smaller than a pixel can be missed, and an edge can be listed from behind a sheet
+   * thinner than about two.
    */
   pickInside(
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,

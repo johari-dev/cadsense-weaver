@@ -653,7 +653,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       throw new CadViewerError({ reason: "out-of-memory" });
     }
     const bounds = measureModel(model, explode);
-    const { matrix, eye } = lookAt(model, bounds, camera, width / height);
+    const { matrix, near, far } = lookAt(model, bounds, camera, width / height);
+    // What the depth of a point changes by if it moves that share of its way to the eye.
+    const nudge = (ROUNDING * 2 * near * far) / (far - near);
     const numbers = texture(wide, tall, gl.RG32UI);
     const depth = texture(wide, tall, gl.DEPTH24_STENCIL8);
     const buffer = framebuffer(numbers, null);
@@ -677,7 +679,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const at = use("numbers");
     gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
     gl.uniform1f(at("explode"), explode);
-    gl.uniform3f(at("eye"), ...eye);
     gl.uniform1f(at("nudge"), 0);
     const drawNumbers = (batches: ReadonlyArray<Batch>, mode: number) => {
       for (const batch of batches) {
@@ -735,13 +736,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     drawNumbers(model.opaque, gl.TRIANGLES);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     // Then the edges themselves, so that one hides those behind it.
-    gl.uniform1f(at("nudge"), ROUNDING);
+    gl.uniform1f(at("nudge"), nudge);
     drawNumbers(model.edges, gl.LINES);
     gl.colorMask(true, true, true, true);
     gl.depthMask(false);
     // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
     // second look keeps the first one at every pixel instead. Rounding must not tell them apart.
-    gl.uniform1f(at("nudge"), 2 * ROUNDING);
+    gl.uniform1f(at("nudge"), 2 * nudge);
     const last = see(model.edges, gl.LINES);
     gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.EQUAL, 0, 0xff);

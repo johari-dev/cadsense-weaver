@@ -179,12 +179,12 @@ void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${flo
       `${HEAD}${PART}
 /** Of the first part in this draw. */
 uniform int firstPart;
-uniform vec3 eye;
-/** How far to move toward the eye, as a share of the way. */
+/** How far to bring the depth forward. The place stays, so that every pass rounds it alike. */
 uniform float nudge;
 flat out uvec2 number;
 void main() {
-  gl_Position = viewProjection * vec4(mix(placed(), eye, nudge), 1.0);
+  gl_Position = viewProjection * vec4(placed(), 1.0);
+  gl_Position.z -= nudge;
   number = uvec2(firstPart + gl_InstanceID, gl_VertexID) + 1u;
 }`,
       `${HEAD}
