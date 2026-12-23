@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import { CAD_ENABLED } from "../../../server/src/cad/enabled.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -202,8 +203,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       desktopTelemetryControlFd: 5,
       desktopBrowserFd: 6,
       desktopBrowserControlFd: 7,
-      desktopOnshapeFd: 8,
-      desktopOnshapeControlFd: 9,
+      // Without these the server has no Onshape, and a saved sign-in is not checked at startup.
+      ...(CAD_ENABLED ? { desktopOnshapeFd: 8, desktopOnshapeControlFd: 9 } : {}),
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),

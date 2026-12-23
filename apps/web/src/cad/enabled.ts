@@ -1,6 +1,5 @@
 /**
- * Whether any CAD UI can be reached. Every build has it off until import, view, edit, apply and
- * merge all work. A dev server turns it on for a page with `localStorage["cad"] = "on"`.
+ * Whether any CAD UI can be reached. To turn CAD off, set this and the server's own `CAD_ENABLED` to
+ * false: nothing ties the two together.
  */
-export const CAD_ENABLED =
-  import.meta.env.DEV && typeof window !== "undefined" && localStorage.getItem("cad") === "on";
+export const CAD_ENABLED: boolean = true;

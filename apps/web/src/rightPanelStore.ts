@@ -3,6 +3,7 @@ import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { CAD_ENABLED } from "./cad/enabled";
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
@@ -1031,6 +1032,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      // While CAD is off, saved CAD tabs are dropped.
+      merge: (saved, current) => {
+        const state = { ...current, ...(saved as Partial<RightPanelStoreState> | undefined) };
+        if (CAD_ENABLED) return state;
+        const byThreadKey = Object.entries(state.byThreadKey).map(
+          ([threadKey, thread]) => [threadKey, withoutSurfaces(thread, new Set(["cad"]))] as const,
+        );
+        return { ...state, byThreadKey: Object.fromEntries(byThreadKey) };
+      },
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {

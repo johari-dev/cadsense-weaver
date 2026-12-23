@@ -154,6 +154,8 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Part Studios cannot be opened. */
+  onAddCad?: (() => void) | undefined;
   browserAvailable: boolean;
   filesAvailable: boolean;
   subagentsAvailable?: boolean;
@@ -313,6 +315,8 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Part Studios cannot be opened. */
+  onAddCad?: (() => void) | undefined;
   browserAvailable: boolean;
   filesAvailable: boolean;
   subagentsAvailable: boolean;
@@ -364,6 +368,18 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddCad
+      ? [
+          {
+            label: "CAD",
+            icon: Box,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddCad,
           },
         ]
       : []),
@@ -1083,6 +1099,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddCad
+      ? [
+          {
+            label: "CAD",
+            icon: Box,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddCad,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1607,6 +1635,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddCad={props.onAddCad}
             browserAvailable={props.browserAvailable}
             filesAvailable={props.filesAvailable}
             subagentsAvailable={props.subagentsAvailable === true}

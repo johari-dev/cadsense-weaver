@@ -36,13 +36,10 @@ declare global {
  * sends through the server. Runs in the page before the app loads. The rest is the real stack.
  */
 function installDesktop(input: {
-  cad: boolean;
   token: string | null;
   settings: Record<string, unknown>;
   session: Session | null;
 }) {
-  if (input.cad) localStorage.setItem("cad", "on");
-
   let session = input.session;
   const subscribers = new Map<number | string, WebSocket>();
   const tell = (socket: WebSocket, requestId: number | string) =>
@@ -203,15 +200,14 @@ interface Fixtures {
 async function openPage(
   { t3, app, browser, screen }: Fixtures,
   path: "/welcome" | "/settings/tools",
-  options: { client?: "desktop" | "web"; cad?: boolean; session?: Session | null } = {},
+  options: { client?: "desktop" | "web"; session?: Session | null } = {},
 ) {
-  const { client = "desktop", cad = true, session = { _tag: "signed-out" } } = options;
+  const { client = "desktop", session = { _tag: "signed-out" } } = options;
   const settings = {
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: path === "/welcome" ? null : "2026-01-01T00:00:00.000Z",
   };
   await browser.addInitScript(installDesktop, {
-    cad,
     token: client === "desktop" ? await runPromise(bearerToken(app.baseUrl ?? "")) : null,
     settings,
     session,
@@ -387,26 +383,3 @@ for (const [client, message] of [
     await expect(page.button("Start")).toBeEnabled();
   });
 }
-
-test("With CAD off nothing mentions Onshape in Welcome", async ({ t3, app, browser, screen }) => {
-  await using _agent = await readyAgent(app);
-  const page = await openPage({ t3, app, browser, screen }, "/welcome", { cad: false });
-  await expect(page.button("Start")).toBeEnabled({ timeout: 30_000 });
-  await expect(page.text("Onshape")).toBeHidden();
-});
-
-test("With CAD off nothing mentions Onshape in Settings or its search", async ({
-  t3,
-  app,
-  browser,
-  screen,
-}) => {
-  const page = await openPage({ t3, app, browser, screen }, "/settings/tools", { cad: false });
-  await expect(page.text("MCP gateway").first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.text("Onshape")).toBeHidden();
-  const search = screen.getByRole("combobox", "Search settings");
-  await search.fill("mcp gateway");
-  await expect(screen.getByRole("option").first()).toBeVisible();
-  await search.fill("onshape");
-  await expect(screen.getByRole("option")).toBeHidden();
-});
