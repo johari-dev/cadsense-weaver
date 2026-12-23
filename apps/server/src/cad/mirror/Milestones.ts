@@ -1,4 +1,9 @@
-import { CadMilestone, CadMilestoneDraft, type CadMilestoneId } from "@t3tools/contracts";
+import {
+  CadMilestone,
+  CadMilestoneDraft,
+  type CadMilestoneId,
+  type CadPartStudioRef,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
+import { contentIdOf } from "./featureList.ts";
 
 /** A milestone with its draft, in a file of its own that is never written again. */
 const StoredMilestone = Schema.Struct({
@@ -20,61 +26,101 @@ const StoredMilestoneJson = Schema.fromJsonString(StoredMilestone);
 const decode = Schema.decodeEffect(StoredMilestoneJson);
 const encode = Schema.encodeEffect(StoredMilestoneJson);
 
-export const isSameBase = (
-  { baseFeatures }: CadMilestoneDraft,
-  now: CadMilestoneDraft["baseFeatures"],
-) => sameFeatureJson(baseFeatures, now);
+/** What the thread's draft is made from now. */
+interface Base {
+  readonly source: CadPartStudioRef;
+  readonly baseFeatures: CadMilestoneDraft["baseFeatures"];
+}
+
+/** What a list needs of a milestone. The drafts themselves are too large to keep in memory. */
+interface Summary {
+  readonly milestone: CadMilestone;
+  /** Equal for equal drafts of the present base, also when ids were missing from one of them. */
+  readonly contentId: string;
+}
+
+/** Whether a milestone's draft is one of the very features the thread has as its base now. */
+export const isOfBase = ({ milestone, draft }: StoredMilestone, now: Base) =>
+  milestone.source.documentId === now.source.documentId &&
+  milestone.source.workspaceId === now.source.workspaceId &&
+  milestone.source.elementId === now.source.elementId &&
+  sameFeatureJson(draft.baseFeatures, now.baseFeatures);
 
 /**
  * Keeps milestones in `folder`, one file each, named so that they sort by age. There is no list to
- * lose, and one damaged file hides one milestone. Callers hold the thread's lock.
+ * lose, and a file that cannot be read hides one milestone. Callers hold the thread's lock.
  */
 export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  /** By folder, for the base they were compared with. The files never change. */
+  const known = new Map<
+    string,
+    { readonly base: string; readonly byName: ReadonlyMap<string, Summary> }
+  >();
 
-  const list = Effect.fn("Milestones.list")(function* (folder: string) {
+  const namesIn = Effect.fn("Milestones.namesIn")(function* (folder: string) {
     if (!(yield* fs.exists(folder))) return [];
-    const names = (yield* fs.readDirectory(folder)).filter((name) => name.endsWith(".json"));
-    const read = yield* Effect.forEach(
-      names.toSorted(),
-      (name) =>
-        fs.readFileString(path.join(folder, name)).pipe(
-          Effect.flatMap(decode),
-          Effect.map((stored) => [stored]),
-          // Left where it is, for whoever can repair it.
-          Effect.catchTags({
-            SchemaError: (error) =>
-              Effect.logError("A CAD milestone is damaged.", { name, error }).pipe(Effect.as([])),
-          }),
-        ),
-      { concurrency: 8 },
+    return (yield* fs.readDirectory(folder)).filter((name) => name.endsWith(".json")).toSorted();
+  });
+
+  /** Null when it cannot be read. It stays where it is, for whoever can repair it. */
+  const readFile = (folder: string, name: string) =>
+    fs.readFileString(path.join(folder, name)).pipe(
+      Effect.flatMap(decode),
+      Effect.catch((error) =>
+        Effect.logError("A CAD milestone cannot be read.", { name, error }).pipe(Effect.as(null)),
+      ),
     );
-    return read.flat();
+
+  /** Oldest first. Without a base, none of them can be gone back to. */
+  const list = Effect.fn("Milestones.list")(function* (folder: string, now: Base | null) {
+    const base = now === null ? "none" : JSON.stringify(now.source);
+    const before = known.get(folder);
+    const byName = new Map<string, Summary>();
+    for (const name of yield* namesIn(folder)) {
+      const earlier = before?.base === base ? before.byName.get(name) : undefined;
+      if (earlier !== undefined) {
+        byName.set(name, earlier);
+        continue;
+      }
+      const stored = yield* readFile(folder, name);
+      if (stored === null) continue;
+      const canRestore = now !== null && isOfBase(stored, now);
+      const { baseFeatures, workingFeatures } = stored.draft;
+      byName.set(name, {
+        milestone: { ...stored.milestone, canRestore },
+        contentId: contentIdOf(canRestore ? now.baseFeatures : baseFeatures, workingFeatures),
+      });
+    }
+    known.set(folder, { base, byName });
+    return [...byName.values()];
+  });
+
+  const read = Effect.fn("Milestones.read")(function* (
+    folder: string,
+    milestoneId: CadMilestoneId,
+  ) {
+    const name = (yield* namesIn(folder)).find((one) => one.endsWith(`-${milestoneId}.json`));
+    return name === undefined ? null : yield* readFile(folder, name);
   });
 
   const add = Effect.fn("Milestones.add")(function* (
     folder: string,
-    position: number,
     { milestone, draft }: Omit<StoredMilestone, "formatVersion">,
   ) {
-    const name = `${String(position).padStart(6, "0")}-${milestone.milestoneId}.json`;
+    // Files that cannot be read keep their place.
+    const taken = (yield* namesIn(folder)).map((name) => Number.parseInt(name, 10) || 0);
+    const position = String(Math.max(0, ...taken) + 1).padStart(6, "0");
     const contents = yield* encode({ formatVersion: 1, milestone, draft });
-    yield* writeFileStringAtomically({ filePath: path.join(folder, name), contents }).pipe(
+    yield* writeFileStringAtomically({
+      filePath: path.join(folder, `${position}-${milestone.milestoneId}.json`),
+      contents,
+    }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
   });
 
-  /** The place of the next milestone. Damaged ones keep theirs. */
-  const nextPosition = Effect.fn("Milestones.nextPosition")(function* (folder: string) {
-    if (!(yield* fs.exists(folder))) return 1;
-    const taken = (yield* fs.readDirectory(folder)).map((name) => Number.parseInt(name, 10) || 0);
-    return Math.max(0, ...taken) + 1;
-  });
-
-  const find = (all: ReadonlyArray<StoredMilestone>, milestoneId: CadMilestoneId) =>
-    all.find(({ milestone }) => milestone.milestoneId === milestoneId);
-
-  return { list, add, nextPosition, find };
+  return { list, read, add };
 });

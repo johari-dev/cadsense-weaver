@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadDraftAuthor } from "./cadBatch.ts";
-import { CadManifest, OnshapeFeature } from "./cadDocument.ts";
+import { CadManifest, CadPartStudioRef, OnshapeFeature } from "./cadDocument.ts";
 
 export const CadMilestoneId = TrimmedNonEmptyString.pipe(Schema.brand("CadMilestoneId"));
 export type CadMilestoneId = typeof CadMilestoneId.Type;
@@ -21,12 +21,13 @@ export const CadMilestone = Schema.Struct({
   savedAt: IsoDateTime,
   /** The draft it was. */
   draftRevision: NonNegativeInt,
-  /** The Part Studio it belongs to. */
+  /** The Part Studio it belongs to, and its name then. */
+  source: CadPartStudioRef,
   partStudio: CadManifest.fields.name,
   featureCount: NonNegativeInt,
   /**
-   * Whether the draft can go back to it. False once a sync or an import brought another feature list:
-   * going back would undo what changed in Onshape. It can still be read and compared.
+   * Whether the draft can go back to it. False once a sync or an import brought another Part Studio or
+   * feature list: going back would undo what changed in Onshape. It can still be read and compared.
    */
   canRestore: Schema.Boolean,
 });

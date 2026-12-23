@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 of a draft, as elsewhere in the server
+import * as NodeCrypto from "node:crypto";
+
 import type { CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
@@ -104,7 +107,7 @@ export const regainIds = (base: Features, working: Features) =>
  * without a query, and not simply those of the base, which may have arrived after an earlier version.
  * Then the pick's `nodeId` stands in for them, or two untouched picks could not be told apart.
  */
-export const canonicalFeatures = (base: Features, working: Features) => {
+const canonicalFeatures = (base: Features, working: Features) => {
   const edits = mapPicks(base, working, (fields, basePick) => {
     const { deterministicIds: _ids, ...pick } = fields;
     if (hasQuery(fields)) return pick;
@@ -122,6 +125,10 @@ export const canonicalFeatures = (base: Features, working: Features) => {
       : value,
   );
 };
+
+/** Equal for drafts with the same edits. */
+export const contentIdOf = (base: Features, working: Features) =>
+  NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working)).digest("hex");
 
 /** Why `working` cannot be a draft of `base`, or null when it can. */
 export const workingListProblem = (base: Features, working: Features): string | null => {
