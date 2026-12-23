@@ -23,7 +23,7 @@ const ONSHAPE_LENGTH = 17;
  * Picks made in Onshape are saved as text packed like `qCompressed(1.0,"&1bc$<base64 of zlib>",id)`,
  * or not packed when short. One query can combine several. Null when any of them cannot be read.
  */
-const unpackPicks = (query: string): string | null => {
+export const unpackPicks = (query: string): string | null => {
   let text = "";
   for (const [, pick = ""] of query.matchAll(/qCompressed\([^"]*"((?:[^"\\]|\\.)*)"/g)) {
     const packed = /^&[0-9a-f]+\$([\w+/=]+)$/.exec(pick)?.[1];
