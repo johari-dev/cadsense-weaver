@@ -1421,6 +1421,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a new CAD part",
+        "declined": "Declined to start a new CAD part",
+        "failed": "Failed to start a new CAD part",
+        "inProgress": "Starting a new CAD part",
+        "other": "Starting a new CAD part",
+        "stopped": "Stopped starting a new CAD part"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

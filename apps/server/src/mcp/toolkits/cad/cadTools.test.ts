@@ -232,7 +232,7 @@ const update = (featureId: string, ...parameters: ReadonlyArray<object>) => ({
 live("says that a part started here is not in Onshape, and works on it like any other", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
-    yield* agent.copies.mirror.startPart({ threadId: mine });
+    yield* agent.copies.mirror.startPart({ threadId: mine }, "user");
     const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
     const asked = agent.copies.calls.length;
     const empty = yield* agent.call("cad_read");
@@ -250,11 +250,46 @@ live("says that a part started here is not in Onshape, and works on it like any 
     });
     const checked = yield* agent.call("cad_check");
     expect(checked.problems).toEqual([]);
-    expect(checked.notChecked[0]).toContain("cannot apply it yet");
+    expect(checked.notChecked[0]).toContain("Send to Onshape");
     const read = yield* agent.call("cad_read");
     expect(read.revision).toBe(revision);
     expect(read.features).toHaveLength(1);
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("starts a new part where there is none, and never in the place of another", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(null);
+    const asked = agent.copies.calls.length;
+    expect(yield* agent.refusal("cad_read")).toContain("start it with cad_start");
+    const { revision } = yield* agent.call("cad_start");
+    const { mirror } = agent.copies;
+    expect(yield* mirror.readDraft({ threadId: mine })).toMatchObject({
+      manifest: null,
+      revision,
+      workingFeatures: [],
+    });
+    expect(yield* mirror.readHistory({ threadId: mine })).toMatchObject([{ author: "agent" }]);
+    const { copy } = yield* mirror
+      .status({ threadId: mine })
+      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+    expect(copy).toMatchObject({ onshape: null, operationCount: 0 });
+
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
+    yield* agent.call("cad_edit", { revision, edits: [{ action: "add", feature: variable }] });
+    const built = yield* mirror.readDraft({ threadId: mine });
+    expect(yield* agent.refusal("cad_start")).toContain("already has a part");
+    // Nor by saying which revision may go, as the user can.
+    yield* agent.refusal("cad_start", { discardRevision: built.revision });
+    expect(yield* mirror.readDraft({ threadId: mine })).toEqual(built);
+    expect(agent.copies.calls).toHaveLength(asked);
+
+    // A Part Studio without a single edit is somebody's all the same.
+    const other = yield* connect(bracket.features);
+    const imported = yield* other.copies.mirror.readDraft({ threadId: mine });
+    expect(yield* other.refusal("cad_start")).toContain("already has a part");
+    expect(yield* other.copies.mirror.readDraft({ threadId: mine })).toEqual(imported);
   }),
 );
 
@@ -269,8 +304,9 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_edit",
       "cad_milestone",
       "cad_read",
+      "cad_start",
     ]);
-    const appliesNothing = ["cad_read", "cad_milestone"];
+    const appliesNothing = ["cad_read", "cad_milestone", "cad_start"];
     for (const tool of listed.result.tools.filter(({ name }) => !appliesNothing.includes(name)))
       expect(tool.description).toMatch(/only the user can apply/i);
     const asked = agent.copies.calls.length;

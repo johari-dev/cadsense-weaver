@@ -1374,6 +1374,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "새 CAD 부품 시작 완료",
+        "declined": "새 CAD 부품 시작 거부됨",
+        "failed": "새 CAD 부품 시작 실패",
+        "inProgress": "새 CAD 부품 시작 중",
+        "other": "새 CAD 부품 시작 중",
+        "stopped": "새 CAD 부품 시작 중지됨"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

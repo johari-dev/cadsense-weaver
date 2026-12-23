@@ -141,6 +141,7 @@ const APP_MCP_TOOL_DEFINITIONS = {
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  cad_start: tool(["Start", "Starting", "Started", "a new CAD part"], "cad"),
   cad_read: tool(["Read", "Reading", "Read", "the CAD draft"], "cad"),
   cad_edit: tool(["Edit", "Editing", "Edited", "the CAD draft"], "cad"),
   cad_view: tool(["Look at", "Looking at", "Looked at", "the CAD model"], "cad"),

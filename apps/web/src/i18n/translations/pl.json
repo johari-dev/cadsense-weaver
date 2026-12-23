@@ -1539,6 +1539,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Rozpoczęto nową część CAD",
+        "declined": "Odrzucono rozpoczęcie nowej części CAD",
+        "failed": "Nie udało się rozpocząć nowej części CAD",
+        "inProgress": "Rozpoczynanie nowej części CAD",
+        "other": "Rozpoczynanie nowej części CAD",
+        "stopped": "Przerwano rozpoczynanie nowej części CAD"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

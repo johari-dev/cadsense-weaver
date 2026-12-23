@@ -61,6 +61,18 @@ const CadReadTool = Tool.make("cad_read", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const CadStartTool = Tool.make("cad_start", {
+  ...shared,
+  description:
+    "Start an empty part on this computer, in a thread that has none. Only when the user asked for a new part: if they may mean one that exists, ask for its Onshape link, which only they can open. It has nothing but Origin, Top, Front and Right. Build it with cad_edit. Onshape does not know it until the user sends it to an empty Part Studio of theirs, with Send to Onshape in the CAD panel.",
+  success: Schema.Struct({ revision: NonNegativeInt }),
+})
+  .annotate(Tool.Title, "Start a new CAD part")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 const CadEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("add"),
@@ -144,4 +156,10 @@ const CadMilestoneTool = Tool.make("cad_milestone", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-export const CadToolkit = Toolkit.make(CadReadTool, CadEditTool, CadCheckTool, CadMilestoneTool);
+export const CadToolkit = Toolkit.make(
+  CadStartTool,
+  CadReadTool,
+  CadEditTool,
+  CadCheckTool,
+  CadMilestoneTool,
+);

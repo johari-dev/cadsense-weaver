@@ -130,6 +130,24 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
 });
 
 export const layer = McpToolAccess.toLayer(CadToolkit, {
+  cad_start: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      yield* mirror
+        .startPart({ threadId: yield* threadId }, "agent")
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "CadRequestError" && error.reason === "draft-has-edits"
+              ? invalid(
+                  "This thread already has a part, and nothing was changed. For another one, ask the user to open a new thread.",
+                )
+              : toFailure(error),
+          ),
+        );
+      const { revision } = yield* readDraft;
+      return { revision };
+    }),
+  ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
     Effect.gen(function* () {
       const draft = yield* readDraft;
@@ -220,7 +238,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         rebuilt: bounded(yield* rebuildLines(yield* threadId, draft)),
         notChecked: [
           draft.manifest === null
-            ? "Whether Onshape rebuilds the part the same way. It is only on this computer, so the user cannot apply it yet."
+            ? "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel."
             : "Whether Onshape rebuilds the part the same way. That is only known after the user applies.",
           ...(problems.length > MAX_LINES
             ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]

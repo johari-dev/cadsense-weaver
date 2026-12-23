@@ -367,7 +367,10 @@ const makeWorld = Effect.gen(function* () {
         ...(discardRevision !== undefined && { discardRevision }),
       }),
     startPart: (discardRevision?: number) =>
-      mirror.startPart({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
+      mirror.startPart(
+        { threadId, ...(discardRevision !== undefined && { discardRevision }) },
+        "user",
+      ),
     setTarget: (revision: number, url = URL) => mirror.setTarget({ threadId, revision, url }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),

@@ -304,7 +304,6 @@ function NewPart({
   readonly actions: CadActions;
   readonly syncing: boolean;
 }) {
-  if (!cadPanelSlots.canStartPart) return null;
   return (
     <>
       <div className="flex w-full items-center gap-2 text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">

@@ -1430,6 +1430,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Empezó una pieza CAD nueva",
+        "declined": "Se rechazó empezar una pieza CAD nueva",
+        "failed": "No se pudo empezar una pieza CAD nueva",
+        "inProgress": "Empezando una pieza CAD nueva",
+        "other": "Empezando una pieza CAD nueva",
+        "stopped": "Se dejó de empezar una pieza CAD nueva"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

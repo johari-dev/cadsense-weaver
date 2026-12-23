@@ -341,7 +341,7 @@ it.live("W3 S2 a part started here has no shape in Onshape to compare with, and 
       const world = yield* startWorld([[mine, bracket]]);
       world.onshapeHasNone();
       assert.isFalse((yield* world.rebuild()).hasModel);
-      yield* world.mirror.startPart({ threadId: mine });
+      yield* world.mirror.startPart({ threadId: mine }, "user");
       assert.deepInclude(yield* world.rebuild(), { features: [], stop: null, hasModel: false });
 
       yield* world.edit(

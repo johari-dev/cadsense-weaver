@@ -1427,6 +1427,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Neues CAD-Teil begonnen",
+        "declined": "Beginnen eines neuen CAD-Teils abgelehnt",
+        "failed": "Neues CAD-Teil konnte nicht begonnen werden",
+        "inProgress": "Neues CAD-Teil wird begonnen",
+        "other": "Neues CAD-Teil wird begonnen",
+        "stopped": "Beginnen eines neuen CAD-Teils abgebrochen"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

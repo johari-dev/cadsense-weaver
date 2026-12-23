@@ -1427,6 +1427,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Nouvelle pièce CAO créée",
+        "declined": "Refus de créer une nouvelle pièce CAO",
+        "failed": "Impossible de créer une nouvelle pièce CAO",
+        "inProgress": "Création d'une nouvelle pièce CAO",
+        "other": "Création d'une nouvelle pièce CAO",
+        "stopped": "Arrêt de la création d'une nouvelle pièce CAO"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

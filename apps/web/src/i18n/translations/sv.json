@@ -1417,6 +1417,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Påbörjade en ny CAD-del",
+        "declined": "Avböjde att påbörja en ny CAD-del",
+        "failed": "Det gick inte att påbörja en ny CAD-del",
+        "inProgress": "Påbörjar en ny CAD-del",
+        "other": "Påbörjar en ny CAD-del",
+        "stopped": "Slutade påbörja en ny CAD-del"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

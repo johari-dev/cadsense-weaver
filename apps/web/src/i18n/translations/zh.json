@@ -1334,6 +1334,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已开始新的 CAD 零件",
+        "declined": "已拒绝开始新的 CAD 零件",
+        "failed": "无法开始新的 CAD 零件",
+        "inProgress": "正在开始新的 CAD 零件",
+        "other": "正在开始新的 CAD 零件",
+        "stopped": "已停止开始新的 CAD 零件"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",

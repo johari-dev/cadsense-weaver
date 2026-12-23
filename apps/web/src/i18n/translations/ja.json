@@ -1372,6 +1372,20 @@
       }
     ]
   ],
+  "df202e04f4e23800": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "新しい CAD 部品を開始しました",
+        "declined": "新しい CAD 部品の開始は拒否されました",
+        "failed": "新しい CAD 部品を開始できませんでした",
+        "inProgress": "新しい CAD 部品を開始しています",
+        "other": "新しい CAD 部品を開始しています",
+        "stopped": "新しい CAD 部品の開始を中止しました"
+      }
+    ]
+  ],
   "c72649c7ba71bbfe": [
     [
       "status",
