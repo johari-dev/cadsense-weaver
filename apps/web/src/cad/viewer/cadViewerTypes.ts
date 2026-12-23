@@ -93,12 +93,9 @@ export interface CadViewer {
   /** Uploads a model file without drawing it. Takes ownership of `bytes`. */
   load(modelId: string, bytes: ArrayBuffer): Promise<{ readonly gpuBytes: number }>;
   /**
-   * Draws a loaded model, from a view that fits it if `camera` is null. Resolves once that frame is
-   * on the canvas, which needs the canvas to have a size. Rejects if a newer call replaces it. The
-   * last picture stays until then.
-   *
-   * "current" is for another version of the model on screen: the camera, any movement of it, the
-   * section and explode carry on. With nothing on screen it is the same as null.
+   * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
+   * newer call rejects it. Null fits the model. "current", for another version of the one on screen,
+   * keeps the camera and its movement, the section and explode.
    */
   show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
