@@ -81,7 +81,7 @@ const extrude = (
   id: string,
   entities: ParameterJson,
   depth: string,
-  operation: "NEW" | "ADD" | "REMOVE",
+  operation: "NEW" | "ADD" | "REMOVE" | "INTERSECT",
   scope: readonly Saved[] = [],
 ) =>
   feature(id, "extrude", [
