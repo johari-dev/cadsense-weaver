@@ -2,9 +2,6 @@ import { add, dot, subtract } from "./cadCamera";
 import { entityPoints, type CadGeometry, type CadHit } from "./cadGeometry";
 import type { CadMeasurement, Vec3 } from "./cadViewerTypes";
 
-/** Shapes that share one of the smallest boxes while looking for the closest two. */
-const LEAF = 8;
-
 const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -51,6 +48,7 @@ function readShapes(coordinates: Float64Array, isEdge: boolean) {
   const points = coordinates.length / 3;
   return {
     isEdge,
+    coordinates,
     point,
     count: isEdge ? points - 1 : points / 3,
     shape: (index: number): Shape =>
@@ -100,8 +98,8 @@ function fitCircle(points: ReadonlyArray<Vec3>): { center: Vec3; radius: number 
 }
 
 /**
- * Boxes, as min then max, around runs of shapes. Each level's box holds two of the level below, up
- * to one box around everything. Neighbors in the file are neighbors in space, so the boxes are tight.
+ * Boxes, as min then max, starting with one around each shape. Each level's box holds two of the
+ * level below, up to one box around everything. Neighbors in the file are neighbors in space, so the boxes are tight.
  */
 function boxTree({ count, shape }: Shapes): ReadonlyArray<Float64Array> {
   const include = (
@@ -117,9 +115,9 @@ function boxTree({ count, shape }: Shapes): ReadonlyArray<Float64Array> {
   };
   const empty = (length: number) =>
     new Float64Array(length * 6).map((_, i) => (i % 6 < 3 ? Infinity : -Infinity));
-  let level = empty(Math.ceil(count / LEAF));
+  let level = empty(count);
   for (let index = 0; index < count; index++)
-    for (const corner of shape(index)) include(level, Math.floor(index / LEAF), corner, corner);
+    for (const corner of shape(index)) include(level, index, corner, corner);
   const levels = [level];
   while (level.length > 6) {
     const above = empty(Math.ceil(level.length / 12));
@@ -149,12 +147,9 @@ function shortest(first: Shapes, second: Shapes): Span {
   };
   const visit = (levelA: number, boxA: number, levelB: number, boxB: number) => {
     if (levelA === 0 && levelB === 0) {
-      const others = shapesIn(second, boxB);
-      for (const one of shapesIn(first, boxA))
-        for (const other of others) {
-          const found = shapeDistance(one, other);
-          if (found.value < best.value) best = found;
-        }
+      if (separation(first, boxA, second, boxB) >= best.value) return;
+      const found = shapeDistance(first.shape(boxA), second.shape(boxB));
+      if (found.value < best.value) best = found;
       return;
     }
     // Open the larger box, and look in the nearer half first so the other can often be skipped.
@@ -175,8 +170,38 @@ function shortest(first: Shapes, second: Shapes): Span {
   return best;
 }
 
-const shapesIn = ({ count, shape }: Shapes, leaf: number) =>
-  Array.from({ length: Math.min(LEAF, count - leaf * LEAF) }, (_, i) => shape(leaf * LEAF + i));
+/**
+ * How far apart two shapes are along the line between their centers. Never more than their
+ * distance, usually close to it, and much cheaper, so few pairs need the exact answer.
+ */
+function separation(a: Shapes, indexA: number, b: Shapes, indexB: number) {
+  const [p, q] = [a.coordinates, b.coordinates];
+  const [cornersA, cornersB] = [a.isEdge ? 2 : 3, b.isEdge ? 2 : 3];
+  const startA = indexA * (a.isEdge ? 3 : 9);
+  const startB = indexB * (b.isEdge ? 3 : 9);
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (let at = startB; at < startB + cornersB * 3; at += 3) {
+    x += q[at]! / cornersB;
+    y += q[at + 1]! / cornersB;
+    z += q[at + 2]! / cornersB;
+  }
+  for (let at = startA; at < startA + cornersA * 3; at += 3) {
+    x -= p[at]! / cornersA;
+    y -= p[at + 1]! / cornersA;
+    z -= p[at + 2]! / cornersA;
+  }
+  const length = Math.hypot(x, y, z);
+  if (length === 0) return 0;
+  let farA = -Infinity;
+  let nearB = Infinity;
+  for (let at = startA; at < startA + cornersA * 3; at += 3)
+    farA = Math.max(farA, p[at]! * x + p[at + 1]! * y + p[at + 2]! * z);
+  for (let at = startB; at < startB + cornersB * 3; at += 3)
+    nearB = Math.min(nearB, q[at]! * x + q[at + 1]! * y + q[at + 2]! * z);
+  return (nearB - farA) / length;
+}
 
 const span = (from: Vec3, to: Vec3): Span => ({
   value: Math.hypot(...subtract(to, from)),
