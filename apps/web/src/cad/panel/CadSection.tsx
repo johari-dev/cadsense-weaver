@@ -157,7 +157,10 @@ export function CadSection(props: {
     };
     const angle = Math.atan2(pointing.current.y, pointing.current.x);
     arrow.style.transform = `translate(${spot.x}px, ${spot.y}px) rotate(${angle}rad)`;
-    if (value) value.style.transform = `translate(${spot.x + 30}px, ${spot.y - 46}px)`;
+    if (value) {
+      const x = Math.min(spot.x + 30, area.clientWidth - value.offsetWidth - 8);
+      value.style.transform = `translate(${x}px, ${spot.y - 46}px)`;
+    }
 
     const { right, up, back } = cameraFrame(camera);
     for (const [index, element] of [...(rose?.children ?? [])].entries()) {
@@ -199,16 +202,24 @@ export function CadSection(props: {
 
   const [nx, ny, nz] = plane?.normal ?? [0, 0, 0];
   const offset = plane?.offset ?? null;
-  const latest = useRef<CadViewer | null>(null);
+  /** The viewer with this cut, and where this panel holds it. */
+  const latest = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     if (!viewer || offset === null) return;
-    latest.current = viewer;
+    latest.current = { viewer, home: viewer.canvas.parentElement };
     viewer.setSection({ normal: [nx, ny, nz], offset });
   }, [viewer, nx, ny, nz, offset]);
   // Not whenever the viewer is away for a moment, or the model would flash whole.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the model is whole again once this tool is gone
-  useEffect(() => () => latest.current?.setSection(null), []);
+  useEffect(
+    () => () => {
+      // A popped-out thread can have the viewer by now, with a cut of its own.
+      const { viewer, home } = latest.current ?? {};
+      if (viewer?.canvas.parentElement === home) viewer?.setSection(null);
+    },
+    [],
+  );
 
   if (cut === null || model === null) return null;
   const { axis } = cut;

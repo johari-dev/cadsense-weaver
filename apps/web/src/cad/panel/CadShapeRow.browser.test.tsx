@@ -906,7 +906,9 @@ it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (w
     expect(document.elementFromPoint(x + width / 2, y + height / 2)).toBe(across);
   });
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/milestone-section-${width}.png` });
-  await section.click();
+  // There is no editing layer here, which listens for Escape elsewhere.
+  if (width === 380) await userEvent.keyboard("{Escape}");
+  else await section.click();
   await expect.element(bar).not.toBeInTheDocument();
 });
 

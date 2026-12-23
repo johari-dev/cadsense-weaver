@@ -656,7 +656,23 @@ function OpenedPartStudio(props: {
     </>
   );
   // Without a draft there is no editing layer to put them in.
-  const notesAboveToolbar = toolbar && draft !== null && shows !== null;
+  const hasEditLayer = draft !== null && shows !== null;
+  const ownsEscape = cutting && !hasEditLayer;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editing layer listens for Escape in the whole panel, and a milestone has no such layer
+  useEffect(() => {
+    const panel = root.current?.closest("section");
+    if (!ownsEscape || !panel) return;
+    const page = panel.ownerDocument;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!panel.contains(event.target as Node)) return;
+      event.preventDefault();
+      setCutPart(null);
+    };
+    page.addEventListener("keydown", close);
+    return () => page.removeEventListener("keydown", close);
+  }, [ownsEscape]);
+  const notesAboveToolbar = toolbar && hasEditLayer;
   const notes = (
     <>
       <ModelNote

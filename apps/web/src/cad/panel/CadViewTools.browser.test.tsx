@@ -688,6 +688,20 @@ it("leaves the toolbar, zooming, circling and Escape alone while the model is cu
   expect(used).toEqual([true, false]);
 });
 
+it("does not touch a viewer that another window has by now", async () => {
+  await using app = await openBlock(760, 111);
+  const viewer = app.shown.viewer!;
+  const drawn = vi.spyOn(viewer, "setSection");
+  await button("Section").click();
+  await vi.waitFor(() => expect(drawn).toHaveBeenCalled());
+  const here = viewer.canvas.parentElement!;
+  document.createElement("div").append(viewer.canvas);
+  await button("Close section").click();
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
+  expect(drawn).not.toHaveBeenCalledWith(null);
+  here.prepend(viewer.canvas);
+});
+
 it("comes back to the view the user had while the model was cut", async () => {
   await using app = await openBlock(760, 91);
   app.shown.viewer!.setView("isometric");
