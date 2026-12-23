@@ -226,15 +226,19 @@ it("shows a thread's text and its model's picture in the same frame", async () =
   // Every frame is looked at, because one frame with the wrong picture is the failure.
   // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-  const switched = app.row("cad-first").click();
   const frames: Array<string> = [];
+  let clickedAt = Infinity;
+  const clicked = app.row("cad-first").click();
+  const mark = () => (clickedAt = frames.length);
+  void clicked.then(mark, mark);
   // By frames and not by time, because a slow machine draws only a few a second.
   while (frames.at(-1) !== "cad-first, red") {
-    if (frames.length > 600) throw new Error(`Saw only ${[...new Set(frames)].join(" and ")}.`);
+    if (frames.length - clickedAt > 300)
+      throw new Error(`Saw only ${[...new Set(frames)].join(" and ")}.`);
     frames.push(onScreen());
     await frame();
   }
-  await switched;
+  await clicked;
   expect([...new Set(frames)]).toEqual(["cad-second, blue", "cad-first, red"]);
 });
 

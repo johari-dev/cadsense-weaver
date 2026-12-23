@@ -56,21 +56,18 @@ const stillKey = (thread: ScopedThreadRef, source: CadModelSource) =>
 const versionOf = (source: CadModelSource, revision: string) =>
   JSON.stringify([source._tag === "batch" ? source.batchId : null, revision]);
 
-/**
- * Resolves once `view` has painted the page as it is now, or shows nothing at all. A window that is
- * hidden or closed draws no frames to wait for.
- */
-const painted = (view: Window | null) =>
+/** Resolves once `view` has painted the page as it is now. A hidden window does not paint. */
+const painted = (view: Window) =>
   new Promise<void>((resolve) => {
-    if (!view || view.document.hidden) return resolve();
-    const waiting = new AbortController();
-    const finish = () => {
-      waiting.abort();
-      resolve();
-    };
-    view.document.addEventListener("visibilitychange", finish, { signal: waiting.signal });
     // The browser starts a second frame only after it has handed over the first.
-    view.requestAnimationFrame(() => view.requestAnimationFrame(finish));
+    view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()));
+  });
+
+/** Resolves once `page` cannot be seen, because its window is minimized or closed. */
+const outOfSight = (page: Document, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (page.hidden) return resolve();
+    page.addEventListener("visibilitychange", () => resolve(), { once: true, signal });
   });
 
 export interface OpenCadModel {
@@ -104,10 +101,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
   /** When a viewer first drew since the last loss, `Infinity` until one does. The first loss is free. */
   let drawingSince = -Infinity;
   /**
-   * Until the page has painted without the live model. The viewer draws on its own thread, so on a
-   * busy page its next picture would appear beside the text of the thread that is being left.
+   * The page that last hid the live model, and when it has painted that. The viewer draws on its own
+   * thread, so before then its next picture would appear beside the text of the thread it left.
    */
-  let hidden = Promise.resolve();
+  let left: { readonly page: Document; readonly painted: Promise<void> } | null = null;
+  const hasLeft = async (next: Document, signal: AbortSignal) => {
+    if (left === null) return;
+    // A window comes back with its last picture, so only another one may go ahead without it.
+    if (left.page === next) await left.painted;
+    else await Promise.race([left.painted, outOfSight(left.page, signal)]);
+  };
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -243,7 +246,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
       live = null;
-      hidden = painted(host.ownerDocument.defaultView);
+      const page = host.ownerDocument;
+      left = page.defaultView && { page, painted: painted(page.defaultView) };
     };
 
     const capture = async () => {
@@ -273,7 +277,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       }
 
       // Before loading too, because dropping the model that was shown blanks the canvas.
-      const [{ viewer, models }] = await Promise.all([getViewer(), hidden]);
+      const [{ viewer, models }] = await Promise.all([
+        getViewer(),
+        hasLeft(host.ownerDocument, signal),
+      ]);
       if (signal.aborted) return;
       // Loading may have to drop the model on screen to make room.
       if (live) view = viewer.camera() ?? view;

@@ -693,25 +693,34 @@ it("keeps a view chosen while loading when the turned model is dropped after the
 });
 
 it.each([
-  ["both models fit on the graphics card", 10],
-  ["showing one drops the other", 1],
-])("leaves the canvas alone until the page has painted the switch, when %s", async (_, models) => {
-  await using app = await setUp({ limit: MODEL_BYTES * models });
-  app.models.set("a", "red").set("b", "blue");
-  for (const id of ["a", "b"]) {
-    app.open(id);
-    await app.until("live");
-    await app.saved();
-  }
-  const [shows, loaded] = [app.fake.shows.length, [...app.fake.loaded.keys()]];
-  app.answerAtOnce();
-  app.open("a");
-  // Everything the store can do while the page is too busy to paint.
-  for (let steps = 0; steps < 200; steps += 1) await null;
-  expect(app.fake.shows.length).toBe(shows);
-  expect([...app.fake.loaded.keys()]).toEqual(loaded);
-  expect(await app.until("live")).toEqual(["red"]);
-});
+  ["both models fit on the graphics card", 10, false],
+  ["showing one drops the other", 1, false],
+  // It comes back with the picture it had, so it has to paint the switch first as well.
+  ["the window is minimized", 10, true],
+])(
+  "leaves the canvas alone until the page has painted the switch, when %s",
+  async (_, models, hidden) => {
+    await using app = await setUp({ limit: MODEL_BYTES * models });
+    app.models.set("a", "red").set("b", "blue");
+    for (const id of ["a", "b"]) {
+      app.open(id);
+      await app.until("live");
+      await app.saved();
+    }
+    const [shows, loaded] = [app.fake.shows.length, [...app.fake.loaded.keys()]];
+    app.answerAtOnce();
+    using _hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    app.open("a");
+    // Everything the store can do while the page is too busy to paint, and while it starts to.
+    for (const moment of [Promise.resolve(), frame()]) {
+      await moment;
+      for (let steps = 0; steps < 200; steps += 1) await Promise.resolve();
+      expect(app.fake.shows.length).toBe(shows);
+      expect([...app.fake.loaded.keys()]).toEqual(loaded);
+    }
+    expect(await app.until("live")).toEqual(["red"]);
+  },
+);
 
 it.each(["then its window", "because its window closes"])(
   "gives the viewer back when a popped-out thread closes, %s",
@@ -721,6 +730,8 @@ it.each(["then its window", "because its window closes"])(
     app.open("a");
     await app.until("live");
     const child = window.open("about:blank", "", "popup")!;
+    using stack = new DisposableStack();
+    stack.defer(() => child.close());
     const popout = app.openBeside("b", child.document);
     await popout.until("live");
     // A closing window draws no more frames, and the store waits for one before it draws again.
@@ -729,6 +740,8 @@ it.each(["then its window", "because its window closes"])(
     child.close();
     await vi.waitFor(() => expect(child.closed).toBe(true));
     await app.until("live");
-    expect(app.seen()).toBe("red");
+    // Not by its picture: the fake's plain 2D canvas, unlike the real one, is lost with the window.
+    expect(app.fake.shows.at(-1)?.modelId).toBe("red");
+    expect(app.fake.viewer.canvas.parentElement).toBe(app.host);
   },
 );
