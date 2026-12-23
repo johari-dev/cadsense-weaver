@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 of a base, as elsewhere in the server
+import * as NodeCrypto from "node:crypto";
+
 import {
   CadMilestone,
   CadMilestoneDraft,
@@ -12,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
-import { contentIdOf } from "./featureList.ts";
+import { contentIdOf, moveToBase } from "./featureList.ts";
 
 /** A milestone with its draft, in a file of its own that is never written again. */
 const StoredMilestone = Schema.Struct({
@@ -35,9 +38,13 @@ interface Base {
 /** What a list needs of a milestone. The drafts themselves are too large to keep in memory. */
 interface Summary {
   readonly milestone: CadMilestone;
-  /** Equal for equal drafts of the present base, also when ids were missing from one of them. */
-  readonly contentId: string;
+  /** Of the draft that going back to it would give. Null when that is not possible. */
+  readonly contentId: string | null;
 }
+
+/** The draft that going back to a milestone gives. The base stays as Onshape was last read. */
+export const draftOn = ({ draft }: StoredMilestone, now: Base) =>
+  moveToBase(draft.baseFeatures, draft.workingFeatures, now.baseFeatures);
 
 /** Whether a milestone's draft is one of the very features the thread has as its base now. */
 export const isOfBase = ({ milestone, draft }: StoredMilestone, now: Base) =>
@@ -75,7 +82,8 @@ export const make = Effect.gen(function* () {
 
   /** Oldest first. Without a base, none of them can be gone back to. */
   const list = Effect.fn("Milestones.list")(function* (folder: string, now: Base | null) {
-    const base = now === null ? "none" : JSON.stringify(now.source);
+    // All of it, because another read of the same microversion can bring ids that were missing.
+    const base = NodeCrypto.createHash("sha256").update(JSON.stringify(now)).digest("hex");
     const before = known.get(folder);
     const byName = new Map<string, Summary>();
     for (const name of yield* namesIn(folder)) {
@@ -85,12 +93,12 @@ export const make = Effect.gen(function* () {
         continue;
       }
       const stored = yield* readFile(folder, name);
-      if (stored === null) continue;
+      // `read` finds a milestone by its file's name, so a copy or a renamed file is none.
+      if (stored === null || !name.endsWith(`-${stored.milestone.milestoneId}.json`)) continue;
       const canRestore = now !== null && isOfBase(stored, now);
-      const { baseFeatures, workingFeatures } = stored.draft;
       byName.set(name, {
         milestone: { ...stored.milestone, canRestore },
-        contentId: contentIdOf(canRestore ? now.baseFeatures : baseFeatures, workingFeatures),
+        contentId: canRestore ? contentIdOf(now.baseFeatures, draftOn(stored, now)) : null,
       });
     }
     known.set(folder, { base, byName });

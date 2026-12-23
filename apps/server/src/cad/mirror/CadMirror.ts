@@ -473,8 +473,7 @@ const make = Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
         yield* requireRevision(copy, revision);
         return yield* keep(threadId, copy, name, author);
-      }).pipe((save) => copyLock.withLock(threadId, save));
-      yield* announce(threadId);
+      }).pipe((save) => copyLock.withLock(threadId, save), Effect.ensuring(announce(threadId)));
       return milestone;
     },
   );
@@ -494,22 +493,16 @@ const make = Effect.gen(function* () {
       const found = yield* findMilestone({ threadId, milestoneId });
       if (!Milestones.isOfBase(found, baseOf(copy)))
         return yield* refuse("milestone-of-older-base");
-      const { draft } = found;
       const all = yield* kept
         .list(copies.milestonesDirectory(threadId), baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
       const present = contentIdOf(copy.baseFeatures, copy.workingFeatures);
-      const isKept = all.some((one) => one.milestone.canRestore && one.contentId === present);
+      const isKept = all.some((one) => one.contentId === present);
       if (!isKept) yield* keep(threadId, copy, null, "user");
       return yield* copies.save(
         threadId,
         copy,
-        {
-          ...copy,
-          // The last read may have left ids out. Without them, the milestone's own would look like edits.
-          baseFeatures: withIdsFrom(draft.baseFeatures, copy.baseFeatures),
-          workingFeatures: draft.workingFeatures,
-        },
+        { ...copy, workingFeatures: Milestones.draftOn(found, baseOf(copy)) },
         { author: "user", history: "continue" },
       );
     }).pipe(

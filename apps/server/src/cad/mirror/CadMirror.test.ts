@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { planSteps } from "../batch/featureDiff.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadMirror from "./CadMirror.ts";
@@ -1931,6 +1932,140 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
       const { operations } = yield* mirror.readDraft({ threadId });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
+    }),
+  );
+
+  /** A feature with these edges in one parameter, each a pick by id alone. */
+  const pickingAll = (...edges: ReadonlyArray<string>): OnshapeFeature => ({
+    ...added("Pick"),
+    parameters: [
+      {
+        parameterId: "entities",
+        queries: edges.map((edge) => ({
+          nodeId: `node ${edge === "edge9" ? 9 : 1}`,
+          queryString: "",
+          deterministicIds: edge === "" ? [] : [edge],
+        })),
+      },
+    ],
+  });
+  /** The first copy has the pick on edge1. Then main moves it to edge2, and is read without ids. */
+  const readAgainWithoutIds = Effect.fn("readAgainWithoutIds")(function* (
+    { onshape, mirror }: Effect.Success<typeof makeWorld>,
+    discardRevision: number,
+  ) {
+    yield* importFrom(mirror, URL.replace(WORKSPACE, "b".repeat(24)), discardRevision);
+    onshape.edit([...base, pickingAll("edge2")]);
+    onshape.losesIds = true;
+    yield* importFrom(mirror, URL);
+    return yield* mirror.readDraft({ threadId });
+  });
+  const edit = Effect.fn("edit")(function* (
+    mirror: CadMirror.CadMirror["Service"],
+    feature: OnshapeFeature,
+  ) {
+    const { revision } = yield* mirror.readDraft({ threadId });
+    return yield* mirror.updateDraft(
+      { threadId, revision, operations: [{ _tag: "update-feature", feature }] },
+      "user",
+    );
+  });
+
+  it.effect("G3 what Apply sends after going back does not undo a pick changed in Onshape", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* edit(mirror, pickingAll("edge1", "edge9"));
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Second edge" },
+        "user",
+      );
+      const now = yield* readAgainWithoutIds(world, revision);
+      yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+
+      const draft = yield* mirror.readDraft({ threadId });
+      expect(draft.baseFeatures).toEqual(now.baseFeatures);
+      const plan = (main: ReadonlyArray<OnshapeFeature>) =>
+        planSteps({ base: draft.baseFeatures, main, operations: draft.operations });
+      // The base alone does not say which edge it was, so Apply has to read main again.
+      expect(plan(draft.baseFeatures).unreadable).toEqual(["Pick"]);
+      const [step] = plan([...base, pickingAll("edge2")]).steps;
+      expect(JSON.stringify(step?._tag === "update" && step.to)).toMatch(/edge2.*edge9/);
+    }),
+  );
+
+  it.effect(
+    "G1 a pick someone made on a base without ids is still an edit after going to and fro",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        onshape.edit([...base, pickingAll("edge1")]);
+        yield* importFrom(mirror, URL);
+        const start = yield* mirror.readDraft({ threadId });
+        const first = yield* mirror.saveMilestone(
+          { threadId, revision: start.revision, name: "Start" },
+          "user",
+        );
+        yield* readAgainWithoutIds(world, start.revision);
+        const mine = yield* edit(mirror, pickingAll("edge1"));
+        const { operations } = yield* mirror.readDraft({ threadId });
+        expect(operations).toHaveLength(1);
+        const second = yield* mirror.saveMilestone(
+          { threadId, revision: mine.revision, name: "Mine" },
+          "user",
+        );
+        let { revision } = mine;
+        for (const { milestoneId } of [first, second])
+          ({ revision } = yield* mirror.restoreMilestone({ threadId, milestoneId, revision }));
+        expect((yield* mirror.readDraft({ threadId })).operations).toEqual(operations);
+        expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["Start", "Mine"]);
+      }),
+  );
+
+  it.effect("G3 G8 the list says after new ids what it says after a restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* mirror.readDraft({ threadId });
+      yield* mirror.saveMilestone({ threadId, revision, name: "Old" }, "user");
+      const unread = yield* readAgainWithoutIds(world, revision);
+      expect(yield* milestonesIn(mirror)).toMatchObject([{ canRestore: true }]);
+      // Read once more at the same microversion, now with ids.
+      onshape.losesIds = false;
+      yield* importFrom(mirror, URL, unread.revision);
+      const said = yield* milestonesIn(mirror);
+      expect(said).toMatchObject([{ canRestore: false }]);
+      expect(yield* milestonesIn(yield* world.restart)).toEqual(said);
+    }),
+  );
+
+  it.effect("G8 going to and fro keeps one copy when the ids are missing by now", () =>
+    Effect.gen(function* () {
+      const { onshape, mirror } = yield* makeWorld;
+      onshape.edit([...base, pickingAll("edge1")]);
+      yield* importFrom(mirror, URL);
+      const { revision } = yield* addFeature(mirror, "First");
+      const { milestoneId } = yield* mirror.saveMilestone(
+        { threadId, revision, name: "Kept" },
+        "user",
+      );
+      onshape.losesIds = true;
+      yield* importFrom(mirror, URL, revision);
+      let now = (yield* mirror.readDraft({ threadId })).revision;
+      const goTo = Effect.fnUntraced(function* (to: typeof milestoneId) {
+        now = (yield* mirror.restoreMilestone({ threadId, milestoneId: to, revision: now }))
+          .revision;
+      });
+      yield* goTo(milestoneId);
+      const [, automatic] = yield* milestonesIn(mirror);
+      yield* goTo(automatic!.milestoneId);
+      yield* goTo(milestoneId);
+      expect((yield* milestonesIn(mirror)).map(({ name }) => name)).toEqual(["Kept", null]);
     }),
   );
 

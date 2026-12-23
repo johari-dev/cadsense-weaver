@@ -126,6 +126,35 @@ const canonicalFeatures = (base: Features, working: Features) => {
   );
 };
 
+/** Each pick of `from` by its `nodeId`, with the pick in the same place of `to`. For two reads of one list. */
+const pickPairs = (from: Json | undefined, to: Json | undefined): ReadonlyMap<Json, JsonObject> => {
+  const pairs = new Map<Json, JsonObject>();
+  const visit = (left: Json | undefined, right: Json | undefined) => {
+    if (Array.isArray(left) && Array.isArray(right))
+      left.forEach((item: Json, index) => visit(item, right[index]));
+    if (!isJsonObject(left) || !isJsonObject(right)) return;
+    if (typeof left.nodeId === "string" && "deterministicIds" in left)
+      pairs.set(left.nodeId, right);
+    for (const [key, item] of Object.entries(left)) visit(item, right[key]);
+  };
+  visit(from, to);
+  return pairs;
+};
+
+/**
+ * A draft of `base`, made into the same draft of `now`, another read of the same features. A pick that
+ * nobody touched becomes the one `now` has, ids or none, so it never passes for an edit. Others stay.
+ */
+export const moveToBase = (base: Features, working: Features, now: Features) => {
+  const pairs = pickPairs(base, now);
+  return mapPicks(base, working, (pick, basePick) => {
+    const pickNow = pairs.get(pick.nodeId ?? null);
+    return basePick === undefined || pickNow === undefined || isEdited(basePick, pick)
+      ? pick
+      : { ...pick, nodeId: pickNow.nodeId ?? null, deterministicIds: idsOf(pickNow) };
+  }) as Features;
+};
+
 /** Equal for drafts with the same edits. */
 export const contentIdOf = (base: Features, working: Features) =>
   NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working)).digest("hex");
