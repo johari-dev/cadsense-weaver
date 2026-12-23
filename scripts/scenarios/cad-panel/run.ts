@@ -257,7 +257,10 @@ const seesLiveModel = async (page: Page) => {
   // The frame after the one that made it live.
   await page.waitForTimeout(300);
 };
-/** How wide the bracket is on screen, in pixels, in the part of the panel that no control covers. */
+/**
+ * How wide the bracket is on screen, in percent of the view's height, which its scale follows. Measured
+ * in the part of the panel that no control covers.
+ */
 const widthOnScreen = async (page: Page) => {
   await seesLiveModel(page);
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
@@ -268,7 +271,7 @@ const widthOnScreen = async (page: Page) => {
     Array.from({ length: height }, (_, row) => data[(row * width + column) * 4 + 1]!),
   ).map((column) => column.some((green) => green > 120));
   if (!lit.includes(true)) throw new Error("No model is drawn.");
-  return lit.lastIndexOf(true) - lit.indexOf(true);
+  return Math.round(((lit.lastIndexOf(true) - lit.indexOf(true)) / canvas.height) * 100);
 };
 /** A size as the saved draft has it. */
 const draftValue = async (page: Page, feature: keyof typeof Onshape.FEATURES) => {
@@ -369,7 +372,7 @@ chapter("The ordinary way", async () => {
     await card("Ready to merge").waitFor();
     rebuilt = await widthOnScreen(page);
     return [
-      `The bracket is ${rebuilt} pixels wide on screen`,
+      `The bracket's width on screen is ${rebuilt}% of the view's height`,
       check("Branches", onshape.fake.branches().length, 1),
       check("Main's width", onshape.mainSize("width"), 80),
     ];
@@ -381,7 +384,7 @@ chapter("The ordinary way", async () => {
     // Seen at an angle, 80 mm instead of 100 takes about 14% off the whole bracket's width.
     const share = synced / rebuilt;
     return [
-      `The bracket is ${synced} pixels wide on screen, ${Math.round(share * 100)}% of before`,
+      `Its width is ${synced}% of the view's height now, ${Math.round(share * 100)}% of before`,
       check("About as much narrower as it should be", share > 0.78 && share < 0.94, true),
     ];
   });
