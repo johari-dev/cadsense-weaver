@@ -15,7 +15,6 @@ import {
   ShapeSet,
   subShapes,
   surfaceKind,
-  toList,
   xyz,
   type Oc,
   type Shape,
