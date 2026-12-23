@@ -631,7 +631,7 @@ describe("V2 environment commands", () => {
   );
 
   it.effect.each(["waiting", "completed", "rolled_back"] as const)(
-    "dispatches Stop for %s runs with background commands except rollback",
+    "leaves which work Stop reaches to the server for %s runs with background commands",
     (status) =>
       Effect.gen(function* () {
         const waitingRunId = RunId.make("run-waiting");
@@ -684,20 +684,10 @@ describe("V2 environment commands", () => {
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );
 
-        expect(result).toEqual({ sequence: status === "rolled_back" ? 0 : 1 });
-        expect(commands).toEqual(
-          status === "rolled_back"
-            ? []
-            : [
-                {
-                  type: "run.interrupt",
-                  commandId: expect.any(String),
-                  threadId: v2ThreadId,
-                  runId: waitingRunId,
-                  holdQueue: true,
-                },
-              ],
-        );
+        expect(result).toEqual({ sequence: 1 });
+        expect(commands).toEqual([
+          { type: "thread.stop", commandId: expect.any(String), threadId: v2ThreadId },
+        ]);
       }).pipe(Effect.provide(layerTestRandom)),
   );
 
@@ -782,7 +772,7 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("uses targeted projection field reads for stop and interrupt", () =>
+  it.effect("reads only the projection fields that stopping a session or subagent needs", () =>
     Effect.gen(function* () {
       const sessionId = ProviderSessionId.make("session-1");
       const subagentId = NodeId.make("subagent-targeted");
@@ -958,20 +948,20 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       yield* interruptThreadTurn({
-        commandId: CommandId.make("stop-legacy"),
+        commandId: CommandId.make("stop-thread"),
         threadId: v2ThreadId,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
+      // Stopping the thread itself reads nothing.
+
       expect(projectionInputs).toEqual(
-        [
-          { fields: ["providerSessions"] },
-          { fields: ["subagents"], subagentId },
-          { fields: ["runs", "providerThreads", "turnItems"] },
-        ].map((options) => ({
-          threadId: v2ThreadId,
-          acceptPrunedOffWindowMessages: true,
-          ...options,
-        })),
+        [{ fields: ["providerSessions"] }, { fields: ["subagents"], subagentId }].map(
+          (options) => ({
+            threadId: v2ThreadId,
+            acceptPrunedOffWindowMessages: true,
+            ...options,
+          }),
+        ),
       );
     }).pipe(Effect.provide(layerTestRandom)),
   );

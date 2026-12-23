@@ -88,6 +88,10 @@ function ownersOf(file, roots) {
   return extra.length > 0 ? extra : null;
 }
 
+// Slow suites that a change to every package leaves to the run on main. Only a change
+// inside the package, or in one it depends on, runs them on a pull request.
+const ONLY_WHEN_TOUCHED = ["@t3tools/featurescript"];
+
 // The CI jobs of these packages; every other package's tests share one job.
 const OWN_JOB = ["t3", "@t3tools/web"];
 
@@ -95,39 +99,40 @@ const OWN_JOB = ["t3", "@t3tools/web"];
 function decide(files, packages) {
   const all = new Set(packages.map((pkg) => pkg.name));
   const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
-  let affected = new Set();
+  // The packages these files are in, then their dependents.
+  const related = new Set();
   let everything = files === null;
   let rust = false;
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
+    for (const pkg of packages) if (file.startsWith(`${pkg.dir}/`)) related.add(pkg.name);
     const owners = ownersOf(file, roots);
     if (owners === null) {
       everything = true;
       console.error(`Affects every package: ${file}`);
     } else {
-      for (const owner of owners) affected.add(owner);
+      for (const owner of owners) related.add(owner);
     }
   }
 
-  if (everything) {
-    affected = all;
-  } else {
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const pkg of packages) {
-        if (!affected.has(pkg.name) && pkg.deps.some((dep) => affected.has(dep))) {
-          affected.add(pkg.name);
-          grew = true;
-        }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const pkg of packages) {
+      if (!related.has(pkg.name) && pkg.deps.some((dep) => related.has(dep))) {
+        related.add(pkg.name);
+        grew = true;
       }
     }
-    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
-      if (deps.some((dep) => affected.has(dep))) affected.add(name);
-    }
+  }
+  for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
+    if (deps.some((dep) => related.has(dep))) related.add(name);
   }
 
+  const affected = everything ? all : related;
+  const leftToMain = (name) =>
+    files !== null && ONLY_WHEN_TOUCHED.includes(name) && !related.has(name);
   const has = (name) => affected.has(name);
   return {
     affected: [...affected].sort(),
@@ -137,6 +142,7 @@ function decide(files, packages) {
       test_web: has("@t3tools/web"),
       test_filters: packages
         .filter((pkg) => pkg.hasTest && has(pkg.name) && !OWN_JOB.includes(pkg.name))
+        .filter((pkg) => !leftToMain(pkg.name))
         .map((pkg) => `--filter=${pkg.name}`)
         .join(" "),
       rust: everything || rust,
