@@ -64,7 +64,7 @@ export interface NamedOperations {
   readonly id: readonly string[];
   /** Whether the feature ran others too. */
   readonly partly: boolean;
-  /** Their builtins. */
+  /** Their builtins, with `opBoolean` told apart as `union` and `cut`. */
   readonly builtins: readonly string[];
 }
 
@@ -209,19 +209,19 @@ const BY_ID = new Set([
   "OP_HOLE_FACE",
   "OP_HOLE_PROFILE",
 ]);
-/** Operations whose ends are known from how each entity was made (see `Origin`). */
-const KNOWN_ENDS = new Set(["opExtrude", "opRevolve", "opBoolean"]);
-
 /**
- * Whether a pick of a feature's ends says for certain which they are. A boolean can give an end to
- * the part it lies flush with, or make a cut's rim again, and `found` then misses it: something is
- * left that was made as an end. Finding none at all is fine only if there never were any.
+ * Whether a pick of a feature's ends says for certain which they are: the ends of an extrude or
+ * revolve that made a new part, or the end faces of one added to a part. For others it isn't known
+ * what Onshape counts as their ends (a cut's floor that joined another's, the edges along a boss's
+ * foot), or not recorded here (a loft's). An end that merged with a face it lies flush with is one
+ * `found` misses: something is left that was made as an end.
  */
 function endsCertain(env: QueryEnv, map: FsMap, found: readonly Entity[]): boolean {
   const named = env.named?.(env.locate(idOf(map.getField("featureId"))));
-  if (!named || (found.length === 0 && !named.builtins.every((name) => KNOWN_ENDS.has(name))))
-    return false;
   const type = text(map.getField("entityType"));
+  const known = type === "FACE" ? ["opExtrude", "opRevolve", "union"] : ["opExtrude", "opRevolve"];
+  if (!named?.builtins.length || !named.builtins.every((name) => known.includes(name)))
+    return false;
   const cap = text(map.getField("capType"));
   const { origins, continued } = env.state;
   const wasEnd = (id: string, seen = new Set<string>()): boolean => {
@@ -264,6 +264,13 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const found = matches(env, map);
   const type = text(map.getField("queryType"));
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
+    // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here.
+    if (
+      idOf(map.getField("featureId") ?? map.getField("operationId")).some((part) =>
+        part.includes("."),
+      )
+    )
+      return env.unsupported("A pick by an id with a dot in it isn't read locally.");
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
     const id = joined(idOf(map.getField("featureId") ?? map.getField("operationId")));
@@ -271,9 +278,10 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     const key = `${env.pick} ${formatValue(map)}`;
     if (type === "CAP_ENTITY") {
       const certain = endsCertain(env, map, found);
-      if (found.length > 0 && !certain)
+      const known = env.named?.(env.locate(idOf(map.getField("featureId"))));
+      if (known?.builtins.length && !certain)
         return env.unsupported(
-          `Which ends of ${id} are left isn't certain locally, so "${says}" can't be used.`,
+          `What Onshape counts as the ends of ${id} isn't certain, so "${says}" can't be used. Pick from everything ${id} made, by direction or shape.`,
         );
       // A full turn has no ends, nor do a through cut's walls: `qNonCapEntity` takes away none.
       env.picked?.(says, certain, key);

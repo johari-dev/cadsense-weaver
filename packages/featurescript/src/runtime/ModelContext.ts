@@ -316,7 +316,11 @@ export class ModelContext {
     return {
       id: named,
       partly: covered.length < ofFeature.length,
-      builtins: covered.map(({ builtin }) => builtin),
+      builtins: covered.map(({ builtin, definition }) => {
+        const fields = untag(definition);
+        if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;
+        return untag(fields.getField("operationType")) === "UNION" ? "union" : "cut";
+      }),
     };
   }
 
