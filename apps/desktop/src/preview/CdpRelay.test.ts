@@ -52,6 +52,57 @@ describe("CDP relay", () => {
     });
   });
 
+  it("keeps every session's debugger commands inside the tab", async () => {
+    const send = vi.fn(async () => ({}));
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(
+      JSON.stringify({
+        id: 1,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extra = (written[0]!["result"] as { sessionId: string }).sessionId;
+    const ask = async (methods: ReadonlyArray<string>) => {
+      send.mockClear();
+      written.length = 0;
+      for (const sessionId of ["t3-preview-page", extra, "iframe-session"]) {
+        for (const method of methods) {
+          const params = { targetId: "OTHER-TAB", autoAttach: true, sessionId: "worker" };
+          relay.receive(JSON.stringify({ id: 2, method, params, sessionId }));
+        }
+      }
+      await settle();
+      return {
+        forwarded: send.mock.calls.length,
+        refused: written.filter((m) => m["error"]).length,
+      };
+    };
+    const reaching = [
+      "Target.getTargets",
+      "Target.getTargetInfo",
+      "Target.setDiscoverTargets",
+      "Target.attachToTarget",
+      "Target.attachToBrowserTarget",
+      "Target.autoAttachRelated",
+      "Target.createTarget",
+      "Target.activateTarget",
+      "Target.closeTarget",
+      "Target.sendMessageToTarget",
+      "Target.exposeDevToolsProtocol",
+      "Target.aCommandAddedLater",
+      "Tracing.start",
+    ];
+    expect(await ask(reaching)).toEqual({ forwarded: 0, refused: reaching.length * 3 });
+    // Playwright needs both to follow the tab's own frames and workers.
+    expect(await ask(["Target.setAutoAttach", "Target.detachFromTarget"])).toEqual({
+      forwarded: 6,
+      refused: 0,
+    });
+  });
+
   it("forwards page commands to the tab and lets a slow one finish last", async () => {
     const pending: Array<() => void> = [];
     const send = vi.fn(
