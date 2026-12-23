@@ -117,13 +117,22 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     Observed,
     "restart" | "accountChanges" | "offlineStart" | "checks" | "signOut" | "startSignedOut"
   >;
+  let keeper: Pick<
+    Observed,
+    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut"
+  > & {
+    readonly afterQuit: Observed["stillSignedIn"];
+    readonly afterQuitDuringSave: Observed["stillSignedIn"];
+    readonly afterCrash: Observed["stillSignedIn"];
+  };
   let withoutKeyring: Pick<Observed, "noKeyring" | "apply" | "applyTurns">;
   let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
   let switchedAndClosed: Observed["accountSwitch"];
 
-  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server thirteen times
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server eighteen times
   beforeAll(async () => {
-    const [computer, bare, family] = await Promise.all([
+    const [computer, bare, family, kept] = await Promise.all([
+      makeComputer(),
       makeComputer(),
       makeComputer(),
       makeComputer(),
@@ -139,7 +148,26 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         ...(await family(["challenged"])),
       };
     };
-    [seen, withoutKeyring, shared] = await Promise.all([
+    const runKept = async () => {
+      const { valueReplaced } = await kept(["valueReplaced"]);
+      const quit = await kept(["stillSignedIn", "quitDuringSave"], ["--old-values=refused"]);
+      const crashed = await kept(
+        ["stillSignedIn", "crash"],
+        ["--old-values=refused", "--refresh-saved-every=200", "--crash=yes"],
+      );
+      const lost = await kept(["stillSignedIn", "savesThatLose"], ["--refresh-saved-every=200"]);
+      return {
+        valueReplaced,
+        afterQuit: quit.stillSignedIn,
+        quitDuringSave: quit.quitDuringSave,
+        afterQuitDuringSave: crashed.stillSignedIn,
+        crash: crashed.crash,
+        afterCrash: lost.stillSignedIn,
+        savesThatLose: lost.savesThatLose,
+        ...(await kept(["startSignedOut"])),
+      };
+    };
+    [seen, withoutKeyring, shared, keeper] = await Promise.all([
       computer([
         "signInAndRead",
         "refusedCalls",
@@ -151,6 +179,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       ]),
       bare(["noKeyring", "apply", "applyTurns"], ["--keyring=none", "--password-store=basic"]),
       runShared(),
+      runKept(),
     ]);
     // Signed in as ada from here on, so first back to bob.
     await family(["otherUser"]);
@@ -161,7 +190,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       ...(await computer(["signOut"])),
       ...(await computer(["startSignedOut"])),
     };
-  }, 180_000);
+  }, 240_000);
 
   describe("isolation", () => {
     it("gives a preview tab's debugger nothing outside its own tab", () => {
@@ -464,7 +493,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       expect(reopened).toBe(true);
     });
 
-    it("saves only the sign-in cookie, once, for this user alone", () => {
+    it("saves only the sign-in cookie, for this user alone, and not after every answer", () => {
       const { after, savedOnce } = seen.signInAndRead;
       expect(after.cookies).toEqual(["XSRF-TOKEN", "_u", "on"]);
       expect(after.savedCookie).toEqual({
@@ -482,6 +511,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         signedIn: true,
         saved: false,
         read: answerFor("ada"),
+        savedLater: false,
       });
     });
 
@@ -494,6 +524,42 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       });
       // A server that is being stopped may still notice that the desktop app is gone and say so.
       expect(["disconnected", maybeSent]).toContainEqual(later.restart.newServer.abandoned);
+    });
+
+    it("saves the newest value when it quits, so that the user stays signed in", () => {
+      const { valueReplaced, afterQuit, quitDuringSave, afterQuitDuringSave } = keeper;
+      const stillAda = {
+        read: answeredFor("ada"),
+        sessions: [ada],
+        cookieNames: ["domain", "value"],
+      };
+      // Saving asks Onshape for nothing, and keeps the older copy when it cannot replace it.
+      expect(valueReplaced).toEqual({
+        requests: 5,
+        before: false,
+        keyGone: { saved: true, newest: false },
+      });
+      expect(afterQuit).toEqual(stillAda);
+      expect(quitDuringSave).toEqual({ newest: false });
+      expect(afterQuitDuringSave).toEqual(stillAda);
+    });
+
+    it("keeps the last regular save through a crash", () => {
+      expect(keeper.crash).toEqual({ intact: true, newest: false });
+      expect(keeper.afterCrash).toMatchObject({ read: answerFor("ada"), sessions: [ada] });
+    });
+
+    it("saves nothing once the user has switched accounts or signed out", () => {
+      expect(keeper.savesThatLose).toEqual({
+        switched: { bobSaved: false, read: signedOut, saved: false },
+        savedAfterSignOut: false,
+        whenStuck: { before: true, soon: false, after: false },
+      });
+      expect(keeper.startSignedOut).toEqual({
+        sessions: [{ _tag: "signed-out" }],
+        answer: signedOut,
+        requests: 0,
+      });
     });
 
     it("ends when Onshape rejects it, and keeps old answers away from the next user", () => {
@@ -521,7 +587,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         signedIn: true,
         online: answerFor("bob"),
         sessions: [{ _tag: "signed-out" }, bob],
-        savedUnchanged: true,
+        savedAgain: true,
       });
     });
 

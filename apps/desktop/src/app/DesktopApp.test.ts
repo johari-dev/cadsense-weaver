@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -65,6 +66,7 @@ interface StubbedDesktop {
   readonly stopBackend: Effect.Effect<void>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
+  readonly saveOnshapeSignIn?: Effect.Effect<void>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -174,7 +176,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             },
           }),
           FileSystem.layerNoop({}),
-          Layer.mock(OnshapeProfile.OnshapeProfile, {}),
+          Layer.mock(OnshapeProfile.OnshapeProfile, {
+            refreshSaved: stub.saveOnshapeSignIn ?? Effect.void,
+          }),
           Layer.mock(NetService.NetService, {}),
           Path.layer,
           Layer.succeed(
@@ -245,4 +249,31 @@ it.effect.each([false])(
       assert.isTrue(yield* shutdown.isComplete);
       assert.isTrue(yield* Deferred.isDone(registrationStopped));
     }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect("saves the Onshape sign-in first when quitting, and goes on when that hangs", () =>
+  Effect.gen(function* () {
+    const windowStarted = yield* Deferred.make<void>();
+    const saveStarted = yield* Deferred.make<void>();
+    const stopStarted = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      record: () => Effect.void,
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+      stopBackend: Deferred.succeed(stopStarted, undefined).pipe(Effect.asVoid),
+      saveOnshapeSignIn: Deferred.succeed(saveStarted, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.uninterruptible,
+      ),
+    });
+    yield* Deferred.await(windowStarted);
+    const shutdown = yield* DesktopShutdown.DesktopShutdown;
+    yield* shutdown.request;
+    yield* Deferred.await(saveStarted);
+    assert.isFalse(yield* Deferred.isDone(stopStarted));
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(app);
+    assert.isTrue(yield* Deferred.isDone(stopStarted));
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

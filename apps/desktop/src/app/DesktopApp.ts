@@ -1,11 +1,13 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as OnshapeProfile from "../onshape/OnshapeProfile.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -147,6 +149,15 @@ const stopBackend = Effect.gen(function* () {
   const backend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   yield* backend.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT });
 }).pipe(Effect.withSpan("desktop.app.stopBackend"));
+
+/** Normally takes milliseconds. Quitting goes on without it when it does not. */
+const SAVE_ONSHAPE_SIGN_IN_TIMEOUT = "1 second";
+const saveOnshapeSignIn = Effect.gen(function* () {
+  const { refreshSaved } = yield* OnshapeProfile.OnshapeProfile;
+  // On its own, because a save cannot be interrupted.
+  const saving = yield* Effect.forkDetach(refreshSaved);
+  yield* Fiber.await(saving).pipe(Effect.timeoutOption(SAVE_ONSHAPE_SIGN_IN_TIMEOUT));
+}).pipe(Effect.withSpan("desktop.app.saveOnshapeSignIn"));
 
 /**
  * The server reads T3CODE_FEATURE_FLAGS once at start, from the value cached at the last
@@ -342,7 +353,9 @@ const scopedProgram = Effect.scoped(
 
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop the backend here so it receives SIGTERM before OS teardown.
-      stopBackend.pipe(
+      // The Onshape sign-in goes first, since stopping the backend may use up all the time there is.
+      saveOnshapeSignIn.pipe(
+        Effect.ensuring(stopBackend),
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
