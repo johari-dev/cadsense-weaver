@@ -2852,9 +2852,7 @@ scenario("M12 Discard finds an edited branch that the user was never shown", (wo
 );
 
 const workInAnotherTab = (onshape: World["onshape"]) =>
-  Effect.sync(() => {
-    for (const { id } of onshape.branches()) onshape.edit(id, "an assembly", (same) => same);
-  });
+  Effect.sync(() => onshape.branches().forEach(({ id }) => onshape.editElsewhere(id)));
 /** Merges after main has moved, so that the first branch is replaced. Returns the branches left. */
 const mergeAfterMainMoved = Effect.fn("mergeAfterMainMoved")(function* ({
   onshape,
