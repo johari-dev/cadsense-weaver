@@ -2540,7 +2540,7 @@
   "d988300118aca95b": "Fonctions avec problèmes",
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
   "b7c7035b1f232b87": "Revenir à votre brouillon ?",
-  "aef78524f3794445": "Weaver vérifie d'abord si la fusion est arrivée dans Onshape. Si oui, elle y reste. Sinon, la branche temporaire est supprimée et votre brouillon conserve ses modifications.",
+  "c5decd09c081c4a1": "Weaver vérifie d'abord si la fusion est arrivée dans Onshape. Si oui, elle y reste. Sinon, ou si Weaver ne peut pas le savoir, la branche temporaire est supprimée et votre brouillon conserve ses modifications.",
   "d966b0ae7bd3b273": "Ce qui a été fusionné reste dans Onshape. La branche contient encore votre version de chaque modification : comparez d'abord si quelque chose semble incorrect.",
   "3938140a46cfa5ad": "Votre brouillon conserve ses modifications : vous pouvez les retoucher et les appliquer à nouveau. Cela ne modifie pas votre espace de travail principal.",
   "77e61803c4ce2d69": "Les modifications faites sur la branche temporaire dans Onshape sont supprimées avec elle.",
@@ -2584,8 +2584,8 @@
   "9262a0c62d753c7d": "Avait déjà ce problème avant vos modifications.",
   "220dd709fd1254db": "Onshape n'a pas donné de raison.",
   "38a0133bac4562ca": "Une autre modification du brouillon en est la cause.",
-  "24042b75dca973e0": "Vous l'avez supprimé, et quelqu'un l'a modifié dans Onshape.",
-  "2a9613effdf7cc1f": "Vous l'avez modifié, et quelqu'un l'a supprimé dans Onshape.",
+  "f9a7a4c0a2158bf3": "Vous l'avez supprimé, et il a été modifié dans Onshape.",
+  "3dd92d00cc78b273": "Vous l'avez modifié, et il a été supprimé dans Onshape.",
   "7fd3732c01edb54b": [
     {
       "i": 1,
@@ -4102,6 +4102,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Toutes les modifications sont sur la branche temporaire, et réessayer reprend à partir de là.",
+  "ba887e5397ffa7f7": "Onshape a changé depuis votre dernière synchronisation.",
   "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",
   "9f22ff07f313d901": "Les mêmes éléments ont changé dans Onshape depuis votre dernière synchronisation.",
   "7b123455d6de8716": "Revenez à votre brouillon, retirez ces modifications, puis appliquez à nouveau.",
@@ -4113,7 +4114,7 @@
   "07cac92775861a1f": "La fusion est dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "88dc34e3e1d56f6b": "Toutes les fonctions qui marchaient avant se reconstruisent toujours.",
   "7eee6d4e65d04cca": "Votre espace de travail principal contient les modifications, et rien n'a été cassé.",
-  "82a7bbc3551d64a8": "La fusion est dans votre espace de travail principal. Corrigez ici ce qui est en erreur et appliquez à nouveau, ou restaurez la version précédente depuis l'historique du document dans Onshape.",
+  "6806fddd0ae88a86": "La fusion est dans votre espace de travail principal. Corrigez ici ce qui est en erreur et appliquez à nouveau, ou restaurez la version précédente depuis l'historique du document dans Onshape. La restauration supprime aussi tout ce qui a été enregistré ensuite.",
   "b40eb841c52ffd48": "Votre espace de travail principal contient peut-être les modifications, ou peut-être pas. Vérifiez avant de faire autre chose.",
   "d16debbaee65e143": "Certaines modifications sont peut-être sur la branche temporaire.",
   "88a8a6b93aec4b80": "Weaver a perdu le contact pendant la fusion, et Onshape a changé depuis. Certaines de ces modifications sont peut-être dans votre espace de travail principal. Vérifiez dans Onshape avant d'appliquer à nouveau.",

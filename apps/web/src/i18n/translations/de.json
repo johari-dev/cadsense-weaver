@@ -2557,7 +2557,7 @@
   "d988300118aca95b": "Features mit Problemen",
   "3fc5c982f4e884b2": "Temporären Branch löschen?",
   "b7c7035b1f232b87": "Zurück zu deinem Entwurf?",
-  "aef78524f3794445": "Weaver prüft zuerst, ob die Zusammenführung in Onshape angekommen ist. Wenn ja, bleibt sie dort. Wenn nicht, wird der temporäre Branch gelöscht und dein Entwurf behält seine Änderungen.",
+  "c5decd09c081c4a1": "Weaver prüft zuerst, ob die Zusammenführung in Onshape angekommen ist. Wenn ja, bleibt sie dort. Wenn nicht oder wenn Weaver es nicht erkennen kann, wird der temporäre Branch gelöscht und dein Entwurf behält seine Änderungen.",
   "d966b0ae7bd3b273": "Was zusammengeführt wurde, bleibt in Onshape. Der Branch enthält noch deine Version jeder Änderung. Vergleiche sie zuerst, falls etwas falsch aussieht.",
   "3938140a46cfa5ad": "Dein Entwurf behält seine Änderungen, du kannst sie also bearbeiten und erneut anwenden. Das ändert deinen Hauptarbeitsbereich nicht.",
   "77e61803c4ce2d69": "Änderungen, die in Onshape am temporären Branch gemacht wurden, werden mit ihm gelöscht.",
@@ -2601,8 +2601,8 @@
   "9262a0c62d753c7d": "Hatte dieses Problem schon vor deinen Änderungen.",
   "220dd709fd1254db": "Onshape hat keinen Grund genannt.",
   "38a0133bac4562ca": "Eine andere Änderung im Entwurf hat das verursacht.",
-  "24042b75dca973e0": "Du hast es gelöscht, und jemand hat es in Onshape bearbeitet.",
-  "2a9613effdf7cc1f": "Du hast es bearbeitet, und jemand hat es in Onshape gelöscht.",
+  "f9a7a4c0a2158bf3": "Du hast es gelöscht, und in Onshape wurde es bearbeitet.",
+  "3dd92d00cc78b273": "Du hast es bearbeitet, und in Onshape wurde es gelöscht.",
   "7fd3732c01edb54b": [
     "Beide Seiten haben ",
     {
@@ -4115,6 +4115,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Alle Änderungen sind auf dem temporären Branch, und ein neuer Versuch macht dort weiter.",
+  "ba887e5397ffa7f7": "Onshape hat sich seit deiner letzten Synchronisierung geändert.",
   "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
   "9f22ff07f313d901": "Dieselben Dinge haben sich seit deiner letzten Synchronisierung in Onshape geändert.",
   "7b123455d6de8716": "Geh zurück zu deinem Entwurf, nimm diese Änderungen heraus und wende ihn dann erneut an.",
@@ -4126,7 +4127,7 @@
   "07cac92775861a1f": "Die Zusammenführung ist in deinem Hauptarbeitsbereich. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
   "88dc34e3e1d56f6b": "Alle Features, die vorher funktionierten, lassen sich weiterhin neu aufbauen.",
   "7eee6d4e65d04cca": "Dein Hauptarbeitsbereich enthält die Änderungen, und nichts wurde beschädigt.",
-  "82a7bbc3551d64a8": "Die Zusammenführung ist in deinem Hauptarbeitsbereich. Behebe hier, was defekt ist, und wende erneut an, oder stelle die frühere Version über den Dokumentverlauf in Onshape wieder her.",
+  "6806fddd0ae88a86": "Die Zusammenführung ist in deinem Hauptarbeitsbereich. Behebe hier, was defekt ist, und wende erneut an, oder stelle die frühere Version über den Dokumentverlauf in Onshape wieder her. Beim Wiederherstellen geht auch alles verloren, was danach gespeichert wurde.",
   "b40eb841c52ffd48": "Dein Hauptarbeitsbereich enthält die Änderungen vielleicht, vielleicht auch nicht. Prüfe das, bevor du etwas anderes tust.",
   "d16debbaee65e143": "Einige Änderungen sind möglicherweise auf dem temporären Branch.",
   "88a8a6b93aec4b80": "Weaver hat beim Zusammenführen die Verbindung verloren, und Onshape hat sich seitdem geändert. Einige dieser Änderungen sind möglicherweise in deinem Hauptarbeitsbereich. Sieh es dir in Onshape an, bevor du erneut anwendest.",

@@ -2530,7 +2530,7 @@
   "d988300118aca95b": "Features with problems",
   "3fc5c982f4e884b2": "Delete the temporary branch?",
   "b7c7035b1f232b87": "Go back to your draft?",
-  "aef78524f3794445": "Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, the temporary branch is deleted and your draft keeps its changes.",
+  "c5decd09c081c4a1": "Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.",
   "d966b0ae7bd3b273": "What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.",
   "3938140a46cfa5ad": "Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.",
   "77e61803c4ce2d69": "Edits made on the temporary branch in Onshape are deleted with it.",
@@ -2574,8 +2574,8 @@
   "9262a0c62d753c7d": "Already had this problem before your changes.",
   "220dd709fd1254db": "Onshape gave no reason.",
   "38a0133bac4562ca": "Another change in the draft caused it.",
-  "24042b75dca973e0": "You deleted it, and someone edited it in Onshape.",
-  "2a9613effdf7cc1f": "You edited it, and someone deleted it in Onshape.",
+  "f9a7a4c0a2158bf3": "You deleted it, and it was edited in Onshape.",
+  "3dd92d00cc78b273": "You edited it, and it was deleted in Onshape.",
   "7fd3732c01edb54b": [
     "Both sides changed ",
     {
@@ -4044,6 +4044,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
+  "ba887e5397ffa7f7": "Onshape has changed since you last synced.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
   "9f22ff07f313d901": "The same things changed in Onshape since you last synced.",
   "7b123455d6de8716": "Go back to your draft, take these changes out, then apply again.",
@@ -4055,7 +4056,7 @@
   "07cac92775861a1f": "The merge is in your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "88dc34e3e1d56f6b": "Every feature that worked before still rebuilds.",
   "7eee6d4e65d04cca": "Your main workspace has the changes, and nothing broke.",
-  "82a7bbc3551d64a8": "The merge is in your main workspace. Fix what broke here and apply again, or restore the earlier version from the document's history in Onshape.",
+  "6806fddd0ae88a86": "The merge is in your main workspace. Fix what broke here and apply again, or restore the earlier version from the document's history in Onshape. Restoring also drops anything saved after it.",
   "b40eb841c52ffd48": "Your main workspace may or may not have the changes. Check before you do anything else.",
   "d16debbaee65e143": "Some changes may be on the temporary branch.",
   "88a8a6b93aec4b80": "Weaver lost contact during the merge, and Onshape has changed since. Some of these changes may be in your main workspace. Look it over in Onshape before you apply again.",

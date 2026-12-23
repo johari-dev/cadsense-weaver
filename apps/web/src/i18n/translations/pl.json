@@ -2715,7 +2715,7 @@
   "d988300118aca95b": "Operacje z problemami",
   "3fc5c982f4e884b2": "Usunąć tymczasową gałąź?",
   "b7c7035b1f232b87": "Wrócić do wersji roboczej?",
-  "aef78524f3794445": "Weaver najpierw sprawdza, czy scalenie dotarło do Onshape. Jeśli tak, pozostaje tam. Jeśli nie, tymczasowa gałąź zostanie usunięta, a wersja robocza zachowa zmiany.",
+  "c5decd09c081c4a1": "Weaver najpierw sprawdza, czy scalenie dotarło do Onshape. Jeśli tak, pozostaje tam. Jeśli nie albo jeśli Weaver nie może tego ustalić, tymczasowa gałąź zostanie usunięta, a wersja robocza zachowa zmiany.",
   "d966b0ae7bd3b273": "To, co scalono, pozostaje w Onshape. Gałąź nadal zawiera Twoją wersję każdej zmiany, więc najpierw porównaj, jeśli coś wygląda źle.",
   "3938140a46cfa5ad": "Wersja robocza zachowuje zmiany, więc możesz je edytować i zastosować ponownie. To nie zmienia głównego obszaru roboczego.",
   "77e61803c4ce2d69": "Zmiany wprowadzone na tymczasowej gałęzi w Onshape zostaną usunięte razem z nią.",
@@ -2761,8 +2761,8 @@
   "9262a0c62d753c7d": "Ten problem istniał już przed Twoimi zmianami.",
   "220dd709fd1254db": "Onshape nie podał przyczyny.",
   "38a0133bac4562ca": "Spowodowała to inna zmiana w wersji roboczej.",
-  "24042b75dca973e0": "Ty to usuwasz, a ktoś edytował to w Onshape.",
-  "2a9613effdf7cc1f": "Ty to edytujesz, a ktoś usunął to w Onshape.",
+  "f9a7a4c0a2158bf3": "Ty to usuwasz, a w Onshape zostało to zmienione.",
+  "3dd92d00cc78b273": "Ty to edytujesz, a w Onshape zostało to usunięte.",
   "7fd3732c01edb54b": [
     {
       "i": 1,
@@ -4331,6 +4331,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Wszystkie zmiany są na tymczasowej gałęzi, a ponowna próba zacznie od tego miejsca.",
+  "ba887e5397ffa7f7": "Onshape zmienił się od ostatniej synchronizacji.",
   "ebdad1f4c4b54fc9": "Te zmiany można odrzucić po zakończeniu.",
   "9f22ff07f313d901": "Od ostatniej synchronizacji te same rzeczy zmieniły się w Onshape.",
   "7b123455d6de8716": "Wróć do wersji roboczej, usuń z niej te zmiany i zastosuj ponownie.",
@@ -4342,7 +4343,7 @@
   "07cac92775861a1f": "Scalenie jest w głównym obszarze roboczym. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
   "88dc34e3e1d56f6b": "Wszystkie operacje, które wcześniej działały, nadal się przebudowują.",
   "7eee6d4e65d04cca": "Główny obszar roboczy zawiera zmiany i nic się nie zepsuło.",
-  "82a7bbc3551d64a8": "Scalenie jest w głównym obszarze roboczym. Napraw tutaj to, co nie działa, i zastosuj ponownie albo przywróć wcześniejszą wersję z historii dokumentu w Onshape.",
+  "6806fddd0ae88a86": "Scalenie jest w głównym obszarze roboczym. Napraw tutaj to, co nie działa, i zastosuj ponownie albo przywróć wcześniejszą wersję z historii dokumentu w Onshape. Przywrócenie usunie też wszystko, co zapisano później.",
   "b40eb841c52ffd48": "Główny obszar roboczy może zawierać zmiany, ale nie musi. Sprawdź to, zanim zrobisz cokolwiek innego.",
   "d16debbaee65e143": "Niektóre zmiany mogą być na tymczasowej gałęzi.",
   "88a8a6b93aec4b80": "Weaver utracił kontakt podczas scalania, a Onshape od tego czasu się zmienił. Niektóre z tych zmian mogą być w głównym obszarze roboczym. Sprawdź to w Onshape przed ponownym zastosowaniem.",

@@ -2535,7 +2535,7 @@
   "d988300118aca95b": "Funktioner med problem",
   "3fc5c982f4e884b2": "Ta bort den tillfälliga grenen?",
   "b7c7035b1f232b87": "Gå tillbaka till ditt utkast?",
-  "aef78524f3794445": "Weaver kontrollerar först om sammanslagningen nådde Onshape. Om den gjorde det ligger den kvar där. Annars tas den tillfälliga grenen bort och ditt utkast behåller sina ändringar.",
+  "c5decd09c081c4a1": "Weaver kontrollerar först om sammanslagningen nådde Onshape. Om den gjorde det ligger den kvar där. Om inte, eller om Weaver inte kan avgöra det, tas den tillfälliga grenen bort och ditt utkast behåller sina ändringar.",
   "d966b0ae7bd3b273": "Det som slagits samman finns kvar i Onshape. Grenen har fortfarande din version av varje ändring, så jämför först om något ser fel ut.",
   "3938140a46cfa5ad": "Ditt utkast behåller sina ändringar, så du kan redigera dem och tillämpa igen. Det här ändrar inte din huvudarbetsyta.",
   "77e61803c4ce2d69": "Ändringar som gjorts på den tillfälliga grenen i Onshape tas bort tillsammans med den.",
@@ -2579,8 +2579,8 @@
   "9262a0c62d753c7d": "Hade redan det här problemet före dina ändringar.",
   "220dd709fd1254db": "Onshape angav ingen orsak.",
   "38a0133bac4562ca": "En annan ändring i utkastet orsakade det.",
-  "24042b75dca973e0": "Du tog bort den, och någon redigerade den i Onshape.",
-  "2a9613effdf7cc1f": "Du redigerade den, och någon tog bort den i Onshape.",
+  "f9a7a4c0a2158bf3": "Du tog bort den, och den redigerades i Onshape.",
+  "3dd92d00cc78b273": "Du redigerade den, och den togs bort i Onshape.",
   "7fd3732c01edb54b": [
     "Båda sidor ändrade ",
     {
@@ -4076,6 +4076,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Alla ändringar finns på den tillfälliga grenen, och ett nytt försök fortsätter därifrån.",
+  "ba887e5397ffa7f7": "Onshape har ändrats sedan du senast synkroniserade.",
   "ebdad1f4c4b54fc9": "Du kan kassera de här ändringarna när det här är klart.",
   "9f22ff07f313d901": "Samma saker har ändrats i Onshape sedan du senast synkroniserade.",
   "7b123455d6de8716": "Gå tillbaka till ditt utkast, ta bort de här ändringarna och tillämpa igen.",
@@ -4087,7 +4088,7 @@
   "07cac92775861a1f": "Sammanslagningen finns i din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "88dc34e3e1d56f6b": "Alla funktioner som fungerade tidigare går fortfarande att bygga om.",
   "7eee6d4e65d04cca": "Din huvudarbetsyta har ändringarna, och inget gick sönder.",
-  "82a7bbc3551d64a8": "Sammanslagningen finns i din huvudarbetsyta. Rätta det som gick sönder här och tillämpa igen, eller återställ den tidigare versionen från dokumentets historik i Onshape.",
+  "6806fddd0ae88a86": "Sammanslagningen finns i din huvudarbetsyta. Rätta det som gick sönder här och tillämpa igen, eller återställ den tidigare versionen från dokumentets historik i Onshape. Återställningen tar också bort allt som sparats efteråt.",
   "b40eb841c52ffd48": "Din huvudarbetsyta kanske har ändringarna, kanske inte. Kontrollera innan du gör något annat.",
   "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
   "88a8a6b93aec4b80": "Weaver tappade kontakten under sammanslagningen, och Onshape har ändrats sedan dess. Vissa av de här ändringarna kan finnas i din huvudarbetsyta. Granska det i Onshape innan du tillämpar igen.",

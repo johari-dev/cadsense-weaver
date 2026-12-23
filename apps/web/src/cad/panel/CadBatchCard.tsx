@@ -287,9 +287,9 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
   switch (conflict._tag) {
     case "edit-versus-delete":
       return conflict.deletedBy === "local" ? (
-        <T>You deleted it, and someone edited it in Onshape.</T>
+        <T>You deleted it, and it was edited in Onshape.</T>
       ) : (
-        <T>You edited it, and someone deleted it in Onshape.</T>
+        <T>You edited it, and it was deleted in Onshape.</T>
       );
     case "same-field": {
       const field = fieldLabel(conflict.field);
@@ -339,10 +339,6 @@ function DiscardButton(props: {
   const { state } = asked;
   const landed = "mergedInto" in state;
   const mayHaveLanded = state._tag === "interrupted" && state.during === "merging";
-  const wasEdited =
-    state._tag === "failed" &&
-    state.failure._tag === "stopped" &&
-    state.failure.reason === "branch-changed";
   return (
     <>
       <Button
@@ -366,11 +362,12 @@ function DiscardButton(props: {
         }
         description={[
           mayHaveLanded
-            ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, the temporary branch is deleted and your draft keeps its changes.`
+            ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
             : landed
               ? gt`What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.`
               : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
-          ...(wasEdited
+          // The server may know that someone edited it. The panel does not, so it always says so.
+          ...(hasBranch
             ? [gt`Edits made on the temporary branch in Onshape are deleted with it.`]
             : []),
         ].join(" ")}
@@ -696,7 +693,12 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           {failure.reason === "picks-unreadable" ? (
             <CannotContinue batch={batch} draft={props.draft} />
           ) : null}
-          <FailedOnNewerMain batch={batch} />
+          {/* Some of these stop before any change is sent, so do not say the changes are on it. */}
+          {isOnNewerMain(batch) ? (
+            <p className="text-foreground">
+              <T>Onshape has changed since you last synced.</T>
+            </p>
+          ) : null}
           {props.notices}
         </Card>
       );
@@ -866,7 +868,8 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>
               The merge is in your main workspace. Fix what broke here and apply again, or restore
-              the earlier version from the document's history in Onshape.
+              the earlier version from the document's history in Onshape. Restoring also drops
+              anything saved after it.
             </T>
           </p>
           <ProblemList problems={state.problems} merged />

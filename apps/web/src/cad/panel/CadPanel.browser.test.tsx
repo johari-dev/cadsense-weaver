@@ -743,6 +743,12 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
     .element(dialog)
     .toMatchTextContent(/Onshape may not have your version of everything you merged/);
   await userEvent.keyboard("{Enter}");
+  await act(() => cad.set({ draft: draftOf(CHANGES, 5) }));
+  await button("Sync").click();
+  await expect
+    .element(dialog)
+    .toMatchTextContent(/Changes made to the draft since you applied are lost too/);
+  await userEvent.keyboard("{Enter}");
   // The local copy now shows what main holds, so there is nothing left to warn about.
   await act(() => cad.set({ draft: synced }));
   await expect
@@ -756,6 +762,15 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
   using cad = installFakeCad(failed({ _tag: "stopped", reason: "branch-changed" }));
   await using _app = await openPanel(WIDE);
   await button("Back to draft").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/Edits made on the temporary branch in Onshape are deleted with it\./);
+  await userEvent.keyboard("{Enter}");
+  expect(cad.calls).toEqual([]);
+
+  // The server keeps the branch of a merged batch exactly when someone worked on it.
+  await act(() => cad.set({ batch: batchOf({ _tag: "merged", ...merge }), draft: synced }));
+  await button("Delete temporary branch").click();
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/Edits made on the temporary branch in Onshape are deleted with it\./);

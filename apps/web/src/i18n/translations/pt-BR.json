@@ -2556,7 +2556,7 @@
   "d988300118aca95b": "Recursos com problemas",
   "3fc5c982f4e884b2": "Excluir a ramificação temporária?",
   "b7c7035b1f232b87": "Voltar ao seu rascunho?",
-  "aef78524f3794445": "O Weaver primeiro verifica se a mesclagem chegou ao Onshape. Se chegou, ela permanece lá. Se não, a ramificação temporária é excluída e seu rascunho mantém as alterações.",
+  "c5decd09c081c4a1": "O Weaver primeiro verifica se a mesclagem chegou ao Onshape. Se chegou, ela permanece lá. Se não, ou se o Weaver não conseguir saber, a ramificação temporária é excluída e seu rascunho mantém as alterações.",
   "d966b0ae7bd3b273": "O que foi mesclado permanece no Onshape. A ramificação ainda tem sua versão de cada alteração, então compare primeiro se algo parecer errado.",
   "3938140a46cfa5ad": "Seu rascunho mantém as alterações, então você pode editá-las e aplicar de novo. Isto não altera seu espaço de trabalho principal.",
   "77e61803c4ce2d69": "As edições feitas na ramificação temporária no Onshape são excluídas junto com ela.",
@@ -2600,8 +2600,8 @@
   "9262a0c62d753c7d": "Já tinha esse problema antes das suas alterações.",
   "220dd709fd1254db": "O Onshape não informou o motivo.",
   "38a0133bac4562ca": "Outra alteração do rascunho causou isso.",
-  "24042b75dca973e0": "Você excluiu, e alguém editou no Onshape.",
-  "2a9613effdf7cc1f": "Você editou, e alguém excluiu no Onshape.",
+  "f9a7a4c0a2158bf3": "Você excluiu, e no Onshape foi editado.",
+  "3dd92d00cc78b273": "Você editou, e no Onshape foi excluído.",
   "7fd3732c01edb54b": [
     "Os dois lados alteraram ",
     {
@@ -4101,6 +4101,7 @@
     ")."
   ],
   "6be0ba08a9c11595": "Todas as alterações estão na ramificação temporária, e tentar novamente continua a partir daí.",
+  "ba887e5397ffa7f7": "O Onshape mudou desde a sua última sincronização.",
   "ebdad1f4c4b54fc9": "Você poderá descartar estas alterações quando isto terminar.",
   "9f22ff07f313d901": "As mesmas coisas mudaram no Onshape desde a sua última sincronização.",
   "7b123455d6de8716": "Volte ao seu rascunho, retire essas alterações e aplique de novo.",
@@ -4112,7 +4113,7 @@
   "07cac92775861a1f": "A mesclagem está no seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
   "88dc34e3e1d56f6b": "Todos os recursos que funcionavam antes continuam sendo reconstruídos.",
   "7eee6d4e65d04cca": "Seu espaço de trabalho principal tem as alterações, e nada quebrou.",
-  "82a7bbc3551d64a8": "A mesclagem está no seu espaço de trabalho principal. Corrija aqui o que quebrou e aplique de novo, ou restaure a versão anterior pelo histórico do documento no Onshape.",
+  "6806fddd0ae88a86": "A mesclagem está no seu espaço de trabalho principal. Corrija aqui o que quebrou e aplique de novo, ou restaure a versão anterior pelo histórico do documento no Onshape. Restaurar também descarta tudo o que foi salvo depois.",
   "b40eb841c52ffd48": "Seu espaço de trabalho principal pode ou não ter as alterações. Verifique antes de fazer qualquer outra coisa.",
   "d16debbaee65e143": "Algumas alterações podem estar na ramificação temporária.",
   "88a8a6b93aec4b80": "O Weaver perdeu o contato durante a mesclagem, e o Onshape mudou desde então. Algumas dessas alterações podem estar no seu espaço de trabalho principal. Confira no Onshape antes de aplicar de novo.",
