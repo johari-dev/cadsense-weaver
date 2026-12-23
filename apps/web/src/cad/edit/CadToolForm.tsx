@@ -110,7 +110,8 @@ export function CadToolForm(props: {
   readonly warning: string | null;
   readonly saving: boolean;
   readonly onChange: (tool: FeatureTool) => void;
-  readonly onAdd: () => void;
+  /** Only a new press of Enter can answer a question that the form shows. */
+  readonly onAdd: (by: "enter" | "click") => void;
   readonly onCancel: () => void;
 }) {
   const { tool, onChange } = props;
@@ -123,15 +124,19 @@ export function CadToolForm(props: {
       className="flex max-w-80 flex-col items-start gap-1.5"
       noValidate
       onKeyDown={(event) => {
-        // Holding Enter must not answer the question it just raised.
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        const adds = (event.target as HTMLElement).closest("input, button[type=submit]") !== null;
+        if (event.key === "Enter" && adds && !event.nativeEvent.isComposing) {
+          // Otherwise the browser turns it into a click on the button.
+          event.preventDefault();
+          if (!event.repeat) props.onAdd("enter");
+        }
         if (event.key !== "Escape") return;
         event.stopPropagation();
         props.onCancel();
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        props.onAdd();
+        props.onAdd("click");
       }}
     >
       <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl border bg-card/92 p-1 shadow-xl">

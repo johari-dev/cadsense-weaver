@@ -443,6 +443,36 @@ it("asks about every doubtful size of a new feature, and about no ordinary one",
   expect(JSON.stringify(server.features.at(-1))).toContain('"1.5 mm"');
 });
 
+it("takes no click for an answer about a doubtful size, only a new Enter", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  const add = screen.getByRole("form").getByRole("button", { name: "Add fillet" });
+  const doubt = screen.getByText(/^Onshape may not understand 3 mm mm/);
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("textbox", { name: "Radius" }).fill("3 mm mm");
+  // The second click comes before anyone could read the question that the first one raised.
+  await add.dblClick();
+  await expect.element(doubt).toBeVisible();
+  await add.click();
+  await userEvent.keyboard(" ");
+  await expect.element(doubt).toBeVisible();
+  expect(server.features).toEqual(bracket);
+  // The clicks left the focus on the button, and Enter answers from there too.
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+});
+
+it("adds a feature by a click when nothing about it is in doubt", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("form").getByRole("button", { name: "Add fillet" }).dblClick();
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+  expect(server.revision).toBe(2);
+});
+
 it("replaces a size the agent changed only after Enter confirms it", async () => {
   await using panel = await open();
   await panel.viewer.clickFace([BORE]);
