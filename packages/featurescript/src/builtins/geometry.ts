@@ -438,8 +438,8 @@ export const GEOMETRY_BUILTINS = {
       return call.unsupported("Booleans on surface bodies are not supported locally yet.");
 
     type Algorithm = InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
-    /** Why the last build gave nothing. */
-    let failure: "invalid" | "untidy" = "invalid";
+    /** Whether a build gave nothing because its faces couldn't be merged. */
+    const failed = { untidy: false };
     const built = (algorithm: Algorithm, inputs: readonly Shape[]) => {
       algorithm.SetNonDestructive(true);
       algorithm.Build(new oc.Message_ProgressRange());
@@ -447,7 +447,7 @@ export const GEOMETRY_BUILTINS = {
       // Parasolid merges the faces a boolean leaves split on one surface (a union's coplanar sides),
       // but not splits the inputs already had.
       const tidy = tidied(oc, algorithm, inputs);
-      if (!tidy) failure = "untidy";
+      failed.untidy = !tidy;
       return tidy;
     };
     let build: () => {
@@ -506,7 +506,7 @@ export const GEOMETRY_BUILTINS = {
 
     const tidy = build();
     if (!tidy)
-      return model.exact && failure === "untidy"
+      return model.exact && failed.untidy
         ? call.unsupported("The faces this boolean leaves can't be merged locally; Onshape may.")
         : regenError(call, "BOOLEAN_INVALID");
     const result = shared
