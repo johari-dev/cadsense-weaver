@@ -364,7 +364,7 @@ function DiscardButton(props: {
           mayHaveLanded
             ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
             : landed
-              ? gt`What was merged stays in Onshape. The branch still has your version of every change, so compare them first if something looks wrong.`
+              ? gt`What was merged stays in Onshape. The branch may still have your version of every change, so compare them first if something looks wrong.`
               : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
           // The server may know that someone edited it. The panel does not, so it always says so.
           ...(hasBranch
@@ -401,6 +401,14 @@ const LaterEdits = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =
 
 const isOnNewerMain = ({ checkedAgainst, plan }: CadBatch) =>
   checkedAgainst !== null && checkedAgainst !== plan.source.microversionId;
+
+/** For failures that can come before any change is sent, so it does not say the changes are on it. */
+const OnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
+  isOnNewerMain(batch) ? (
+    <p className="text-foreground">
+      <T>Onshape has changed since you last synced.</T>
+    </p>
+  ) : null;
 
 /** A draft from before someone else's edits may not show why the changes fail on top of them. */
 const FailedOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
@@ -634,7 +642,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             )}{" "}
             <MainUntouched />
           </p>
-          <FailedOnNewerMain batch={batch} />
+          <OnNewerMain batch={batch} />
           {failure.operationIndex === null ? null : (
             <CadChangeList
               operations={batch.plan.operations.slice(
@@ -668,7 +676,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             )}
           </p>
           <CannotContinue batch={batch} draft={props.draft} />
-          <FailedOnNewerMain batch={batch} />
+          <OnNewerMain batch={batch} />
           {props.notices}
         </Card>
       );
@@ -693,12 +701,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           {failure.reason === "picks-unreadable" ? (
             <CannotContinue batch={batch} draft={props.draft} />
           ) : null}
-          {/* Some of these stop before any change is sent, so do not say the changes are on it. */}
-          {isOnNewerMain(batch) ? (
-            <p className="text-foreground">
-              <T>Onshape has changed since you last synced.</T>
-            </p>
-          ) : null}
+          <OnNewerMain batch={batch} />
           {props.notices}
         </Card>
       );
@@ -949,8 +952,9 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              Weaver lost contact during the merge, and Onshape has changed since. Some of these
-              changes may be in your main workspace. Look it over in Onshape before you apply again.
+              Weaver could not confirm what became of the merge, and Onshape has changed since. Some
+              of these changes may be in your main workspace. Look it over in Onshape before you
+              apply again.
             </T>
           </p>
           {notices}

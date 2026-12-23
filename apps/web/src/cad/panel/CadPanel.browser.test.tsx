@@ -601,10 +601,10 @@ it("shows which version of the model it is, and compares them", async () => {
 
   await act(() => cad.set(during({ _tag: "ready-to-merge", problems: [] })));
   await expect.element(page.getByRole("img", { name: "Plate from the branch" })).toBeVisible();
-  await expect.element(page.getByText("Not merged yet")).toBeVisible();
+  await expect.element(page.getByText("On the temporary branch")).toBeVisible();
   await button("Synced").click();
   await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
-  await expect.element(page.getByText("Not merged yet")).not.toBeInTheDocument();
+  await expect.element(page.getByText("On the temporary branch")).not.toBeInTheDocument();
 });
 
 it("asks before a sync drops changes, and names the draft it asked about", async () => {
@@ -733,6 +733,16 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
     ]),
   );
 
+  // The server found no merge and then could not delete the branch. The state changed, the refusal stays.
+  cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
+  await button("Back to draft").click();
+  await dialog.getByRole("button", { name: "Go back" }).click();
+  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/^Could not delete the temporary branch/);
+  cad.refuse(null);
+
   await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: true }, cleared) }));
   await expect
     .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
@@ -768,7 +778,7 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
   await userEvent.keyboard("{Enter}");
   expect(cad.calls).toEqual([]);
 
-  // The server keeps the branch of a merged batch exactly when someone worked on it.
+  // The server also keeps the branch of a merged batch when someone worked on it.
   await act(() => cad.set({ batch: batchOf({ _tag: "merged", ...merge }), draft: synced }));
   await button("Delete temporary branch").click();
   await expect

@@ -271,7 +271,11 @@ function OpenedPartStudio(props: {
   const session = useOnshapeSession(threadRef).data?._tag;
   const signedOut = session === "signed-out";
   const latest = batchQuery.data;
-  const actions = useCadActions(threadRef, `${session}:${latest?.batchId}:${latest?.state._tag}`);
+  const actions = useCadActions(
+    threadRef,
+    `${session}:${latest?.batchId}:${latest?.state._tag}`,
+    latest?.batchId,
+  );
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
@@ -570,7 +574,7 @@ function VersionSwitch(props: {
         role="status"
         className={shown === "batch" ? "text-warning-foreground" : "text-muted-foreground"}
       >
-        {shown === "batch" ? <T>Not merged yet</T> : <T>As last synced</T>}
+        {shown === "batch" ? <T>On the temporary branch</T> : <T>As last synced</T>}
       </span>
     </div>
   );
