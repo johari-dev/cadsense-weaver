@@ -1,4 +1,5 @@
 import {
+  copyOf,
   chainHistory,
   historyOf,
   imagesOf,
@@ -966,9 +967,11 @@ function coarseTriangles(
   oc: Oc,
   face: Shape,
 ): { area: number; corners: (readonly [number, number])[] }[] | null {
-  const topoFace = oc.TopoDS.Face(face);
+  // Not on the face itself: a finer mesh it already has, from being drawn, would be used instead.
+  const bare = copyOf(oc, face).shape;
+  const topoFace = oc.TopoDS.Face(bare);
   // Meshing first, as the preview does: a face without a mesh has no triangulation handle at all.
-  const mesher = new oc.BRepMesh_IncrementalMesh(face, 0.1, true, 0.5, false);
+  const mesher = new oc.BRepMesh_IncrementalMesh(bare, 0.1, true, 0.5, false);
   mesher.delete();
   const triangulation = oc.BRep_Tool.Triangulation(topoFace, new oc.TopLoc_Location(), 0);
   // A face the mesher can't handle (one turned inside out) has no triangulation at all.

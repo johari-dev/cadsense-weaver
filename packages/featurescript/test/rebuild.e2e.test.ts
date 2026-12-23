@@ -396,6 +396,52 @@ describe("rebuilding a Part Studio", () => {
     expect(result.volumes).toHaveLength(1);
   });
 
+  it("comes out the same after a shell that couldn't be built, and after being drawn", () => {
+    const shell = (id: string, cap: string, thickness: string, outward: boolean) =>
+      feature(id, "shell", [
+        written("entities", `qCapEntity(makeId("Plate_2"), CapType.${cap}, EntityType.FACE)`),
+        amount("thickness", thickness),
+        flag("oppositeDirection", outward),
+        flag("isHollow", false),
+      ]);
+    const rounded = [
+      thick,
+      outline,
+      plate,
+      feature("Round_1", "fillet", [
+        choice("filletType", "FilletType", "EDGE"),
+        written("entities", 'qNonCapEntity(makeId("Plate_2"), EntityType.EDGE)'),
+        flag("tangentPropagation", true),
+        choice("blendControlType", "BlendControlType", "RADIUS"),
+        choice("crossSection", "FilletCrossSection", "CIRCULAR"),
+        amount("radius", "3 mm"),
+      ]),
+    ];
+    const cut = [
+      sketchOn("Next_1", TOP, [circle("next", [50, 10], 3)]),
+      extrude("Next_2", "Next_1", "REMOVE", "20 mm"),
+    ];
+    const studio = runtime.partStudio();
+    const failed = rebuild(studio, [...rounded, shell("Shell_1", "START", "1 mm", true)]);
+    expect(failed.features.at(-1)!.fault?.message).toMatch(/not supported locally yet/);
+    expect(rebuild(studio, rounded).complete).toBe(true);
+    const next = rebuild(studio, [...rounded, ...cut]);
+    expect(next.complete).toBe(true);
+    expect(next.volumes[0]).toBeCloseTo(24000 - (4 - Math.PI) * 9 * 10 - Math.PI * 9 * 10, 6);
+    rebuild(studio, [...rounded, shell("Shell_1", "START", "1 mm", true)]);
+    expect(rebuild(studio, [...rounded, shell("Shell_1", "START", "1 mm", false)]).complete).toBe(
+      true,
+    );
+
+    // Where a stop says the trouble is mustn't depend on the mesh the shape was drawn with.
+    const drawn = runtime.partStudio();
+    const bossed = [thick, outline, plate, round, boss];
+    const first = rebuild(drawn, bossed);
+    tessellate(first.oc!, first.geometry!);
+    const thin = rebuild(drawn, [...bossed, shell("Shell_1", "START", "9 mm", false)]);
+    expect(thin.features.at(-1)!.fault?.message).toMatch(/mm/);
+  });
+
   it("follows a pick through a split that did nothing the last time", () => {
     const top = made("CAP_FACE", "FACE", "Plate_2/opExtrude", {
       ...from(...["s1", "s2", "s3", "s4"].map((id) => curve("Plate_1", id))),

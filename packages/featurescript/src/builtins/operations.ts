@@ -1,4 +1,5 @@
 import {
+  copyOf,
   addBodies,
   chainHistory,
   historyOf,
@@ -170,11 +171,16 @@ function thickSolid(
 ): { shape: Shape; history: History } | null {
   if (removed.length === 0) return null;
   try {
+    // Even a shell that fails may loosen the corners of the body it's given, by a millimeter.
+    const copy = copyOf(oc, body);
+    const open = removed.flatMap((face) => imagesOf(copy.history, face));
     const shell = new oc.BRepOffsetAPI_MakeThickSolid();
     // The binding's defaults; spelling out a join type here changed results (a chamfered box's
     // shell lost 108 mm^3).
-    shell.MakeThickSolidByJoin(body, toList(oc, removed), thickness, 1e-6);
-    return shell.IsDone() ? { shape: shell.Shape(), history: historyOf(oc, shell) } : null;
+    shell.MakeThickSolidByJoin(copy.shape, toList(oc, open), thickness, 1e-6);
+    return shell.IsDone()
+      ? { shape: shell.Shape(), history: chainHistory(copy.history, historyOf(oc, shell)) }
+      : null;
   } catch {
     return null;
   }
