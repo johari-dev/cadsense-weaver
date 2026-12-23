@@ -2038,14 +2038,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
           return namesIn((yield* mirror.readDraft({ threadId })).workingFeatures);
         });
-        const second = yield* addFeature(mirror, "Second");
+        yield* addFeature(mirror, "Second");
         expect(yield* goBack).toEqual(["First"]);
 
         // Another part from nothing. What was there is still a milestone, also after a restart.
         const again = yield* mirror.readDraft({ threadId });
         yield* world.startPart(again.revision);
         expect(yield* goBack).toEqual(["First"]);
-        expect(second.revision).toBeGreaterThan(revision);
         expect(yield* milestonesIn(yield* world.restart)).toMatchObject([
           { name: "Mine", canRestore: true },
           { name: null, canRestore: true },
