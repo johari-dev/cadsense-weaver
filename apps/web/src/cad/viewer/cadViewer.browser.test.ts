@@ -854,7 +854,7 @@ it("shows the front of a long model seen end on", async () => {
   expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
-it("draws the floor all the way to the bottom of the picture in front of a flat model", async () => {
+it("draws only a soft black shadow around the model, and nothing else", async () => {
   // A plate of 13 by 9 cubes, seen from the default view.
   const plate = Array.from({ length: 117 }, (_, i) => ({
     id: `cube${i}`,
@@ -866,8 +866,47 @@ it("draws the floor all the way to the bottom of the picture in front of a flat 
   await viewer.show("cubes", null);
   const { width, height } = viewer.canvas;
   const data = pixels(viewer.canvas, width, height);
-  // The background's channels are 5 or 6.
-  expect(data[((height - 2) * width + width / 2) * 4]).toBeGreaterThan(8);
+  const spots = Array.from({ length: width * height }, (_, i) => data.slice(i * 4, i * 4 + 4));
+  for (const corner of [0, width - 1, (height - 1) * width, height * width - 1])
+    expect([...spots[corner]!]).toEqual([0, 0, 0, 0]);
+  // Where the shadow fades out, no noise may lighten a dark panel.
+  const faint = spots.filter(([, , , alpha]) => alpha! > 0 && alpha! < 20);
+  expect(faint.length).toBeGreaterThan(100);
+  expect(faint.every(([red, green, blue]) => Math.max(red!, green!, blue!) === 0)).toBe(true);
+  // From the bottom of the picture up to the front of the plate.
+  const column = Array.from(
+    { length: height },
+    (_, y) => spots[(height - 1 - y) * width + width / 2]!,
+  );
+  const front = column.slice(
+    0,
+    column.findIndex(([red]) => red! > 60),
+  );
+  const shadow = front.map(([, , , alpha]) => alpha!).filter((alpha) => alpha > 0 && alpha < 80);
+  expect(shadow.length).toBeGreaterThan(3);
+  expect(Math.max(...shadow)).toBeGreaterThan(20);
+});
+
+it("outlines a black part, which a dark panel would swallow, and no other", async () => {
+  /** How many pixels at the border of a cube are light gray, as only the outline is there. */
+  const outlined = async (color: CadColor, camera: CadCamera) => {
+    using opened = await openCubes([{ ...THREE_CUBES[0]!, color }]);
+    const { viewer } = opened;
+    await viewer.show("cubes", camera);
+    const { width, height } = viewer.canvas;
+    const data = pixels(viewer.canvas, width, height);
+    return Array.from({ length: width * height }, (_, i) => data.slice(i * 4, i * 4 + 4)).filter(
+      ([red, green, blue, alpha]) =>
+        alpha! < 250 &&
+        Math.min(red!, green!, blue!) > 100 &&
+        Math.max(red!, green!, blue!) - Math.min(red!, green!, blue!) < 40,
+    ).length;
+  };
+  const fromBelow = { ...FRONT_CAMERA, azimuth: -1, elevation: -0.5 };
+  expect(await outlined([18, 18, 20, 255], fromBelow)).toBeGreaterThan(100);
+  // Poorly lit, and so small that there is little more of it than the lines on its edges.
+  expect(await outlined([150, 0, 0, 255], fromBelow)).toBe(0);
+  expect(await outlined(RED, { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 30 })).toBe(0);
 });
 
 it("switches to another version of a model without moving the view or going blank", async () => {

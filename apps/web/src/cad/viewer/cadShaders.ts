@@ -140,9 +140,13 @@ in vec3 facing;
 in vec4 base;
 in float state;
 uniform vec3 eye;
-out vec4 result;
+layout(location = 0) out vec4 result;
+/** How dark the part's own color is, whatever light falls on it, and that there is a part. */
+layout(location = 1) out vec2 darkness;
 void main() {
   Material material = highlighted(surface(toLinear(base.rgb)), state);
+  vec3 own = toSrgb(material.color);
+  darkness = vec2(1.0 - smoothstep(0.15, 0.3, max(own.r, max(own.g, own.b))), 1.0);
   vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
   result = dithered(lit(material, world, n, v), base.a);
@@ -243,9 +247,8 @@ uniform sampler2D contact;
 uniform float contactScale;
 out vec4 result;
 void main() {
-  float fade = smoothstep(0.0, 1.0, length(offset));
   float dark = min(texture(contact, offset * contactScale * 0.5 + 0.5).r * 1.5, 1.0) * ${float(look.floor?.contactShadow ?? 0)};
-  result = dithered(toSrgb(mix(${color(look.floor?.color ?? look.background)}, ${color(look.background)}, fade) * (1.0 - dark)), 1.0);
+  result = vec4(vec3(0.0), max(dark + (speckle() - 0.5) / 255.0, 0.0));
 }`,
     ],
     blur: [
@@ -324,18 +327,43 @@ void main() {
   result = vec4(sum / max(weight, 1e-4), center.g, 0.0, 0.0);
 }`,
     ],
-    /** Darkens the finished picture by its occlusion. */
+    /** Darkens the finished picture by its occlusion. Colors are already multiplied by their alpha. */
     finish: [
       FULL_SCREEN,
       `${HEAD}${DITHER}
 uniform sampler2D picture;
 uniform sampler2D depthMap;
 uniform sampler2D occlusion;
+uniform sampler2D darkness;
 uniform vec2 range;
+/** In pixels, at least one. */
+uniform float rimWidth;
 out vec4 result;
+/** The way to one of eight spots around a pixel, some rim widths away. */
+ivec2 around(int i, float widths) {
+  float angle = float(i) * 0.785398;
+  return ivec2(round(vec2(cos(angle), sin(angle)) * rimWidth * widths));
+}
+/** How much of the rim shows here: only right outside a part, and only where that part is dark. */
+float rim(ivec2 p, float covered) {
+  if (covered == 1.0) return 0.0;
+  float beside = 0.0;
+  for (int i = 0; i < 8; i++)
+    beside = max(beside, texelFetch(picture, p + around(i, 1.0), 0).a);
+  // No shadow on the floor is this dense.
+  beside = smoothstep(0.4, 1.0, beside);
+  if (beside == 0.0) return 0.0;
+  // Two steps in, because the line on a silhouette lies half outside the part.
+  vec2 found = vec2(0.0);
+  for (int i = 0; i < 16; i++)
+    found += texelFetch(darkness, p + around(i, i < 8 ? 1.0 : 2.0), 0).rg;
+  if (found.g == 0.0) return 0.0;
+  return beside * found.r / found.g * (1.0 - covered) * ${float(look.rim.opacity)};
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 color = texelFetch(picture, p, 0).rgb;
+  vec4 drawn = texelFetch(picture, p, 0);
+  vec3 color = drawn.rgb / max(drawn.a, 1.0 / 255.0);
   float z = texelFetch(depthMap, p, 0).r * 2.0 - 1.0;
   float d = 2.0 * range.x * range.y / (range.y + range.x - z * (range.y - range.x));
   vec2 at = (vec2(p) + 0.5) * 0.5 - 0.5;
@@ -349,7 +377,12 @@ void main() {
     sum += s.r * w;
     weight += w;
   }
-  result = dithered(toSrgb(toLinear(color) * sum / weight), 1.0);
+  float open = sum / weight;
+  // What shows through the picture is darkened too, by covering it. The browser mixes sRGB colors.
+  float alpha = 1.0 - (1.0 - drawn.a) * toSrgb(vec3(open)).r;
+  vec3 shaded = dithered(toSrgb(toLinear(color) * open), 1.0).rgb * drawn.a;
+  float edge = rim(p, drawn.a);
+  result = vec4(shaded * (1.0 - edge) + toSrgb(${color(look.rim.color)}) * edge, alpha * (1.0 - edge) + edge);
 }`,
     ],
   }) satisfies Record<string, readonly [vertex: string, fragment: string]>;

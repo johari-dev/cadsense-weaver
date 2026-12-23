@@ -85,7 +85,8 @@ const hexToRgb = (hex: string) =>
  */
 export function createCadRenderer(canvas: OffscreenCanvas) {
   const context = canvas.getContext("webgl2", {
-    alpha: false,
+    // The panel behind the canvas is the background, so it follows the theme.
+    alpha: true,
     antialias: false,
     depth: false,
     powerPreference: "high-performance",
@@ -192,6 +193,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const buffers = (
       [
         [gl.RGBA8, gl.COLOR_ATTACHMENT0],
+        [gl.RG8, gl.COLOR_ATTACHMENT1],
         [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT],
       ] as const
     ).map(([format, attachment]) => {
@@ -203,14 +205,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     });
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     const picture = texture(width, height, gl.RGBA8);
+    const darkness = texture(width, height, gl.RG8);
     const depth = texture(width, height, gl.DEPTH_COMPONENT24);
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
     const flat = framebuffer(picture, depth);
+    const flatDarkness = framebuffer(darkness, null);
     const occlusionBuffers = occlusion.map((each) => framebuffer(each, null));
     const free = () => {
       for (const each of buffers) gl.deleteRenderbuffer(each);
-      for (const each of [picture, depth, ...occlusion]) gl.deleteTexture(each);
-      for (const each of [multisampled, flat, ...occlusionBuffers]) gl.deleteFramebuffer(each);
+      for (const each of [picture, darkness, depth, ...occlusion]) gl.deleteTexture(each);
+      for (const each of [multisampled, flat, flatDarkness, ...occlusionBuffers])
+        gl.deleteFramebuffer(each);
     };
     checkMemory(free);
     return {
@@ -220,7 +225,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       halfHeight,
       multisampled,
       flat,
+      flatDarkness,
       picture,
+      darkness,
       depth,
       occlusion,
       occlusionBuffers,
@@ -592,7 +599,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const occluded = lines.length;
     if (measured) {
       const ends = measured.map(({ point, part }) => moved(point, part));
-      addLine(ends, CAD_LOOK.measure.color, CAD_LOOK.measure.width);
+      const { color, width, casing } = CAD_LOOK.measure;
+      addLine(ends, casing, width + 2);
+      addLine(ends, color, width);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, model.states);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, states);
@@ -789,8 +798,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { eye, floorRadius, near, far, matrix } = lookAt(model, bounds, camera, aspect);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
+    // Only solid surfaces say how dark they are.
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, width, height);
-    gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
+    gl.clearColor(0, 0, 0, 0);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -825,6 +836,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.uniform1f(surface("faceState"), 0);
     };
     drawFaces(false);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
 
     if (CAD_LOOK.floor && eye[2] > bounds.floor) {
       const at = use("floor");
@@ -837,7 +849,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     }
 
     gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     const edges = use("edges");
     gl.uniformMatrix4fv(edges("viewProjection"), false, matrix);
@@ -884,6 +896,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const area = [0, 0, width, height] as const;
     const planes = gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT;
     gl.blitFramebuffer(...area, ...area, planes, gl.NEAREST);
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.flatDarkness);
+    gl.blitFramebuffer(...area, ...area, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
 
     gl.bindVertexArray(empty);
     gl.viewport(0, 0, targets.halfWidth, targets.halfHeight);
@@ -911,7 +927,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     bindTexture(0, targets.picture, finish("picture"));
     bindTexture(1, targets.depth, finish("depthMap"));
     bindTexture(2, targets.occlusion[0]!, finish("occlusion"));
+    bindTexture(3, targets.darkness, finish("darkness"));
     gl.uniform2f(finish("range"), near, far);
+    gl.uniform1f(finish("rimWidth"), Math.max(1, CAD_LOOK.rim.width * ratio));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -921,7 +939,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     look,
     clear: () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
+      gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
     /** Frees everything but the models. The next `draw` makes it again. */
