@@ -54,8 +54,10 @@ const SETTLE_TIME = "400 millis";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
-/** Or the worker ended, twice if it crashed, before all of the unedited part was built. */
-type Verdict = Comparison | { readonly result: "ended" };
+/** Or the worker ended before all of the unedited part was built, at this feature if it was one. */
+type Verdict =
+  | Comparison
+  | { readonly result: "ended"; readonly featureId: OnshapeFeatureId | null };
 
 interface Rebuilding {
   /** Its own, because another thread may be building before this one's is stored. */
@@ -114,19 +116,15 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   crashed: "The rebuild on this computer stopped working here.",
 };
 
-/** Why no shape of a thread's draft can be shown, or null. */
-const distrust = (
-  comparison: Verdict | undefined,
-  isDraftComplete: boolean,
-): CadLocalStop | null => {
+/** Why no shape of a thread's part can be shown, whatever its edits, or null. */
+const distrust = (comparison: Verdict | undefined): CadLocalStop | null => {
   if (comparison?.result === "differs")
     return {
       featureId: null,
       reason: "differs-from-onshape",
       message: `Without your changes, this computer does not build the part as Onshape does: ${comparison.how}. So no shape is shown.`,
     };
-  // A draft that is built to its end shows that what ended the worker may have been chance.
-  if (comparison?.result === "failed" || (comparison?.result === "ended" && isDraftComplete))
+  if (comparison?.result === "failed")
     return {
       featureId: null,
       reason: "crashed",
@@ -187,8 +185,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const last =
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
     if (last.type === "built") return last.comparison;
-    const wasBuilt = last.isBuilt || (first.type === "ended" && first.isBuilt);
-    return { result: wasBuilt ? "failed" : "ended" };
+    if (last.isBuilt || (first.type === "ended" && first.isBuilt)) return { result: "failed" };
+    const isSameEnd = first.type === "ended" && first.featureId === last.featureId;
+    return { result: "ended", featureId: isSameEnd ? last.featureId : null };
   });
 
   /** Builds `features`, and once more without the feature that ended the worker, if one did. */
@@ -239,15 +238,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const changed = changedIds(draft);
     const failing = baseFeatures
       .map(({ featureId }) => featureId)
-      .filter((featureId) => manifest.featureStatuses[featureId] === "ERROR");
+      .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR");
 
     yield* fs.makeDirectory(folder, { recursive: true });
     const onshapePath = yield* models.onshapeShape(threadId);
     const madeWith = `${onshapePath ?? "no shape"} ${textPath ?? "no text"}`;
     const known = entry.base?.verdict;
-    // What went wrong may work the next time.
-    const isSettled =
-      known?.madeWith === madeWith && !["failed", "ended"].includes(known.comparison.result);
+    // A comparison that went wrong may work the next time.
+    const isSettled = known?.madeWith === madeWith && known.comparison.result !== "failed";
     if (!isSettled && baseFeatures.length > 0) {
       const comparison = yield* compareBase(
         {
@@ -261,7 +259,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       );
       entry.base = { features: baseFeatures, verdict: { comparison, madeWith } };
     }
-    const comparison = entry.base?.verdict?.comparison;
     const built = yield* build({
       threadId,
       modelPath,
@@ -275,7 +272,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ),
     });
 
-    const stop = distrust(comparison, built.stop === null) ?? built.stop;
+    let comparison = entry.base?.verdict?.comparison;
+    // The draft built what ended the unedited part, so that was chance, and it can be compared.
+    if (
+      comparison?.result === "ended" &&
+      built.stop === null &&
+      (comparison.featureId === null || !changed.has(comparison.featureId))
+    ) {
+      comparison = { result: "failed" };
+      entry.base = { features: baseFeatures, verdict: { comparison, madeWith } };
+    }
+    const stop = distrust(comparison) ?? built.stop;
     const modelId = stop === built.stop ? built.modelId : null;
     /** Without a feature to blame, nothing of it is shown. */
     const isShapeKnown = stop === null || stop.featureId !== null;

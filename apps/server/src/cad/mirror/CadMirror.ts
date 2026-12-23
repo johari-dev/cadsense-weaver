@@ -656,6 +656,8 @@ const make = Effect.gen(function* () {
       const reading = readingText.get(threadId);
       if (reading !== undefined) yield* Fiber.await(reading);
       const { manifest } = yield* copyLock.withLock(threadId, openExisting(threadId));
+      // A part started here has no sketches that Onshape listed.
+      if (manifest === null) return null;
       return yield* copies.sketchTextPath(threadId, manifest.source.microversionId);
     },
     Effect.catch((error) =>

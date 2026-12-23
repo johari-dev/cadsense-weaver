@@ -85,6 +85,7 @@ const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape } = JSON.parse(line);
   const onshapePath = onshape && onshape.path;
+  if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
   for (const { featureId, name } of features) {
     send({ type: "feature", id, featureId });
     if (name === "Someone's feature") while (true);
@@ -193,6 +194,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       yield* fs.writeFileString(file, text);
       return file;
     }),
+    /** How often the puppet was asked to compare with this file. */
+    timesCompared: (file: string) =>
+      fs.readFileString(`${file}.asked`).pipe(Effect.map((asked) => asked.length)),
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
       onshape = null;
@@ -294,6 +298,30 @@ it.live("W3 shows no solid for a part that Onshape has nothing to draw of", () =
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
       assert.isFalse(result.hasModel);
+    }),
+  ),
+);
+
+it.live("W3 S2 a part started here has no shape in Onshape to compare with, and is shown", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, bracket]]);
+      world.onshapeHasNone();
+      assert.isFalse((yield* world.rebuild()).hasModel);
+      yield* world.mirror.startPart({ threadId: mine });
+      assert.deepInclude(yield* world.rebuild(), { features: [], stop: null, hasModel: false });
+
+      yield* world.edit(
+        mine,
+        plate.map((feature, at) => ({
+          _tag: "add-feature",
+          feature,
+          afterFeatureId: plate[at - 1]?.featureId ?? null,
+        })),
+      );
+      const result = yield* world.rebuild();
+      assert.deepInclude(result, { stop: null, hasModel: true, leftOut: [] });
+      assert.lengthOf(result.features, plate.length);
     }),
   ),
 );
@@ -539,6 +567,27 @@ it.live.each(["drawn early", "early drawn", "early early"])(
 
         yield* world.edit(mine, [thickness("20 mm")]);
         assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+      }),
+    ),
+);
+
+it.live(
+  "P1 S2 an unedited feature that never ends is tried once, and the part shows without it",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const stuck = custom("stuck");
+        const world = yield* startWorld([[mine, [...plate, stuck]]], { puppet: true });
+        const file = yield* world.onshapeHasText("");
+        for (const size of ["20 mm", "25 mm"]) {
+          yield* world.edit(mine, [thickness(size)]);
+          const early = yield* world.rebuild();
+          assert.deepInclude(early.stop, { featureId: stuck.featureId, reason: "out-of-time" });
+          assert.isTrue(early.hasModel);
+        }
+        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: stuck.featureId }]);
+        assert.deepInclude(yield* world.rebuild(), { stop: null, hasModel: true, leftOut: [] });
+        assert.strictEqual(yield* world.timesCompared(file), 1);
       }),
     ),
 );
