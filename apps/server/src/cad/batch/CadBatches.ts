@@ -914,6 +914,12 @@ const make = Effect.gen(function* () {
     return yield* finishMerge(job, main, result);
   });
 
+  /** Clients are told that main may hold an earlier merge, also after a restart or on a new branch. */
+  const rememberDoubt = (job: Job) =>
+    job.saved.batch.mayBeInMain === true
+      ? Effect.void
+      : job.set({ ...job.saved, batch: { ...job.saved.batch, mayBeInMain: true } });
+
   /**
    * Reads main to learn what became of a merge. Never sends one. `isUnknown` when there is no proof
    * either way, because main has changed since.
@@ -929,6 +935,8 @@ const make = Effect.gen(function* () {
     const now = yield* job.onshape.microversion(job.mainId);
     // Until a new branch has been read, `checkedAgainst` may be the very main that holds the merge.
     const hasMoved = job.saved.start === null || now !== (mergeSentAt ?? batch.checkedAgainst);
+    // Saved first, because reading the list may fail. A merge that is found to have landed hides it.
+    if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
       if (didLand(job.saved, main.features)) {
@@ -936,11 +944,6 @@ const make = Effect.gen(function* () {
         const result = { mergedInto: null, microversionId, unchecked: true };
         return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
       }
-    }
-    // Clients are told for as long as it stays open, also after a restart or on a new branch.
-    const mayBeInMain = mergeSentAt !== null && now !== mergeSentAt;
-    if (mayBeInMain && batch.mayBeInMain !== true) {
-      yield* job.set({ ...job.saved, batch: { ...batch, mayBeInMain } });
     }
     if (state._tag === "interrupted" && state.during === "merging") {
       yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
@@ -1175,6 +1178,8 @@ const make = Effect.gen(function* () {
     job: Job,
     input: CadBatchInput,
     branchId: OnshapeWorkspaceId,
+    /** What it was before this click. An earlier merge that was lost stays open. */
+    mergeSentAt: OnshapeMicroversionId | null,
   ) {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
@@ -1184,6 +1189,13 @@ const make = Effect.gen(function* () {
       sendMerge(job, branchId).pipe(
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
+        }),
+        Effect.tapError((error) => {
+          const isSending = job.saved.batch.state._tag === "merging";
+          const didNothing =
+            error._tag === "BatchStopped" ||
+            (error._tag !== "CadRequestError" && !mayHaveLanded(error));
+          return isSending && didNothing ? job.set({ ...job.saved, mergeSentAt }) : Effect.void;
         }),
       ),
     ).pipe(
@@ -1212,8 +1224,11 @@ const make = Effect.gen(function* () {
       // An earlier merge whose answer was lost may have landed since. Someone may even have removed
       // its branch, so main is asked first.
       if (job.saved.mergeSentAt !== null) {
+        const { mayBeInMain } = job.saved.batch;
         yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
-        if (job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
+        // Main may hold it after all, and what the user confirmed did not say so.
+        const isNews = job.saved.batch.mayBeInMain !== mayBeInMain;
+        if (isNews || job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
       }
 
       // Nothing has been written yet, so a failed read leaves the batch ready.
@@ -1232,6 +1247,8 @@ const make = Effect.gen(function* () {
         .microversion(job.mainId)
         .pipe(BatchOnshape.refusedMeansBlocked);
       if (mainNow !== checkedAgainst) {
+        // The lost merge may have landed only just now.
+        if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
         yield* dropShape(job);
         return yield* applyAgain(job, {
           workspaceId: branchId,
@@ -1244,7 +1261,7 @@ const make = Effect.gen(function* () {
           ...withState(job.saved, { _tag: "merging" }),
           mergeSentAt: job.saved.mergeSentAt ?? mainNow,
         },
-        mergeInBackground(job, input, branchId),
+        mergeInBackground(job, input, branchId, job.saved.mergeSentAt),
       );
     },
     (effect, { threadId }) => actions.withLock(threadId, effect),
