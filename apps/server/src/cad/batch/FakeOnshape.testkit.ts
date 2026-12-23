@@ -116,7 +116,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
   const goneGeometry = new Set<string>();
-  const geometryIds = new Map<string, string>();
+  const storage = new Map<
+    string,
+    (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature
+  >();
   let unreadLists = 0;
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
@@ -144,9 +147,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           queryString: "",
           queryStatement: null,
           // The same geometry gets the same id, and `removeGeometry` can still find it by name.
-          deterministicIds: sentIds
-            ? ids
-            : [geometryIds.get(query) ?? `J${query.replaceAll(/\W/g, "")}`],
+          deterministicIds: sentIds ? ids : [`J${query.replaceAll(/\W/g, "")}`],
         };
       }
 
@@ -169,7 +170,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           sentIds && !query.includes("qCompressed(")
             ? `query=qCompressed(1.0,"frozen from ${query.replaceAll('"', "'")}",id);`
             : query,
-        deterministicIds: sentIds ? ids : [geometryIds.get(query) ?? `J${nextHex()}`],
+        deterministicIds: sentIds ? ids : [`J${nextHex()}`],
       };
     };
     return { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
@@ -353,10 +354,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     }
     if (isAdd(call)) {
       const { feature } = decodeFeatureCall(body);
-      const added = {
+      const usual = {
         ...stored(feature),
         featureId: OnshapeFeatureId.make(`F${nextHex()}/+0`),
       } as OnshapeFeature;
+      const added = storage.get(usual.name)?.(usual, studio.features) ?? usual;
       const next = {
         features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
         rollbackIndex: studio.rollbackIndex + 1,
@@ -535,8 +537,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       goneGeometry.delete(geometry);
       events.push(`Onshape: ${geometry} is back`);
     },
-    /** The id Onshape finds for this query. */
-    nameGeometry: (query: string, id: string) => void geometryIds.set(query, id),
+    /** Onshape stores and answers this instead when a feature of that name is added. */
+    storeAs: (
+      name: string,
+      change: (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature,
+    ) => void storage.set(name, change),
     /** The next list comes back with no ids at all, as one recorded list did for an unchanged model. */
     answerNextListUnread: () => void (unreadLists += 1),
     hideState: (id: string) => void hiddenStates.add(id),

@@ -9,7 +9,13 @@ import {
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
-import { hasQuery, isEdited, isJsonObject, sameFeatureJson } from "./sameFeatureJson.ts";
+import {
+  hasQuery,
+  isAsAnswered,
+  isEdited,
+  isJsonObject,
+  sameFeatureJson,
+} from "./sameFeatureJson.ts";
 
 type Json = Schema.Json;
 type JsonObject = { readonly [key: string]: Json };
@@ -383,13 +389,8 @@ const hasQueryInside = (value: Json | undefined): boolean =>
 const constraintsOf = ({ constraints }: OnshapeFeature): ReadonlyArray<Json> =>
   Array.isArray(constraints) ? constraints : [];
 
-/** Whether Onshape keeps only ids of something this step sends as a query. See `keptOnlyIds`. */
-export const isStoredAsIds = (step: BatchStep) =>
-  step._tag !== "delete" &&
-  constraintsOf(step._tag === "add" ? step.feature : step.to).some(hasQueryInside);
-
 /**
- * Whether only `keptOnlyIds` can tell this step landed, for which `from` needs main's present node
+ * Whether only `keptOnlyIds` can tell that Onshape stored this step, for which `from` needs main's present node
  * ids: it gives a query to a constraint that already exists, or that has no id to tell.
  */
 export const needsNodeIds = (step: BatchStep) => {
@@ -412,19 +413,13 @@ const isBlank = (value: Json | undefined) => typeof value !== "string" || value.
 /**
  * Inside a sketch constraint Onshape drops a reference's query and keeps the ids it found. Without
  * an id the reference is lost. One with an old `nodeId` was never written: `toSend` leaves that out,
- * so Onshape has to give a new one. Other ids than in the answer to the write are someone's edit.
+ * so Onshape has to give a new one.
  */
-const keptOnlyIds = (
-  stored: JsonObject,
-  answer: Json | undefined,
-  oldNodeIds: ReadonlySet<string>,
-) =>
-  isBlank(stored.queryString) &&
-  hasIds(stored) &&
-  isJsonObject(answer) &&
-  sameFeatureJson(answer.deterministicIds, stored.deterministicIds) &&
-  typeof stored.nodeId === "string" &&
-  !oldNodeIds.has(stored.nodeId);
+const keptOnlyIds = (answer: JsonObject, oldNodeIds: ReadonlySet<string>) =>
+  isBlank(answer.queryString) &&
+  hasIds(answer) &&
+  typeof answer.nodeId === "string" &&
+  !oldNodeIds.has(answer.nodeId);
 
 /**
  * The first place where Onshape did not store what was sent, or null. It adds fields of its own, so
@@ -435,8 +430,7 @@ const keptOnlyIds = (
 const findDifference = (
   sent: Json | undefined,
   stored: Json | undefined,
-  /** The same place in what Onshape answered to the write. */
-  answer: Json | undefined,
+
   options: {
     readonly exactIds: boolean;
     readonly oldNodeIds: ReadonlySet<string>;
@@ -454,13 +448,7 @@ const findDifference = (
   if (Array.isArray(sent)) {
     if (!Array.isArray(stored) || stored.length !== sent.length) return differs;
     for (const [index, item] of sent.entries()) {
-      const found = findDifference(
-        item,
-        stored[index],
-        Array.isArray(answer) ? answer[index] : undefined,
-        options,
-        [...path, keyOf(item, index)],
-      );
+      const found = findDifference(item, stored[index], options, [...path, keyOf(item, index)]);
       if (found) return found;
     }
     return null;
@@ -473,17 +461,14 @@ const findDifference = (
     const isStored =
       key === "nodeId" ||
       (key === "queryString" &&
-        (isBlank(value) || (isInConstraint && keptOnlyIds(stored, answer, oldNodeIds)))) ||
+        (isBlank(value) || (isInConstraint && keptOnlyIds(stored, oldNodeIds)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));
     if (isStored) continue;
-    const found = findDifference(
-      value,
-      stored[key],
-      isJsonObject(answer) ? answer[key] : undefined,
-      { ...options, isInConstraint },
-      [...path, key],
-    );
+    const found = findDifference(value, stored[key], { ...options, isInConstraint }, [
+      ...path,
+      key,
+    ]);
     if (found) return found;
   }
   return null;
@@ -506,70 +491,77 @@ const mismatchIn = (
   };
 };
 
+/** What Onshape answered to each write: the feature as it stored it, by its id there. */
+type Answers = Readonly<Record<OnshapeFeatureId, OnshapeFeature>>;
+
+/** The first of the `count` steps whose answer does not hold what was sent, or null. */
+export const findUnstored = (input: {
+  readonly steps: ReadonlyArray<BatchStep>;
+  readonly count: number;
+  readonly featureIds: FeatureIds;
+  readonly answers: Answers;
+}): CadMismatch | null => {
+  for (const step of input.steps.slice(0, input.count)) {
+    if (step._tag === "delete") continue;
+    const sent = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
+    const from = step._tag === "add" ? null : step.from;
+    const answer = input.answers[sent.featureId];
+    if (answer === undefined) return mismatchIn(sent, null);
+    const oldNodeIds = new Set(from === null ? [] : nodesOf(from).keys());
+    const exact = findDifference(sent, answer, { exactIds: true, oldNodeIds });
+    if (exact === null) continue;
+    // With another id than the one sent, only a feature that did change can hold the update.
+    const isUntouched = from !== null && sameFeatureJson(from, answer);
+    const difference = isUntouched
+      ? exact
+      : findDifference(sent, answer, { exactIds: false, oldNodeIds });
+    if (difference !== null) return mismatchIn(answer, difference);
+  }
+  return null;
+};
+
 /**
- * Null when the branch is exactly its starting point plus the first `count` steps: the same order, the
- * written features as sent, and every other feature untouched apart from ids Onshape fills in.
+ * Null when nobody else changed the branch: it has the starting point's features and the first
+ * `count` steps in the right order, each written feature as Onshape answered, and every other one
+ * untouched apart from ids Onshape fills in.
  */
 export const findMismatch = (
   input: Parameters<typeof orderAfter>[0] & {
     readonly actual: ReadonlyArray<OnshapeFeature>;
-    /** What Onshape answered to each write. Needed for the steps that `isStoredAsIds`. */
-    readonly answers: ReadonlyMap<OnshapeFeatureId, OnshapeFeature>;
+    readonly answers: Answers;
   },
 ): CadMismatch | null => {
-  const { actual, answers, featureIds } = input;
+  const { actual, answers } = input;
   const order = orderAfter(input);
-  const expected = byId(input.start);
-  const sent = new Map<
-    OnshapeFeatureId,
-    { readonly feature: OnshapeFeature; readonly from: OnshapeFeature | null }
-  >();
-  for (const step of input.steps.slice(0, input.count)) {
-    if (step._tag === "delete") continue;
-    const feature = toSend(step._tag === "add" ? step.feature : step.to, featureIds);
-    sent.set(feature.featureId, { feature, from: step._tag === "add" ? null : step.from });
-  }
+  const expected = byId([...input.start, ...Object.values(answers)]);
 
   for (let index = 0; index < Math.max(order.length, actual.length); index += 1) {
     const wanted = order[index];
     const found = actual[index];
     if (wanted === found?.featureId) continue;
     const isExtra = found !== undefined && !order.includes(found.featureId);
-    const missing =
-      wanted === undefined ? undefined : (sent.get(wanted)?.feature ?? expected.get(wanted));
+    const missing = wanted === undefined ? undefined : expected.get(wanted);
     const misplaced = isExtra ? found : (missing ?? found);
     if (misplaced !== undefined) return mismatchIn(misplaced, null);
   }
 
   for (const feature of actual) {
-    const written = sent.get(feature.featureId);
-    if (written === undefined) {
-      const before = expected.get(feature.featureId);
-      if (before === undefined || sameButForIds(before, feature)) continue;
-      const field = fieldsOf(before, feature).find(
-        (one) => !sameButForIds(read(before, one), read(feature, one)),
-      );
-      return mismatchIn(
-        feature,
-        field === undefined
-          ? null
-          : {
-              field: field.in === "feature" ? field.name : `parameters.${field.name}`,
-              expected: read(before, field),
-              actual: read(feature, field),
-            },
-      );
-    }
-    const oldNodeIds = new Set(written.from === null ? [] : nodesOf(written.from).keys());
-    const answer = answers.get(feature.featureId);
-    const exact = findDifference(written.feature, feature, answer, { exactIds: true, oldNodeIds });
-    if (exact === null) continue;
-    // With another id than the one sent, only a feature that did change can hold the update.
-    const isUntouched = written.from !== null && sameFeatureJson(written.from, feature);
-    const difference = isUntouched
-      ? exact
-      : findDifference(written.feature, feature, answer, { exactIds: false, oldNodeIds });
-    if (difference !== null) return mismatchIn(feature, difference);
+    const before = expected.get(feature.featureId);
+    const isSame = answers[feature.featureId] === undefined ? sameButForIds : isAsAnswered;
+    if (before === undefined || isSame(before, feature)) continue;
+    const field = fieldsOf(before, feature).find(
+      (one) => !isSame(read(before, one), read(feature, one)),
+    );
+    return mismatchIn(
+      feature,
+      field === undefined
+        ? null
+        : {
+            field: field.in === "feature" ? field.name : `parameters.${field.name}`,
+            expected: read(before, field),
+            actual: read(feature, field),
+          },
+    );
   }
   return null;
 };
