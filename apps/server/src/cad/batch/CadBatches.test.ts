@@ -32,6 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
@@ -2658,6 +2659,57 @@ scenario("shape: without a new hole Onshape is not asked who made the faces", (w
     yield* world.settled;
     assert.isNotNull(world.shape());
     assert.isFalse(world.onshape.calls.some(isAskWhy));
+  }),
+);
+
+scenario(
+  "shape: Onshape never answers what a new hole made, and Apply goes on after a while",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addLast(hole("new-hole", "Hole 1")));
+      const asked = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isAskWhy,
+        before: Deferred.succeed(asked, undefined).pipe(Effect.andThen(never)),
+      });
+      yield* Effect.gen(function* () {
+        yield* world.apply;
+        yield* Deferred.await(asked);
+        yield* TestClock.adjust("29 seconds");
+        assert.strictEqual((yield* world.read)!.state._tag, "checking");
+        yield* TestClock.adjust("1 second");
+      }).pipe(Effect.provide(TestClock.layer()));
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.isNotNull(world.shape(), "the shape is saved without them");
+      assert.strictEqual(world.faceMakers().size, 0);
+    }),
+);
+
+scenario("shape: a block on the hole question comes too late to cost the shape", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addLast(hole("new-hole", "Hole 1")));
+    // Anything meant to run beside the shape's first read gets its turn here.
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/gltf"),
+      before: Effect.yieldNow.pipe(Effect.repeat({ times: 50 }), Effect.asVoid),
+    });
+    // Once Onshape blocks one call, the app sends no other.
+    const blocked = new OnshapeBlockedError({ reason: "blocked" });
+    onshape.interfere({
+      on: isAskWhy,
+      before: Effect.sync(() => {
+        for (let call = 0; call < 5; call += 1)
+          onshape.interfere({ on: isShapeRead, fail: blocked });
+      }),
+      fail: blocked,
+    });
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.isNotNull(world.shape());
+    const reads = onshape.calls.filter(isShapeRead);
+    assert.isTrue(isAskWhy(reads.at(-1)!), "something was read after the hole question");
   }),
 );
 

@@ -28,6 +28,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -80,7 +81,7 @@ export class CadBatches extends Context.Service<
 >()("t3/cad/batch/CadBatches") {}
 
 /** Past this the user gets to merge without seeing the shape. */
-const SHAPE_TIMEOUT = "2 minutes";
+const SHAPE_TIMEOUT = Duration.minutes(2);
 
 const FACE_MAKERS_TIMEOUT = "30 seconds";
 
@@ -644,34 +645,31 @@ const make = Effect.gen(function* () {
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
     return Effect.gen(function* () {
+      const [spent, geometry] = yield* reads
+        .geometry(microversionId)
+        .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
+      // Last, because a refusal can stop every later read. Onshape allows few of these calls, and
+      // without an answer the panel says it could not check. The wait takes no time from the shape.
       const holes = addedHoles(batch);
-      const [geometry, faceMakers] = yield* Effect.all(
-        [
-          reads.geometry(microversionId),
-          // Onshape allows few of these calls. Without an answer the panel says it could not check.
-          holes.length === 0
-            ? Effect.succeed(null)
-            : reads.faceMakers(microversionId, holes).pipe(
-                Effect.timeoutOrElse({
-                  duration: FACE_MAKERS_TIMEOUT,
-                  orElse: () => Effect.succeed(null),
-                }),
-              ),
-        ],
-        // Side by side, so that a call that hangs takes no time from the shape.
-        { concurrency: "unbounded" },
-      );
-      yield* models.save({
-        threadId: job.threadId,
-        source: { _tag: "batch", batchId: batch.batchId },
-        microversionId,
-        ...geometry,
-        faceFeatureIds: faceMakers ?? new Map(),
-      });
-    }).pipe(
-      Effect.timeout(SHAPE_TIMEOUT),
-      logOnly("Could not show what Onshape rebuilt for a CAD batch"),
-    );
+      const faceMakers =
+        holes.length === 0
+          ? null
+          : yield* reads.faceMakers(microversionId, holes).pipe(
+              Effect.timeoutOrElse({
+                duration: FACE_MAKERS_TIMEOUT,
+                orElse: () => Effect.succeed(null),
+              }),
+            );
+      yield* models
+        .save({
+          threadId: job.threadId,
+          source: { _tag: "batch", batchId: batch.batchId },
+          microversionId,
+          ...geometry,
+          faceFeatureIds: faceMakers ?? new Map(),
+        })
+        .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
+    }).pipe(logOnly("Could not show what Onshape rebuilt for a CAD batch"));
   };
 
   /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
