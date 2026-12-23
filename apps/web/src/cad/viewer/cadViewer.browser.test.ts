@@ -541,7 +541,7 @@ it("switches to another version of a model without moving the view or going blan
   await vi.waitFor(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
 
   const shown = vi.fn<() => void>();
-  const hues = new Set<string | null>();
+  const hues = new Set<ReturnType<typeof hueAt>>();
   void viewer.show("rebuilt", "current").then(shown);
   await vi.waitFor(
     () => {
