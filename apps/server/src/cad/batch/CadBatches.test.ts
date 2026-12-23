@@ -1104,7 +1104,10 @@ const constrained = (ids: ReadonlyArray<string>) =>
       btType: "BTMSketchConstraint-2",
       entityId: `c${at + 1}`,
       parameters: [
-        { parameterId: "external", queries: [{ queryString: "", deterministicIds: [id] }] },
+        {
+          parameterId: "external",
+          queries: [{ nodeId: `N${id}`, queryString: "", deterministicIds: [id] }],
+        },
       ],
     })),
   });
@@ -1525,7 +1528,7 @@ const drawnWith = (id: string) => (features: ReadonlyArray<OnshapeFeature>) =>
   features.map((one) =>
     one.featureId === "Drawn"
       ? withParameter(one, "projected", {
-          queries: [{ queryString: "", deterministicIds: [id] }],
+          queries: [{ nodeId: `N${id}`, queryString: "", deterministicIds: [id] }],
         })
       : one,
   );
