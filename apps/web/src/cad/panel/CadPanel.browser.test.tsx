@@ -88,7 +88,7 @@ function StandInModel({ source, children }: CadModelSlotProps) {
           />
         </svg>
       ) : null}
-      {children(phase)}
+      {children(phase, null)}
     </>
   );
 }

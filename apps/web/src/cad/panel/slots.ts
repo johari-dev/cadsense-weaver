@@ -12,6 +12,8 @@ import type { ComponentType, ReactNode } from "react";
 
 import { isElectron } from "../../env";
 import { openOnshapeSignIn } from "../../state/onshape";
+import { CadModelView } from "../store/CadModelView";
+import type { CadViewer } from "../viewer/cadViewerTypes";
 
 /**
  * `still` is a stored picture of the last view, shown until the live model can take its place.
@@ -25,12 +27,14 @@ export interface CadModelSlotProps {
   readonly source: CadModelSource;
   /** Changes whenever `source` has another model than before. */
   readonly revision: string;
-  /** Everything that floats over the model. */
-  readonly children: (phase: CadModelPhase) => ReactNode;
+  /** Everything that floats over the model. `viewer` is there while exactly this model is live. */
+  readonly children: (phase: CadModelPhase, viewer: CadViewer | null) => ReactNode;
 }
 
 export interface CadEditSlotProps {
   readonly threadRef: ScopedThreadRef;
+  /** For picking on the model. Null until the model shown is live. */
+  readonly viewer: CadViewer | null;
   readonly draft: CadDraft;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
@@ -59,7 +63,7 @@ export interface CadPanelSlots {
 }
 
 export const cadPanelSlots: CadPanelSlots = {
-  Model: ({ children }) => children("empty"),
+  Model: CadModelView,
   EditLayer: () => null,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

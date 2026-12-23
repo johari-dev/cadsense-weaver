@@ -21,11 +21,12 @@ import {
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import type { CadViewer } from "../viewer/cadViewerTypes";
 import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
-import { dismissalOf, locksDraft, openingSource, shownBatch } from "./cadStage";
+import { dismissalOf, locksDraft, modelRevision, openingSource, shownBatch } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -77,13 +78,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         threadRef={threadRef}
         visible={visible}
         source={source}
-        revision={
-          source._tag === "batch"
-            ? (batch?.branchWorkspaceId ?? source.batchId)
-            : copy.source.microversionId
-        }
+        revision={modelRevision(source, copy, batch)}
       >
-        {(phase) => (
+        {(phase, viewer) => (
           <OpenedPartStudio
             key={threadKey}
             threadRef={threadRef}
@@ -93,6 +90,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             localCopy={localCopy}
             batchQuery={batchQuery}
             phase={phase}
+            viewer={viewer}
             source={source}
             onCompare={
               opening._tag === "batch"
@@ -261,11 +259,12 @@ function OpenedPartStudio(props: {
   readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly phase: CadModelPhase;
+  readonly viewer: CadViewer | null;
   readonly source: CadModelSource;
   /** Null while there is only one model to show. */
   readonly onCompare: ((next: CadModelSource["_tag"]) => void) | null;
 }) {
-  const { threadRef, syncing, localCopy, batchQuery, phase, source } = props;
+  const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
   const messages = useMessages();
@@ -350,6 +349,7 @@ function OpenedPartStudio(props: {
       {draft === null ? null : (
         <EditLayer
           threadRef={threadRef}
+          viewer={viewer}
           draft={draft}
           history={history ?? []}
           readVersion={async (revision) => {

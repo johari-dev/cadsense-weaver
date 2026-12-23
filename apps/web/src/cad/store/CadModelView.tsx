@@ -4,20 +4,14 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  CAD_WS_METHODS,
-  CadNotAvailableError,
-  CadRequestError,
-  type CadModelSource,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CAD_WS_METHODS, CadNotAvailableError, CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readPreparedConnection } from "../../state/session";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import type { CadModelSlotProps } from "../panel/slots";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
 import { downloadModel } from "./downloadModel";
@@ -60,7 +54,6 @@ const cadModels = createCadModelStore({
   gpuLimitBytes: GPU_LIMIT_BYTES,
 });
 
-/** See `createCadModelStore`. For a thread row's hover, beside the thread's own prefetch. */
 export const prepareCadModel = cadModels.prepare;
 
 /**
@@ -68,13 +61,7 @@ export const prepareCadModel = cadModels.prepare;
  * the server's live status: a new one means the model may have changed. The phase is
  * live, and `viewer` set, only while exactly this model is on screen.
  */
-export function CadModelView(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly visible: boolean;
-  readonly source: CadModelSource;
-  readonly revision: string;
-  readonly children: (phase: CadModelState["phase"], viewer: CadViewer | null) => ReactNode;
-}) {
+export function CadModelView(props: CadModelSlotProps) {
   const { visible, revision } = props;
   const host = useRef<HTMLDivElement>(null);
   const opened = useRef<OpenCadModel>(null);
