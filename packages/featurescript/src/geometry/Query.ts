@@ -327,26 +327,43 @@ function inOrder(env: QueryEnv, query: FsValue | undefined): boolean {
   }
 }
 
-/** How many groups `entities` form, when those that share an edge or vertex go together. */
-function groupsOf(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): number {
-  const left = new Map(entities.map(({ id, shape }) => [id, subShapes(oc, shape, by)]));
-  let groups = 0;
-  while (left.size) {
-    groups++;
-    const reached = new ShapeSet<true>(oc);
-    const [first] = left.values();
-    for (const part of first!) reached.set(part, true);
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const [id, parts] of left)
-        if (parts === first || parts.some((part) => reached.has(part))) {
-          for (const part of parts) reached.set(part, true);
-          left.delete(id);
-          grew = true;
+/** `entities` in groups: those of one body that share an edge or vertex, directly or by others. */
+function grouped(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): Entity[][] {
+  const left = new Set(entities);
+  const partsOf = new Map(entities.map((entity) => [entity, subShapes(oc, entity.shape, by)]));
+  const groups: Entity[][] = [];
+  for (const first of entities) {
+    if (!left.delete(first)) continue;
+    const group = [first];
+    // Grows while it's walked.
+    for (const one of group)
+      for (const other of left)
+        if (
+          other.body === one.body &&
+          partsOf.get(other)!.some((part) => partsOf.get(one)!.some((own) => own.IsSame(part)))
+        ) {
+          left.delete(other);
+          group.push(other);
         }
-    }
+    groups.push(group);
   }
   return groups;
+}
+
+/** Whether what bounds some of `faces`, those that hang together, isn't one simple loop. */
+function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
+  return grouped(env.oc, faces, "EDGE").some((group) => {
+    const edges = loopEdges(env, group);
+    if (grouped(env.oc, edges, "VERTEX").length > 1) return true;
+    // Loops that touch at a corner hang together too.
+    const ends = new ShapeSet<number>(env.oc);
+    for (const edge of edges)
+      for (const vertex of subShapes(env.oc, edge.shape, "VERTEX"))
+        ends.set(vertex, (ends.get(vertex) ?? 0) + 1);
+    return edges.some((edge) =>
+      subShapes(env.oc, edge.shape, "VERTEX").some((vertex) => ends.get(vertex)! > 2),
+    );
+  });
 }
 
 function matches(env: QueryEnv, map: FsMap): Entity[] {
@@ -914,14 +931,12 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "LOOP_EDGES": {
       const seeds = sub();
-      const edges = loopEdges(env, seeds);
       const faces = seeds.filter((seed) => seed.type === "FACE");
-      const holes = () => groupsOf(env.oc, edges, "VERTEX") > groupsOf(env.oc, faces, "EDGE");
-      if (env.pick !== undefined && faces.length && holes())
+      if (env.pick !== undefined && haveHoles(env, faces))
         return env.unsupported(
           "Whether Onshape counts the edges of a face's holes in qLoopEdges isn't known: std speaks of its outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
         );
-      return edges;
+      return loopEdges(env, seeds);
     }
     case "TANGENT_CONNECTED_FACES":
     case "CONVEX_CONNECTED_FACES":

@@ -2432,6 +2432,63 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     };
     expect(around(block)).toBeLessThan(40 * 20 * 10);
     expect(around(studded)).toMatch(/a face's holes/);
+    // Not hidden by a part whose faces, all of them, leave no edge around them.
+    const spare = [
+      rectangle("Spare_1", TOP, [60, 0], [70, 10]),
+      extrude("Spare_2", regionsOf("Spare_1"), "10 mm", "NEW"),
+    ];
+    const both = `qLoopEdges(qUnion([${top}, ${facesOfFeature("Spare_2")}]))`;
+    expect(why(replay([...studded, ...spare, rounded("Round_1", "1 mm", both)]))).toMatch(
+      /a face's holes/,
+    );
+    // Nor by a second face that meets the first at a corner only: two steps of a cube at one height.
+    const upward = (id: string, depth: string) =>
+      set(
+        extrude(id, regionsOf(id.replace("_2", "_1")), depth, "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Cube_2/opExtrude", sides("Cube_1")),
+        ]),
+        flag("oppositeDirection", false),
+      );
+    const lifted = (id: string, z: number) => [
+      feature(`${id}_0`, "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", `${z} mm`),
+      ]),
+    ];
+    const step = (
+      id: string,
+      z: number,
+      from: readonly [number, number],
+      to: readonly [number, number],
+    ) => [
+      ...lifted(id, z),
+      rectangle(`${id}_1`, made("DUMMY", "FACE", `${id}_0/planeOp`), from, to),
+      upward(`${id}_2`, "20 mm"),
+    ];
+    const stairs = [
+      rectangle("Cube_1", TOP, [0, 0], [20, 20]),
+      extrude("Cube_2", regionsOf("Cube_1"), "20 mm", "NEW"),
+      ...step("Right", 10, [10, 0], [20, 10]),
+      ...step("Left", 10, [0, 10], [10, 20]),
+      ...step("Low", 5, [0, 0], [10, 10]),
+    ];
+    const at = (x: number, y: number) =>
+      `qContainsPoint(qOwnedByBody(qAllSolidBodies(), EntityType.FACE), vector(${x}, ${y}, 10) * millimeter)`;
+    const outline = rounded(
+      "Round_1",
+      "0.5 mm",
+      `qLoopEdges(qUnion([${at(11, 1)}, ${at(1, 19)}]))`,
+    );
+    const pierced = [
+      ...stairs,
+      sketch("Hole_1", TOP, [circle("hole", [15, 5], 2)]),
+      upward("Hole_2", "30 mm"),
+    ];
+    expect(replay(pierced).last.status, why(replay(pierced))).toBe("OK");
+    expect(replay(pierced).volumes[0]).toBeCloseTo(8000 - 1000 - 1000 - 1500 - Math.PI * 4 * 10, 6);
+    expect(why(replay([...pierced, outline]))).toMatch(/a face's holes/);
+    expect(why(replay([...stairs, outline]))).not.toMatch(/a face's holes/);
 
     // Copies joined into one: a face that runs on from the first cube to the second is both's.
     const cubes = [
