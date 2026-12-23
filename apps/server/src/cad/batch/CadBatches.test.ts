@@ -283,6 +283,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     here: { onshape, documentId: "d".repeat(24), elementId: "e".repeat(24) },
     elsewhere: { onshape: elsewhere, documentId: "9".repeat(24), elementId: "8".repeat(24) },
   };
+  let apiVersion = "v17";
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
   const importMain = (revision: number) => {
@@ -300,7 +301,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           microversionId: main.microversion,
         },
         accountId,
-        apiVersion: "v17",
+        apiVersion,
         serializationVersion: "1.2.26",
         libraryVersion: 3149,
         featureStatuses: target.reportedStatuses(),
@@ -400,7 +401,13 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.suspend(() => {
             if (isDead()) return Effect.never;
             const isElsewhere = call.path.includes(places.elsewhere.documentId);
-            return (isElsewhere ? elsewhere : onshape).call(call);
+            const answered = (isElsewhere ? elsewhere : onshape).call(call);
+            return apiVersion === "v17"
+              ? answered
+              : Effect.map(answered, (answer) => ({
+                  ...answer,
+                  headers: { "x-api-version": apiVersion },
+                }));
           }),
         session: Stream.empty,
       }),
@@ -487,6 +494,10 @@ const startWorld = Effect.fn("startWorld")(function* (
       const { workingFeatures } = draft;
       importMain(draft.revision + 1);
       draft = { ...draft, workingFeatures };
+    },
+    /** Onshape and the app move on to another version of the API. */
+    moveToApi: (version: string) => {
+      apiVersion = version;
     },
     /** The user pastes the link of one of the two Part Studios. */
     setTarget: (url: keyof typeof places, revision = draft.revision) =>
@@ -5142,15 +5153,19 @@ firstSend("a merge is remembered although a sync moved the draft on before it la
   }),
 );
 
-/** The part landed in the first place, and the draft does not know. Applying again must not hide it. */
+/**
+ * The part landed in the first place, and the draft does not know. Applying again must not hide that, nor
+ * call what is newer in the draft merged.
+ */
 const applyAgainAfterLanding = Effect.fn(function* (world: World) {
   assert.deepEqual(world.draft().baseFeatures, []);
-  yield* world.apply;
-  const { state } = yield* world.settled;
-  assert.strictEqual(state._tag, "merged-unverified", describeState(state));
+  world.change(addLast(extrude("Newer", "Newer plate", "Origin", "2 mm")));
+  const writes = writesOf(world).length;
+  assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
-  yield* world.discard;
-  assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+  assert.strictEqual(writesOf(world).length, writes);
+  assert.include(JSON.stringify(world.draft().workingFeatures), "Newer plate");
   assert.deepEqual(world.elsewhere.calls, []);
 });
 
@@ -5206,6 +5221,56 @@ firstSend(
       yield* discardBeforeTheMergeArrives(world, true);
       yield* applyAgainAfterLanding(world);
     }),
+);
+
+firstSend(
+  "a merge that was undone and restored in Onshape still counts after another Apply",
+  (world) =>
+    Effect.gen(function* () {
+      yield* discardBeforeTheMergeArrives(world, true);
+      const { onshape } = world;
+      const landed = onshape.main().studio.features;
+      onshape.edit(onshape.mainId, "undoes the merge", () => []);
+      world.syncOtherTab();
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.edit(onshape.mainId, "restores the merged version", () => landed);
+      yield* world.discard;
+      yield* world.restart;
+      assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+      assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+      assert.deepEqual(world.elsewhere.calls, []);
+    }),
+);
+
+firstSend("a part that was merged and then deleted in Onshape can be sent again", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    yield* applyAndMerge(world);
+    const { onshape } = world;
+    onshape.edit(onshape.mainId, "deletes every feature", () => []);
+    world.sync();
+    world.change(() => plate);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(summary(onshape.main().studio.features), summary(plate));
+  }),
+);
+
+firstSend("a discarded send of an older API version holds nothing up", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    for (const version of ["v18", "v19"]) {
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+      yield* world.discard;
+      world.moveToApi(version);
+      world.syncOtherTab();
+    }
+    yield* world.setTarget("elsewhere");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.onshape.main().studio.features, []);
+  }),
 );
 
 firstSend("a merge that never arrived keeps the part from nothing", (world) =>
