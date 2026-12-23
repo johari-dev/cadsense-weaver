@@ -60,7 +60,7 @@ import {
   unknownVariable,
 } from "./cadFeatures";
 import { CadSizeField } from "./CadSizeField";
-import { problemsByFeature, rememberHole } from "./batchFindings";
+import { inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
 import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
 import {
   type FeatureTool,
@@ -222,8 +222,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (next === null) viewer?.select([]);
     else viewer?.select([next.from === "model" ? next.pick.id : next.featureId]);
   };
-  const onPick = useEffectEvent((pick: CadEditPick | null) => {
+  const onPick = useEffectEvent((clicked: CadEditPick | null) => {
     if (props.measuring) return;
+    const pick = clicked === null ? null : inDraftIds(clicked, props.batch, draft);
     if (tool !== null) {
       // The viewer has already lit up whatever was clicked. What the tool will change may be else.
       viewer?.select(pickedIds(tool));

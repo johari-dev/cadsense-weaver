@@ -991,6 +991,41 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
+  // Onshape would not say what the hole made, which does not mean that it is misplaced.
+  viewer.boxes = {};
+  await screen.rerender(<CadBatchChecks batch={{ ...ready }} viewer={viewer} />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Weaver could not check where the new holes landed. Look before merging.");
+});
+
+it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ point: [0.01, -0.025, 0.006], normal: [0, -1, 0] });
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Hole 1 point", "Hole 1"]);
+  const placeholder = server.features.at(-1)!.featureId;
+  const ready = { _tag: "ready-to-merge", problems: [] };
+  const wrong = screen.getByText(/which the draft deletes/);
+
+  // Onshape calls it by an id of its own, which the draft has never heard of.
+  const batch = batchOf(server, ready, { [placeholder]: "FBuiltHole" });
+  await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} />);
+  await viewer.clickFace(["FBuiltHole"]);
+  await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();
+  await expect.element(wrong).not.toBeInTheDocument();
+
+  // Once synced, the draft uses Onshape's id too. Here that is the id it already has.
+  const synced = batchOf(server, ready, { "an older placeholder": placeholder });
+  await screen.rerender(<Panel server={server} viewer={viewer} batch={synced} />);
+  await viewer.clickFace([placeholder]);
+  await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();
+  await expect.element(wrong).not.toBeInTheDocument();
 });
 
 it("shows what Apply found wrong on the feature itself, until the draft changes", async () => {

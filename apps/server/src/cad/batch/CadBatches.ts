@@ -82,6 +82,8 @@ export class CadBatches extends Context.Service<
 /** Past this the user gets to merge without seeing the shape. */
 const SHAPE_TIMEOUT = "2 minutes";
 
+const FACE_MAKERS_TIMEOUT = "30 seconds";
+
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
 
@@ -192,6 +194,17 @@ const published = ({ batch, checked, retiredBranches }: SavedBatch): CadBatch =>
   checkedBranch: checked?.microversionId ?? null,
   replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
 });
+
+/** New holes as they are on the branch, so that the panel can check where they landed. */
+const addedHoles = ({ plan, featureIds }: SavedBatch["batch"]) =>
+  plan.operations.flatMap((operation) => {
+    if (operation._tag !== "add-feature") return [];
+    const { feature } = operation;
+    const featureId = featureIds[feature.featureId];
+    return feature.featureType !== "hole" || feature.suppressed === true || featureId === undefined
+      ? []
+      : [{ ...feature, featureId }];
+  });
 
 const branchName = ({ batch, retiredBranches }: SavedBatch) =>
   `weaver-${batch.batchId}-${retiredBranches.length + 1}`;
@@ -630,16 +643,32 @@ const make = Effect.gen(function* () {
     const { batch, accountId } = job.saved;
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
-    return reads.geometry(microversionId).pipe(
-      Effect.flatMap((geometry) =>
-        models.save({
-          threadId: job.threadId,
-          source: { _tag: "batch", batchId: batch.batchId },
-          microversionId,
-          ...geometry,
-          faceFeatureIds: new Map(),
-        }),
-      ),
+    return Effect.gen(function* () {
+      const holes = addedHoles(batch);
+      const [geometry, faceMakers] = yield* Effect.all(
+        [
+          reads.geometry(microversionId),
+          // Onshape allows few of these calls. Without an answer the panel says it could not check.
+          holes.length === 0
+            ? Effect.succeed(null)
+            : reads.faceMakers(microversionId, holes).pipe(
+                Effect.timeoutOrElse({
+                  duration: FACE_MAKERS_TIMEOUT,
+                  orElse: () => Effect.succeed(null),
+                }),
+              ),
+        ],
+        // Side by side, so that a call that hangs takes no time from the shape.
+        { concurrency: "unbounded" },
+      );
+      yield* models.save({
+        threadId: job.threadId,
+        source: { _tag: "batch", batchId: batch.batchId },
+        microversionId,
+        ...geometry,
+        faceFeatureIds: faceMakers ?? new Map(),
+      });
+    }).pipe(
       Effect.timeout(SHAPE_TIMEOUT),
       logOnly("Could not show what Onshape rebuilt for a CAD batch"),
     );

@@ -2,6 +2,28 @@ import type { CadBatch, CadDraft } from "@t3tools/contracts";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
 
+/** The draft's own ids of the features an Apply added, by the id Onshape gave each of them. */
+const placeholdersOf = (batch: CadBatch) =>
+  new Map(Object.entries(batch.featureIds).map(([placeholder, id]) => [String(id), placeholder]));
+
+/**
+ * A click on the rebuilt model names new features by Onshape's ids. The draft knows them by its own until
+ * the next sync.
+ */
+export const inDraftIds = (
+  pick: CadEditPick,
+  batch: CadBatch | null,
+  { workingFeatures }: Pick<CadDraft, "workingFeatures">,
+): CadEditPick => {
+  if (batch === null || pick.featureIds === undefined) return pick;
+  const known = new Set<string>(workingFeatures.map(({ featureId }) => featureId));
+  const placeholders = placeholdersOf(batch);
+  return {
+    ...pick,
+    featureIds: pick.featureIds.map((id) => (known.has(id) ? id : (placeholders.get(id) ?? id))),
+  };
+};
+
 /** What the last Apply found wrong, by the draft's own feature id. Null when Onshape gave no reason. */
 export const problemsByFeature = (
   batch: CadBatch | null,
@@ -14,9 +36,7 @@ export const problemsByFeature = (
     state._tag === "failed" && state.failure._tag === "rebuild-failed"
       ? state.failure.problems
       : [];
-  const placeholders = new Map(
-    Object.entries(batch.featureIds).map(([placeholder, id]) => [String(id), placeholder]),
-  );
+  const placeholders = placeholdersOf(batch);
   return new Map(
     problems
       .filter(({ status, brokenBefore }) => status === "ERROR" && !brokenBefore)
@@ -73,12 +93,13 @@ export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved 
 
 /**
  * Names the new holes that did not land where the user clicked. Onshape can report such a hole as fine, so
- * this looks at the rebuilt model. `viewer` must be showing that batch's model.
+ * this looks at the rebuilt model. `viewer` must be showing that batch's model. Null when the model does
+ * not know what any new hole made, because Onshape would not say.
  */
 export const misplacedHoles = async (
   batch: CadBatch,
   viewer: Pick<CadEditViewer, "boundsOf">,
-): Promise<ReadonlyArray<string>> => {
+): Promise<ReadonlyArray<string> | null> => {
   const spots = readSpots();
   const holes = batch.plan.operations.flatMap((operation) => {
     if (operation._tag !== "add-feature") return [];
@@ -90,11 +111,11 @@ export const misplacedHoles = async (
       : [{ name, spot, builtId }];
   });
   const faceMoved = batch.plan.operations.some(({ _tag }) => _tag !== "add-feature");
-  const found = await Promise.all(
-    holes.map(async ({ name, spot, builtId }) => {
-      const box = await viewer.boundsOf(builtId);
-      return box !== null && isHoleAt(box, spot, faceMoved) ? [] : [name];
-    }),
+  const built = await Promise.all(
+    holes.map(async (hole) => ({ ...hole, box: await viewer.boundsOf(hole.builtId) })),
   );
-  return found.flat();
+  if (built.length > 0 && built.every(({ box }) => box === null)) return null;
+  return built
+    .filter(({ box, spot }) => box === null || !isHoleAt(box, spot, faceMoved))
+    .map(({ name }) => name);
 };

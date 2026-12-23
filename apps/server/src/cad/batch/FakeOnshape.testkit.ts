@@ -272,6 +272,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (pinned !== undefined) {
       const isKnown = [...workspaces.values()].some((one) => one.microversion === pinned);
       if (!isKnown) return refuse(404, "Not found.");
+      if (isAskWhy(call)) {
+        // Which faces each feature made. One face each, named after the feature.
+        const { script } = decodeScriptCall("body" in call ? call.body : undefined);
+        const asked = decodeIds(/ in (\[.*?\])\)/.exec(script)?.[1]);
+        const value = asked.map((id) => ({
+          key: { value: id },
+          value: { value: [{ value: `face of ${id}` }] },
+        }));
+        return ok({ result: { value } });
+      }
       const accept = "accept" in call ? call.accept : undefined;
       return accept === undefined
         ? ok([])
@@ -376,7 +386,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   const describe = (call: OnshapeCall) => {
-    if (isShapeRead(call)) return "read the rebuilt shape";
+    if (isShapeRead(call)) {
+      return isAskWhy(call) ? "ask which faces a feature made" : "read the rebuilt shape";
+    }
     const where = call.path.includes(mainId) ? "main" : "branch";
     if (isCreateBranch(call)) return "create the temporary branch";
     if (isDeleteBranch(call)) return `delete workspace (${where})`;
