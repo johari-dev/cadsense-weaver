@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import { CadServerLostError, downloadModel } from "./downloadModel";
@@ -6,10 +7,11 @@ import { CadServerLostError, downloadModel } from "./downloadModel";
 // although the server comes back; or a broken download counts as a dropped one and is asked forever.
 
 const { signal } = new AbortController();
+const isLost = Schema.is(CadServerLostError);
 const reasonFor = (url: string, byteLength: number) =>
   downloadModel(url, byteLength, signal).then(
     () => "arrived",
-    (error: unknown) => (error instanceof CadServerLostError ? "lost" : "broken"),
+    (error: unknown) => (isLost(error) ? "lost" : "broken"),
   );
 
 it("tells a lost server from a broken download", async () => {

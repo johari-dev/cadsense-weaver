@@ -207,6 +207,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
       store.prepare(thread(id), source, revision),
     /** Opens a thread the way the panel does, within one task. */
     open: (id: string, source = synced, revision = "1") => {
+      // As the panel does when its thread changes.
+      opened?.close();
       states.length = 0;
       opened = store.open(thread(id), host, ({ phase }) => states.push(phase));
       opened.show(source, revision);
