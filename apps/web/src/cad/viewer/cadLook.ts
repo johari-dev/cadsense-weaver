@@ -34,8 +34,6 @@ export interface CadLook {
     readonly fullAtSize: number;
     readonly faintest: number;
   };
-  /** The cut faces of a section take this much of `color`. */
-  readonly section: { readonly color: string; readonly mix: number };
   readonly hover: CadHighlight;
   readonly selection: CadHighlight;
   readonly measure: { readonly color: string; readonly width: number };
@@ -93,7 +91,6 @@ export const CAD_LOOK: CadLook = {
     }`,
   occlusion: { radius: 0.03, strength: 1 },
   edges: { color: "#05070a", opacity: 0.8, fullAtSize: 65, faintest: 0.12 },
-  section: { color: "#4c7dff", mix: 0.3 },
   hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
   selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
   measure: { color: "#ffffff", width: 1.5 },

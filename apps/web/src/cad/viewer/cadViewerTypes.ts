@@ -31,14 +31,6 @@ export interface CadPick {
   readonly point: Vec3;
 }
 
-/** Hides everything on the side of the plane that `normal` points to. */
-export interface CadSection {
-  /** Of length one. */
-  readonly normal: Vec3;
-  /** Distance from the origin to the plane, along `normal`. */
-  readonly offset: number;
-}
-
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
   /** One pick measures itself, two measure between them. */
@@ -85,7 +77,7 @@ export type CadViewerFailure = CadViewerError["reason"];
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
- * Pick mode is a setting of the viewer. Selection, section, explode and measuring belong to the
+ * Pick mode is a setting of the viewer. Selection, explode and measuring belong to the
  * model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
@@ -99,7 +91,7 @@ export interface CadViewer {
   /**
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
    * newer call rejects it. Null fits the model. "current", for another version of the one on screen,
-   * keeps the camera and its movement, the section and explode.
+   * keeps the camera and its movement, and explode.
    */
   show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
@@ -107,7 +99,7 @@ export interface CadViewer {
   /**
    * The current view at the canvas's resolution and look, without hover, selection or measurements.
    * Null when `camera` alone would not bring the same picture back: nothing is on the canvas yet, the
-   * view is sectioned or exploded, or the camera is still moving.
+   * view is exploded, or the camera is still moving.
    */
   capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
   /** Stops drawing and frees everything but the loaded models. */
@@ -122,7 +114,6 @@ export interface CadViewer {
   setPickMode(mode: CadPickMode): void;
   /** Highlights parts, faces and edges by Onshape id. Ids the model does not have are ignored. */
   select(ids: ReadonlyArray<string>): void;
-  setSection(section: CadSection | null): void;
   /** From 0, assembled, to 1. */
   setExplode(amount: number): void;
   /** While on, clicks collect up to two picks to measure instead of selecting. */

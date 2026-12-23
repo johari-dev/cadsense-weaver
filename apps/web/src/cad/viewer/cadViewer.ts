@@ -191,7 +191,6 @@ export function createCadViewer(): CadViewer {
       }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     select: (ids) => send({ type: "select", ids }),
-    setSection: (section) => send({ type: "section", section }),
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
     project: (point) => drawn && projectPoint(drawn.camera, point, drawn.width, drawn.height),
