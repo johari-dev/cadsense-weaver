@@ -265,7 +265,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         _tag: "ready-to-merge",
         problems: [problem({ status: "WARNING", reason: "This hole does not reach the part." })],
       }),
-      says: "Every feature rebuilt, but some have warnings. Look at them before you merge.",
+      says: "Some features have warnings. Look at them before you merge.",
       next: "Merge 3 changes",
     },
     {
@@ -286,7 +286,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-with-old-problem",
       show: during({ _tag: "ready-to-merge", problems: [problem({ brokenBefore: true })] }),
-      says: "Your changes broke nothing on the temporary branch.",
+      says: "Your changes caused no new errors in this Part Studio.",
       next: "Merge 3 changes",
     },
   ],
@@ -307,7 +307,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   merged: [
     {
       show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
-      says: "The changes reached your main workspace, and nothing broke.",
+      says: "caused no new errors in this Part Studio. Other tabs were not checked.",
       next: "Done",
     },
     {
@@ -328,7 +328,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         ...during({ _tag: "merged", ...merge }),
         draft: draftOf(CHANGES.slice(0, 1), 7, MOVED),
       },
-      says: "The changes reached your main workspace, and nothing broke.",
+      says: "caused no new errors in this Part Studio. Other tabs were not checked.",
       next: "Delete temporary branch",
     },
     {
