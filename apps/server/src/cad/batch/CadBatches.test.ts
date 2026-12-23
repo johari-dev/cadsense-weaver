@@ -2851,6 +2851,39 @@ scenario("M12 Discard finds an edited branch that the user was never shown", (wo
   }),
 );
 
+for (const isTouched of [false, true]) {
+  scenario(
+    `M12 main moves before the merge${isTouched ? ", and someone had worked in another tab of the branch right before its check" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(everyKind);
+        if (isTouched) {
+          onshape.interfere({
+            on: (call) =>
+              call.path.endsWith("/currentmicroversion") && onshape.calls.some(isDeleteFeature),
+            before: Effect.sync(() => {
+              for (const { id } of onshape.branches())
+                onshape.edit(id, "an assembly", (same) => same);
+            }),
+          });
+        }
+        yield* world.apply;
+        const first = (yield* world.settled).branchWorkspaceId!;
+        onshape.edit(onshape.mainId, "fillet radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
+        yield* world.merge;
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+        yield* world.merge;
+        yield* world.landed;
+        yield* world.refreshed;
+        assert.deepEqual(
+          onshape.branches().map(({ id }) => id),
+          isTouched ? [first] : [],
+        );
+      }),
+  );
+}
+
 scenario("M12 R10 a new branch is edited before Weaver learns that it exists", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;

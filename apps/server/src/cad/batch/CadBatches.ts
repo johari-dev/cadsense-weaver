@@ -272,12 +272,14 @@ const hasStepsLeft = (saved: SavedBatch) =>
 
 /**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
- * kept as Weaver knows it, so that cleaning up leaves it alone if anything has changed there.
+ * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
+ * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, checked, retiredBranches } = saved;
+  const { batch, versionAfter, retiredBranches } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
-  const microversionId = checked?.microversionId ?? checkedAgainst;
+  // When Onshape did not name it, one that cannot match, because something was written since.
+  const microversionId = versionAfter ?? checkedAgainst;
   const { versionAfter: _version, lostAt: _time, ...rest } = saved;
   return {
     ...rest,
