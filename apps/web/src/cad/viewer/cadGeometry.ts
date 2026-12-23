@@ -195,8 +195,11 @@ export function pickModel(
    */
   const solidAt = (along: Ray, from: number) => {
     let solid: { part: number; end: number } | null = null;
-    for (const { index, origin, direction } of partsAlong(along, from, Infinity, 0)) {
-      const hit = hitMesh(geometry, parts[index]!.mesh, origin, direction, from, Infinity);
+    for (const { index, enter, origin, direction } of partsAlong(along, from, Infinity, 0)) {
+      // From here on the ray starts outside the box, so outside the part too.
+      if (enter > from) break;
+      const { mesh } = parts[index]!;
+      const hit = hitMesh(geometry, mesh, origin, direction, from, Infinity);
       if (hit?.back && !(solid && solid.end <= hit.depth)) solid = { part: index, end: hit.depth };
     }
     return solid?.part ?? null;
