@@ -1190,13 +1190,22 @@ const make = Effect.gen(function* () {
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
         }),
-        Effect.tapError((error) => {
-          const isSending = job.saved.batch.state._tag === "merging";
-          const didNothing =
-            error._tag === "BatchStopped" ||
-            (error._tag !== "CadRequestError" && !mayHaveLanded(error));
-          return isSending && didNothing ? job.set({ ...job.saved, mergeSentAt }) : Effect.void;
-        }),
+        Effect.tapError(
+          Effect.fnUntraced(function* (error) {
+            const { state, checkedAgainst } = job.saved.batch;
+            if (state._tag !== "merging" || error._tag === "CadRequestError") return;
+            if (error._tag !== "BatchStopped" && mayHaveLanded(error)) return;
+            // Refused. A browser may have sent it twice, though, and this may be the answer to the
+            // second. Only an unchanged main holds no merge.
+            const didNothing =
+              error._tag !== "BatchStopped" ||
+              (yield* job.onshape.microversion(job.mainId).pipe(
+                Effect.map((now) => now === checkedAgainst),
+                Effect.orElseSucceed(() => false),
+              ));
+            if (didNothing) yield* job.set({ ...job.saved, mergeSentAt });
+          }),
+        ),
       ),
     ).pipe(
       Effect.ensuring(

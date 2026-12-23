@@ -19,6 +19,7 @@ import {
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeSignedOutError,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionMismatchError,
   type OnshapeWorkspaceId,
@@ -1913,6 +1914,11 @@ scenario("R6 a batch keeps saying that main may hold part of a lost merge", (wor
   }),
 );
 
+const isMainVersionRead =
+  ({ mainId }: World["onshape"]) =>
+  (call: OnshapeCall) =>
+    call.path.includes(mainId) && call.path.endsWith("/currentmicroversion");
+
 scenario("R6 a lost merge lands while the user confirms the next one", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -1924,11 +1930,9 @@ scenario("R6 a lost merge lands while the user confirms the next one", (world) =
     yield* world.settled;
     // Main is unchanged, so there is no doubt yet.
     assert.notProperty(yield* world.merge, "mayBeInMain");
-    const isMainRead = (call: OnshapeCall) =>
-      call.path.includes(onshape.mainId) && call.path.endsWith("/currentmicroversion");
     let reads = 0;
     onshape.interfere({
-      on: (call) => isMainRead(call) && ++reads === 2,
+      on: (call) => isMainVersionRead(onshape)(call) && ++reads === 2,
       before: Effect.sync(() =>
         onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm")),
       ),
@@ -1991,6 +1995,54 @@ for (const [title, interference] of [
     }),
   );
 }
+
+for (const [title, interfere] of [
+  ["", () => undefined],
+  [
+    ", and main cannot be read right then",
+    ({ onshape }: World) =>
+      onshape.interfere({
+        on: (call) => isMainVersionRead(onshape)(call) && onshape.calls.some(isMerge),
+        fail: new OnshapeUnavailableError({ maybeSent: true }),
+      }),
+  ],
+] as const) {
+  scenario(`R6 M6 a merge arrives twice, and the second one is refused${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      const answer = { status: 409, body: { message: "Already merged" } };
+      onshape.interfere({ on: isMerge, twice: true, answer });
+      interfere(world);
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "failed");
+      // Main holds the whole batch, so Discard has nothing to throw away.
+      yield* world.discard;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged");
+    }),
+  );
+}
+
+scenario("R6 main has changed since a lost merge, and its list cannot be read", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(all(setValue("Fillet", "radius", "4 mm"), setValue("Boss", "depth", "7 mm")));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 5 mm", setValue("Boss", "depth", "5 mm"));
+    onshape.interfere({
+      on: (call) => call.path.includes(onshape.mainId) && call.path.endsWith("/features"),
+      fail: new OnshapeUnavailableError({ maybeSent: true }),
+    });
+    yield* Effect.exit(world.merge);
+    assert.isTrue((yield* world.read)!.mayBeInMain);
+  }),
+);
 
 scenario("R6 a lost merge stays open when the next one is refused", (world) =>
   Effect.gen(function* () {
@@ -2219,6 +2271,7 @@ scenario("U1 R10 a landed merge is found while a replacement branch is unconfirm
     yield* world.settled;
     yield* world.merge;
     onshape.edit(onshape.mainId, "fillet radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
+    assert.isTrue((yield* world.merge).mayBeInMain, "said before anything else happens");
     onshape.interfere({ on: isCreateBranch, lose: "answer" });
     yield* world.merge;
     yield* world.settled;
