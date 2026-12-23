@@ -16,6 +16,7 @@ import {
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
+  OnshapeFeatureId,
   OnshapeSignedOutError,
   OnshapeUserId,
   ThreadId,
@@ -31,6 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
@@ -248,6 +250,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let beforeSyncReads = () => {};
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
+  let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
   const importMain = (revision: number) => {
@@ -314,6 +317,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             const { source, microversionId } = input;
             if (source._tag === "batch") shape = { batchId: source.batchId, microversionId };
             shapesSaved.push(new TextDecoder().decode(input.facesGlb));
+            faceMakers = input.faceFeatureIds;
             return Effect.succeed({
               source,
               microversionId,
@@ -472,6 +476,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
     },
+    /** Which feature made each face of the saved shape, as far as it is known. */
+    faceMakers: () => faceMakers,
     breakModels: (how: "fail" | "die") => {
       modelsFail = how;
     },
@@ -2621,6 +2627,109 @@ scenario("shape: the user sees the checked branch before merging, and main after
     assert.isNull(world.shape());
   }),
 );
+
+const hole = (id: string, name: string) =>
+  feature(id, "hole", name, [pick("Boss"), quantity("holeDiameterV3", "4 mm")]);
+
+scenario("shape: it knows the faces of new holes, and nothing else is asked", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(
+        setValue("Vheight", "lengthValue", "35 mm"),
+        addLast(hole("new-hole", "Hole 1")),
+        addLast(decodeFeature({ ...hole("new-off", "Hole 2"), suppressed: true })),
+      ),
+    );
+    yield* world.apply;
+    const { featureIds, state } = yield* world.settled;
+    assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+    const built = featureIds[OnshapeFeatureId.make("new-hole")]!;
+    assert.deepEqual([...world.faceMakers()], [[`face of ${built}`, [built]]]);
+    const asked = onshape.calls.filter(isAskWhy);
+    assert.strictEqual(asked.length, 1);
+    assert.notInclude(JSON.stringify(asked), "new-hole");
+  }),
+);
+
+scenario("shape: without a new hole Onshape is not asked who made the faces", (world) =>
+  Effect.gen(function* () {
+    world.change(everyKind);
+    yield* world.apply;
+    yield* world.settled;
+    assert.isNotNull(world.shape());
+    assert.isFalse(world.onshape.calls.some(isAskWhy));
+  }),
+);
+
+scenario(
+  "shape: Onshape never answers what a new hole made, and Apply goes on after a while",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addLast(hole("new-hole", "Hole 1")));
+      const asked = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isAskWhy,
+        before: Deferred.succeed(asked, undefined).pipe(Effect.andThen(never)),
+      });
+      yield* Effect.gen(function* () {
+        yield* world.apply;
+        yield* Deferred.await(asked);
+        yield* TestClock.adjust("29 seconds");
+        assert.strictEqual((yield* world.read)!.state._tag, "checking");
+        yield* TestClock.adjust("1 second");
+      }).pipe(Effect.provide(TestClock.layer()));
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.isNotNull(world.shape(), "the shape is saved without them");
+      assert.strictEqual(world.faceMakers().size, 0);
+    }),
+);
+
+scenario("shape: a block on the hole question comes too late to cost the shape", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addLast(hole("new-hole", "Hole 1")));
+    // Anything meant to run beside the shape's first read gets its turn here.
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/gltf"),
+      before: Effect.yieldNow.pipe(Effect.repeat({ times: 50 }), Effect.asVoid),
+    });
+    // Once Onshape blocks one call, the app sends no other.
+    const blocked = new OnshapeBlockedError({ reason: "blocked" });
+    onshape.interfere({
+      on: isAskWhy,
+      before: Effect.sync(() => {
+        for (let call = 0; call < 5; call += 1)
+          onshape.interfere({ on: isShapeRead, fail: blocked });
+      }),
+      fail: blocked,
+    });
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.isNotNull(world.shape());
+    const reads = onshape.calls.filter(isShapeRead);
+    assert.isTrue(isAskWhy(reads.at(-1)!), "something was read after the hole question");
+  }),
+);
+
+for (const [title, interference] of [
+  ["refuses to say", { fail: new OnshapeBlockedError({ reason: "limited" }) }],
+  ["does not answer", { lose: "answer" }],
+] as const) {
+  scenario(`shape: Onshape ${title} what a new hole made, and Apply works all the same`, (world) =>
+    Effect.gen(function* () {
+      world.change(addLast(hole("new-hole", "Hole 1")));
+      world.onshape.interfere({ on: isAskWhy, ...interference });
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.isNotNull(world.shape(), "the shape is saved without them");
+      assert.strictEqual(world.faceMakers().size, 0);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+  );
+}
 
 for (const [title, prepare] of [
   [

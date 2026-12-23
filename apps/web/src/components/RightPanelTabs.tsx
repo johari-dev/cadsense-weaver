@@ -129,6 +129,8 @@ export interface RightPanelTabsProps {
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
   previewSessions: Readonly<Record<string, PreviewSessionSnapshot>>;
+  /** The thread's Part Studio, null until one is imported. */
+  partStudioName: string | null;
   desktopByTabId: Readonly<Record<string, DesktopPreviewOverlay>>;
   /** Maps server-local session ids to desktop runtime ids; session ids cannot address desktop operations. */
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
@@ -540,6 +542,7 @@ function RightPanelEmptyState(props: {
 function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
+  partStudioName: string | null,
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
@@ -552,7 +555,7 @@ function surfaceTitle(
     case "subagents":
       return resolve(msg("Subagents"));
     case "cad":
-      return "CAD";
+      return partStudioName ?? "CAD";
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -1337,7 +1340,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       workspaceLabel={
         focusedSurface
           ? gt`Workspace panel: ${{
-              title: surfaceTitle(focusedSurface, props.previewSessions, messages),
+              title: surfaceTitle(
+                focusedSurface,
+                props.previewSessions,
+                props.partStudioName,
+                messages,
+              ),
             }}`
           : gt`Workspace panel`
       }
@@ -1410,7 +1418,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       active={surface.id === props.activeSurfaceId}
                       selected={selectedIds.includes(surface.id)}
                       tabListRef={tabListRef}
-                      title={surfaceTitle(surface, props.previewSessions, messages)}
+                      title={surfaceTitle(
+                        surface,
+                        props.previewSessions,
+                        props.partStudioName,
+                        messages,
+                      )}
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
                       )}

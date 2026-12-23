@@ -95,12 +95,16 @@ function StandInModel({ source, children }: CadModelSlotProps) {
 }
 
 /** Stands where the editing controls will be, and says whether they would work. */
-const StandInEditLayer = ({ readOnly }: CadEditSlotProps) => (
-  <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
+const StandInEditLayer = ({ readOnly, notes }: CadEditSlotProps) => (
+  <>
+    <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
+    <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center">{notes}</div>
+  </>
 );
 
 /** The panel as it ships, with the stand-in in the viewer's slot. */
 function fillSlots(): Disposable {
+  usePhase.setState({ phase: "live" });
   const shipped = { ...cadPanelSlots };
   Object.assign(cadPanelSlots, {
     Model: StandInModel,
@@ -602,6 +606,18 @@ it("merges and discards only after a second, deliberate step", async () => {
   await vi.waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
 });
 
+it("names its tab after the Part Studio once there is one", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad();
+  await using _app = await openPanel(WIDE);
+
+  await expect.element(button("CAD")).toBeVisible();
+  await act(() => cad.set({ draft }));
+  await expect.element(button("Gearbox plate")).toBeVisible();
+  await expect.element(button("CAD")).not.toBeInTheDocument();
+});
+
 it("shows which version of the model it is, and compares them", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -859,9 +875,19 @@ it("offers to open Onshape only when that is what ends the wait", async () => {
     expect(openOnshape).toHaveBeenCalledOnce();
   }
 
+  // A card that already offers it does not offer it twice when a click is refused for the same reason.
+  const blocked = new OnshapeBlockedError({ reason: "blocked" });
+  await act(() => cad.set(failed({ _tag: "onshape", error: blocked, during: "applying" })));
+  await expect.element(button("Open Onshape")).toHaveLength(1);
+  cad.refuse(blocked);
+  await button("Back to draft").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete branch" }).click();
+  await expect.element(alert).toMatchTextContent(/^Could not delete the temporary branch/);
+  await expect.element(button("Open Onshape")).toHaveLength(1);
+  await act(() => cad.set({ batch: null }));
+
   // Only the desktop app can end the wait, so a browser says so and offers no button.
   Object.assign(cadPanelSlots, { signIn: null });
-  cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
   await button("Apply").click();
   await expect.element(alert).toMatchTextContent(/Open Onshape from Weaver's desktop app/);
   await expect.element(button("Open Onshape")).not.toBeInTheDocument();
@@ -978,29 +1004,6 @@ it("lists everything a change does", async () => {
     .element(page.getByRole("list", { name: "Changes" }))
     .toMatchTextContent(/0\.250 in.*Suppressed.*Other settings changed/);
 });
-
-it.each([NARROW, WIDE] as const)(
-  "leaves the editing toolbar clickable under a note about pending changes, %i px",
-  async (width) => {
-    using _environment = installFakeEnvironment([threads[width]]);
-    using _slots = fillSlots();
-    const pressed = vi.fn();
-    Object.assign(cadPanelSlots, {
-      EditLayer: () => (
-        <div className="absolute inset-x-2.5 bottom-2.5 flex justify-center">
-          <button type="button" className="pointer-events-auto h-8" onClick={pressed}>
-            Undo
-          </button>
-        </div>
-      ),
-    });
-    using _cad = installFakeCad({ draft });
-    await using _app = await openPanel(width);
-    await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
-    await button("Undo").click({ timeout: 5_000 });
-    expect(pressed).toHaveBeenCalledOnce();
-  },
-);
 
 it("does not render while a reply streams", async () => {
   using _environment = installFakeEnvironment([thread]);

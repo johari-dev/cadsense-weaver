@@ -112,6 +112,8 @@ interface CardProps {
   readonly draft: CadDraft;
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   readonly versions: VersionCache;
+  /** The features of the model on screen. */
+  readonly modelFeatures: ReadonlyArray<OnshapeFeature>;
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
@@ -133,7 +135,7 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-4rem)] w-74 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
+      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-74 @max-2xl:top-12 @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)] max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <ToggleGroup
@@ -236,7 +238,7 @@ function Variables(props: CardProps) {
     props.draft.workingFeatures.map((feature) => [feature.featureId, feature]),
   );
   const synced = new Map(
-    variablesOf({ ...props.draft, workingFeatures: props.draft.baseFeatures }).map((variable) => [
+    variablesOf({ ...props.draft, workingFeatures: props.modelFeatures }).map((variable) => [
       variable.featureId,
       variable.expression,
     ]),

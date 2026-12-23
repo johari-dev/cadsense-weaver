@@ -60,7 +60,7 @@ import {
   unknownVariable,
 } from "./cadFeatures";
 import { CadSizeField } from "./CadSizeField";
-import { problemsByFeature, rememberHole } from "./batchFindings";
+import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
 import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
 import {
   type FeatureTool,
@@ -84,10 +84,14 @@ export interface CadEditLayerProps {
   readonly readOnly: boolean;
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;
+  /** The model on screen is the one that batch rebuilt, not the synced one. */
+  readonly showsBatch: boolean;
   /** False while a card covers the bottom of the model. */
   readonly toolbar: boolean;
   /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
+  /** What the panel says about the model, placed above the toolbar. */
+  readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
   /** The user picked one of the tools here. */
@@ -188,6 +192,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     setOpen((last) => last && { ...last, problem: null, ...next });
   const closeTool = () => setOpen(null);
   const problems = problemsByFeature(props.batch, draft);
+  const modelFeatures = featuresOnModel(draft, props.showsBatch ? props.batch : null);
+  /** The draft's id and, for a feature that an Apply added, Onshape's. The model knows one of them. */
+  const lightUp = (featureId: string) => {
+    const built = Object.entries(props.batch?.featureIds ?? {}).find(([id]) => id === featureId);
+    viewer?.select(built === undefined ? [featureId] : [featureId, built[1]]);
+  };
   const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
     const used = pickWithTool(picking, pick);
     if ("problem" in used) return changeTool({ problem: m(TOOL_PROBLEMS[used.problem]) });
@@ -218,10 +228,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     setSelection(next);
     setNotice(null);
     if (next === null) viewer?.select([]);
-    else viewer?.select([next.from === "model" ? next.pick.id : next.featureId]);
+    else if (next.from === "model") viewer?.select([next.pick.id]);
+    else lightUp(next.featureId);
   };
-  const onPick = useEffectEvent((pick: CadEditPick | null) => {
+  const onPick = useEffectEvent((clicked: CadEditPick | null) => {
     if (props.measuring) return;
+    const pick = clicked === null ? null : inDraftIds(clicked, props.batch, draft);
     if (tool !== null) {
       // The viewer has already lit up whatever was clicked. What the tool will change may be else.
       viewer?.select(pickedIds(tool));
@@ -237,7 +249,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
   });
   const showSelection = useEffectEvent(() => {
-    if (selection?.from === "list") viewer?.select([selection.featureId]);
+    if (selection?.from === "list") lightUp(selection.featureId);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
@@ -268,15 +280,24 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       build,
     );
+  // A toast, because the field is gone and maybe this whole layer with it.
+  const reportLost = (problem: string) =>
+    void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
+  if (!props.toolbar && notice !== null) setNotice(null);
+  const hasToolbar = useRef(props.toolbar);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets an edit that took a while see whether the toolbar is still there
+  useEffect(() => {
+    hasToolbar.current = props.toolbar;
+  }, [props.toolbar]);
+  /** Above the toolbar. Without one, the panel has something else in that place. */
+  const notify = (problem: string) =>
+    hasToolbar.current ? setNotice(problem) : reportLost(problem);
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
     const problem = await edit(...input);
     // An earlier edit can finish after a later one was refused.
-    if (problem !== null) setNotice(problem);
+    if (problem !== null) notify(problem);
   };
-  // A toast, because the field is gone and maybe this whole layer with it.
-  const reportLost = (problem: string) =>
-    void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
 
   const gone = () => ({
     problem: gt`This feature is no longer in the draft.`,
@@ -360,7 +381,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const isOpen = latestOpen.current?.id === adding.id;
     if (problem !== null) {
       // The user has moved on, so the message goes where it stays visible.
-      return isOpen ? changeTool({ problem, saving: false }) : setNotice(problem);
+      return isOpen ? changeTool({ problem, saving: false }) : notify(problem);
     }
     if (!isOpen) return;
     // The model cannot show it yet, so the list does.
@@ -411,13 +432,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (isRedo) redo();
     else undo();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land on the page's body after a click on the model
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land outside this layer after a click on the model
   useEffect(() => {
     const element = root.current;
     const page = element?.ownerDocument;
     if (!element || !page) return;
+    // The whole panel, because the model is drawn beside this layer and not inside it.
     const holds = (target: EventTarget | null) =>
-      element.parentElement?.contains(target as Node | null) ?? false;
+      element.closest("section")?.contains(target as Node | null) ?? false;
     let clickedInside = false;
     const press = (event: PointerEvent) => {
       clickedInside = holds(event.target);
@@ -429,7 +451,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
       );
       if (event.defaultPrevented || types !== null) return;
-      onKeyDown(event, target === page.body ? clickedInside : holds(target));
+      // A click on the model leaves the focus on whatever holds the panel, or on nothing.
+      onKeyDown(event, holds(target) || (clickedInside && target.contains(element)));
     };
     page.addEventListener("pointerdown", press, true);
     page.addEventListener("keydown", keyDown);
@@ -459,7 +482,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   const renderSizes = (feature: OnshapeFeature) => {
     const { sizes, typeKnown } = sizesOf(feature);
-    const before = findIn(draft.baseFeatures, feature.featureId);
+    const onModel = findIn(modelFeatures, feature.featureId);
     const repeated = repeatedFeatureIds(feature).flatMap(
       (id) => findIn(draft.workingFeatures, id) ?? [],
     );
@@ -490,11 +513,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             {gt`Repeats ${{ name: source.name }}`}
           </Button>
         ))}
-        {before === undefined ? (
+        {onModel === undefined ? (
           <Note>
             <T>Not on the model yet. It appears after Apply.</T>
           </Note>
-        ) : draftOperations([before], [feature]).length === 0 ? null : (
+        ) : draftOperations([onModel], [feature]).length === 0 ? null : (
           <Note>
             <T>The model still shows the old shape. It updates after Apply.</T>
           </Note>
@@ -528,7 +551,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       {viewer !== null && selection?.from === "model" && selection.pick.kind === "face" ? (
         <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
           <PickedFace
-            baseFeatures={draft.baseFeatures}
+            modelFeatures={modelFeatures}
             feature={selected}
             makers={selection.pick.featureIds ?? []}
             onChoose={(featureId) => setSelection({ ...selection, featureId })}
@@ -562,6 +585,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           draft={draft}
           expanded={selection?.from === "list"}
           history={history}
+          modelFeatures={modelFeatures}
           onClose={() => setCardOpen(false)}
           onRestore={(revision) => goTo(() => revision)}
           onSelect={(featureId: OnshapeFeatureId | null) =>
@@ -599,6 +623,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       )}
 
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
+        {props.notes}
         {notice === null ? null : (
           <div
             className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
@@ -734,7 +759,7 @@ function Note(props: { readonly children: ReactNode }) {
 
 /** Names the feature that made the clicked face, or says that nobody knows. */
 function PickedFace(props: {
-  readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
+  readonly modelFeatures: ReadonlyArray<OnshapeFeature>;
   readonly workingFeatures: ReadonlyArray<OnshapeFeature>;
   readonly makers: ReadonlyArray<string>;
   readonly feature: OnshapeFeature | undefined;
@@ -746,7 +771,7 @@ function PickedFace(props: {
   const { feature, makers } = props;
   const gt = useGT();
   const nameOf = (id: string) =>
-    [...props.workingFeatures, ...props.baseFeatures].find(({ featureId }) => featureId === id)
+    [...props.workingFeatures, ...props.modelFeatures].find(({ featureId }) => featureId === id)
       ?.name ?? id;
   return (
     <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl">

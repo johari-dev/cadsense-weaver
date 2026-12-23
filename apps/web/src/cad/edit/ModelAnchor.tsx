@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
+import { cn } from "../../lib/utils";
 import type { CadEditPick, CadEditViewer } from "./cadEditing";
 
 /** From the picked spot to the top left of its controls, as in the design. */
@@ -18,6 +19,8 @@ export function ModelAnchor(props: {
    * follows the pick. A half-typed position can be far off screen, and hidden controls lose focus.
    */
   readonly click: CadEditPick;
+  /** Nothing in it can be pressed, so clicks go through it to the model. */
+  readonly passive?: boolean;
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -80,7 +83,10 @@ export function ModelAnchor(props: {
       </svg>
       <div
         ref={box}
-        className="pointer-events-auto absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5"
+        className={cn(
+          "absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5",
+          !props.passive && "pointer-events-auto",
+        )}
       >
         {props.children}
       </div>
