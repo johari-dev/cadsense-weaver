@@ -6,6 +6,7 @@ import {
   entityPoints,
   entityRange,
   partCorners,
+  sampleModel,
   type CadEntity,
   type CadGeometry,
 } from "./cadGeometry";
@@ -89,41 +90,45 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     throw new CadViewerError({ reason: "unsupported" });
   const gl = context;
 
-  const sources = shaders(CAD_LOOK);
-  const programs = new Map<CadProgramName, ReturnType<typeof link>>();
-  function link(name: CadProgramName) {
-    const program = gl.createProgram();
-    for (const [index, source] of sources[name].entries()) {
-      const shader = gl.createShader(index === 0 ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER)!;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-      const logs = gl.getAttachedShaders(program)?.map((shader) => gl.getShaderInfoLog(shader));
-      throw new CadViewerError({
-        reason: "unsupported",
-        detail: `${name} shader: ${logs?.join("")}`,
-      });
-    }
-    const locations = new Map<string, WebGLUniformLocation | null>();
-    return {
-      program,
-      at: (uniform: string) => {
-        let location = locations.get(uniform);
-        if (location === undefined)
-          locations.set(uniform, (location = gl.getUniformLocation(program, uniform)));
-        return location;
-      },
-    };
-  }
+  // Compiling takes far longer than a frame, so all of it starts now, side by side, and nothing waits
+  // for the result before the first picture needs it.
+  const programs = new Map(
+    Object.entries(shaders(CAD_LOOK)).map(([name, sources]) => {
+      const program = gl.createProgram();
+      for (const [index, source] of sources.entries()) {
+        const shader = gl.createShader(index === 0 ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+        gl.deleteShader(shader);
+      }
+      gl.linkProgram(program);
+      const locations = new Map<string, WebGLUniformLocation | null>();
+      return [name, { program, locations, checked: false }];
+    }),
+  );
+  gl.flush();
   function use(name: CadProgramName) {
-    let program = programs.get(name);
-    if (!program) programs.set(name, (program = link(name)));
-    gl.useProgram(program.program);
-    return program.at;
+    const linked = programs.get(name)!;
+    const { program, locations } = linked;
+    if (!linked.checked) {
+      // Asking waits until the program is ready.
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+        const logs = gl.getAttachedShaders(program)?.map((shader) => gl.getShaderInfoLog(shader));
+        throw new CadViewerError({
+          reason: "unsupported",
+          detail: `${name} shader: ${logs?.join("")}`,
+        });
+      }
+      linked.checked = true;
+    }
+    gl.useProgram(program);
+    return (uniform: string) => {
+      let location = locations.get(uniform);
+      if (location === undefined)
+        locations.set(uniform, (location = gl.getUniformLocation(program, uniform)));
+      return location;
+    };
   }
 
   function texture(width: number, height: number, format: number, filter: number = gl.NEAREST) {
@@ -159,12 +164,15 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniform1i(at, unit);
   };
 
+  /** What share of their full size the shadow textures get. */
+  let shadowShare = 1;
   let shadowTargets: ReturnType<typeof createShadowTargets> | null = null;
   function createShadowTargets() {
-    const shadowMap = texture(SHADOW_SIZE, SHADOW_SIZE, gl.DEPTH_COMPONENT16, gl.LINEAR);
+    const [size, contactSize] = [SHADOW_SIZE * shadowShare, CONTACT_SIZE * shadowShare];
+    const shadowMap = texture(size, size, gl.DEPTH_COMPONENT16, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     const shadowBuffer = framebuffer(null, shadowMap);
-    const contacts = [0, 1].map(() => texture(CONTACT_SIZE, CONTACT_SIZE, gl.R8, gl.LINEAR));
+    const contacts = [0, 1].map(() => texture(contactSize, contactSize, gl.R8, gl.LINEAR));
     const contactBuffers = contacts.map((each) => framebuffer(each, null));
     const free = () => {
       for (const each of [shadowMap, ...contacts]) gl.deleteTexture(each);
@@ -172,6 +180,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     };
     checkMemory(free);
     return {
+      size,
+      contactSize,
       shadowMap,
       shadowBuffer,
       contacts,
@@ -420,8 +430,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   // What the shadow textures currently hold, and where.
   let shadows: ReturnType<typeof drawShadows> | null = null;
   function drawShadows(model: CadGpuModel, explode: number) {
-    const { shadowMap, shadowBuffer, contacts, contactBuffers } = (shadowTargets ??=
-      createShadowTargets());
+    const { size, contactSize, shadowMap, shadowBuffer, contacts, contactBuffers } =
+      (shadowTargets ??= createShadowTargets());
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (const corner of partCorners(model.geometry, explode))
@@ -447,7 +457,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     });
     const matrix = orthographic(center, toLight, [radius, radius, radius]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowBuffer);
-    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+    gl.viewport(0, 0, size, size);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -463,7 +473,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const reach = Math.max(max[0] - min[0], max[1] - min[1], 1e-6) * 0.85;
     const height = Math.max(max[2] - floor, 1e-6) / 2;
     gl.bindFramebuffer(gl.FRAMEBUFFER, contactBuffers[0]!);
-    gl.viewport(0, 0, CONTACT_SIZE, CONTACT_SIZE);
+    gl.viewport(0, 0, contactSize, contactSize);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
@@ -488,7 +498,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       ).entries()) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, contactBuffers[1 - pass]!);
         bindTexture(0, contacts[pass]!, at("source"));
-        gl.uniform2f(at("stride"), dx / CONTACT_SIZE, dy / CONTACT_SIZE);
+        gl.uniform2f(at("stride"), dx / contactSize, dy / contactSize);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     return {
@@ -741,7 +751,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  return {
+  const renderer = {
     upload,
     draw,
     clear: () => {
@@ -764,6 +774,27 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.flush();
     },
   };
+
+  // The graphics driver finishes a program only when something is drawn with it, which takes much
+  // longer than a frame. Drawing a sample in every way now keeps that out of the first picture. How
+  // large the pictures are does not matter for it.
+  shadowShare = 1 / 256;
+  const sample = upload(sampleModel());
+  const edge: CadEntity = { kind: "edge", part: 0, index: 0 };
+  draw(
+    sample,
+    {
+      camera: { target: [0, 0, 0], azimuth: 0, elevation: 1, distance: 3 },
+      explode: 0,
+      highlights: { ...NO_HIGHLIGHTS, selected: [edge] },
+    },
+    { width: 1, height: 1, ratio: 1 },
+  );
+  renderer.forget(sample);
+  renderer.freeTargets();
+  renderer.clear();
+  shadowShare = 1;
+  return renderer;
 }
 
 /** A box around `center`, seen along `axes`, as a column-major matrix. */

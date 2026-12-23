@@ -122,9 +122,9 @@ export interface CadViewer {
    */
   select(ids: ReadonlyArray<string>): void;
   /**
-   * The box around the faces a feature made, as the model is assembled. Null if it made none. Asks the
-   * model given to the last `show` that did not fail, so await `show` first. Curved faces are as wide
-   * as their triangles.
+   * The box around the faces a feature made, as the model is assembled. Null if it made none, or
+   * no model is shown. Asks the model given to the last `show` that did not fail, so await `show` first.
+   * Curved faces are as wide as their triangles.
    */
   boundsOf(featureId: string): Promise<{ readonly min: Vec3; readonly max: Vec3 } | null>;
   /** From 0, assembled, to 1. */

@@ -37,18 +37,36 @@ export function readCadModel(bytes: ArrayBuffer) {
     new Float32Array(bytes, start + s.byteOffset, s.length);
   const integers = (s: typeof sections.positions) =>
     new Uint32Array(bytes, start + s.byteOffset, s.length);
-  const center = middle(header.bounds);
-  const diagonal = Math.hypot(...subtract(header.bounds.max, header.bounds.min)) || 1;
-  return {
-    header,
-    center,
-    diagonal,
+  return describeModel(header, {
     positions: floats(sections.positions),
     normals: new Int16Array(bytes, start + sections.normals.byteOffset, sections.normals.length),
     indices: integers(sections.indices),
     faceEnds: integers(sections.faceEnds),
     edgePoints: floats(sections.edgePoints),
     edgeEnds: integers(sections.edgeEnds),
+  });
+}
+
+interface ModelArrays {
+  readonly positions: Float32Array<ArrayBuffer>;
+  readonly normals: Int16Array<ArrayBuffer>;
+  readonly indices: Uint32Array<ArrayBuffer>;
+  readonly faceEnds: Uint32Array<ArrayBuffer>;
+  readonly edgePoints: Float32Array<ArrayBuffer>;
+  readonly edgeEnds: Uint32Array<ArrayBuffer>;
+}
+
+function describeModel(
+  header: Pick<CadModelHeader, "bounds" | "meshes" | "parts">,
+  arrays: ModelArrays,
+) {
+  const center = middle(header.bounds);
+  const diagonal = Math.hypot(...subtract(header.bounds.max, header.bounds.min)) || 1;
+  return {
+    header,
+    center,
+    diagonal,
+    ...arrays,
     /** How far each part moves when fully exploded. */
     explodeOffsets: header.parts.map((part): Vec3 => {
       const offset = subtract(place(part, middle(header.meshes[part.mesh]!.bounds)), center);
@@ -62,6 +80,42 @@ export function readCadModel(bytes: ArrayBuffer) {
     // Built the first time a face is picked, by its place among all meshes' faces.
     flatNormals: new Map<number, Vec3 | null>(),
   };
+}
+
+/** One triangle with one edge, in a solid part and a see-through one: enough to use every way of drawing. */
+export function sampleModel(): CadGeometry {
+  const all = (count: number) => ({ start: 0, count });
+  const bounds = { min: [0, 0, 0], max: [1, 1, 0] } as const;
+  const part = (opacity: number): CadPart => ({
+    partId: "",
+    name: "",
+    mesh: 0,
+    transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    color: [128, 128, 128, opacity],
+    faceColors: [],
+    faceIds: [""],
+    faceFeatureIds: [[]],
+    edgeIds: [""],
+  });
+  const mesh: CadMesh = {
+    positions: all(9),
+    indices: all(3),
+    faces: all(1),
+    edgePoints: all(6),
+    edges: all(1),
+    bounds,
+  };
+  return describeModel(
+    { bounds, meshes: [mesh], parts: [part(255), part(128)] },
+    {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Int16Array([0, 0, 32767, 0, 0, 0, 32767, 0, 0, 0, 32767, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      faceEnds: new Uint32Array([3]),
+      edgePoints: new Float32Array([0, 0, 0, 1, 0, 0]),
+      edgeEnds: new Uint32Array([2]),
+    },
+  );
 }
 
 const middle = ({ min, max }: CadModelHeader["bounds"]): Vec3 => [
