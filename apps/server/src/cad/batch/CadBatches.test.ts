@@ -65,6 +65,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  DR: "A reference nobody can judge is merged without a word, or a good one is refused.",
   GO: "Going on after a lost answer lands a step twice, in the wrong place, or over someone's edit.",
   AP: "Not every problem is named, a cause is mistaken, or a branch with something missing can be merged.",
   SV: "What Onshape answered is lost, taken twice, or the panel is told something old.",
@@ -434,11 +435,6 @@ const startWorld = Effect.fn("startWorld")(function* (
       };
     },
     sync: () => importMain(draft.revision + 1),
-    /** A sync that found only new node ids in main. The mirror then keeps the base it has. */
-    syncNodeIdsOnly: () => {
-      const source = { ...draft.manifest.source, microversionId: onshape.main().microversion };
-      draft = { ...draft, manifest: { ...draft.manifest, source } };
-    },
     /** A sync that reads a list without ids, and so does not see what others pointed elsewhere. */
     syncKeepingIds: () => {
       const { baseFeatures } = draft;
@@ -1204,7 +1200,13 @@ for (const isBlamed of [false, true]) {
         );
         yield* world.apply;
         const { state } = yield* world.settled;
-        if (!isBlamed) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        // It may as well have been pointed at something that is gone by now.
+        if (!isBlamed) {
+          return assert.deepEqual(
+            warningsOf(state).map(([, status, reason]) => [status, reason]),
+            [["WARNING", mayUndoTheirs]],
+          );
+        }
         assert.strictEqual(state._tag, "failed", describeState(state));
       }),
     [...plate, constrained(["JOLD", "JB"])],
@@ -1741,13 +1743,20 @@ const renameDrawn = (features: ReadonlyArray<OnshapeFeature>) =>
   features.map((one) => (one.featureId === "Drawn" ? { ...one, name: "Renamed" } : one));
 
 scenario(
-  "L7 a sketch keeps its references when main's list came back without ids",
+  "L7 a sketch keeps its references when main's list came back without ids, on the second try",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(renameDrawn);
       onshape.edit(onshape.mainId, "Boss to 6 mm", setValue("Boss", "depth", "6 mm"));
       onshape.answerNextListUnread();
+      // Someone may have pointed the reference elsewhere, and this list cannot tell.
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "picks-unreadable" },
+      });
+      assert.isFalse(onshape.calls.some(isUpdate));
       const { state } = yield* applyAndMerge(world);
       assert.strictEqual(state._tag, "merged");
       const inMain = onshape.main().studio.features.at(-1)!;
@@ -5439,18 +5448,33 @@ const isSketchUpdate = (call: OnshapeCall) =>
 const sketchInMain = ({ onshape }: World) =>
   JSON.stringify(onshape.main().studio.features.find(({ name }) => name === "Side hole point"));
 
-for (const [where, query] of [
-  ["elsewhere", originQuery],
-  ["at the same point", boreQuery],
-] as const) {
+const ignoredReason = "Onshape may not have taken this change.";
+const maybeIgnored = [["Side hole point", "WARNING", ignoredReason]];
+const attachedElsewhere = "What it is attached to may have changed.";
+const warningsOf = (state: CadBatchState) =>
+  state._tag === "ready-to-merge"
+    ? state.problems.map(({ name, status, reason }) => [name, status, reason])
+    : assert.fail(describeState(state));
+
+const repointed: ReadonlyArray<
+  readonly [where: string, query: string, warnings: Array<Array<string>>]
+> = [
+  ["elsewhere", originQuery, []],
+  // Onshape finds the same point again. Whether it took the change cannot be seen.
+  ["at the same point", boreQuery, maybeIgnored],
+];
+for (const [where, query, warnings] of repointed) {
   scenario(
-    `U1 an agent points an existing constraint ${where}, and it is merged`,
+    `DR U1 an agent points an existing constraint ${where}, and it is merged`,
     (world) =>
       Effect.gen(function* () {
         world.change(agentHole);
         yield* applyAndMerge(world);
         world.change(pointAt(query));
-        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        yield* world.apply;
+        assert.deepEqual(warningsOf((yield* world.settled).state), warnings);
+        yield* world.merge;
+        assert.strictEqual((yield* world.landed).state._tag, "merged");
         assert.include(sketchInMain(world), `Jquery${query.replaceAll(/\W/g, "")}`);
       }),
     partBefore,
@@ -5499,79 +5523,414 @@ scenario(
   everythingRebuilds,
 );
 
-const ignoredRepicks: ReadonlyArray<
-  readonly [title: string, inBranch: (world: World, branch: OnshapeWorkspaceId) => void]
-> = [
-  ["ignores it", () => undefined],
-  ["ignores it, while its ids change", ({ onshape }) => onshape.renumberIds("Side hole point")],
-  [
-    "stores only the other half of the edit",
-    ({ onshape }, branch) =>
-      onshape.edit(branch, "half the edit", changeFeature("Side hole point", '"25 mm"', '"30 mm"')),
-  ],
-];
-for (const [title, inBranch] of ignoredRepicks) {
+for (const isHalf of [false, true]) {
   scenario(
-    `R1 an agent points an existing constraint elsewhere, and Onshape ${title}`,
+    `DR an agent points an existing constraint elsewhere, and Onshape ignores ${isHalf ? "that and a new size" : "it"}`,
     (world) =>
       Effect.gen(function* () {
         const { onshape } = world;
         world.change(agentHole);
         yield* applyAndMerge(world);
         world.change(pointAt(originQuery));
-        const isHalf = title.includes("half");
-        if (isHalf) world.change(changeFeature("Side hole point", '"25 mm"', '"30 mm"'));
-        onshape.interfere({
-          on: isSketchUpdate,
-          answer: answersUnchanged(world),
-          after: Effect.sync(() => onshape.branches().forEach(({ id }) => inBranch(world, id))),
-        });
+        if (isHalf) world.change(otherSize);
+        onshape.interfere({ on: isSketchUpdate, answer: answersUnchanged(world) });
         yield* world.apply;
         const { state } = yield* world.settled;
+        if (!isHalf) return assert.deepEqual(warningsOf(state), maybeIgnored);
+        // Anything but the reference itself shows.
         if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
-        assert.strictEqual(state.failure.reason, "unexpected-result");
-        assert.strictEqual(state.failure.mismatch?.field, `${constraint}.queryString`);
+        assert.strictEqual(
+          state.failure.mismatch?.field,
+          "constraints.boreOffset.parameters.length.expression",
+        );
       }),
     partBefore,
     everythingRebuilds,
   );
 }
 
-for (const [isLost, namesConstraint] of [
-  [true, true],
-  [false, true],
-  [false, false],
-]) {
+for (const status of ["WARNING", "ERROR"] as const) {
   scenario(
-    `L1 a constraint ${namesConstraint ? "" : "without its id "}synced with old node ids is pointed elsewhere, and the update is ${isLost ? "lost" : "ignored"}`,
+    `DR Onshape ignores the change to a sketch that already had an ${status}`,
     (world) =>
       Effect.gen(function* () {
         const { onshape } = world;
         world.change(agentHole);
         yield* applyAndMerge(world);
-        onshape.edit(onshape.mainId, "saves the sketch again", saveAgain);
-        world.syncNodeIdsOnly();
+        onshape.forceState("Side hole point", status);
+        world.sync();
         world.change(pointAt(originQuery));
-        if (!namesConstraint) {
-          world.change(changeFeature("Side hole point", '"entityId":"alignBore",', ""));
-        }
-        onshape.interfere({
-          on: isSketchUpdate,
-          ...(isLost ? { lose: "request" } : { answer: answersUnchanged(world) }),
-        });
+        onshape.interfere({ on: isSketchUpdate, answer: answersUnchanged(world) });
         yield* world.apply;
         const { state } = yield* world.settled;
-        if (!isLost) {
-          if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
-          const field = `${constraint}.queryString`;
-          return assert.strictEqual(
-            state.failure.mismatch?.field,
-            namesConstraint ? field : field.replace("alignBore", "0"),
-          );
+        const reason = `${ignoredReason} It already had a problem before.`;
+        assert.deepEqual(warningsOf(state), [["Side hole point", "WARNING", reason]]);
+        // Else the card calls the doubt an old problem as well.
+        assert.isFalse(state._tag === "ready-to-merge" && state.problems[0]?.brokenBefore);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "DR Onshape ignores the change to a sketch, and warns about it for the first time",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      world.change(pointAt(originQuery));
+      onshape.interfere({
+        on: isSketchUpdate,
+        answer: answersUnchanged(world),
+        after: Effect.sync(() => onshape.forceState("Side hole point", "WARNING")),
+      });
+      yield* world.apply;
+      const reason = `${ignoredReason} Onshape also warns about it, without a reason.`;
+      assert.deepEqual(warningsOf((yield* world.settled).state), [
+        ["Side hole point", "WARNING", reason],
+      ]);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+for (const [title, change, isRedirected] of [
+  ["a constraint is pointed elsewhere", () => pointAt(originQuery), false],
+  ["a size is changed next to references nobody touched", () => otherSize, false],
+  ["someone pointed another constraint elsewhere", () => otherSize, true],
+] as const) {
+  scenario(
+    `DR L1 main's list has no ids, and ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(change());
+        const updates = onshape.calls.filter(isSketchUpdate).length;
+        const rename = changeFeature("Base", '"Base"', '"Plate"');
+        onshape.edit(
+          onshape.mainId,
+          "works on",
+          isRedirected ? all(rename, redirectSecond) : rename,
+        );
+        onshape.answerNextListUnread();
+        yield* world.apply;
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "picks-unreadable" },
+        });
+        assert.strictEqual(onshape.calls.filter(isSketchUpdate).length, updates, "it was written");
+        // The next list has them.
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (isRedirected) return assert.strictEqual(state._tag, "conflicted");
+        assert.deepEqual(warningsOf(state), []);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+const pointSecond = (features: ReadonlyArray<OnshapeFeature>) =>
+  changeFeature(
+    "Side hole point",
+    /("entityId":"boreOffset",.*?)"queryString":""/,
+    `$1"queryString":${JSON.stringify(`query=${originQuery};`)}`,
+  )(features);
+const mayUndoTheirs = "Someone may have changed what this was attached to.";
+for (const [title, prepare, change] of [
+  [
+    "what they picked is gone, and the draft changes a size",
+    ({ onshape }: World) => onshape.removeGeometry("JX", { inMain: true }),
+    () => otherSize,
+  ],
+  [
+    "the synced copy has no ids, and the draft points it elsewhere too",
+    (world: World) => world.forgetIds(),
+    () => pointSecond,
+  ],
+  [
+    "main's list has no ids, and the draft deletes the sketch",
+    ({ onshape }: World) => onshape.answerNextListUnread(),
+    () => (features: ReadonlyArray<OnshapeFeature>) => deleteSketch(features),
+  ],
+] as const) {
+  scenario(
+    `DR L1 someone pointed a constraint elsewhere, ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        prepare(world);
+        world.change(change());
+        onshape.edit(onshape.mainId, "points it at another vertex", redirectSecond);
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.deepInclude(warningsOf(state), ["Side hole point", "WARNING", mayUndoTheirs]);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "DR the synced copy has no ids, and the draft changes a size next to references nobody touched",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      world.forgetIds();
+      world.change(otherSize);
+      yield* world.apply;
+      assert.deepEqual(warningsOf((yield* world.settled).state), []);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+scenario(
+  "SV L7 an older version sent part of a batch from a list without ids, which this one does not accept",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      // First in the list, so that it lands before the sketch is written.
+      const later = variable("later", "later", "1 mm");
+      world.change(all((features) => [later, ...features], otherSize));
+      onshape.interfere({
+        on: isSketchUpdate,
+        fail: new OnshapeBlockedError({ reason: "limited" }),
+      });
+      yield* world.apply;
+      yield* world.settled;
+      // As that version saved it.
+      const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+      const start = JSON.stringify(saved.start).replaceAll(
+        /"deterministicIds":\[[^\]]*\]/g,
+        '"deterministicIds":[]',
+      );
+      NodeFS.writeFileSync(world.file, JSON.stringify({ ...saved, start: JSON.parse(start) }));
+      yield* world.restart;
+      yield* world.apply;
+      yield* world.settled;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      const names = onshape.main().studio.features.map(({ name }) => name);
+      assert.strictEqual(names.filter((name) => name === "#later").length, 1);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+for (const isStored of [true, false]) {
+  scenario(
+    `DR an agent leaves out the id of a constraint, and Onshape ${isStored ? "stores it" : "ignores that"}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        const query = JSON.stringify(`query=${originQuery};`);
+        world.change(
+          changeFeature(
+            "Side hole point",
+            /"entityId":"boreOffset",(.*?)"queryString":""/,
+            `$1"queryString":${query}`,
+          ),
+        );
+        if (!isStored) onshape.interfere({ on: isSketchUpdate, answer: answersUnchanged(world) });
+        yield* world.apply;
+        assert.deepEqual(warningsOf((yield* world.settled).state), isStored ? [] : maybeIgnored);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "DR a reference is changed by its ids along with a size, and Onshape takes only the size",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      const before = world.draft().workingFeatures;
+      world.change(all(redirect, otherSize));
+      onshape.interfere({
+        on: isSketchUpdate,
+        answer: { status: 200, body: { features: otherSize(before) } },
+        before: Effect.sync(() =>
+          onshape
+            .branches()
+            .forEach(({ id }) => onshape.edit(id, "(Onshape stores the size)", otherSize)),
+        ),
+      });
+      yield* world.apply;
+      assert.deepEqual(warningsOf((yield* world.settled).state), maybeIgnored);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+/** Projects this geometry as well into the sketch `projecting` makes. */
+const projectAlso =
+  (id: string): Change =>
+  (features) =>
+    features.map((one) => {
+      if (one.featureId !== "Drawn") return one;
+      const added = `{"nodeId":"N${id}","queryString":"","deterministicIds":["${id}"]}`;
+      return decodeFeature(
+        JSON.parse(JSON.stringify(one).replace('"queries":[', `"queries":[${added},`)),
+      );
+    });
+const sketchOf =
+  (id: string): Change =>
+  (features) =>
+    features.map((one) => (one.featureId === "Drawn" ? projecting([id]) : one));
+const theirSketch = sketchOf("JTHEIRS");
+
+scenario(
+  "DR L1 two syncs without ids did not see that someone pointed a sketch elsewhere, and the draft deletes it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      onshape.edit(onshape.mainId, "points it elsewhere", theirSketch);
+      world.syncKeepingIds();
+      world.change(remove("Drawn"));
+      yield* world.apply;
+      const [warning] = warningsOf((yield* world.settled).state);
+      assert.strictEqual(warning?.[2], mayUndoTheirs);
+    }),
+  [...plate, projecting(["JLIVE"])],
+);
+
+scenario(
+  "DR L1 someone pointed the only reference elsewhere, neither list has ids, and so does the draft",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change(sketchOf("JMINE"));
+      onshape.edit(onshape.mainId, "points it elsewhere", theirSketch);
+      onshape.answerNextListUnread();
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "picks-unreadable" },
+      });
+      yield* world.apply;
+      const [warning] = warningsOf((yield* world.settled).state);
+      assert.include(warning?.[2], mayUndoTheirs);
+    }),
+  [...plate, projecting(["JLIVE"])],
+);
+
+scenario(
+  "DR L1 a sync kept the old ids of a sketch that someone pointed at something that is gone now",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.edit(onshape.mainId, "points it elsewhere", theirSketch);
+      onshape.removeGeometry("JTHEIRS", { inMain: true });
+      world.syncKeepingIds();
+      world.change(projectAlso("JMINE"));
+      yield* world.apply;
+      const [warning] = warningsOf((yield* world.settled).state);
+      assert.include(warning?.[2], mayUndoTheirs);
+    }),
+  [...plate, projecting(["JLIVE"])],
+);
+
+const deleteSketch = (features: ReadonlyArray<OnshapeFeature>) =>
+  features.filter(({ name }) => name !== "Side hole point" && name !== "Side hole");
+for (const [act, change] of [
+  ["deletes the sketch", () => deleteSketch],
+  ["points the same one elsewhere", () => pointSecond],
+] as const) {
+  scenario(
+    `DR L1 someone pointed a constraint elsewhere, neither list has ids, and the draft ${act}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.forgetIds();
+        world.change(change());
+        onshape.edit(onshape.mainId, "points it at another vertex", redirectSecond);
+        onshape.answerNextListUnread();
+        yield* world.apply;
+        const first = yield* world.settled;
+        if (act !== "deletes the sketch") {
+          assert.deepEqual(first.state, {
+            _tag: "failed",
+            failure: { _tag: "stopped", reason: "picks-unreadable" },
+          });
+          yield* world.apply;
         }
-        assert.strictEqual(state._tag, "interrupted");
-        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-        assert.include(sketchInMain(world), "Origin", "the edit was lost");
+        const { state } = yield* world.settled;
+        assert.deepInclude(warningsOf(state), ["Side hole point", "WARNING", mayUndoTheirs]);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+for (const [act, change, warns] of [
+  // Its old ids may be older than the reference that died.
+  ["changes a size in the sketch", () => otherSize, true],
+  ["deletes the sketch", () => deleteSketch, true],
+  ["changes another feature", () => changeFeature("#width", '"80 mm"', '"90 mm"'), false],
+] as const) {
+  scenario(
+    `DR a reference has been dead since before the sync, and the draft ${act}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        // The synced copy still has the ids it once had.
+        const dead = /"deterministicIds":\["(Jquery\w+)"\]/.exec(sketchInMain(world))![1]!;
+        onshape.removeGeometry(dead, { inMain: true });
+        world.change(change());
+        yield* world.apply;
+        assert.deepEqual(
+          warningsOf((yield* world.settled).state),
+          warns ? [["Side hole point", "WARNING", mayUndoTheirs]] : [],
+        );
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+for (const isUnread of [false, true]) {
+  scenario(
+    `DR someone points a constraint elsewhere in a sketch the draft leaves alone${isUnread ? ", and the list has no ids" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(changeFeature("#width", '"80 mm"', '"90 mm"'));
+        onshape.interfere({
+          on: isUpdate,
+          after: Effect.sync(() => {
+            onshape
+              .branches()
+              .forEach(({ id }) => onshape.edit(id, "points it at another vertex", redirect));
+            if (isUnread) onshape.answerNextListUnread();
+          }),
+        });
+        yield* world.apply;
+        assert.deepEqual(
+          warningsOf((yield* world.settled).state),
+          isUnread ? [] : [["Side hole point", "WARNING", attachedElsewhere]],
+        );
       }),
     partBefore,
     everythingRebuilds,
@@ -5585,7 +5944,9 @@ scenario(
       const { onshape } = world;
       world.change(agentHole);
       yield* applyAndMerge(world);
-      world.change(pointAt(originQuery));
+      world.change(otherSize);
+      // Main has moved since the sync, so the branch has to be read first.
+      onshape.edit(onshape.mainId, "renames the plate", changeFeature("Base", '"Base"', '"Plate"'));
       onshape.interfere({ on: isListRead, lose: "request" });
       yield* world.apply;
       const { branchWorkspaceId } = yield* world.settled;

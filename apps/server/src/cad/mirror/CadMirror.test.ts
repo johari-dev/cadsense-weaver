@@ -863,6 +863,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.calls.length = 0;
         yield* world.sync();
         expect((yield* world.draft).baseFeatures).toEqual(unseen.baseFeatures);
+        expect(world.models.drops).toEqual([]);
         expect(world.onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(
           1,
         );

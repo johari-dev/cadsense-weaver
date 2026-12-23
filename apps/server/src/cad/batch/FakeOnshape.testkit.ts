@@ -150,8 +150,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       if (isConstraint && typeof query === "string" && query !== "") {
         return {
           ...visited,
-          // At worst Onshape keeps a node id it is given.
-          nodeId: object.nodeId ?? `M${nextHex()}`,
+          nodeId: `M${nextHex()}`,
           queryString: "",
           queryStatement: null,
           // The same geometry gets the same id, and `removeGeometry` can still find it by name.
@@ -191,13 +190,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         if (typeof value !== "object" || value === null || !("deterministicIds" in value)) {
           return value;
         }
+        // Seen on real Onshape: a reference without a query gets another node id with every read.
+        const isBare = "queryString" in value && value.queryString === "";
+        const shown = { ...value, ...(isBare ? { nodeId: `M${nextHex()}` } : {}) };
         const pick = JSON.stringify(value);
         const isGone =
           isUnread ||
           [...goneGeometry].some(
             ([geometry, gone]) => pick.includes(geometry) && (gone.inMain || !inMain),
           );
-        return isGone ? { ...value, deterministicIds: [] } : value;
+        return isGone ? { ...shown, deterministicIds: [] } : shown;
       }),
     );
 
