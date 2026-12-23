@@ -28,7 +28,10 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatCadSelection,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
@@ -430,16 +433,16 @@ function escapeHandoffJson(value: Record<string, string>): string {
     .replaceAll(">", "\\u003e");
 }
 
+/** Kinds whose chip says too little on its own once the message is plain text. */
+const hasContextSource = ({ kind }: { readonly kind: string }) =>
+  kind === "response" || kind === "thread" || kind === "cad";
+
 function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  if (
-    item.type !== "user_message" ||
-    !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
-  )
-    return item;
+  if (item.type !== "user_message" || !item.context?.records.some(hasContextSource)) return item;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
-      .filter((ref) => ref.kind === "response" || ref.kind === "thread")
+      .filter(hasContextSource)
       .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
   if (referenced.size === 0) return item;
@@ -458,6 +461,10 @@ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
       const { threadId, environmentId } = record;
       const source = escapeHandoffJson({ threadId, environmentId });
       text += `\n[Thread ${record.contextId}: t3_thread_read(${source})]`;
+      emitted.add(key);
+    } else if (record.kind === "cad" && "faceIds" in record) {
+      const selection = escapeHandoffJson({ selection: formatCadSelection(record, record.label) });
+      text += `\n[CAD selection ${record.contextId}: ${selection}]`;
       emitted.add(key);
     }
   }

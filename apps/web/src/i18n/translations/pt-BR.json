@@ -7513,5 +7513,25 @@
     "O Onshape pode não entender ",
     ["value"],
     ". Pressione Enter para salvar mesmo assim."
-  ]
+  ],
+  "63613a091a55e2c2": ["Faces: ", ["faces"], ", arestas: ", ["edges"]],
+  "86396432ecc049a1": ["Seleção de CAD, ", ["label"]],
+  "57faa420cdd886d2": ["Mais ", ["count"], " não incluídos"],
+  "e82fc266117d7a3c": "Desenhe em volta de uma parte do modelo.",
+  "e255f568d4dbf20b": "Área circulada",
+  "6062abc8cfbbfce1": "Procurando dentro",
+  "31b63608686316e5": "Não foi possível ler esta área. Desenhe de novo.",
+  "238f1adf78fffe0b": "Não há nada aqui. Desenhe em volta de uma parte do modelo.",
+  "2119d95acf97a4ee": "Se a caixa de chat tiver uma pergunta, responda a ela primeiro. Caso contrário, tente novamente.",
+  "f4cf3266f32f703b": "Perguntar sobre isto",
+  "50379224b3ec6447": "Perguntar sobre a área circulada",
+  "44b7c08477214aeb": "Pedido",
+  "5f35021e1c9329ed": "O que deve mudar aqui?",
+  "73d3bd417103914d": "Circular uma área para perguntar",
+  "2c6d90db4a0cd599": "Aresta",
+  "fb467e9bb0361669": ["O novo recurso não foi salvo. ", ["reason"]],
+  "fa13284ae5a66891": "Área circulada",
+  "6bcf2e97107cda93": "Aresta",
+  "41a15a3f3ace67e2": "Face",
+  "75dae04e146e622c": ["Face de ", ["name"]]
 }

@@ -17,6 +17,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -28,6 +29,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
+import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import blockUrl from "../store/fixtures/block.cadm?url";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
@@ -35,7 +37,8 @@ import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: numbers are wrong, in the wrong unit or stay after their model is gone;
 // a click measures and edits, or neither; a typed size never reaches the draft; controls cover each
-// other; undo ignores the model; measuring cannot be turned off; a misplaced hole gets no warning.
+// other; undo ignores the model; measuring cannot be turned off; a misplaced hole gets no warning; a
+// request about the model lands where the user cannot see it, or without what it is about.
 
 // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws the real viewer in software, where one test took over 15 s, all of it drawing and not a hidden wait.
 vi.setConfig({ testTimeout: 60_000 });
@@ -113,6 +116,7 @@ async function openBlock(width: number, revision = 1) {
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1500, 700);
+  stack.defer(() => void useComposerDraftStore.setState({ draftsByThreadKey: {} }));
   useRightPanelStore.getState().open(ref, "cad");
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -126,6 +130,13 @@ async function openBlock(width: number, revision = 1) {
     cad,
     shown,
     panel,
+    /** What waits in the chat box. */
+    chat: () => useComposerDraftStore.getState().getComposerDraft(ref),
+    isPanelOpen: () => {
+      const panels = useRightPanelStore.getState().byThreadKey;
+      return panels[scopedThreadKey(ref)]?.isOpen === true;
+    },
+    maximize: () => act(() => useRightPanelStore.getState().setMaximized(ref, true)),
     clickModel: () => canvas.click(),
     clickBesideModel: () => canvas.click({ position: { x: 8, y: 500 } }),
     /** Clicks a spot of the block, given in meters from its middle. */
@@ -379,4 +390,58 @@ it("stops measuring while the toolbar is away", async () => {
   await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
   await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
   await expect.element(measured).not.toBeInTheDocument();
+});
+
+it.each([
+  ["narrow", 380, 31],
+  ["wide", 760, 41],
+] as const)("asks about a circled area in the chat box, %s", async (label, width, revision) => {
+  await using app = await openBlock(width, revision);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, revision + 1) }));
+  await app.lookFromTop();
+  // Both lists stay open, and neither may cover the request.
+  await button(/^\d+ features$/).click(REACH);
+  await button("3 changes").click(REACH);
+  await button("Circle an area to ask about").click(REACH);
+  const box = app.panel.element().querySelector("canvas")!.getBoundingClientRect();
+  const middle = app.shown.viewer!.project([0, 0, 0.015])!;
+  const at = (dx: number, dy: number) => ({ x: box.x + middle.x + dx, y: box.y + middle.y + dy });
+  await drawAround(at(-20, -20), at(20, 20));
+  await expect.element(page.getByText("Faces: 1, edges: 0"), SLOW).toBeVisible();
+  const request = page.getByRole("textbox", { name: "Request" });
+  await expect.element(request).toHaveFocus();
+  await request.click(REACH);
+  await userEvent.keyboard("Thinner here");
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/ask-area-${label}.png` });
+  await button("Add to chat").click(REACH);
+
+  await expect.element(page.getByText("Circled area")).toBeVisible();
+  await expect.poll(() => app.chat()?.prompt).toMatch(/\[Circled area\]\(.+\) Thinner here/);
+  expect(app.chat()?.threadContexts).toMatchObject([
+    { kind: "cad", features: [{ featureId: "plate" }], source: { microversionId: SYNCED } },
+  ]);
+  expect(app.isPanelOpen()).toBe(true);
+});
+
+it.each([
+  ["in a narrow window", 900, false],
+  ["maximized in a narrow window", 900, true],
+  ["maximized in a wide window", 1500, true],
+] as const)("shows the chat box a request went to, %s", async (_label, width, isMaximized) => {
+  await using app = await openBlock(760);
+  await page.viewport(width, 700);
+  if (isMaximized) await app.maximize();
+  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
+  await app.lookFromTop();
+  await app.clickModel();
+  await button("Ask about this").click(REACH);
+  await expect.poll(() => app.chat()?.threadContexts.length).toBe(1);
+  // Whatever is typed next goes where the user sees it.
+  await expect
+    .poll(() => document.activeElement?.closest("[data-chat-column]") !== null)
+    .toBe(true);
+  await userEvent.keyboard("Thinner");
+  await expect.poll(() => app.chat()?.prompt).toMatch(/Thinner/);
+  await expect.element(page.getByText("Face of Plate")).toBeVisible();
+  expect(app.isPanelOpen()).toBe(width === 1500);
 });

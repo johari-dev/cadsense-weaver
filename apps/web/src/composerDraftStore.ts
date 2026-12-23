@@ -30,7 +30,7 @@ import {
   ProviderOptionSelections,
   PastedTextAttachmentSource,
   RuntimeMode,
-  ThreadContextRecord,
+  DraftContextRecord,
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -97,7 +97,7 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
-const isThreadContextRecord = Schema.is(ThreadContextRecord);
+const isDraftContextRecord = Schema.is(DraftContextRecord);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
@@ -361,7 +361,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
-  threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
+  threadContexts: Schema.optionalKey(Schema.Array(DraftContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -477,7 +477,7 @@ export interface ComposerThreadDraftState {
   nonPersistedImageIds: string[];
   persistedAttachments: PersistedComposerImageAttachment[];
   movedFromDraftKey?: string;
-  threadContexts: ThreadContextRecord[];
+  threadContexts: DraftContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -669,12 +669,12 @@ interface ComposerDraftStoreState {
   ) => (() => void) | undefined;
   addThreadContexts: (
     threadRef: ComposerThreadTarget,
-    records: ReadonlyArray<ThreadContextRecord>,
+    records: ReadonlyArray<DraftContextRecord>,
     options?: ComposerContextAddOptions,
   ) => void;
   setThreadContexts: (
     threadRef: ComposerThreadTarget,
-    records: ReadonlyArray<ThreadContextRecord>,
+    records: ReadonlyArray<DraftContextRecord>,
   ) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   /** Resolves false when the write was deferred, so storage could not confirm the records yet. */
@@ -791,7 +791,7 @@ const EMPTY_IMAGES: ComposerImageAttachment[] = [];
 const EMPTY_FILES: ComposerFileAttachment[] = [];
 const EMPTY_IDS: string[] = [];
 const EMPTY_PERSISTED_ATTACHMENTS: PersistedComposerImageAttachment[] = [];
-const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
+const EMPTY_THREAD_CONTEXTS: DraftContextRecord[] = [];
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
 Object.freeze(EMPTY_IDS);
@@ -1823,7 +1823,7 @@ function normalizePersistedDraftsByThreadId(
       ? draftCandidate.files.filter(isPersistedComposerDraftFileAttachment)
       : [];
     const threadContexts = Array.isArray(draftCandidate.threadContexts)
-      ? draftCandidate.threadContexts.filter(isThreadContextRecord)
+      ? draftCandidate.threadContexts.filter(isDraftContextRecord)
       : [];
     const replyTo = isResponseContextRecord(draftCandidate.replyTo) ? draftCandidate.replyTo : null;
     const runtimeMode = isRuntimeMode(draftCandidate.runtimeMode)
@@ -2091,7 +2091,11 @@ export function partializeComposerDraftStoreState(
           }
         : {}),
       ...(draft.threadContexts.length > 0
-        ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
+        ? {
+            threadContexts: draft.threadContexts.map((record) => ({
+              ...record,
+            })) as DeepMutable<DraftContextRecord[]>,
+          }
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
@@ -3546,7 +3550,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
           const threadContexts = records
-            .filter(isThreadContextRecord)
+            .filter(isDraftContextRecord)
             .map((record) => ({ ...record }));
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();

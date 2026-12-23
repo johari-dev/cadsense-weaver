@@ -14,6 +14,7 @@ import {
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
+import { CadContextChip } from "../CadContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
@@ -148,6 +149,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "thread" ? (
           <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "cad",
+      canRender: (record) => record.kind === "cad",
+      render: (record, context) =>
+        record.kind === "cad" ? (
+          <CadContextChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

@@ -1,0 +1,66 @@
+import { type CadContextRecord, type CadDraft, OnshapeFeatureId } from "@t3tools/contracts";
+import {
+  sanitizeComposerContextLabel,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+
+import { randomUUID } from "~/lib/utils";
+
+import type { CadEditFound } from "./cadEditing";
+
+/** The most a record holds, from its schema in contracts. */
+const MAX_FEATURES = 50;
+const MAX_IDS = 100;
+const MAX_ID_LENGTH = 64;
+/** One id outside the schema would cost the message its whole record. */
+const fits = (id: string) => id !== "" && id.trim() === id && id.length <= MAX_ID_LENGTH;
+
+/** What the user points at: faces, edges, or features chosen in the list. */
+export interface CadSelected {
+  readonly label: string;
+  readonly found: ReadonlyArray<Pick<CadEditFound, "kind" | "id">>;
+  readonly featureIds: ReadonlyArray<string>;
+}
+
+/** The chat's record of a selection. It is the only way an agent learns what the user pointed at. */
+export function cadContextRecord(
+  { label, found, featureIds }: CadSelected,
+  draft: CadDraft,
+): CadContextRecord {
+  const wanted = new Set(featureIds);
+  // The draft's own name and order first. A feature it deletes still made faces on the old model.
+  const known = [...draft.workingFeatures, ...draft.baseFeatures].filter(({ featureId }) =>
+    wanted.delete(featureId),
+  );
+  const features = [
+    ...known.map(({ featureId, name }) => ({ featureId, name })),
+    ...[...wanted].map((id) => ({ featureId: OnshapeFeatureId.make(id), name: id })),
+  ];
+  const idsOf = (kind: CadEditFound["kind"]) => [
+    ...new Set(found.flatMap((each) => (each.kind === kind ? each.id : []))),
+  ];
+  const [faceIds, edgeIds] = [idsOf("face"), idsOf("edge")];
+  const kept = {
+    features: features.slice(0, MAX_FEATURES),
+    faceIds: faceIds.filter(fits).slice(0, MAX_IDS),
+    edgeIds: edgeIds.filter(fits).slice(0, MAX_IDS),
+  };
+  return {
+    version: 1,
+    kind: "cad",
+    contextId: toKindScopedComposerContextId("cad", randomUUID()),
+    label: sanitizeComposerContextLabel(label, "cad"),
+    source: draft.manifest.source,
+    features: kept.features.map(({ featureId, name }) => ({
+      featureId,
+      name: sanitizeComposerContextLabel(name, "cad"),
+    })),
+    faceIds: kept.faceIds,
+    edgeIds: kept.edgeIds,
+    leftOut:
+      features.length -
+      kept.features.length +
+      (faceIds.length - kept.faceIds.length) +
+      (edgeIds.length - kept.edgeIds.length),
+  };
+}

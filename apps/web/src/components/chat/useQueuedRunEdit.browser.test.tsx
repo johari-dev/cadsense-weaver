@@ -1,6 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  CadContextRecord,
   EnvironmentId,
   ChatAttachmentId,
   ComposerContextId,
@@ -10,6 +11,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -56,6 +58,8 @@ const mocks = await vi.hoisted(async () => {
     ),
   };
 });
+
+const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) =>
@@ -505,11 +509,23 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("saves only the thread mentions and attachments still in the edited message", async () => {
+  it("saves only the thread mentions, cad picks and attachments still in the edited message", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
     const kept = threadContextRecord(THREAD_B, "Kept");
     const removed = threadContextRecord(THREAD_A, "Removed");
+    const cadId = "0123456789abcdef01234567";
+    const removedPick = decodeCadContext({
+      version: 1,
+      kind: "cad",
+      contextId: "cad_removed",
+      label: "Circled area",
+      source: { documentId: cadId, workspaceId: cadId, elementId: cadId, microversionId: cadId },
+      features: [],
+      faceIds: ["JUC"],
+      edgeIds: [],
+      leftOut: 0,
+    });
     const removedImageId = ChatAttachmentId.make("server-image-removed");
     const keptFileId = ChatAttachmentId.make("server-file-kept");
     const removedImageContextId = ComposerContextId.make("image_local-removed");
@@ -552,6 +568,7 @@ describe("useQueuedRunEdit", () => {
     const text = [
       formatInlineContextReference(threadContextReference(kept)),
       formatInlineContextReference(threadContextReference(removed)),
+      formatInlineContextReference(threadContextReference(removedPick)),
       formatInlineContextReference({
         kind: "image",
         contextId: removedImageContextId,
@@ -562,7 +579,10 @@ describe("useQueuedRunEdit", () => {
       {
         id: messageId,
         text,
-        context: { version: 1, records: [kept, removed, removedImageRecord, keptFileRecord] },
+        context: {
+          version: 1,
+          records: [kept, removed, removedPick, removedImageRecord, keptFileRecord],
+        },
       },
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));

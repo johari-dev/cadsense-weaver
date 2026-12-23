@@ -364,7 +364,7 @@ export function useComposerContextImport(input: {
       )
         continue;
       const existingRecord =
-        existing?.kind === "thread"
+        existing?.kind === "thread" || existing?.kind === "cad"
           ? existing.record
           : existing
             ? (uploadedContextRecordFromDraft(existing) ?? undefined)
@@ -384,13 +384,25 @@ export function useComposerContextImport(input: {
           const threads = getComposerDraft(threadDraftTarget)?.threadContexts ?? [];
           const attached = threads.find(
             (thread) =>
-              thread.environmentId === record.environmentId && thread.threadId === record.threadId,
+              thread.kind === "thread" &&
+              thread.environmentId === record.environmentId &&
+              thread.threadId === record.threadId,
           );
           const imported =
             attached ??
             (threads.some((thread) => thread.contextId === record.contextId)
               ? { ...record, contextId: toKindScopedComposerContextId("thread", randomUUID()) }
               : record);
+          addComposerDraftThreadContexts(threadDraftTarget, [imported], {
+            appendReference: false,
+          });
+          rewritten.set(record.contextId, imported.contextId);
+          break;
+        }
+        case "cad": {
+          const imported = conflicts
+            ? { ...record, contextId: toKindScopedComposerContextId("cad", randomUUID()) }
+            : record;
           addComposerDraftThreadContexts(threadDraftTarget, [imported], {
             appendReference: false,
           });

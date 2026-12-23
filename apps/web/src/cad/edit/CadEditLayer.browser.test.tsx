@@ -1,6 +1,7 @@
 import {
   CadBatch,
   CadBatchId,
+  CadContextRecord,
   CadDraft,
   type CadDraftVersionSummary,
   type CadOperation,
@@ -18,10 +19,20 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
+import { drawAround } from "../../../test/drawAround";
 import { act, fakeTimers, render } from "../../../test/render";
+import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { toastManager } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
 
-import type { CadBounds, CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
+import type {
+  CadBounds,
+  CadEditFound,
+  CadEditPick,
+  CadEditViewer,
+  ScreenPoint,
+  UpdateDraft,
+} from "./cadEditing";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
@@ -40,6 +51,7 @@ type Author = "user" | "agent";
 const id = "0123456789abcdef01234567";
 const savedAt = "2026-12-23T06:00:00.000Z";
 const makeDraft = Schema.decodeUnknownSync(CadDraft);
+const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 
 /** The server's side of the draft: one list, a revision that goes up, and every version kept. */
 class StandInServer {
@@ -200,6 +212,17 @@ class StandInViewer implements CadEditViewer {
   boxes: Readonly<Record<string, CadBounds>> = {};
   readonly boundsOf = async (featureId: string) => this.boxes[featureId] ?? null;
 
+  /** Outlines asked about, each answered when the test does. */
+  readonly areas: Array<{
+    readonly outline: ReadonlyArray<ScreenPoint>;
+    readonly answer: (found: ReadonlyArray<CadEditFound>) => void;
+    readonly fail: () => void;
+  }> = [];
+  readonly pickInside = (outline: ReadonlyArray<ScreenPoint>) =>
+    new Promise<ReadonlyArray<CadEditFound>>((answer, reject) => {
+      this.areas.push({ outline, answer, fail: () => reject(new Error("lost")) });
+    });
+
   /** Lights up what was clicked, or nothing, before it reports the click, as the real one does. */
   click(pick: Partial<CadEditPick> | null) {
     const full =
@@ -224,8 +247,10 @@ function Panel(props: {
   batch?: CadBatch | null;
   showsBatch?: boolean;
   thread?: string;
+  /** The chat box. Without one there is nowhere to ask. */
+  composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
-  const { server, viewer } = props;
+  const { server, viewer, composer } = props;
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
   return (
@@ -234,24 +259,28 @@ function Panel(props: {
         <button type="button" className="absolute inset-0">
           Model
         </button>
-        <CadEditLayer
-          {...state}
-          threadRef={{
-            environmentId: EnvironmentId.make("environment-1"),
-            threadId: ThreadId.make(props.thread ?? "thread-1"),
-          }}
-          batch={props.batch ?? null}
-          showsBatch={props.showsBatch ?? false}
-          measuring={props.measuring ?? false}
-          onStopMeasuring={() => {}}
-          readOnly={props.readOnly ?? false}
-          readVersion={server.readVersion}
-          toolbar
-          updateDraft={server.updateDraft}
-          viewer={viewer}
-          viewTools={null}
-          notes={null}
-        />
+        <ComposerHandleContext
+          value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
+        >
+          <CadEditLayer
+            {...state}
+            threadRef={{
+              environmentId: EnvironmentId.make("environment-1"),
+              threadId: ThreadId.make(props.thread ?? "thread-1"),
+            }}
+            batch={props.batch ?? null}
+            measuring={props.measuring ?? false}
+            showsBatch={props.showsBatch ?? false}
+            notes={null}
+            onStopMeasuring={() => {}}
+            readOnly={props.readOnly ?? false}
+            readVersion={server.readVersion}
+            toolbar
+            updateDraft={server.updateDraft}
+            viewer={viewer}
+            viewTools={null}
+          />
+        </ComposerHandleContext>
       </section>
       <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
     </>
@@ -1344,6 +1373,27 @@ it("leaves the next thread's picks lit when a save from the last one finishes", 
   expect(viewer.selected).toEqual(["KWFB"]);
 });
 
+it("says that a new feature was refused after its thread was left", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  await page.viewport(900, 700);
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={server} thread="thread-1" viewer={viewer} />);
+  const letThrough = holdSaves(server);
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("textbox", { name: "Radius" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await screen.rerender(<Panel server={new StandInServer()} thread="thread-2" viewer={viewer} />);
+  server.save("agent", change(bracket, BASE, "depth", "14 mm"));
+  letThrough();
+  await expect
+    .poll(() => toast.mock.calls.map(([{ title }]) => title))
+    .toEqual([
+      "The new feature was not saved. The draft just changed somewhere else. Check it, then try again.",
+    ]);
+});
+
 it("keeps the feature chosen in the list lit when a tool is cancelled", async () => {
   await using panel = await open();
   await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
@@ -1374,4 +1424,342 @@ it("closes a tool for good when a batch starts", async () => {
   await expect.element(chat).toHaveValue("7 mm");
   await expect.element(screen.getByRole("form", { name: "Add hole" })).not.toBeInTheDocument();
   expect(server.features).toEqual(bracket);
+});
+
+const faceInside = (id: string, ...featureIds: ReadonlyArray<string>): CadEditFound => ({
+  kind: "face",
+  id,
+  partId: "JHD",
+  featureIds,
+});
+
+/** The layer beside a chat box that keeps what it is given. */
+const openWithChat = async () => {
+  await page.viewport(900, 700);
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  const asked: Array<{ record: CadContextRecord; text: string }> = [];
+  const chat = { busy: false };
+  const composer: Pick<ChatComposerHandle, "addContextAtEnd"> = {
+    addContextAtEnd: (record, text) => {
+      if (chat.busy) return false;
+      // A record outside the schema would make the server refuse the whole message.
+      asked.push({ record: decodeCadContext(record), text });
+      return true;
+    },
+  };
+  const panel = (props?: Partial<Parameters<typeof Panel>[0]>) => (
+    <Panel composer={composer} server={server} viewer={viewer} {...props} />
+  );
+  const screen = await render(panel());
+  return {
+    asked,
+    chat,
+    server,
+    viewer,
+    screen,
+    panel,
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
+
+const AREA = [
+  { x: 200, y: 200 },
+  { x: 320, y: 300 },
+] as const;
+const drawnPath = () =>
+  document.querySelector("[data-testid=cad-circle] path")?.getAttribute("d") ?? null;
+
+it("puts a circled area and its request in the chat box, with ids and names", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await expect.element(screen.getByText("Draw around part of the model.")).toBeVisible();
+  await drawAround(...AREA);
+  expect(viewer.areas).toHaveLength(1);
+  expect(viewer.areas[0]!.outline).toEqual([
+    { x: 200, y: 200 },
+    { x: 320, y: 200 },
+    { x: 320, y: 300 },
+    { x: 200, y: 300 },
+  ]);
+  const add = screen.getByRole("button", { name: "Add to chat" });
+  await expect.element(add).toBeDisabled();
+  await act(() =>
+    viewer.areas[0]!.answer([
+      faceInside("JUC", BORE),
+      // Nobody knows who made this one, and its id still counts.
+      faceInside("JXK"),
+      faceInside("JXO", BOSS, BASE),
+      { kind: "edge", id: "KWRB", partId: "JHD", featureIds: [] },
+    ]),
+  );
+  expect(viewer.selected).toEqual(["JUC", "JXK", "JXO", "KWRB"]);
+  await expect.element(screen.getByText("Faces: 3, edges: 1")).toBeVisible();
+  // The request takes what is typed right after drawing. Shift and Enter start a new line.
+  await userEvent.keyboard("Lighten this{Shift>}{Enter}{/Shift}Keep the walls{Enter}");
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.text).toBe("Lighten this\nKeep the walls");
+  expect(asked[0]!.record).toMatchObject({
+    kind: "cad",
+    label: "Circled area",
+    // Whoever reads the ids later can tell which model they are from.
+    source: panel.server.state.draft.manifest.source,
+    features: [
+      { featureId: BASE, name: "Base" },
+      { featureId: BOSS, name: "Boss" },
+      { featureId: BORE, name: "Bore" },
+    ],
+    faceIds: ["JUC", "JXK", "JXO"],
+    edgeIds: ["KWRB"],
+    leftOut: 0,
+  });
+  // The tool is done, and the model takes clicks again.
+  await expect.element(add).not.toBeInTheDocument();
+  expect(drawnPath()).toBeNull();
+  expect(viewer.selected).toEqual([]);
+});
+
+it("keeps the request when the chat box is busy", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  await using panel = await openWithChat();
+  const { asked, chat, screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)]));
+  chat.busy = true;
+  await userEvent.keyboard("Thicker{Enter}");
+  expect(toast.mock.calls.map(([{ title }]) => title)).toEqual(["Unable to add to chat"]);
+  await expect.element(screen.getByRole("textbox", { name: "Request" })).toHaveValue("Thicker");
+  chat.busy = false;
+  await userEvent.keyboard("{Enter}");
+  expect(asked.map(({ text }) => text)).toEqual(["Thicker"]);
+});
+
+it("uses only the newest area, keeps the request between areas, and ignores a slip", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  // A click is no area.
+  await drawAround({ x: 250, y: 250 }, { x: 254, y: 254 });
+  expect(viewer.areas).toHaveLength(0);
+
+  await drawAround(...AREA);
+  await userEvent.keyboard("Thicker");
+  await drawAround({ x: 400, y: 200 }, { x: 460, y: 260 });
+  await act(() => viewer.areas[1]!.answer([faceInside("JXO", BOSS)]));
+  await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)]));
+  expect(viewer.selected).toEqual(["JXO"]);
+  await drawAround({ x: 250, y: 250 }, { x: 254, y: 254 });
+  await userEvent.keyboard(" walls{Enter}");
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatchObject({ text: "Thicker walls", record: { faceIds: ["JXO"] } });
+});
+
+it("does not add an area with nothing in it, or one that could not be read", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[0]!.answer([]));
+  await expect
+    .element(screen.getByText("Nothing in here. Draw around part of the model."))
+    .toBeVisible();
+  await userEvent.keyboard("Thicker{Enter}");
+  await drawAround(...AREA);
+  await act(() => viewer.areas[1]!.fail());
+  await expect
+    .element(screen.getByText("This area could not be read. Draw it again."))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(asked).toEqual([]);
+});
+
+it("removes the outline once the model has turned, not when something lights up", async () => {
+  await using panel = await openWithChat();
+  const { screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)]));
+  await act(() => viewer.turnTo(viewer.screen));
+  expect(drawnPath()).not.toBe("");
+  await act(() => viewer.turnTo({ x: 320, y: 200 }));
+  expect(drawnPath()).toBe("");
+  // What it found is still what the request is about.
+  expect(viewer.selected).toEqual(["JUC"]);
+});
+
+it("closes the circle tool, and what it lit up, whenever something else takes the model", async () => {
+  await using panel = await openWithChat();
+  const { screen, viewer } = panel;
+  const circle = screen.getByRole("button", { name: "Circle an area to ask about" });
+  const start = async () => {
+    await circle.click();
+    await drawAround(...AREA);
+    await act(() => viewer.areas.at(-1)!.answer([faceInside("JUC", BORE)]));
+    expect(viewer.selected).toEqual(["JUC"]);
+  };
+  const isClosed = async () => {
+    await expect.poll(drawnPath).toBeNull();
+    expect(viewer.selected).toEqual([]);
+  };
+  await start();
+  await userEvent.keyboard("{Escape}");
+  await isClosed();
+  await start();
+  await circle.click();
+  await isClosed();
+  await start();
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await isClosed();
+  await expect.element(screen.getByText("Click the edges or faces to round.")).toBeVisible();
+  await start();
+  await screen.rerender(panel.panel({ measuring: true }));
+  await isClosed();
+  await screen.rerender(panel.panel());
+
+  // Another thread's model must not light up, nor take the late answer.
+  await circle.click();
+  await drawAround(...AREA);
+  await screen.rerender(panel.panel({ server: new StandInServer(), thread: "thread-2" }));
+  await act(() => viewer.areas.at(-1)!.answer([faceInside("JUC", BORE)]));
+  await isClosed();
+  expect(panel.asked).toEqual([]);
+  await screen.rerender(panel.panel());
+
+  await start();
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  await expect.poll(drawnPath).toBeNull();
+  expect(viewer.selected).toEqual([BORE]);
+});
+
+it("asks about a picked face, an edge, and a feature in the list", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  const ask = screen.getByRole("button", { name: "Ask about this" });
+  await viewer.clickFace([BORE]);
+  await ask.click();
+  // Nobody knows who made this face.
+  await viewer.clickFace([]);
+  await ask.click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await ask.click();
+  await viewer.click(null);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  await ask.click();
+  const bore = [{ featureId: BORE, name: "Bore" }];
+  expect(asked.map(({ record }) => record)).toMatchObject([
+    { label: "Face of Bore", features: bore, faceIds: ["JUC"], edgeIds: [] },
+    { label: "Face", features: [], faceIds: ["JUC"], edgeIds: [] },
+    { label: "Edge", features: [], faceIds: [], edgeIds: ["KWRB"] },
+    { label: "Bore", features: bore, faceIds: [], edgeIds: [] },
+  ]);
+  expect(new Set(asked.map(({ record }) => record.contextId)).size).toBe(4);
+});
+
+it("says how much of a large area was left out, and cuts long names", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  await act(() =>
+    server.save(
+      "agent",
+      bracket.map((feature) =>
+        feature.featureId === BORE ? { ...feature, name: `Bore [${"x".repeat(400)}]` } : feature,
+      ),
+    ),
+  );
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() =>
+    viewer.areas[0]!.answer([
+      faceInside("JUC", BORE),
+      ...Array.from({ length: 149 }, (_, index) => faceInside(`F${index}`, `Gone${index}`)),
+    ]),
+  );
+  await userEvent.keyboard("{Enter}");
+  // 150 features and 150 faces, of which 50 and 100 fit.
+  expect(asked[0]!.record).toMatchObject({ leftOut: 150 });
+  expect(asked[0]!.record.features).toHaveLength(50);
+  expect(asked[0]!.record.faceIds).toHaveLength(100);
+});
+
+it("leaves out an id the message could not carry, and counts it", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() =>
+    viewer.areas[0]!.answer([faceInside("JUC", BORE), faceInside(""), faceInside("F".repeat(65))]),
+  );
+  await userEvent.keyboard("{Enter}");
+  expect(asked[0]!.record).toMatchObject({ faceIds: ["JUC"], leftOut: 2 });
+});
+
+it("reads an area drawn faster than the screen follows", async () => {
+  await using panel = await openWithChat();
+  await panel.screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  const area = document.querySelector<HTMLElement>("[data-testid=cad-circle]")!;
+  // Made-up pointers cannot be captured.
+  area.setPointerCapture = () => {};
+  const at = (type: string, x: number, y: number) =>
+    area.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, isPrimary: true, clientX: x, clientY: y }),
+    );
+  await act(() => {
+    at("pointerdown", 200, 200);
+    at("pointermove", 320, 200);
+    at("pointermove", 320, 300);
+    at("pointerup", 320, 300);
+  });
+  expect(panel.viewer.areas.map(({ outline }) => outline.length)).toEqual([3]);
+});
+
+it("asks about faces and edges of the synced model only, not of a batch's", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  const circle = screen.getByRole("button", { name: "Circle an area to ask about" });
+  const ask = screen.getByRole("button", { name: "Ask about this" });
+  await circle.click();
+  await screen.rerender(panel.panel({ showsBatch: true }));
+  await expect.poll(drawnPath).toBeNull();
+  await expect.element(circle).toBeDisabled();
+  await viewer.clickFace([BORE]);
+  await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await expect.element(ask).not.toBeInTheDocument();
+  // A feature is the draft's own, whichever model is on screen.
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  await ask.click();
+  expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
+});
+
+it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server } = panel;
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
+  await userEvent.click(screen.getByRole("textbox", { name: "Bore Diameter" }));
+  await userEvent.keyboard("{Control>}a{/Control}9 mm");
+  // Pressing the mouse leaves the field and saves it, which adds a note about the old shape.
+  const ask = screen.getByRole("button", { name: "Ask about this" });
+  const before = ask.element().getBoundingClientRect();
+  await ask.click({ delay: 200 });
+  await expect.poll(() => expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+  await expect.element(screen.getByText(/^The model still shows the old shape/)).toBeVisible();
+  expect(Math.abs(ask.element().getBoundingClientRect().top - before.top)).toBeLessThan(2);
+  expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
+});
+
+it("offers no asking where there is no chat box", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  await expect.element(panel.screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Ask about this" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Circle an area to ask about" }))
+    .not.toBeInTheDocument();
 });

@@ -10,7 +10,7 @@ import type {
   MessageId,
   OrchestrationMessageContext,
   ResponseContextRecord,
-  ThreadContextRecord,
+  DraftContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -29,8 +29,8 @@ import type { AttachmentUploadState } from "./attachmentUploadState";
 
 const RESPONSE_LABEL_MAX_CHARS = 64;
 
-export function threadContextReference(record: ThreadContextRecord): ComposerContextReference {
-  return { kind: "thread", contextId: record.contextId, label: record.label };
+export function threadContextReference(record: DraftContextRecord): ComposerContextReference {
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
 }
 
 export function isResponseContextRecord(
@@ -155,7 +155,7 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
-  threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadContexts?: ReadonlyArray<DraftContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {

@@ -43,15 +43,31 @@ export interface CadBounds {
   readonly max: Vec3;
 }
 
+/** A face or edge inside a circled area. */
+export type CadEditFound = Pick<CadEditPick, "id" | "partId"> & {
+  readonly kind: "face" | "edge";
+  readonly featureIds: ReadonlyArray<string>;
+};
+
+/** CSS pixels from the canvas's top left. */
+export interface ScreenPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
 /** The part of the viewer that editing uses. */
 export interface CadEditViewer {
   readonly select: (ids: ReadonlyArray<string>) => void;
   readonly onSelect: (listener: (pick: CadEditPick | null) => void) => Unsubscribe;
   /** CSS pixels from the canvas's top left. Null behind the camera. */
-  readonly project: (point: Vec3) => { readonly x: number; readonly y: number } | null;
+  readonly project: (point: Vec3) => ScreenPoint | null;
   readonly onViewChange: (listener: () => void) => Unsubscribe;
   /** The box around the faces a feature made in the model on screen, or null when it made none. */
   readonly boundsOf: (featureId: string) => Promise<CadBounds | null>;
+  /** Every face and edge at least partly in sight inside a closed outline. */
+  readonly pickInside: (
+    outline: ReadonlyArray<ScreenPoint>,
+  ) => Promise<ReadonlyArray<CadEditFound>>;
 }
 
 export type UpdateDraft = (

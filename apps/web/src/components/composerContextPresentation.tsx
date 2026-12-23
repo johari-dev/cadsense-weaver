@@ -2,6 +2,8 @@ import type {
   ChatAttachment,
   ComposerContextId,
   EnvironmentId,
+  CadContextRecord,
+  DraftContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -25,6 +27,7 @@ import {
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
+import { CadContextChip } from "./CadContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { createContextPresentationRegistry } from "./contextPresentationRegistry";
 import { FileChip, ImageChipButton, UnresolvedChip } from "./contextChipParts";
@@ -48,7 +51,8 @@ export type ComposerDraftContextRecord =
       upload?: AttachmentUploadState | undefined;
       contextId?: ComposerContextId | undefined;
     }
-  | { kind: "thread"; record: ThreadContextRecord };
+  | { kind: "thread"; record: ThreadContextRecord }
+  | { kind: "cad"; record: CadContextRecord };
 
 export {
   ComposerContextActionsContext,
@@ -69,7 +73,7 @@ export const ComposerContextRecordsContext = createContext<ComposerDraftContextR
 );
 
 export function composerContextRecordsFromDraft(input: {
-  threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadContexts?: ReadonlyArray<DraftContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -125,7 +129,10 @@ export function composerContextRecordsFromDraft(input: {
     });
   }
   for (const record of input.threadContexts ?? []) {
-    records.set(record.contextId, { kind: "thread", record });
+    records.set(
+      record.contextId,
+      record.kind === "cad" ? { kind: "cad", record } : { kind: "thread", record },
+    );
   }
   return records;
 }
@@ -244,7 +251,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
   ComposerContextRenderContext,
   ReactElement
 >({
-  requiredKinds: ["image", "file", "thread"],
+  requiredKinds: ["image", "file", "thread", "cad"],
   handlers: [
     {
       kind: "image",
@@ -276,6 +283,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "thread" ? (
           <ThreadContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "cad",
+      canRender: (entry) => entry.kind === "cad",
+      render: (entry, context) =>
+        entry.kind === "cad" ? (
+          <CadContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

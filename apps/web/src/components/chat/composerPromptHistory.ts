@@ -1,6 +1,6 @@
 import "../../composer-markdown-math";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import { type OrchestrationMessageContext, ThreadContextRecord } from "@t3tools/contracts";
+import { type OrchestrationMessageContext, DraftContextRecord } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
@@ -13,7 +13,7 @@ import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/compo
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
-const isThreadContextRecord = Schema.is(ThreadContextRecord);
+const isDraftContextRecord = Schema.is(DraftContextRecord);
 
 type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly id: string;
@@ -22,7 +22,7 @@ type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresenta
 
 /** Thread mentions; the draft holds these records, so recall can restore their chips. */
 export interface ComposerPromptHistoryMentions {
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadContexts: ReadonlyArray<DraftContextRecord>;
 }
 
 const NO_MENTIONS: ComposerPromptHistoryMentions = { threadContexts: [] };
@@ -98,7 +98,7 @@ function recallComposerMessage(
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
-  const threadRecords = records.filter(isThreadContextRecord);
+  const threadRecords = records.filter(isDraftContextRecord);
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(

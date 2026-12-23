@@ -1,4 +1,4 @@
-import type { ChatAttachment, ComposerContextId, ThreadContextRecord } from "@t3tools/contracts";
+import type { ChatAttachment, ComposerContextId, DraftContextRecord } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
@@ -21,7 +21,7 @@ export interface RetainedAttachmentContextPayloads {
 }
 
 export interface RetainedContextPayloads extends RetainedAttachmentContextPayloads {
-  threads: Map<string, ThreadContextRecord>;
+  threads: Map<string, DraftContextRecord>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {
