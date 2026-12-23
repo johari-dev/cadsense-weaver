@@ -4245,6 +4245,8 @@
   "64cd0c5464f738b3": "Diese Bearbeitung passt nicht zu den Features des Entwurfs.",
   "eaa20492b128fa4a": "Der Entwurf verschiebt ein Feature, und das kann Weaver nicht anwenden. Verschiebe es zurück oder lösche es und füge ein neues hinzu.",
   "149db350506fe249": "Diese Version des Entwurfs ist nicht mehr verfügbar.",
+  "e48f7f3b20f1b2ea": "Dieser Meilenstein wurde nicht gefunden.",
+  "a8bd69dacb882f2d": "Das Part Studio wurde seit diesem Meilenstein synchronisiert oder neu geöffnet. Dorthin zurückzukehren würde rückgängig machen, was sich in Onshape geändert hat.",
   "e4d15e29411c364f": "Das Part Studio wurde ständig geändert, während Weaver es gelesen hat. Versuche es erneut.",
   "706830d48c877577": "Weaver konnte die lokale Kopie auf diesem Computer nicht lesen oder speichern.",
   "7117c16984e3a231": "Dieses Modell kann noch nicht angezeigt werden.",
