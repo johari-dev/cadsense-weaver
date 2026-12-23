@@ -37,7 +37,7 @@ export class CadPictureError extends Schema.TaggedError<CadPictureError>()("CadP
       case "model-gone":
         return "The shape was replaced just now. Try again.";
       case "nothing-left":
-        return "That hides every part, so there is nothing to draw. Change `only` or `hide`.";
+        return "That leaves no part to draw: `only` names none of this shape's parts, or `hide` names all that are left. Nothing was drawn.";
       case "busy":
         return "Other pictures are being drawn. Try again in a moment.";
       case "too-slow":
@@ -81,8 +81,6 @@ const PAGE = "/cad-picture.html";
 const BUILT_FILE = /^\/(?:cad-picture\.html|assets\/[\w.-]+\.js)$/;
 const MODEL_CHUNK = /^\/model\/(\d+)-(\d+)$/;
 
-/** Agents' tool calls end at about 60 seconds. This also covers waiting for the browser's install. */
-const CALL_TIMEOUT = "55 seconds";
 const DRAW_TIMEOUT_MS = 35_000;
 const TURN_TIMEOUT = "20 seconds";
 /** Even a whole robot takes a few seconds on a graphics card, so past this the card is stuck. */
@@ -259,10 +257,6 @@ const make = Effect.gen(function* () {
         () => turns.release(1),
       );
     },
-    Effect.timeoutOrElse({
-      duration: CALL_TIMEOUT,
-      orElse: () => Effect.fail(new CadPictureError({ reason: "too-slow" })),
-    }),
   );
   const hasPage = (directory: string) =>
     fs.exists(path.join(directory, PAGE)).pipe(Effect.orElseSucceed(() => false));

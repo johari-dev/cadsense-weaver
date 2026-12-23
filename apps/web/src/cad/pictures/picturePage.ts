@@ -9,7 +9,13 @@ import type {
 import * as Base64 from "effect/encoding/Base64";
 
 import { cameraFrame, dot, fitCamera, projectPoint, STANDARD_VIEWS } from "../viewer/cadCamera";
-import { featureBounds, partCorners, readCadModel, type CadGeometry } from "../viewer/cadGeometry";
+import {
+  entityPoints,
+  featureBounds,
+  partCorners,
+  readCadModel,
+  type CadGeometry,
+} from "../viewer/cadGeometry";
 import { createCadViewer } from "../viewer/cadViewer";
 import { isCadViewerError, type CadCamera, type Vec3 } from "../viewer/cadViewerTypes";
 
@@ -74,6 +80,21 @@ const withParts = (geometry: CadGeometry, parts: ReadonlyArray<CadPart>): CadGeo
   ...geometry,
   header: { ...geometry.header, parts },
 });
+/** How far the parts really reach. A box around a turned part's own box is larger than the part. */
+function reachOf(geometry: CadGeometry): Bounds {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const part of geometry.header.parts.keys()) {
+    const points = entityPoints(geometry, { kind: "part", part, index: 0 });
+    for (let at = 0; at < points.length; at += 3)
+      for (const axis of [0, 1, 2] as const) {
+        min[axis] = Math.min(min[axis], points[at + axis]!);
+        max[axis] = Math.max(max[axis], points[at + axis]!);
+      }
+  }
+  return { min, max };
+}
+/** Large enough to hold a part, for framing it and placing its name. */
 const boxOf = (geometry: CadGeometry, part: CadPart) =>
   boundsOf(partCorners(withParts(geometry, [part]), 0));
 
@@ -242,12 +263,12 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
 
   const [only, hide] = [find(all, request.only), find(all, request.hide)];
   const parts = all.filter(
-    (part) => (only.parts.size === 0 || only.parts.has(part)) && !hide.parts.has(part),
+    (part) => (request.only.length === 0 || only.parts.has(part)) && !hide.parts.has(part),
   );
   // An empty picture would look like an empty model.
   if (parts.length === 0) return { _tag: "failed", reason: "nothing-left", detail: "" };
   const geometry = withParts(model, parts);
-  const bounds = boundsOf(partCorners(geometry, 0));
+  const bounds = parts.length === all.length ? model.header.bounds : reachOf(geometry);
   if (parts.length < all.length) keepOnly(bytes, { parts, bounds });
 
   const [fit, highlight] = [

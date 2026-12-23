@@ -39,6 +39,7 @@ const KEEP_IN = process.env.T3CODE_TEST_PICTURES;
 const MODEL = "a".repeat(64);
 const DAMAGED = "b".repeat(64);
 const PLATES = "d".repeat(64);
+const TURNED = "f".repeat(64);
 const REQUEST: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs"> = {
   views: ["isometric", { azimuth: 135, elevation: -35 }, "top", "front"],
   fit: [],
@@ -53,24 +54,58 @@ const REQUEST: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs"> = {
   ],
 };
 
+const plate = { size: [0.08, 0.06, 0.03], holes: 0, segments: 8 } as const;
 /** Two plates side by side, a red one and a green one whose faces were made by "F1". */
-function platesFile(folder: string) {
-  const plate = { size: [0.08, 0.06, 0.03], holes: 0, segments: 8 } as const;
-  const raw = syntheticTessellation([
-    { ...plate, id: "R", name: "Red plate", position: [0, 0, 0], color: [230, 20, 20] },
-    { ...plate, id: "G", name: "Green plate", position: [0.1, 0, 0], color: [20, 200, 20] },
-  ]);
+const SIDE_BY_SIDE = syntheticTessellation([
+  { ...plate, id: "R", name: "Red plate", position: [0, 0, 0], color: [230, 20, 20] },
+  { ...plate, id: "G", name: "Green plate", position: [0.1, 0, 0], color: [20, 200, 20] },
+]);
+/** Two copies of a triangle, which leaves half of the box around it empty, and one is turned. */
+const TRIANGLES = [
+  { id: "S", angle: 0, x: 0 },
+  { id: "T", angle: Math.PI / 4, x: 0.05 },
+].map(({ id, angle, x }) => {
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const corners = [
+    [0, 0],
+    [0.02, 0],
+    [0, 0.02],
+  ].map(([u, v]) => [x + u! * cos - v! * sin, u! * sin + v! * cos, 0] as const);
+  return { id, corners };
+});
+const trianglesFile = () =>
+  writeModelFile(
+    TRIANGLES.map(({ id, corners }) => ({
+      id,
+      name: id,
+      faces: [{ id: `${id}F`, color: [157, 207, 237, 255] }],
+      positions: corners.flat(),
+      normals: corners.flatMap(() => [0, 0, 1]),
+      faceVertexEnds: [3],
+      indices: [0, 1, 2],
+      faceEnds: [3],
+    })),
+    new Map(
+      TRIANGLES.map(({ id, corners }) => [
+        id,
+        { ids: [`${id}E`], points: [...corners, corners[0]!].flat(), ends: [4] },
+      ]),
+    ),
+    { partColors: {}, faceFeatureIds: {} },
+  );
+
+function modelOf(raw: ReturnType<typeof syntheticTessellation>, folder: string) {
   const [faces, edges] = ["faces.glb", "edges.json"].map((name) => NodePath.join(folder, name)) as [
     string,
     string,
   ];
   NodeFS.writeFileSync(faces, syntheticGlb(raw.faces));
   NodeFS.writeFileSync(edges, JSON.stringify(raw.edges));
-  const green = raw.faces.bodies.find(({ id }) => id === "G")!;
+  const green = raw.faces.bodies.find(({ id }) => id === "G");
   return writeModelFile(readFaces(faces), readEdges(edges), {
     partColors: {},
     faceFeatureIds: Object.fromEntries(
-      green.faces.map(({ id }) => [id, [OnshapeFeatureId.make("F1")]]),
+      (green?.faces ?? []).map(({ id }) => [id, [OnshapeFeatureId.make("F1")]]),
     ),
   });
 }
@@ -87,7 +122,8 @@ const world = Effect.fn("world")(function* ({
   const file = writeModelFile(bodies, edges, { partColors: {}, faceFeatureIds: {} });
   NodeFS.writeFileSync(modelFile(MODEL), file);
   NodeFS.writeFileSync(modelFile(DAMAGED), file.subarray(0, 5_000));
-  NodeFS.writeFileSync(modelFile(PLATES), platesFile(config.stateDir));
+  NodeFS.writeFileSync(modelFile(PLATES), modelOf(SIDE_BY_SIDE, config.stateDir));
+  NodeFS.writeFileSync(modelFile(TURNED), trianglesFile());
   const fs = yield* FileSystem.FileSystem;
   const layerFileSystem = Layer.succeed(FileSystem.FileSystem)({
     ...fs,
@@ -241,6 +277,40 @@ drawing("draws every part, or only the ones asked for", () =>
     const only = yield* draw({ only: ["G"] });
     expect(only.colors.red).toBe(0);
     expect(only.parts.map(({ partId }) => partId)).toEqual(["G"]);
+  }),
+);
+
+/** How far these triangles reach along X, Y and Z, in mm. */
+const reachOf = (ids: ReadonlyArray<string>) => {
+  const corners = TRIANGLES.filter(({ id }) => ids.includes(id)).flatMap((one) => one.corners);
+  return ([0, 1, 2] as const).map((axis) => {
+    const along = corners.map((corner) => corner[axis]);
+    return (Math.max(...along) - Math.min(...along)) * 1000;
+  });
+};
+
+drawing("measures turned parts by their points, not by a box around a box", () =>
+  Effect.gen(function* () {
+    const { pictures } = yield* world();
+    const views = ["front"] as const;
+    for (const [only, ids] of [
+      [[], ["S", "T"]],
+      [["T"], ["T"]],
+      [["S"], ["S"]],
+    ] as const) {
+      const { size } = yield* pictures.draw(TURNED, { ...REQUEST, views, highlight: [], only });
+      for (const [axis, reach] of reachOf(ids).entries())
+        expect(size[axis], `${ids.join()} along ${axis}`).toBeCloseTo(reach, 1);
+    }
+  }),
+);
+
+drawing("draws nothing rather than everything when `only` names no part", () =>
+  Effect.gen(function* () {
+    const { pictures } = yield* world();
+    const request = { ...REQUEST, highlight: [], only: ["Lid"] };
+    const error = yield* pictures.draw(PLATES, request).pipe(Effect.flip);
+    expect(error).toMatchObject({ reason: "nothing-left" });
   }),
 );
 

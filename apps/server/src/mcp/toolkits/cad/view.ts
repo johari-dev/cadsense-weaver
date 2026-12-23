@@ -107,6 +107,12 @@ const count = (many: number, what: string) => `${many} ${what}${many === 1 ? "" 
 const linesFor = (draft: CadDraft, operations: ReadonlyArray<CadOperation>) =>
   changeLines({ ...draft, operations }).map((line) => clip(line, 300));
 
+/**
+ * Agents' tool calls end at about 60 seconds. This covers all of a call: reading the draft can wait for
+ * a sync to save its model, and the first picture for the browser's install.
+ */
+const CALL_TIMEOUT = "55 seconds";
+
 export const layer = McpToolAccess.toLayer(CadViewToolkit, {
   cad_view: McpToolAccess.reads(
     ({ views = DEFAULT_VIEWS, fit = [], only = [], hide = [], highlight, names = false }) =>
@@ -250,6 +256,17 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             height: picture.height,
           },
         };
-      }),
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: CALL_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: new CadPictures.CadPictureError({ reason: "too-slow" }).message,
+              }),
+            ),
+        }),
+      ),
   ),
 });
