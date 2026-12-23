@@ -31,6 +31,7 @@ import {
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
 } from "./build-desktop-artifact.ts";
+import { verifyPackagedCadRebuild } from "./lib/packaged-cad-rebuild.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -588,6 +589,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         assert.instanceOf(error, BundleNotSelfContainedError);
         assert.include(error.output, "deliberately-missing-package");
+      }),
+    ),
+  );
+
+  it.effect("rejects an app that cannot rebuild a CAD part, and says what is missing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { stageDistDir } = yield* makePackagedAppFixture({});
+        const resources = "mac-arm64/Cadsense Weaver.app/Contents/Resources";
+        const error = yield* verifyPackagedCadRebuild({
+          executable: process.execPath,
+          asarPath: path.join(stageDistDir, resources, "app.asar"),
+        }).pipe(Effect.flip);
+
+        assert.include(error.message, "its picture page is incomplete");
       }),
     ),
   );
