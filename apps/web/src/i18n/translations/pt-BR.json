@@ -1442,6 +1442,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Salvou um marco CAD",
+        "declined": "Recusou-se a salvar um marco CAD",
+        "failed": "Falha ao salvar um marco CAD",
+        "inProgress": "Salvando um marco CAD",
+        "other": "Salvando um marco CAD",
+        "stopped": "Parou de salvar um marco CAD"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

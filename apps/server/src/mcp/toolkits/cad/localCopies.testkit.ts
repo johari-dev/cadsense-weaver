@@ -9,11 +9,14 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import * as LocalCopies from "../../../cad/mirror/LocalCopies.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as OnshapeBridge from "../../../cad/OnshapeBridge.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -81,7 +84,7 @@ export const importParts = Effect.fn("importParts")(function* (
           shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
         }),
       ),
-      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   );
@@ -126,6 +129,17 @@ export const importParts = Effect.fn("importParts")(function* (
         })),
       );
     },
+    /** Saves this over the thread's working file, as an agent's own file tools can. */
+    overwriteWorkingFile: Effect.fn("overwriteWorkingFile")(function* (
+      threadId: ThreadId,
+      text: string,
+    ) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = Context.get(context, ServerConfig.ServerConfig);
+      const files = LocalCopies.filesDirectory(path, stateDir, threadId);
+      yield* fs.writeFileString(path.join(files, "working", "features.json"), text);
+    }, Effect.provide(NodeServices.layer)),
     /** Runs between an agent's save and whatever the tool does next. */
     afterAgentSaves: (effect: Effect.Effect<void, CadLocalError>) => {
       afterAgentSaves = effect;

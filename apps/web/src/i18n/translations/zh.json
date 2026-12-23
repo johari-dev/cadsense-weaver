@@ -1334,6 +1334,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已保存 CAD 里程碑",
+        "declined": "已拒绝保存 CAD 里程碑",
+        "failed": "保存 CAD 里程碑失败",
+        "inProgress": "正在保存 CAD 里程碑",
+        "other": "正在保存 CAD 里程碑",
+        "stopped": "已停止保存 CAD 里程碑"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

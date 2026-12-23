@@ -1372,6 +1372,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CAD マイルストーンを保存しました",
+        "declined": "CAD マイルストーンの保存は拒否されました",
+        "failed": "CAD マイルストーンを保存できませんでした",
+        "inProgress": "CAD マイルストーンを保存しています",
+        "other": "CAD マイルストーンを保存しています",
+        "stopped": "CAD マイルストーンの保存を中止しました"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

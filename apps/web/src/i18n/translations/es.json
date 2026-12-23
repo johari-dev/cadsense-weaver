@@ -1430,6 +1430,20 @@
       }
     ]
   ],
+  "c72649c7ba71bbfe": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Guardó un hito CAD",
+        "declined": "Se rechazó guardar un hito CAD",
+        "failed": "No se pudo guardar un hito CAD",
+        "inProgress": "Guardando un hito CAD",
+        "other": "Guardando un hito CAD",
+        "stopped": "Se dejó de guardar un hito CAD"
+      }
+    ]
+  ],
   "cee760b7b971a842": [
     [
       "status",

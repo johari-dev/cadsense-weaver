@@ -541,6 +541,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, AppToolSentence> = new Map<string, 
     },
   ],
   [
+    "Save\nSaving\nSaved\na CAD milestone",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Saving a CAD milestone",
+            completed: "Saved a CAD milestone",
+            failed: "Failed to save a CAD milestone",
+            declined: "Declined to save a CAD milestone",
+            stopped: "Stopped saving a CAD milestone",
+            other: "Saving a CAD milestone",
+          },
+        )}`,
+    },
+  ],
+  [
     "Send\nSending\nSent\na message",
     {
       detail: ({ status }: { status: string }) =>
