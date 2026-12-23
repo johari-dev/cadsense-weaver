@@ -3,6 +3,7 @@ import {
   type CadModelFile,
   CadNotAvailableError,
   type CadBatchInput,
+  type CadColor,
   type CadModelSource,
   type CadReadModelInput,
   type OnshapeFeatureId,
@@ -19,15 +20,19 @@ export class CadModels extends Context.Service<
   {
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
     /**
-     * Builds a model from Onshape's tessellated faces and edges, as they arrived. A thread keeps one
-     * synced model and one batch model side by side; each save replaces only its own kind.
+     * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
+     * keeps one synced model and one batch model side by side; each save replaces only its own kind.
      */
     readonly save: (input: {
       readonly threadId: ThreadId;
       readonly source: CadModelSource;
       readonly microversionId: OnshapeMicroversionId;
-      readonly faces: unknown;
-      readonly edges: unknown;
+      /** Binary glTF with a node per face and face appearances. */
+      readonly facesGlb: Uint8Array;
+      /** The tessellated edges, as JSON. */
+      readonly edgesJson: Uint8Array;
+      /** By part id, used where the glTF is white, as it is for parts on Onshape's automatic color. */
+      readonly partColors: ReadonlyMap<string, CadColor>;
       /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
       readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
     }) => Effect.Effect<CadModelFile, CadLocalError>;
