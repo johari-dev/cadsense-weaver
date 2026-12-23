@@ -46,11 +46,11 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
         msg("These changes have moved on since you last saw them. Look again before you decide."),
       );
     case "already-merged":
-      return resolve(msg("These changes are already in Onshape. Sync before you apply again."));
+      return resolve(msg("These changes were already merged. Sync before you apply again."));
     case "edited-since-merge":
       return resolve(
         msg(
-          "Your earlier changes are in Onshape, and the draft was edited after you applied them. Syncing drops the newer edits.",
+          "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
         ),
       );
   }

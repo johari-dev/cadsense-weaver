@@ -26,7 +26,14 @@ import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
-import { dismissalOf, locksDraft, modelRevision, openingSource, shownBatch } from "./cadStage";
+import {
+  dismissalOf,
+  hasBranches,
+  locksDraft,
+  modelRevision,
+  openingSource,
+  shownBatch,
+} from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -274,7 +281,7 @@ function OpenedPartStudio(props: {
   const actions = useCadActions(
     threadRef,
     `${session}:${latest?.batchId}:${latest?.state._tag}`,
-    latest?.batchId,
+    latest && hasBranches(latest) ? `${session}:${latest.batchId}` : undefined,
   );
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const history = useEnvironmentQueryData(cadEnvironment.history(target));

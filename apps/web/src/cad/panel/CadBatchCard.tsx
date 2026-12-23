@@ -130,8 +130,8 @@ export function useBatchTitle() {
       case "merged-broken": {
         const [first, ...others] = state.problems.filter(isNewFailure);
         return first !== undefined && others.length === 0
-          ? gt`Merged, but ${{ name: first.name }} is now broken`
-          : gt`Merged, but some features are now broken`;
+          ? gt`Merged, but ${{ name: first.name }} broke`
+          : gt`Merged, but some features broke`;
       }
       case "failed":
         return failureTitle(state.failure);
@@ -260,7 +260,7 @@ function ProblemReason({
   readonly problem: CadFeatureProblem;
   readonly merged: boolean;
 }) {
-  if (problem.brokenBefore) return <T>Already had this problem before your changes.</T>;
+  if (problem.brokenBefore) return <T>Onshape already had this problem before this check.</T>;
   return (
     <>
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
@@ -364,7 +364,7 @@ function DiscardButton(props: {
           mayHaveLanded
             ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
             : landed
-              ? gt`What was merged stays in Onshape. The branch may still have your version of every change, so compare them first if something looks wrong.`
+              ? gt`This does not undo the merge. The branch may still have your version of every change, so compare them first if something looks wrong.`
               : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
           // The server may know that someone edited it. The panel does not, so it always says so.
           ...(hasBranch
@@ -415,7 +415,7 @@ const FailedOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
   isOnNewerMain(batch) ? (
     <p className="text-foreground">
       <T>
-        Onshape has changed since you last synced, and your changes were put on its current version.
+        Onshape has changed since you last synced, and your changes were put on a newer version.
       </T>
     </p>
   ) : null;
@@ -425,8 +425,8 @@ const BuiltOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
   !isOnNewerMain(batch) ? null : (
     <p className="text-foreground">
       <T>
-        Onshape has changed since you last synced, so your changes were put on its current version.
-        Look it over before you merge.
+        Onshape has changed since you last synced, so your changes were put on a newer version. Look
+        it over before you merge.
       </T>
     </p>
   );
@@ -822,7 +822,7 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              The merge is in your main workspace. Weaver has not confirmed yet that every feature
+              The merge reached your main workspace. Weaver has not confirmed yet that every feature
               still rebuilds there.
             </T>
           </p>
@@ -840,9 +840,9 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             {isMixedMerge(batch) ? (
-              <T>Every feature that worked before still rebuilds.</T>
+              <T>Every feature that worked before still rebuilt after the merge.</T>
             ) : (
-              <T>Your main workspace has the changes, and nothing broke.</T>
+              <T>The changes reached your main workspace, and nothing broke.</T>
             )}
           </p>
           <MixedMerge batch={batch} />
@@ -861,7 +861,7 @@ export function CadBatchCard(props: BatchCardProps) {
               {/* A fix made in a draft from before the merge could not be applied. */}
               {isCopyBehind(batch, draft) ? null : (
                 <AskAgent
-                  text={gt`After merging, these features are broken in Onshape's main workspace: ${{ names: names.join(", ") }}. Find out why and fix them in the draft.`}
+                  text={gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`}
                 />
               )}
               <AfterMergeButtons {...props} />
@@ -870,7 +870,7 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              The merge is in your main workspace. Fix what broke here and apply again, or restore
+              The merge reached your main workspace. Fix what broke here and apply again, or restore
               the earlier version from the document's history in Onshape. Restoring also drops
               anything saved after it.
             </T>

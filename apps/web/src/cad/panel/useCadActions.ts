@@ -17,22 +17,22 @@ interface ActionState {
   readonly failed: {
     readonly action: CadAction;
     readonly error: unknown;
-
     readonly situation: string;
-    readonly batchId: CadBatchId | undefined;
+    readonly branches: string | undefined;
   } | null;
 }
 
 /**
  * The panel's calls to Onshape. Call these from a click and nowhere else. A failure is forgotten once
  * `situation` is no longer what it was at the click, because it no longer says what stands in the way.
- * A failed discard stays with its batch: the server may settle a lost merge first, which changes the
- * batch's state, and then fail to delete the branch.
+ * A failed discard stays while there are branches to delete: the server may settle a lost merge first,
+ * which changes the batch's state, and then fail to delete the branch.
  */
 export function useCadActions(
   { environmentId, threadId }: ScopedThreadRef,
   situation: string,
-  batchId?: CadBatchId,
+  /** Names the batch whose temporary branches are still there, for the user signed in now. */
+  branches?: string,
 ) {
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
@@ -51,7 +51,7 @@ export function useCadActions(
       // A lost connection says nothing about the result. The status streams do, once it is back.
       failed:
         result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
-          ? { action, error: squashAtomCommandFailure(result), situation, batchId }
+          ? { action, error: squashAtomCommandFailure(result), situation, branches }
           : null,
     });
   };
@@ -60,7 +60,9 @@ export function useCadActions(
     pending: state.pending,
     failed:
       state.failed?.situation === situation ||
-      (state.failed?.action === "discard" && state.failed.batchId === batchId)
+      (state.failed?.action === "discard" &&
+        branches !== undefined &&
+        state.failed.branches === branches)
         ? state.failed
         : null,
     importPartStudio: (url: string) =>

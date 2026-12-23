@@ -236,7 +236,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-on-newer-main",
       show: during({ _tag: "ready-to-merge", problems: [] }, { checkedAgainst: MOVED }),
-      says: "your changes were put on its current version.",
+      says: "your changes were put on a newer version.",
       next: "Merge 3 changes",
     },
     {
@@ -287,7 +287,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   merged: [
     {
       show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
-      says: "Your main workspace has the changes, and nothing broke.",
+      says: "The changes reached your main workspace, and nothing broke.",
       next: "Done",
     },
     {
@@ -308,7 +308,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         ...during({ _tag: "merged", ...merge }),
         draft: draftOf(CHANGES.slice(0, 1), 7, MOVED),
       },
-      says: "Your main workspace has the changes, and nothing broke.",
+      says: "The changes reached your main workspace, and nothing broke.",
       next: "Delete temporary branch",
     },
     {
@@ -336,7 +336,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         ...during({ _tag: "merged-broken", ...merge, problems: [problem()] }),
         draft: synced,
       },
-      says: "Merged, but Bore lead-in is now broken",
+      says: "Merged, but Bore lead-in broke",
       next: "Ask agent",
     },
   ],
@@ -390,7 +390,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
         { checkedAgainst: MOVED },
       ),
-      says: "your changes were put on its current version.",
+      says: "your changes were put on a newer version.",
       next: "Ask agent",
     },
   ],
@@ -741,6 +741,9 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Could not delete the temporary branch/);
+  // Another window deleted it, so there is nothing left that failed.
+  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }, cleared) }));
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   cad.refuse(null);
 
   await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: true }, cleared) }));
@@ -815,7 +818,7 @@ it("counts only unreadable edits as lost when everything else was merged", async
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(
-      /The merged changes are safe in Onshape\. Edits to the working files that could not be read are lost\./,
+      /Your changes were merged into Onshape\. Edits to the working files that could not be read are lost\./,
     );
 });
 
@@ -859,7 +862,7 @@ it("finds out what became of a merge, and shows a worse result even after Done",
     }),
   );
   await expect
-    .element(page.getByRole("region", { name: "Merged, but Bore lead-in is now broken" }))
+    .element(page.getByRole("region", { name: "Merged, but Bore lead-in broke" }))
     .toBeVisible();
 });
 
