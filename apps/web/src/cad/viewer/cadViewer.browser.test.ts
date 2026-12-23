@@ -8,7 +8,14 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
 import { createCadViewer } from "./cadViewer";
-import type { CadCamera, CadMeasurement, CadPick, CadViewer } from "./cadViewerTypes";
+import type {
+  CadCamera,
+  CadHintVolume,
+  CadMeasurement,
+  CadPick,
+  CadViewer,
+  Vec3,
+} from "./cadViewerTypes";
 
 const RED: CadColor = [220, 30, 30, 255];
 const GREEN: CadColor = [30, 200, 30, 255];
@@ -19,8 +26,8 @@ interface TestPart {
   readonly at: readonly [number, number, number];
   readonly color: CadColor;
   readonly paint?: CadPart["faceColors"];
-  /** Turned a quarter around Z, so its front faces +X. */
-  readonly turned?: boolean;
+  /** Turned a quarter around Z, so its front faces +X, or to these X, Y and Z axes. */
+  readonly turned?: boolean | readonly [Vec3, Vec3, Vec3];
   /** Half the size, from a second mesh. */
   readonly half?: boolean;
   /** The features that made each side, in the order of `SIDES`. */
@@ -44,45 +51,79 @@ const EDGES = CORNERS.flatMap((_, a) =>
 );
 const CIRCLE = EDGES.length;
 
-/** What a mesh stores, for a cylinder as wide and tall as a cube. Its first edge is the top rim. */
-function cylinder() {
+/**
+ * What a mesh stores, for a cylinder as wide and tall as a cube. Its first edge is the top rim, and its
+ * faces are the wall, the top and the bottom. With `bored`, a hole of radius 2 mm goes through it.
+ */
+function cylinder(bored = false) {
   const steps = Array.from({ length: 33 }, (_, i) => (i / 32) * 2 * Math.PI);
-  const rim = (z: number) =>
-    steps.map((angle) => [0.005 * Math.cos(angle), 0.005 * Math.sin(angle), z]);
+  const rim = (z: number, radius = 0.005) =>
+    steps.map((angle) => [
+      radius * Math.cos(angle % (2 * Math.PI)),
+      radius * Math.sin(angle % (2 * Math.PI)),
+      z,
+    ]);
   const [top, bottom] = [rim(0.005), rim(-0.005)];
-  const wall = steps.flatMap((_, i) => (i === 32 ? [] : [i, i + 1, i + 34, i, i + 34, i + 33]));
-  const lid = (first: number, flip: boolean) =>
+  /** Between two rims, given by their first corners. It faces away from the axis, or up. */
+  const band = (a: number, b: number) =>
     steps.flatMap((_, i) =>
-      i === 0 || i > 30
-        ? []
-        : flip
-          ? [first, first + i + 1, first + i]
-          : [first, first + i, first + i + 1],
+      i === 32 ? [] : [a + i, a + i + 1, b + i + 1, a + i, b + i + 1, b + i],
     );
-  const indices = [...wall, ...lid(66, false), ...lid(99, true)];
+  const fan = (first: number, flip: boolean) =>
+    steps.flatMap((_, i) => {
+      if (i === 0 || i > 30) return [];
+      return flip ? [first, first + i + 1, first + i] : [first, first + i, first + i + 1];
+    });
+  const wall = band(0, 33);
+  const faces = bored
+    ? [wall, band(66, 132), band(165, 99), band(198, 231)]
+    : [wall, fan(66, false), fan(99, true)];
+  const upright = (z: number) => steps.flatMap(() => [0, 0, z, 0]);
+  const outward = (sign: number) =>
+    steps.flatMap((angle) => [
+      sign * 32767 * Math.cos(angle),
+      sign * 32767 * Math.sin(angle),
+      0,
+      0,
+    ]);
+  const holes = [rim(0.005, 0.002), rim(-0.005, 0.002)];
+  const ends: Array<number> = [];
+  for (const face of faces) ends.push((ends.at(-1) ?? 0) + face.length);
   return {
-    positions: [bottom, top, top, bottom].flat(2),
+    positions: [bottom, top, top, bottom, ...(bored ? [...holes, ...holes] : [])].flat(2),
     normals: [
-      ...[...steps, ...steps].flatMap((angle) => [
-        32767 * Math.cos(angle),
-        32767 * Math.sin(angle),
-        0,
-        0,
-      ]),
-      ...steps.flatMap(() => [0, 0, 32767, 0]),
-      ...steps.flatMap(() => [0, 0, -32767, 0]),
-    ],
-    indices,
-    faceEnds: [wall.length, (wall.length + indices.length) / 2, indices.length],
+      outward(1),
+      outward(1),
+      upright(32767),
+      upright(-32767),
+      ...(bored ? [upright(32767), upright(-32767), outward(-1), outward(-1)] : []),
+    ].flat(),
+    indices: faces.flat(),
+    faceEnds: ends,
     edgePoints: [top, bottom].flat(2),
     edgeEnds: [33, 66],
   };
 }
 
+const axesOf = (turned: NonNullable<TestPart["turned"]>): readonly [Vec3, Vec3, Vec3] => {
+  if (typeof turned !== "boolean") return turned;
+  return turned
+    ? [
+        [0, 1, 0],
+        [-1, 0, 0],
+        [0, 0, 1],
+      ]
+    : [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ];
+};
+
 /**
  * A model file of 10 mm cubes, each with a circle of radius 3 mm on top. `bent` gives them two faces of
- * three sides each, and `depth` is their size along Y. `round` makes them cylinders. `halfFirst` stores
- * the mesh of the `half` ones before the other.
+ * three sides each, `depth` is their size along Y, and `round` makes them cylinders, or "bored" tubes.
+ * `halfFirst` stores the mesh of the `half` ones before the other.
  */
 function cubes(
   parts: ReadonlyArray<TestPart>,
@@ -91,7 +132,7 @@ function cubes(
     depth = 0.01,
     round = false,
     halfFirst = false,
-  }: { bent?: boolean; depth?: number; round?: boolean; halfFirst?: boolean } = {},
+  }: { bent?: boolean; depth?: number; round?: boolean | "bored"; halfFirst?: boolean } = {},
 ): ArrayBuffer {
   const size = [0.01, depth, 0.01];
   const place = (corner: number) => CORNERS[corner]!.map((v, axis) => (v - 0.5) * size[axis]!);
@@ -116,7 +157,7 @@ function cubes(
     edgePoints: [...straight, ...circle.flat()],
     edgeEnds: [...EDGES.map((_, edge) => (edge + 1) * 2), CIRCLE * 2 + 17],
   };
-  const whole = round ? cylinder() : cube;
+  const whole = round ? cylinder(round === "bored") : cube;
   /** The other way around, so that taking one mesh's data for the other's shows. */
   const half = {
     positions: positions.map((_, i) => positions.at(-3 - i + 2 * (i % 3))! / 2),
@@ -170,15 +211,7 @@ function cubes(
         partId: id,
         name: id,
         mesh: meshes.indexOf(small ? half : whole),
-        transform: [
-          ...(turned ? [0, 1, 0, 0, -1, 0, 0, 0] : [1, 0, 0, 0, 0, 1, 0, 0]),
-          0,
-          0,
-          1,
-          0,
-          ...at,
-          1,
-        ],
+        transform: [...axesOf(turned).flatMap((axis) => [...axis, 0]), ...at, 1],
         color,
         faceColors: paint,
         faceIds: SIDES.map((_, side) => `${id}-face${side}`),
@@ -274,12 +307,17 @@ function changed(a: Uint8ClampedArray, b: Uint8ClampedArray) {
   return a.reduce((count, value, i) => count + (Math.abs(value - b[i]!) > 2 ? 1 : 0), 0) / a.length;
 }
 const SAME_PICTURE = 0.005;
-/** Which color channel is strongest at a spot given in CSS pixels, or null where it is dark. */
-function hueAt({ canvas }: CadViewer, x: number, y: number) {
+/** Red, green and blue at a spot given in CSS pixels. */
+function colorAt({ canvas }: CadViewer, x: number, y: number) {
   const data = pixels(canvas, canvas.width, canvas.height);
   const ratio = canvas.width / 400;
   const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
-  const rgb = data.slice(at, at + 3);
+  const [red = 0, green = 0, blue = 0] = data.slice(at, at + 3);
+  return [red, green, blue] as const;
+}
+/** Which color channel is strongest at a spot given in CSS pixels, or null where it is dark. */
+function hueAt(viewer: CadViewer, x: number, y: number) {
+  const rgb = colorAt(viewer, x, y);
   const strongest = Math.max(...rgb);
   return strongest < 60 ? null : (["red", "green", "blue"] as const)[rgb.indexOf(strongest)];
 }
@@ -427,8 +465,8 @@ it("says which features made a picked face, and which way it faces if it is flat
 it("highlights and measures the faces a feature made", async () => {
   using opened = await openCubes([
     // Three faces in a row, of which the camera sees only the last.
-    { ...THREE_CUBES[0]!, makers: [["hole"], ["hole"], ["hole"]] },
-    { ...THREE_CUBES[1]!, makers: [[], [], ["other"]] },
+    { ...THREE_CUBES[0]!, makers: [["hole"], ["hole"], ["hole"], ["both"]] },
+    { ...THREE_CUBES[1]!, makers: [[], ["both"], ["other"]] },
   ]);
   const { viewer } = opened;
   viewer.select(["hole"]);
@@ -440,7 +478,9 @@ it("highlights and measures the faces a feature made", async () => {
 
   // Exploding does not move the answer, which is about the assembled model.
   viewer.setExplode(0.5);
-  const { min, max } = (await viewer.boundsOf("hole"))!;
+  const { min, max, partIds } = (await viewer.boundsOf("hole"))!;
+  expect(partIds).toEqual(["near"]);
+  expect((await viewer.boundsOf("both"))!.partIds).toEqual(["near", "beside"]);
   for (const axis of [0, 1, 2] as const) {
     expect(min[axis]).toBeCloseTo(-0.005, 7);
     expect(max[axis]).toBeCloseTo(0.005, 7);
@@ -452,6 +492,122 @@ it("highlights and measures the faces a feature made", async () => {
   expect(await viewer.boundsOf("made-nothing")).toBeNull();
   viewer.release("cubes");
   expect(await viewer.boundsOf("hole")).toBeNull();
+});
+
+it("says where lines go into and out of a part", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const parts: ReadonlyArray<TestPart> = [
+    { id: "near", at: [0, 0, 0], color: RED },
+    { id: "behind", at: [0.02, 0.05, 0.01], color: BLUE, turned: true },
+  ];
+  await viewer.load("cubes", cubes(parts));
+  expect(await viewer.crossings("near", [])).toBeNull();
+  await viewer.show("cubes", FRONT_CAMERA);
+  // Pulling parts apart does not move the answer, which is about the assembled model.
+  viewer.setExplode(1);
+  const along = [0, 1, 0] as const;
+  const crossed = async (id: string, from: Vec3, toward: Vec3 = along) =>
+    (await viewer.crossings(id, [{ from, toward }]))![0]!.map(({ at, enters }) => [
+      at.toFixed(6),
+      enters ? "in" : "out",
+    ]);
+  const through = [
+    ["0.015000", "in"],
+    ["0.025000", "out"],
+  ];
+  // Through the middle of a side the line meets the two triangles that share a diagonal there.
+  expect(await crossed("near", [0, -0.02, 0])).toEqual(through);
+  expect(await crossed("near", [0.002, -0.02, 0.001])).toEqual(through);
+  // Only one part counts, wherever it is and however it is turned.
+  expect(await crossed("behind", [0.021, 0.03, 0.012])).toEqual(through);
+  expect(await crossed("behind", [0, 0, 0])).toEqual([]);
+  // From inside, only what is ahead, and nothing beside the part.
+  expect(await crossed("near", [0.002, 0, 0.001])).toEqual([["0.005000", "out"]]);
+  expect(await crossed("near", [0.006, -0.02, 0])).toEqual([]);
+  const slanted = [Math.SQRT1_2, Math.SQRT1_2, 0] as const;
+  expect(await crossed("near", [-0.012, -0.01, 0.001], slanted)).toEqual([
+    [(0.007 * Math.SQRT2).toFixed(6), "in"],
+    [(0.015 * Math.SQRT2).toFixed(6), "out"],
+  ]);
+  expect(await viewer.crossings("gone", [{ from: [0, 0, 0], toward: along }])).toBeNull();
+  viewer.release("cubes");
+  expect(await viewer.crossings("near", [])).toBeNull();
+
+  // Down the axis, through the side that two triangles of each lid share.
+  await viewer.load("round", cubes([{ id: "pin", at: [0, 0, 0], color: RED }], { round: true }));
+  await viewer.show("round", FRONT_CAMERA);
+  expect(await crossed("pin", [0.005, 0, 0.02], [-1, 0, 0])).toEqual([]);
+  expect(await crossed("pin", [0, 0, 0.02], [0, 0, -1])).toEqual(through);
+});
+
+it("finds both crossings through the middle of a turned part, whatever rounding does", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  // The line runs exactly along the side that two triangles share, and rounding can put it beside both.
+  const [a, b, c] = [0.3, 0.4, 0.5].map((angle) => [Math.cos(angle), Math.sin(angle)] as const);
+  const [x, p] = a!;
+  const [y, q] = b!;
+  const [z, w] = c!;
+  const turned: readonly [Vec3, Vec3, Vec3] = [
+    [y * z, y * w, -q],
+    [p * q * z - x * w, p * q * w + x * z, p * y],
+    [x * q * z + p * w, x * q * w - p * z, x * y],
+  ];
+  const at = [0.02, 0.05, 0.01] as const;
+  await viewer.load("turned", cubes([{ id: "part", at, color: RED, turned }]));
+  await viewer.show("turned", FRONT_CAMERA);
+  const [, toward] = turned;
+  const rays = Array.from({ length: 1000 }, (_, i) => {
+    const away = 0.02 + i * 1e-5;
+    const [fromX, fromY, fromZ] = at.map((value, axis) => value - toward[axis]! * away);
+    return { from: [fromX!, fromY!, fromZ!] as const, toward };
+  });
+  const crossings = (await viewer.crossings("part", rays))!;
+  expect(
+    crossings.filter((each) => each.map(({ enters }) => enters).join() !== "true,false"),
+  ).toEqual([]);
+});
+
+it("gives the outline of a flat face, the outer line first, and none of a curved one", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const parts: ReadonlyArray<TestPart> = [
+    { id: "near", at: [0, 0, 0], color: RED },
+    { id: "beside", at: [0.03, 0, 0], color: GREEN, turned: true },
+  ];
+  await viewer.load("cubes", cubes(parts));
+  expect(await viewer.outlineOf(`near-face${FRONT}`)).toBeNull();
+  await viewer.show("cubes", FRONT_CAMERA);
+  viewer.setExplode(1);
+  const rounded = (loop: ReadonlyArray<Vec3>) =>
+    loop.map((point) => point.map((value) => Math.round(value * 1e6) / 1e3).join(" ")).toSorted();
+  const [front, ...others] = (await viewer.outlineOf(`near-face${FRONT}`))!;
+  expect(others).toEqual([]);
+  expect(rounded(front!)).toEqual(["-5 -5 -5", "-5 -5 5", "5 -5 -5", "5 -5 5"]);
+  // In order around the face, so every step is one side long.
+  for (const [i, point] of front!.entries()) {
+    const next = front![(i + 1) % 4]!;
+    expect(Math.hypot(...point.map((value, axis) => value - next[axis]!))).toBeCloseTo(0.01, 8);
+  }
+  // As placed in the model: a quarter turn makes this front face +X.
+  const [turned] = (await viewer.outlineOf(`beside-face${FRONT}`))!;
+  expect(new Set(turned!.map(([x]) => x.toFixed(6)))).toEqual(new Set(["0.035000"]));
+  expect(await viewer.outlineOf("near")).toBeNull();
+
+  for (const round of [true, "bored"] as const) {
+    const id = `round ${round}`;
+    await viewer.load(id, cubes([{ id: "pin", at: [0, 0, 0], color: RED }], { round }));
+    await viewer.show(id, FRONT_CAMERA);
+    expect(await viewer.outlineOf("pin-face0")).toBeNull();
+    const loops = (await viewer.outlineOf("pin-face1"))!;
+    expect(loops.map((loop) => loop.length)).toEqual(round === true ? [32] : [32, 32]);
+    for (const [index, loop] of loops.entries())
+      for (const [x, y, z] of loop) {
+        expect(Math.hypot(x, y)).toBeCloseTo(index === 0 ? 0.005 : 0.002, 7);
+        expect(z).toBeCloseTo(0.005, 7);
+      }
+  }
 });
 
 it("finds every face and edge in sight inside an outline, and nothing hidden", async () => {
@@ -833,6 +989,176 @@ it("moves parts apart and still reports points of the assembled model", async ()
     expect(picks.select).toHaveBeenLastCalledWith(expect.objectContaining({ partId: "near" })),
   );
   expect(picks.select.mock.lastCall![0]!.point[0]).toBeCloseTo(0, 4);
+});
+
+/** A square of this half width around the Z axis, at this height. */
+const square = (half: number, z: number): ReadonlyArray<Vec3> => [
+  [-half, -half, z],
+  [half, -half, z],
+  [half, half, z],
+  [-half, half, z],
+];
+/** From above and in front, onto the top of the first cube. */
+const TOP_CAMERA: CadCamera = { ...FRONT_CAMERA, target: [0, 0, 0], elevation: 0.7 };
+
+it("tints what an edit would cut away, strongly in sight and faintly behind the surface", async () => {
+  using opened = open();
+  const { viewer, picks } = opened;
+  await viewer.load("cubes", cubes([{ id: "near", at: [0, 0, 0], color: GREEN }]));
+  await viewer.show("cubes", TOP_CAMERA);
+  const at = (point: Vec3) => {
+    const { x, y } = viewer.project(point)!;
+    return colorAt(viewer, x, y);
+  };
+  const [ring, middle, wall, beside] = [
+    // In sight on the volume, and off every edge, so that a click picks the face.
+    [0.003, -0.003, 0.005],
+    [0, 0, 0.005],
+    [0.001, -0.005, 0.0025],
+    [0.0045, -0.0045, 0.005],
+  ] as const;
+  const before = [ring, middle, wall, beside].map(at);
+  // Through the cube, with a hole in it, as a wider bore would be.
+  const cut: CadHintVolume = {
+    effect: "cut",
+    loops: [square(0.0035, 0.005), square(0.0015, 0.005)],
+    along: [0, 0, -0.01],
+  };
+  viewer.setHint([cut]);
+  /** How much of a spot's red comes from the tint, whose own red is 229. */
+  const tinted = (point: Vec3, index: number) =>
+    (at(point)[0] - before[index]![0]) / (229 - before[index]![0]);
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0.6, 1));
+  // The walls behind the surface show through it, and less.
+  expect(tinted(wall, 2)).toBeCloseTo(0.2, 1);
+  expect(tinted(middle, 1)).toBeCloseTo(0.2, 1);
+  expect(tinted(beside, 3)).toBeCloseTo(0, 1);
+
+  // It is not part of the model or of its picture, and a capture leaves it on screen.
+  await click(viewer, viewer.project(ring)!.x, viewer.project(ring)!.y);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "face", id: `near-face${TOP}` }),
+    ),
+  );
+  viewer.select([]);
+  // Off the model, so that no highlight adds its color.
+  await userEvent.hover(viewer.canvas, { position: { x: 5, y: 5 } });
+  await until(() => expect(picks.hover).toHaveBeenLastCalledWith(null));
+  const { image } = (await viewer.capture())!;
+  const captured = pixels(image, image.width, image.height);
+  const spot = viewer.project(ring)!;
+  const index = (Math.round(spot.y) * image.width + Math.round(spot.x)) * 4;
+  expect(Math.abs(captured[index]! - before[0]![0])).toBeLessThan(5);
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0.6, 1));
+
+  // Not while parts are apart, and gone with nothing or another model.
+  viewer.setExplode(0.5);
+  await until(() => expect(viewer.project([0, 0, 0])).toBeNull());
+  await until(() => expect(colorAt(viewer, spot.x, spot.y)[0]).toBeLessThan(before[0]![0] + 5));
+  viewer.setExplode(0);
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0.6, 1));
+  viewer.setHint(null);
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0, 1));
+  viewer.setHint([cut]);
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0.6, 1));
+  await viewer.load("other", cubes([{ id: "other", at: [0, 0, 0], color: GREEN }]));
+  await viewer.show("other", "current");
+  await until(() => expect(tinted(ring, 0)).toBeCloseTo(0, 1));
+});
+
+it("tints a volume on a face as in sight, also straight on and far from the origin", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  // The model and the volume add these up in another order, and rounding puts the volume behind.
+  const y = 0.5002;
+  await viewer.load("far", cubes([{ id: "part", at: [0, y, 0], color: GREEN }]));
+  await viewer.show("far", { ...FRONT_CAMERA, target: [0, y - 0.005, 0] });
+  const spot = viewer.project([0.001, y - 0.005, -0.002])!;
+  const red = () => colorAt(viewer, spot.x, spot.y)[0];
+  const before = red();
+  const loops = (await viewer.outlineOf(`part-face${FRONT}`))!;
+  viewer.setHint([{ effect: "cut", loops, along: [0, 0.002, 0] }]);
+  await until(() => expect(red()).not.toBe(before));
+  expect((red() - before) / (229 - before)).toBeCloseTo(0.6, 1);
+});
+
+it("tints a volume on a face as in sight in close-ups of a large model", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const [x, y, z] = [-0.6, 0.8, 0.5];
+  const parts = [
+    { id: "part", at: [x, y, z], color: GREEN },
+    { id: "low", at: [-1, -1, -1], color: RED },
+    { id: "high", at: [1, 1, 1], color: RED },
+  ] as const;
+  await viewer.load("large", cubes(parts));
+  await viewer.show("large", FRONT_CAMERA);
+  const loops = (await viewer.outlineOf(`part-face${FRONT}`))!;
+  const red = () => colorAt(viewer, 200, 150)[0];
+  // Tilted from one centimeter away, where rounding is worth many steps of the depth buffer.
+  for (const tilt of [0.03, 0.05, 0.06, 0.08, 0.1]) {
+    const target = [x, y - 0.005, z] as const;
+    const azimuth = -Math.PI / 2 + tilt;
+    viewer.setHint(null);
+    await viewer.show("large", { target, azimuth, elevation: tilt / 2, distance: 0.01 });
+    const before = (await until(() => {
+      expect(hueAt(viewer, 200, 150)).toBe("green");
+      return red();
+    }))!;
+    viewer.setHint([{ effect: "cut", loops, along: [0, 0.002, 0] }]);
+    await until(() => expect(red()).not.toBe(before));
+    expect((red() - before) / (229 - before)).toBeCloseTo(0.6, 1);
+  }
+});
+
+it("shows all of what an edit would add, also far out of the model", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("cubes", cubes([{ id: "near", at: [0, 0, 0], color: RED }]));
+  await viewer.show("cubes", TOP_CAMERA);
+  // Most of the way to the eye, much nearer than any of the model.
+  const up = [0, -0.055, 0.045] as const;
+  viewer.setHint([{ effect: "add", loops: [square(0.004, 0.005)], along: up }]);
+  // Its far end covers the empty space beside the cube, where the model has nothing.
+  const end = viewer.project([-0.0035, -0.0545, 0.05])!;
+  expect(hueAt(viewer, end.x, end.y)).toBeNull();
+  await until(() => expect(hueAt(viewer, end.x, end.y)).toBe("green"));
+  // And it lets the cube below it show through.
+  const { x, y } = viewer.project([0, 0, 0.005])!;
+  expect(hueAt(viewer, x, y)).toBe("red");
+});
+
+it("tells hidden outlines apart without their color: dashed for a cut, solid for an addition", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("cubes", cubes([{ id: "near", at: [0, 0, 0], color: [150, 150, 150, 255] }]));
+  await viewer.show("cubes", { ...FRONT_CAMERA, elevation: 0.2 });
+  const coverage = async (effect: CadHintVolume["effect"]) => {
+    viewer.setHint([{ effect, loops: [square(0.003, 0.005)], along: [0, 0, -0.01] }]);
+    const channel = effect === "cut" ? 0 : 1;
+    const strongest = (x: number, y: number) => {
+      const near = [-1, 0, 1].map((step) => {
+        const color = colorAt(viewer, x + step, y);
+        return color[channel]! - color[2]!;
+      });
+      return Math.max(...near);
+    };
+    // Down the front left corner of the volume, behind the front of the cube.
+    const line = Array.from({ length: 41 }, (_, i) => 0.0035 - i * 0.00018).map((z) =>
+      viewer.project([-0.003, -0.003, z])!,
+    );
+    return until(() => {
+      const drawn = line.filter(({ x, y }) => strongest(x, y) > 45).length / line.length;
+      expect(drawn).toBeGreaterThan(0.2);
+      return drawn;
+    });
+  };
+  const cut = await coverage("cut");
+  expect(cut).toBeGreaterThan(0.35);
+  expect(cut).toBeLessThan(0.85);
+  viewer.setHint(null);
+  expect(await coverage("add")).toBe(1);
 });
 
 it("measures one pick, and the distance between two", async () => {

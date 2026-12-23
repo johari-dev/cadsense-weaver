@@ -2506,9 +2506,21 @@
   "cd33b0af2c76ed06": "Resultatet i Onshape stämmer inte med ditt utkast",
   "9a8257288a0492f3": "Onshape utelämnade en del av svaret",
   "e9a79dddb8b1c0b2": "Ett val pekar inte längre på något",
-  "50c9c58a16e62511": "Ändringarna gick inte att bygga om",
-  "774362878616028a": [["name"], " gick inte att bygga om"],
-  "3048e6f34e67028e": [["count"], " funktioner gick inte att bygga om"],
+  "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
+  "1ff880aa9a0aabc3": [["name"], " fungerar inte i Onshape"],
+  "5140c4d22efd080d": [["count"], " funktioner fungerar inte i Onshape"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " funktion till påverkas"],
+        "other": [["count"], " funktioner till påverkas"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " fungerar inte i Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " problem, ", ["more"]],
   "f61eb3c3e9e442a9": "Part Studion är inte längre tom",
   "3b875e4979a798c4": "Ändringarna tillämpades inte",
   "e611e51dc36f7a0d": "Ändringarna kunde inte kontrolleras",
@@ -2535,9 +2547,21 @@
   "7cd4d149de5bcd39": "Kasserat, men kontrollera Onshape",
   "3cbc97f9fabbdbea": "Kasserat",
   "86915327e6ba860b": "Skapa en tillfällig gren",
+  "0234b76f8b489b51": "Skickade ändringar",
   "e5f63f225c4e0bb1": ["Skicka ändringar, ", ["sent"], " av ", ["total"]],
   "df93f8f56248b1f3": "Bygg om alla funktioner",
   "d988300118aca95b": "Funktioner med problem",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " till gick sönder på grund av den"],
+        "other": [["count"], " till gick sönder på grund av den"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Andra funktioner som gick sönder på grund av dem: ", ["count"], "."],
   "3fc5c982f4e884b2": "Ta bort den tillfälliga grenen?",
   "b7c7035b1f232b87": "Gå tillbaka till ditt utkast?",
   "c5decd09c081c4a1": "Weaver kontrollerar först om sammanslagningen nådde Onshape. Om den gjorde det ligger den kvar där. Om inte, eller om Weaver inte kan avgöra det, tas den tillfälliga grenen bort och ditt utkast behåller sina ändringar.",
@@ -2560,8 +2584,8 @@
   "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
   "351e448945b7d9a3": "Ta bort tillfällig gren",
   "01221f0f8bc33c79": "Tillbaka till utkastet",
-  "db319a6f2f0a5ac9": [
-    "De här funktionerna gick inte att bygga om i Onshape efter utkastets ändringar: ",
+  "0711163e540a8ace": [
+    "De här funktionerna fungerar inte i Onshape efter utkastets ändringar: ",
     ["names"],
     ". Ta reda på varför och rätta utkastet."
   ],
@@ -2582,6 +2606,7 @@
   "f615a29453a4740b": "Kontrollera och fortsätt",
   "2d83267f45347171": "Weaver kunde inte bekräfta vad som hände med en tidigare sammanslagning. Vissa av de här ändringarna kan redan finnas i din huvudarbetsyta.",
   "d5dd03e1977ecd1b": "Det här ändrar inte din huvudarbetsyta.",
+  "e41de63ca35cac79": "Bara en varning.",
   "ad9dca0eaba4e32b": "Onshape hade redan det här problemet före den här kontrollen.",
   "220dd709fd1254db": "Onshape angav ingen orsak.",
   "38a0133bac4562ca": "En annan ändring i utkastet orsakade det.",
@@ -4074,6 +4099,7 @@
   "82f82f25845710d1": "Det som finns på den tillfälliga grenen är inte det som ditt utkast angav. Gå tillbaka till ditt utkast och tillämpa igen.",
   "299449490d352e88": "Weaver kunde inte läsa vad vissa val syftar på. Det händer då och då.",
   "9151bed6f7e799cf": "En funktion du ändrade använder en yta eller kant som Onshape inte hittar. Gå tillbaka till ditt utkast och välj den igen.",
+  "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
     {

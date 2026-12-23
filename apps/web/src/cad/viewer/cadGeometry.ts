@@ -1,8 +1,10 @@
 import type { CadMesh, CadModelHeader, CadPart } from "@t3tools/contracts";
 
-import { add, dot, subtract } from "./cadCamera";
+import { add, cross, dot, subtract } from "./cadCamera";
 import {
   CadViewerError,
+  type CadCrossing,
+  type CadFeatureBounds,
   type CadFound,
   type CadPick,
   type CadPickMode,
@@ -388,12 +390,20 @@ function cached(
   return boxes;
 }
 
+/**
+ * How far beside a triangle a ray still meets it, as a share of its size. Without it, rounding can let a
+ * ray through between two triangles that share a side.
+ */
+const SHARED_SIDE = 1e-9;
+
+/** The first triangle a ray meets up to `far`, or with `all`, every one of them. */
 function hitMesh(
   { header, positions, indices, triangleBoxes }: CadGeometry,
   meshIndex: number,
   origin: Vec3,
   direction: Vec3,
   far: number,
+  all?: Array<CadCrossing>,
 ) {
   const mesh = header.meshes[meshIndex]!;
   const triangles = mesh.indices.count / 3;
@@ -435,14 +445,18 @@ function hitMesh(
       const ty = oy - ay;
       const tz = oz - az;
       const u = (tx * px + ty * py + tz * pz) / determinant;
-      if (u < 0 || u > 1) continue;
+      if (u < -SHARED_SIDE || u > 1 + SHARED_SIDE) continue;
       const qx = ty * uz - tz * uy;
       const qy = tz * ux - tx * uz;
       const qz = tx * uy - ty * ux;
       const v = (dx * qx + dy * qy + dz * qz) / determinant;
-      if (v < 0 || u + v > 1) continue;
+      if (v < -SHARED_SIDE || u + v > 1 + SHARED_SIDE) continue;
       const depth = (vx * qx + vy * qy + vz * qz) / determinant;
       if (depth < 0 || depth > far) continue;
+      if (all) {
+        all.push({ at: depth, enters: determinant > 0 });
+        continue;
+      }
       far = depth;
       hit = { triangle, depth };
     }
@@ -521,13 +535,90 @@ export function entityPoints(geometry: CadGeometry, entity: CadEntity): Float64A
   return points;
 }
 
-/** The box around the assembled faces that a feature made, if it made any. */
-export function featureBounds(geometry: CadGeometry, featureId: string) {
+/** How far apart two triangles that share a side can seem to be crossed, as a share of the part's size. */
+const SAME_CROSSING = 1e-6;
+
+/** Where rays go through the surface of an assembled part, or null if there is no such part. */
+export function partCrossings(
+  geometry: CadGeometry,
+  partId: string,
+  rays: ReadonlyArray<{ readonly from: Vec3; readonly toward: Vec3 }>,
+) {
+  const part = geometry.header.parts.find((each) => each.partId === partId);
+  if (!part) return null;
+  const { min, max } = geometry.header.meshes[part.mesh]!.bounds;
+  const same = Math.hypot(...subtract(max, min)) * SAME_CROSSING;
+  const position: Vec3 = [part.transform[12]!, part.transform[13]!, part.transform[14]!];
+  return rays.map(({ from, toward }) => {
+    const crossings: Array<CadCrossing> = [];
+    const origin = unrotate(part, subtract(from, position));
+    hitMesh(geometry, part.mesh, origin, unrotate(part, toward), Infinity, crossings);
+    crossings.sort((a, b) => a.at - b.at);
+    // A ray through a side or corner meets every triangle there.
+    return crossings.filter(
+      ({ at, enters }, index) =>
+        !crossings.slice(0, index).some((other) => other.enters === enters && at - other.at < same),
+    );
+  });
+}
+
+/**
+ * The closed lines around an assembled flat face, the outer one first, or null if it has none. They are
+ * the sides of triangles that no neighbor in the face shares.
+ */
+export function faceOutline(geometry: CadGeometry, faceId: string) {
+  const { parts } = geometry.header;
+  const part = parts.findIndex(({ faceIds }) => faceIds.includes(faceId));
+  if (part < 0) return null;
+  const index = parts[part]!.faceIds.indexOf(faceId);
+  const normal = flatNormal(geometry, parts[part]!.mesh, index);
+  if (!normal) return null;
+  const flat = entityPoints(geometry, { kind: "face", part, index });
+  const pointOf = new Map<string, Vec3>();
+  const corner = (at: number) => {
+    const point: Vec3 = [flat[at * 3]!, flat[at * 3 + 1]!, flat[at * 3 + 2]!];
+    const key = point.join();
+    pointOf.set(key, point);
+    return key;
+  };
+  /** Where each side that is still alone leads. */
+  const sides = new Map<string, Set<string>>();
+  for (let at = 0; at * 3 < flat.length; at += 3) {
+    const corners = [corner(at), corner(at + 1), corner(at + 2)];
+    for (const [i, from] of corners.entries()) {
+      const to = corners[(i + 1) % 3]!;
+      if (from === to || sides.get(to)?.delete(from)) continue;
+      sides.set(from, (sides.get(from) ?? new Set()).add(to));
+    }
+  }
+  const loops: Array<{ points: Array<Vec3>; area: number }> = [];
+  for (const start of sides.keys()) {
+    const points: Array<Vec3> = [];
+    let sum: Vec3 = [0, 0, 0];
+    for (let from = start; sides.get(from)?.size;) {
+      const [to, another] = sides.get(from)!;
+      if (another !== undefined) return null;
+      sides.get(from)!.clear();
+      points.push(pointOf.get(from)!);
+      sum = add(sum, cross(pointOf.get(from)!, pointOf.get(to!)!));
+      from = to!;
+      if (from !== start && !sides.get(from)?.size) return null;
+    }
+    if (points.length > 0) loops.push({ points, area: Math.hypot(...sum) });
+  }
+  if (loops.length === 0) return null;
+  return loops.sort((a, b) => b.area - a.area).map(({ points }) => points);
+}
+
+/** Where the assembled faces that a feature made are, if it made any. */
+export function featureBounds(geometry: CadGeometry, featureId: string): CadFeatureBounds | null {
+  const partIds = new Set<string>();
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const [part, { faceFeatureIds }] of geometry.header.parts.entries())
+  for (const [part, { partId, faceFeatureIds }] of geometry.header.parts.entries())
     for (const [index, makers] of faceFeatureIds.entries()) {
       if (!makers.some((maker) => maker === featureId)) continue;
+      partIds.add(partId);
       const points = entityPoints(geometry, { kind: "face", part, index });
       for (let at = 0; at < points.length; at += 3)
         for (const axis of [0, 1, 2] as const) {
@@ -535,7 +626,7 @@ export function featureBounds(geometry: CadGeometry, featureId: string) {
           max[axis] = Math.max(max[axis], points[at + axis]!);
         }
     }
-  return min[0] <= max[0] ? { min, max } : null;
+  return partIds.size > 0 ? { min, max, partIds: [...partIds] } : null;
 }
 
 /**

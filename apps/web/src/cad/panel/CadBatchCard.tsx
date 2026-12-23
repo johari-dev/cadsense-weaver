@@ -24,6 +24,8 @@ import {
   isMixedMerge,
   isSavedMeanwhile,
   isNewFailure,
+  problemCauses,
+  problemName,
 } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
@@ -81,10 +83,26 @@ function useFailureTitle() {
   return (failure: CadBatchFailure): string => {
     switch (failure._tag) {
       case "rebuild-failed": {
-        const [first, ...others] = failure.problems.filter(isNewFailure);
-        if (first === undefined) return gt`The changes did not rebuild`;
-        if (others.length === 0) return gt`${{ name: first.name }} did not rebuild`;
-        return gt`${{ count: others.length + 1 }} features did not rebuild`;
+        const { names, affected } = problemCauses(failure.problems);
+        const [name] = names;
+        // Also for changes Onshape refused, which never got as far as a rebuild.
+        if (name === undefined) return gt`The changes do not work in Onshape`;
+        const isOne = names.length === 1;
+        if (affected === 0) {
+          return isOne
+            ? gt`${{ name }} does not work in Onshape`
+            : gt`${{ count: names.length }} features do not work in Onshape`;
+        }
+        const more = gt`${plural(
+          { count: affected },
+          {
+            one: part`${{ count: affected }} more feature affected`,
+            other: part`${{ count: affected }} more features affected`,
+          },
+        )}`;
+        return isOne
+          ? gt`${{ name }} does not work in Onshape, ${{ more }}`
+          : gt`${{ count: names.length }} problems, ${{ more }}`;
       }
       case "target-not-empty":
         return gt`The Part Studio is no longer empty`;
@@ -135,7 +153,7 @@ export function useBatchTitle() {
       case "merged-broken": {
         const [first, ...others] = state.problems.filter(isNewFailure);
         return first !== undefined && others.length === 0
-          ? gt`Merged, but ${{ name: first.name }} broke`
+          ? gt`Merged, but ${{ name: problemName(first) }} broke`
           : gt`Merged, but some features broke`;
       }
       case "failed":
@@ -158,7 +176,7 @@ const TONES = {
 } as const;
 
 /** An earlier merge may have landed. Shown whatever state the batch came back in. */
-const MayBeInMain = () => (
+export const MayBeInMain = () => (
   <T>
     Weaver could not confirm what became of an earlier merge. Some of these changes may already be
     in your main workspace.
@@ -208,13 +226,22 @@ function Card(props: {
  */
 const MainUntouched = () => <T>This does not change your main workspace.</T>;
 
-function Step(props: { readonly done: boolean; readonly now: boolean; readonly children: string }) {
+function Step(props: {
+  readonly done: boolean;
+  readonly now: boolean;
+  readonly children: string;
+  /** Under the text, for how far it is. */
+  readonly bar?: ReactNode;
+}) {
   const gt = useGT();
   const Icon = props.done ? CheckIcon : props.now ? CircleDashedIcon : CircleIcon;
   return (
     <li
       aria-current={props.now ? "step" : undefined}
-      className={cn("flex items-center gap-2", (props.done || props.now) && "text-foreground")}
+      className={cn(
+        "flex flex-wrap items-center gap-2",
+        (props.done || props.now) && "text-foreground",
+      )}
     >
       <Icon
         aria-hidden
@@ -225,9 +252,13 @@ function Step(props: { readonly done: boolean; readonly now: boolean; readonly c
       />
       {props.children}
       {props.done ? <span className="sr-only">{gt`Done`}</span> : null}
+      {props.bar}
     </li>
   );
 }
+
+/** Fewer changes are sent before a bar could tell anything. */
+const BAR_FROM = 20;
 
 function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   const gt = useGT();
@@ -239,7 +270,24 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   return (
     <ol className="flex flex-col gap-1.5 tabular-nums">
       <Step done={branched} now={!branched}>{gt`Create a temporary branch`}</Step>
-      <Step done={checking} now={branched && !checking}>
+      <Step
+        done={checking}
+        now={branched && !checking}
+        bar={
+          state._tag === "applying" && total >= BAR_FROM ? (
+            <div
+              role="progressbar"
+              aria-label={gt`Changes sent`}
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={sent}
+              className="ml-5.5 h-1 w-full overflow-hidden rounded-full bg-muted"
+            >
+              <div className="h-full bg-info" style={{ width: `${(sent / total) * 100}%` }} />
+            </div>
+          ) : null
+        }
+      >
         {gt`Send changes, ${{ sent }} of ${{ total }}`}
       </Step>
       <Step done={false} now={checking}>{gt`Rebuild every feature`}</Step>
@@ -248,7 +296,7 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
 }
 
 const LIST_CLASS =
-  "flex max-h-40 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex max-h-40 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 function ProblemList({
   problems,
@@ -259,14 +307,44 @@ function ProblemList({
 }) {
   const gt = useGT();
   if (problems.length === 0) return null;
+  const { causes, names } = problemCauses(problems);
   return (
     <ul tabIndex={0} aria-label={gt`Features with problems`} className={LIST_CLASS}>
-      {problems.map((problem) => (
-        <li key={problem.featureId}>
-          <span className="font-medium text-foreground" dir={textDirection(problem.name)}>
-            {problem.name}
+      {causes.map(({ cause, affected }) => (
+        // Not by its id alone, because nothing rules out two entries for one feature.
+        <li key={`${cause.featureId} ${cause.operationIndex}`}>
+          <span className="font-medium text-foreground" dir={textDirection(cause.name)}>
+            {problemName(cause)}
           </span>{" "}
-          <ProblemReason problem={problem} merged={merged} />
+          {/* Beside failures it must not look like one of the things to fix. */}
+          {names.length > 0 && !cause.brokenBefore && !isNewFailure(cause) ? (
+            <T>Only a warning.</T>
+          ) : null}{" "}
+          <ProblemReason problem={cause} merged={merged} />
+          {affected.length === 0 ? null : (
+            <details>
+              <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                {gt`${plural(
+                  { count: affected.length },
+                  {
+                    one: part`${{ count: affected.length }} more broke because of it`,
+                    other: part`${{ count: affected.length }} more broke because of it`,
+                  },
+                )}`}
+                <span className="sr-only">: {problemName(cause)}</span>
+              </summary>
+              <ul className="flex flex-col gap-0.5 ps-4">
+                {affected.map((problem) => (
+                  <li key={`${problem.featureId} ${problem.operationIndex}`}>
+                    <span className="text-foreground" dir={textDirection(problem.name)}>
+                      {problemName(problem)}
+                    </span>{" "}
+                    {problem.reason}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </li>
       ))}
     </ul>
@@ -346,6 +424,13 @@ function AskAgent({ text }: { readonly text: string }) {
       <T>Ask agent</T>
     </Button>
   );
+}
+
+/** For the agent, which starts with the causes and need not look at the rest one by one. */
+function useMoreBroke() {
+  const gt = useGT();
+  return (affected: number) =>
+    affected === 0 ? [] : [gt`Other features that broke because of them: ${{ count: affected }}.`];
 }
 
 function DiscardButton(props: {
@@ -539,21 +624,15 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
         onOpenChange={setOpen}
         title={gt`Merge into your main workspace?`}
         description={gt`Everyone who can open this document will see these changes.`}
+        warnings={[
+          batch.mayBeInMain ? <MayBeInMain /> : null,
+          hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
+        ]}
         confirmLabel={label}
         variant="default"
         onConfirm={() => void actions.merge(asked)}
       >
-        {batch.mayBeInMain ? (
-          <p className="text-sm text-warning-foreground">
-            <MayBeInMain />
-          </p>
-        ) : null}
         <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
-        {hasNewerChanges(batch, draft) ? (
-          <p className="text-sm text-warning-foreground">
-            <NewerLeftOut />
-          </p>
-        ) : null}
       </CadConfirm>
     </>
   );
@@ -664,11 +743,12 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
 function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure }) {
   const { batch, actions, failure } = props;
   const gt = useGT();
+  const moreBroke = useMoreBroke();
   const messages = useMessages();
   const back = <DiscardButton batch={batch} actions={actions} label={gt`Back to draft`} />;
   switch (failure._tag) {
     case "rebuild-failed": {
-      const names = failure.problems.filter(isNewFailure).map(({ name }) => name);
+      const { names, affected } = problemCauses(failure.problems);
       return (
         <Card
           tone="error"
@@ -677,7 +757,8 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             <>
               <AskAgent
                 text={[
-                  gt`These features failed to rebuild in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
+                  gt`These features do not work in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
+                  ...moreBroke(affected),
                   ...(isOnNewerMain(batch)
                     ? [gt`Onshape may also have newer edits that the draft does not have yet.`]
                     : []),
@@ -687,6 +768,11 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             </>
           }
         >
+          {affected === 0 ? null : (
+            <p>
+              <T>Fix these first. What broke because of them may then work again.</T>
+            </p>
+          )}
           <ProblemList problems={failure.problems} />
           <FailedOnNewerMain batch={batch} />
           <p>
@@ -804,6 +890,7 @@ export function CadBatchCard(props: BatchCardProps) {
   const { batch, draft, actions, notices } = props;
   const { state } = batch;
   const gt = useGT();
+  const moreBroke = useMoreBroke();
   switch (state._tag) {
     case "draft":
     case "applying":
@@ -915,7 +1002,7 @@ export function CadBatchCard(props: BatchCardProps) {
         </Card>
       );
     case "merged-broken": {
-      const names = state.problems.filter(isNewFailure).map(({ name }) => name);
+      const { names, affected } = problemCauses(state.problems);
       return (
         <Card
           tone="error"
@@ -925,7 +1012,10 @@ export function CadBatchCard(props: BatchCardProps) {
               {/* A fix made in a draft from before the merge could not be applied. */}
               {isCopyBehind(batch, draft) ? null : (
                 <AskAgent
-                  text={gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`}
+                  text={[
+                    gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`,
+                    ...moreBroke(affected),
+                  ].join(" ")}
                 />
               )}
               <AfterMergeButtons {...props} />

@@ -5,6 +5,7 @@ import {
   CadBatchId,
   type CadBatchInput,
   type CadDiscardInput,
+  type CadManifest,
   type CadMergeInput,
   type CadPartStudioRef,
   type CadSetTargetInput,
@@ -175,6 +176,11 @@ const SavedBatch = Schema.Struct({
   ),
   /** Every id Onshape gave this batch's features, on any branch. Found in main, they prove a merge. */
   createdFeatureIds: Schema.Array(OnshapeFeatureId),
+  /**
+   * The same of earlier batches of a part whose draft holds nothing from main. Found in main, they say
+   * that the part is there, and nothing about this batch.
+   */
+  earlierFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
   /**
    * Main when a merge was first sent, null before that. While main is still that, no merge landed.
    * Kept when the plan starts over on a newer main, which may already hold the merge.
@@ -567,6 +573,12 @@ const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
   const created = new Set(saved.createdFeatureIds);
   return main.some(({ featureId }) => created.has(featureId));
 };
+
+/** Every id Onshape gave the part's features, in this batch and those before it. */
+const partFeatureIds = ({ earlierFeatureIds = [], createdFeatureIds }: SavedBatch) => [
+  ...earlierFeatureIds,
+  ...createdFeatureIds,
+];
 
 /** The batch was made from a draft of this Part Studio at this microversion. */
 const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
@@ -1548,6 +1560,27 @@ const make = Effect.gen(function* () {
       BatchOnshape.refusedMeansBlocked,
     );
 
+  /** An earlier batch's job that asks main as the draft would now. The user may have synced since. */
+  const jobAsNow = (
+    threadId: ThreadId,
+    ref: Ref,
+    previous: SavedBatch,
+    { accountId, apiVersion }: CadManifest,
+  ) => jobFor(threadId, ref, { ...previous, accountId, apiVersion });
+
+  /** Whether main holds the part, or some of it, from any batch. False when main's Part Studio is gone. */
+  const isPartInMain = (job: Job) => {
+    const made = new Set(partFeatureIds(job.saved));
+    return job.onshape.features(job.mainId).pipe(
+      Effect.map(({ features }) => features.some(({ featureId }) => made.has(featureId))),
+      Effect.catchIf(
+        (error) => BatchOnshape.isRejected(error) && error.status === 404,
+        () => Effect.succeed(false),
+      ),
+      BatchOnshape.refusedMeansBlocked,
+    );
+  };
+
   /**
    * Makes sure that a thread's earlier batch is over, and nothing of it is left in Onshape. Main is
    * asked first about a merge that may have landed. Fails with `landed` if the draft is from before one.
@@ -1586,14 +1619,19 @@ const make = Effect.gen(function* () {
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { batchId, plan, state } = previous.batch;
-        const sameSource = plan.source.elementId === manifest?.source.elementId;
+        const placed = plan.source.elementId === manifest?.source.elementId ? manifest : null;
+        const sameSource = placed !== null;
         const landed = "already-in-onshape";
-        if (state._tag === "discarded" && sameSource && mayBeMerged(previous)) {
-          const job = jobFor(threadId, ref, previous);
+        if (state._tag === "discarded" && placed !== null && mayBeMerged(previous)) {
+          const job = jobAsNow(threadId, ref, previous, placed);
           yield* settleIfThere(job, { threadId, batchId });
           if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
         }
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
+        if (placed !== null && previous.earlierFeatureIds !== undefined) {
+          const job = jobAsNow(threadId, ref, previous, placed);
+          if (yield* isPartInMain(job)) return yield* requestError(landed);
+        }
       }
       return yield* mirror.setTarget(input);
     },
@@ -1611,6 +1649,7 @@ const make = Effect.gen(function* () {
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source, accountId, apiVersion } = manifest;
 
+      let earlierFeatureIds: SavedBatch["createdFeatureIds"] = [];
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
@@ -1630,6 +1669,18 @@ const make = Effect.gen(function* () {
         }
         const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
+        // The draft holds nothing from main, so only main can say whether the part is in it. The branches
+        // are gone by now, so it cannot land any later.
+        if (draft.baseFeatures.length === 0 && plan.source.elementId === source.elementId) {
+          earlierFeatureIds = partFeatureIds(previous);
+          // For a failed batch of this version, main has just been asked.
+          const isOnlyOne = previous.earlierFeatureIds === undefined;
+          const isAsked = state._tag === "failed" && sameSource && isOnlyOne;
+          const job = jobAsNow(threadId, ref, previous, manifest);
+          // Which of several batches main has, and so whether it has all of the draft, nobody knows.
+          if (earlierFeatureIds.length > 0 && !isAsked && (yield* isPartInMain(job)))
+            return yield* requestError(isOnlyOne ? landed : "edited-since-merge");
+        }
       }
 
       const operations = yield* Effect.fromResult(
@@ -1658,12 +1709,8 @@ const make = Effect.gen(function* () {
         checked: null,
         creatingBranch: false,
         retiredBranches: [],
-        // While the draft holds nothing from main, all that a batch ever added there is this part's own.
-        createdFeatureIds:
-          draft.baseFeatures.length === 0 &&
-          previous?.batch.plan.source.elementId === source.elementId
-            ? previous.createdFeatureIds
-            : [],
+        createdFeatureIds: [],
+        ...(earlierFeatureIds.length > 0 && { earlierFeatureIds }),
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);
