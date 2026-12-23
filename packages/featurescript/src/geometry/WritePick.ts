@@ -51,8 +51,9 @@ const made = (
 export interface PickOptions {
   /**
    * Write the text Onshape itself saves for a pick, which covers more than the queries by name do.
-   * It hasn't been tried yet whether Onshape takes such text from a new feature, so nothing that
-   * goes to Onshape may use it.
+   * Nothing that goes to Onshape may use it yet: Onshape has taken such text from a new feature for a
+   * side face, but edges haven't been tried. It also holds each feature's id with its length, so it's
+   * only right once Onshape has given the features their ids.
    */
   readonly saved?: boolean;
 }

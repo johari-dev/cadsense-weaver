@@ -62,7 +62,9 @@ region, and the end faces of an extrude that adds material and only ever made on
 cuts such a face in two, or a sketch in more regions, the query means the pieces that are left. If
 the extrude gets another end of its own, it means that one too, as std describes `qCapEntity`.
 `pick(id, { saved: true })` writes Onshape's own saved text, which also covers sides and edges.
-Whether Onshape takes that from a new feature isn't recorded yet, so don't send it there.
+Onshape took such text from a new feature for a side face, once; edges haven't been tried. The text
+also holds each feature's id with its length, so it only works for features Onshape already gave
+their ids. Don't send it there yet.
 
 A list that's edited over and over goes through one studio, `runtime.partStudio()`: its `rebuild`
 keeps every feature before the first changed one from the last time (`replay/PartStudio.ts`). That
@@ -378,7 +380,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   isn't the creator of a face it splits, as recorded in Onshape. For its edges, and for what other
   booleans split, that isn't recorded, so a replayed pick of them by the feature's id stops, unless
   the feature made them anyway. So does a pick of what was merged into a face that then cut another
-  part. A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
+  part, of a cut that runs on from what was there, and of a boolean's tools when they're kept. A part
+  that a cut takes nothing from stays as it was, and isn't in doubt if the tool only stands against it
+  along one plane (`cutEach`). A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
   which follow them through operations and patterns.
 - Bezier faces can't arrive locally (STEP converts them to B-splines); a kernel-level test covers
   them.
