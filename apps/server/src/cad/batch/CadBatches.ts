@@ -7,6 +7,7 @@ import {
   type CadDiscardInput,
   type CadMergeInput,
   type CadBatchState,
+  type CadMismatch,
   type CadError,
   CadFeatureProblem,
   type CadLocalError,
@@ -47,11 +48,12 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import {
   diffFeatures,
+  findMismatch,
   holdsPlan,
   insertionIndex,
-  isBranchAfter,
   lacksIds,
   lostPicks,
+  needsNodeIds,
   orderAfter,
   planSteps,
   sameFeaturesButForIds,
@@ -147,7 +149,10 @@ class BatchStopped extends Schema.TaggedError<BatchStopped>()("BatchStopped", {
 }) {}
 
 type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
-const stopped = (reason: StopReason) => new BatchStopped({ failure: { _tag: "stopped", reason } });
+const stopped = (reason: StopReason, mismatch: CadMismatch | null = null) =>
+  new BatchStopped({
+    failure: { _tag: "stopped", reason, ...(mismatch === null ? {} : { mismatch }) },
+  });
 
 const isStopped = Schema.is(BatchStopped);
 
@@ -518,8 +523,8 @@ const make = Effect.gen(function* () {
     const { saved } = job;
     const { steps } = stepsOf(saved, start);
     const step = steps[saved.landedSteps];
-    const isAfter = ({ batch, landedSteps }: SavedBatch) =>
-      isBranchAfter({
+    const mismatchAfter = ({ batch, landedSteps }: SavedBatch) =>
+      findMismatch({
         start: start,
         working: saved.workingFeatures,
         steps,
@@ -528,6 +533,11 @@ const make = Effect.gen(function* () {
         actual: now.features,
       });
 
+    const notAsLeft = (mismatch: CadMismatch) =>
+      lacksIds(now.features) ? stopped("picks-unreadable") : stopped("branch-changed", mismatch);
+
+    const mismatch = mismatchAfter(saved);
+    if (mismatch === null) return;
     if (step !== undefined) {
       const known = new Set<string>([...idsOf(start), ...Object.values(saved.batch.featureIds)]);
       const added = now.features.find(({ featureId }) => !known.has(featureId));
@@ -542,13 +552,22 @@ const make = Effect.gen(function* () {
               // The add's own answer was lost, so the list has to do, if it has any ids.
               lacksIds(now.features) ? [] : lostPicks(added),
             );
-      if (landed && isAfter(landed)) {
-        yield* job.set(landed);
-        return;
+      if (landed) {
+        const afterStep = mismatchAfter(landed);
+        if (afterStep === null) {
+          // An update is sent again even so. That does no harm, and someone else's edit can make a
+          // lost one look as if it had landed.
+          if (step._tag !== "update") yield* job.set(landed);
+          return;
+        }
+        const written = step._tag === "add" ? added : step._tag === "update" ? step.to : step;
+        // The step itself is as it should be, so it landed, and someone changed something else.
+        if (afterStep.featureId !== written?.featureId) {
+          return yield* notAsLeft(afterStep);
+        }
       }
     }
-    if (isAfter(saved)) return;
-    return yield* stopped(lacksIds(now.features) ? "picks-unreadable" : "branch-changed");
+    return yield* notAsLeft(mismatch);
   });
 
   const recordAdd = (
@@ -700,7 +719,7 @@ const make = Effect.gen(function* () {
 
     const { saved } = job;
     const { steps } = stepsOf(saved, start);
-    const isAsPlanned = isBranchAfter({
+    const mismatch = findMismatch({
       start: start,
       working: saved.workingFeatures,
       steps,
@@ -716,10 +735,12 @@ const make = Effect.gen(function* () {
       ),
     );
     // The missing ids may be all that is wrong, and only another read can tell.
-    if (lacksIds(now.features) && (!isAsPlanned || stillEmpty.length > 0)) {
+    if (lacksIds(now.features) && (mismatch !== null || stillEmpty.length > 0)) {
       return yield* stopped("picks-unreadable");
     }
-    if (!isAsPlanned || !now.isRolledToEnd) return yield* stopped("unexpected-result");
+    if (mismatch !== null || !now.isRolledToEnd) {
+      return yield* stopped("unexpected-result", mismatch);
+    }
 
     const { problems } = yield* findProblems(job, branchId, now, stillEmpty);
     if (problems.some(blocks)) {
@@ -740,9 +761,12 @@ const make = Effect.gen(function* () {
     const { batch, baseFeatures } = job.saved;
     const isMainAsSynced = batch.checkedAgainst === batch.plan.source.microversionId;
     const planned = stepsOf(job.saved, baseFeatures);
-    // A copy synced without ids cannot tell a missing pick from one it simply left out.
+    // A copy synced without ids cannot tell a missing pick from one it simply left out. And a sync
+    // that finds only new node ids keeps the old ones, which some updates are checked against.
     const isUnsure =
-      planned.unreadable.length > 0 || (planned.hasMissingPick && lacksIds(baseFeatures));
+      planned.unreadable.length > 0 ||
+      (planned.hasMissingPick && lacksIds(baseFeatures)) ||
+      planned.steps.some(needsNodeIds);
     if (isMainAsSynced && !isUnsure) {
       yield* job.set({ ...job.saved, start: baseFeatures });
       return baseFeatures;
@@ -758,6 +782,8 @@ const make = Effect.gen(function* () {
       });
       return null;
     }
+    // Nothing has been sent yet, so any other version of the branch is someone else's edit.
+    if (now.microversionId !== batch.checkedAgainst) return yield* stopped("branch-changed");
     if (!now.isRolledToEnd) return yield* stopped("rolled-back");
     yield* job.set({ ...job.saved, start: now.features, statuses: now.statuses });
     return now.features;

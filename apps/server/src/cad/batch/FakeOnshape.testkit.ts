@@ -120,18 +120,32 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
 
-  /** What saving does to a feature: new node ids, filled-in ids, and frozen picks. */
+  /** What saving does to a feature: new node ids, filled-in ids, frozen picks, and dropped queries. */
   const stored = (feature: { readonly [key: string]: Schema.Json }): Schema.JsonObject => {
-    const visit = (value: Schema.Json): Schema.Json => {
-      if (Array.isArray(value)) return value.map((item: Schema.Json) => visit(item));
+    const visit = (value: Schema.Json, isInConstraint: boolean): Schema.Json => {
+      if (Array.isArray(value))
+        return value.map((item: Schema.Json) => visit(item, isInConstraint));
       if (typeof value !== "object" || value === null) return value;
       const object = value as Schema.JsonObject;
+      const isConstraint = isInConstraint || object.btType === "BTMSketchConstraint-2";
       const visited = Object.fromEntries(
-        Object.entries(object).map(([key, item]) => [key, visit(item)]),
+        Object.entries(object).map(([key, item]) => [key, visit(item, isConstraint)]),
       );
       const ids = object.deterministicIds;
       const sentIds = Array.isArray(ids) && ids.length > 0;
       const query = object.queryString;
+
+      if (isConstraint && typeof query === "string" && query !== "") {
+        return {
+          ...visited,
+          // At worst Onshape keeps a node id it is given.
+          nodeId: object.nodeId ?? `M${nextHex()}`,
+          queryString: "",
+          queryStatement: null,
+          // The same geometry gets the same id, and `removeGeometry` can still find it by name.
+          deterministicIds: sentIds ? ids : [`J${query.replaceAll(/\W/g, "")}`],
+        };
+      }
 
       // A pick by id alone gets a query of its own, except in a sketch.
       if (sentIds && (typeof query !== "string" || query === "")) {
@@ -155,7 +169,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         deterministicIds: sentIds ? ids : [`J${nextHex()}`],
       };
     };
-    return { ...(visit(feature) as Schema.JsonObject), nodeId: `M${nextHex()}` };
+    return { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
   };
 
   /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */
@@ -237,7 +251,19 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
       const suppressed = theirs.suppressed !== origin.suppressed ? theirs : ours;
       const { name } = theirs.name !== origin.name ? theirs : ours;
-      return [{ ...ours, name, suppressed: suppressed.suppressed ?? false, parameters }];
+      const drawing = ["entities", "constraints"].flatMap((key) => {
+        const value = text(theirs[key]) !== text(origin[key]) ? theirs[key] : ours[key];
+        return value === undefined ? [] : [[key, value] as const];
+      });
+      return [
+        {
+          ...ours,
+          ...Object.fromEntries(drawing),
+          name,
+          suppressed: suppressed.suppressed ?? false,
+          parameters,
+        },
+      ];
     });
     branch.studio.features.forEach((feature, index) => {
       if (find(branch.origin, feature.featureId) || find(main, feature.featureId)) return;

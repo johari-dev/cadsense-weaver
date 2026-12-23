@@ -13,12 +13,14 @@ import {
   type CadDraft,
   CadRequestError,
   OnshapeBlockedError,
+  type OnshapeCall,
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeSignedOutError,
   OnshapeUserId,
+  type OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -40,6 +42,7 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
+import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
   isAskWhy,
@@ -403,6 +406,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       };
     },
     sync: () => importMain(draft.revision + 1),
+    /** A sync that found only new node ids in main. The mirror then keeps the base it has. */
+    syncNodeIdsOnly: () => {
+      const source = { ...draft.manifest.source, microversionId: onshape.main().microversion };
+      draft = { ...draft, manifest: { ...draft.manifest, source } };
+    },
     /** As if the last sync had read a list without ids. */
     forgetIds: () => {
       const baseFeatures = draft.baseFeatures.map((one) =>
@@ -920,7 +928,17 @@ for (const isFirst of [true, false]) {
         yield* world.apply;
         assert.deepEqual((yield* world.settled).state, {
           _tag: "failed",
-          failure: { _tag: "stopped", reason: "unexpected-result" },
+          failure: {
+            _tag: "stopped",
+            reason: "unexpected-result",
+            mismatch: {
+              featureId: OnshapeFeatureId.make("ById"),
+              name: "By id",
+              field: "parameters.entities.queries.0.deterministicIds.0",
+              expected: "JB",
+              actual: "JA",
+            },
+          },
         });
       }),
     [...plate, pickedById("JA")],
@@ -928,7 +946,7 @@ for (const isFirst of [true, false]) {
 }
 
 scenario(
-  "R9 a pick by id that was cut off is sent again only if it did not land",
+  "R9 a pick by id that was cut off is sent again, whether or not it landed",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -940,7 +958,10 @@ scenario(
       }
       yield* world.apply;
       assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-      assert.strictEqual(onshape.calls.filter(isUpdate).length, 2);
+      assert.strictEqual(onshape.calls.filter(isUpdate).length, 3);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.include(JSON.stringify(onshape.main().studio.features.at(-1)), "made from JB");
     }),
   [...plate, pickedById("JA")],
 );
@@ -1467,7 +1488,17 @@ scenario("R1 a 200 that changed nothing is caught by reading the branch", (world
     const { state } = yield* world.settled;
     assert.deepEqual(state, {
       _tag: "failed",
-      failure: { _tag: "stopped", reason: "unexpected-result" },
+      failure: {
+        _tag: "stopped",
+        reason: "unexpected-result",
+        mismatch: {
+          featureId: OnshapeFeatureId.make("Fillet"),
+          name: "Fillet 1",
+          field: "parameters.radius.expression",
+          expected: "4 mm",
+          actual: "3 mm",
+        },
+      },
     });
   }),
 );
@@ -2029,7 +2060,15 @@ scenario("R9 R1 a lost edit is not confused with someone else's edit of the same
     yield* world.apply;
     assert.deepEqual((yield* world.settled).state, {
       _tag: "failed",
-      failure: { _tag: "stopped", reason: "branch-changed" },
+      failure: {
+        _tag: "stopped",
+        reason: "branch-changed",
+        mismatch: {
+          featureId: OnshapeFeatureId.make("Fillet"),
+          name: "Fillet 1",
+          field: "parameters.radius",
+        },
+      },
     });
   }),
 );
@@ -2049,7 +2088,15 @@ scenario("R1 someone edits an untouched feature on the branch before the check",
     yield* world.apply;
     assert.deepEqual((yield* world.settled).state, {
       _tag: "failed",
-      failure: { _tag: "stopped", reason: "unexpected-result" },
+      failure: {
+        _tag: "stopped",
+        reason: "unexpected-result",
+        mismatch: {
+          featureId: OnshapeFeatureId.make("Boss"),
+          name: "Boss",
+          field: "parameters.depth",
+        },
+      },
     });
   }),
 );
@@ -2304,7 +2351,11 @@ scenario("R9 someone edits the branch while Apply is cut off", (world) =>
     yield* world.apply;
     assert.deepEqual((yield* world.settled).state, {
       _tag: "failed",
-      failure: { _tag: "stopped", reason: "branch-changed" },
+      failure: {
+        _tag: "stopped",
+        reason: "branch-changed",
+        mismatch: { featureId: OnshapeFeatureId.make("Sketch"), name: "Sketch 1", field: null },
+      },
     });
   }),
 );
@@ -2593,10 +2644,13 @@ scenario("R1 a new feature that arrives twice is caught", (world) =>
     world.change(everyKind);
     world.onshape.interfere({ on: isAdd, twice: true });
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, {
-      _tag: "failed",
-      failure: { _tag: "stopped", reason: "unexpected-result" },
-    });
+    const { state } = yield* world.settled;
+    if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+    const { reason, mismatch } = state.failure;
+    assert.deepEqual(
+      [reason, mismatch?.name, mismatch?.field],
+      ["unexpected-result", "Pocket", null],
+    );
   }),
 );
 
@@ -2953,6 +3007,504 @@ scenario("M9 an answer from another API version stops the batch", (world) =>
     const { state } = yield* world.settled;
     assert.strictEqual(state._tag, "failed");
     assert.isFalse(world.onshape.calls.some(isUpdate));
+  }),
+);
+
+// An agent's hole, as real Onshape stored it: a variable in the middle, a sketch that dimensions the
+// hole's point from the bore, and the hole. Both of the sketch's references lost their query.
+
+const partBefore = recordedHole.start.map((one) => decodeFeature(one));
+const agentHole: Change = (features) =>
+  recordedHole.operations.reduce(
+    (now, { afterFeatureId, feature: added }) =>
+      addAfter(afterFeatureId, decodeFeature(added))(now),
+    features,
+  );
+/** The stand-in does not know every kind of geometry in the recorded part. */
+const everythingRebuilds = (onshape: World["onshape"]) =>
+  [...recordedHole.start, ...recordedHole.added].forEach(({ name }) =>
+    onshape.forceState(name, "OK"),
+  );
+const changeFeature =
+  (name: string, from: string | RegExp, to: string): Change =>
+  (features) =>
+    features.map((one) => {
+      if (one.name !== name) return one;
+      const before = JSON.stringify(one);
+      const after = before.replace(from, to);
+      assert.notStrictEqual(after, before, "the recording does not have this");
+      return decodeFeature(JSON.parse(after));
+    });
+const sizesOf = (features: ReadonlyArray<OnshapeFeature>) =>
+  ["25 mm", "30 mm"].filter((size) => JSON.stringify(features).includes(`"${size}"`));
+
+/** Reads of the branch answer what real Onshape stored, with the stand-in's ids for the new features. */
+const answerRecorded = (onshape: World["onshape"], change: Change, isRolledToEnd: boolean) =>
+  onshape.interfere({
+    on: (call) => isAdd(call) && JSON.stringify(call).includes('"Side hole"'),
+    after: Effect.sync(() => {
+      const [branch] = onshape.branches();
+      const inBranch = branch!.studio.features;
+      const withBranchIds = (json: string) =>
+        recordedHole.added.reduce(
+          (text, { featureId, name }) =>
+            text.replaceAll(featureId, inBranch.find((one) => one.name === name)!.featureId),
+          json,
+        );
+      const added = recordedHole.added.map((one) =>
+        decodeFeature(JSON.parse(withBranchIds(JSON.stringify(one)))),
+      );
+      const features = change(
+        inBranch.map((one) => added.find(({ featureId }) => featureId === one.featureId) ?? one),
+      );
+      onshape.interfere({
+        on: isListRead,
+        answer: {
+          status: 200,
+          headers: { "x-api-version": "v17" },
+          body: {
+            features,
+            rollbackIndex: isRolledToEnd ? features.length : 1,
+            isComplete: true,
+            featureStates: Object.fromEntries(
+              features.map(({ featureId }) => [
+                featureId,
+                { featureStatus: "OK", inactive: false },
+              ]),
+            ),
+            sourceMicroversion: branch!.microversion,
+          },
+        },
+      });
+    }),
+  });
+
+scenario(
+  "U1 an agent's hole passes the check as real Onshape stored it",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(agentHole);
+      answerRecorded(world.onshape, (same) => same, true);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+const constraint = "constraints.alignBore.parameters.externalSecond.queries.0";
+const realDifferences: ReadonlyArray<{
+  readonly title: string;
+  readonly change: Change;
+  /** Null where a whole feature is out of place. */
+  readonly at: readonly [name: string, field: string | null];
+}> = [
+  {
+    title: "a constraint's reference has no geometry",
+    change: changeFeature("Side hole point", '"deterministicIds":["IR"]', '"deterministicIds":[]'),
+    at: ["Side hole point", `${constraint}.queryString`],
+  },
+  {
+    title: "a constraint's reference came back with another query",
+    change: changeFeature(
+      "Side hole point",
+      '"queryString":"","queryStatement":null,"deterministicIds":["IR"]',
+      '"queryString":"query=qNothing();","queryStatement":null,"deterministicIds":["IR"]',
+    ),
+    at: ["Side hole point", `${constraint}.queryString`],
+  },
+  {
+    title: "a query is gone outside a constraint",
+    change: changeFeature(
+      "Side hole point",
+      /"queryString":"query=(?:[^"\\]|\\.)+"/,
+      '"queryString":""',
+    ),
+    at: ["Side hole point", "parameters.sketchPlane.queries.0.queryString"],
+  },
+  {
+    title: "a pick is there twice",
+    change: changeFeature("Side hole point", /"queries":\[(\{[^{}]*\})\]/, '"queries":[$1,$1]'),
+    at: ["Side hole point", "constraints.alignBore.parameters.externalSecond.queries"],
+  },
+  {
+    title: "a dimension has another value",
+    change: changeFeature("Side hole point", '"25 mm"', '"20 mm"'),
+    at: ["Side hole point", "constraints.boreOffset.parameters.length.expression"],
+  },
+  {
+    title: "a choice has another value",
+    change: changeFeature("Side hole", '"THROUGH"', '"BLIND"'),
+    at: ["Side hole", "parameters.endStyleV2.value"],
+  },
+  {
+    title: "an input is missing",
+    change: (features) =>
+      features.map((one) =>
+        one.name === "Side hole" && Array.isArray(one.parameters)
+          ? { ...one, parameters: one.parameters.slice(0, -1) }
+          : one,
+      ),
+    at: ["Side hole", "parameters"],
+  },
+  {
+    title: "a feature is in another place",
+    change: (features) => [...features.slice(0, -2), features.at(-1)!, features.at(-2)!],
+    at: ["Side hole point", null],
+  },
+  {
+    title: "an untouched feature changed",
+    change: changeFeature("Corner fillet", '"suppressed":false', '"suppressed":true'),
+    at: ["Corner fillet", "suppressed"],
+  },
+];
+for (const { title, change, at } of realDifferences) {
+  scenario(
+    `R1 the check of an agent's hole names the difference: ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(agentHole);
+        answerRecorded(world.onshape, change, true);
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+        assert.strictEqual(state.failure.reason, "unexpected-result");
+        const { mismatch } = state.failure;
+        assert.deepEqual([mismatch?.name, mismatch?.field], [...at]);
+        yield* world.restart;
+        assert.deepEqual((yield* world.read)!.state, state, "a restart keeps the explanation");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "R1 the bar is in the wrong place after an agent's hole",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(agentHole);
+      answerRecorded(world.onshape, (same) => same, false);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "unexpected-result" },
+      });
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+scenario(
+  "U1 M3 an agent's hole is merged and synced, and its sketch can be edited after main moved",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      const sketch = onshape.main().studio.features.find(({ name }) => name === "Side hole point");
+      assert.notInclude(JSON.stringify(sketch?.constraints), "query=", "stored as Onshape does");
+      assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+
+      world.change(changeFeature("Side hole point", '"25 mm"', '"30 mm"'));
+      onshape.edit(
+        onshape.mainId,
+        "Side hole to 6 mm",
+        changeFeature("Side hole", '"5 mm"', '"6 mm"'),
+      );
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      const { features } = onshape.main().studio;
+      assert.deepEqual(sizesOf(features.filter(({ name }) => name === "Side hole point")), [
+        "30 mm",
+      ]);
+      assert.include(JSON.stringify(features.find(({ name }) => name === "Side hole")), '"6 mm"');
+      assert.strictEqual(onshape.branches().length, 0);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+for (const lose of ["request", "answer"] as const) {
+  scenario(
+    `R9 an agent's sketch is cut off, and its ${lose} is what got lost`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        onshape.interfere({
+          on: (call) => isAdd(call) && JSON.stringify(call).includes('"Side hole point"'),
+          lose,
+        });
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "R15 an agent's constraint finds nothing, and Onshape says OK",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(agentHole);
+      world.onshape.removeGeometry("FO5J1NMFuyJMHAK_1");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") return assert.fail();
+      const [problem] = state.failure.problems;
+      assert.strictEqual(problem?.name, "Side hole point");
+      assert.strictEqual(problem?.parameterId, "externalSecond");
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+/** Rewrites the first reference among the recorded sketch's constraints, as an agent does: by query. */
+const pointAt = (query: string) =>
+  changeFeature(
+    "Side hole point",
+    '"queryString":""',
+    `"queryString":${JSON.stringify(`query=${query};`)}`,
+  );
+const originQuery = 'qCreatedBy(makeId("Origin"), EntityType.VERTEX)';
+const boreQuery =
+  'qBodyType(qCreatedBy(makeId("FO5J1NMFuyJMHAK_1"), EntityType.VERTEX), BodyType.POINT)';
+/** New node ids and nothing else. */
+const saveAgain = changeFeature("Side hole point", /"nodeId":"M/g, '"nodeId":"N');
+const isSketchUpdate = (call: OnshapeCall) =>
+  isUpdate(call) && JSON.stringify(call).includes('"Side hole point"');
+const sketchInMain = (world: World) =>
+  JSON.stringify(
+    world.onshape.main().studio.features.find(({ name }) => name === "Side hole point"),
+  );
+
+for (const [where, query] of [
+  ["elsewhere", originQuery],
+  ["at the same point", boreQuery],
+] as const) {
+  scenario(
+    `U1 an agent points an existing constraint ${where}, and it is merged`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(pointAt(query));
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.include(sketchInMain(world), `Jquery${query.replaceAll(/\W/g, "")}`);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "U1 a new constraint in an existing sketch costs no extra feature list",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      const dimension = recordedHole.operations
+        .flatMap(({ feature: one }) => one.constraints ?? [])
+        .find(({ entityId }) => entityId === "boreOffset");
+      const copy = JSON.stringify(dimension).replace('"boreOffset"', '"another"');
+      world.change(changeFeature("Side hole point", '"constraints":[', `"constraints":[${copy},`));
+      const before = onshape.calls.filter(isListRead).length;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.include(sketchInMain(world), '"another"');
+      assert.strictEqual(onshape.calls.filter(isListRead).length - before, 2);
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+const ignoredRepicks: ReadonlyArray<
+  readonly [title: string, inBranch: (world: World, branch: OnshapeWorkspaceId) => void]
+> = [
+  ["ignores it", () => undefined],
+  ["ignores it, while its ids change", ({ onshape }) => onshape.renumberIds("Side hole point")],
+  [
+    "stores only the other half of the edit",
+    ({ onshape }, branch) =>
+      onshape.edit(branch, "half the edit", changeFeature("Side hole point", '"25 mm"', '"30 mm"')),
+  ],
+];
+for (const [title, inBranch] of ignoredRepicks) {
+  scenario(
+    `R1 an agent points an existing constraint elsewhere, and Onshape ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(pointAt(originQuery));
+        const isHalf = title.includes("half");
+        if (isHalf) world.change(changeFeature("Side hole point", '"25 mm"', '"30 mm"'));
+        onshape.interfere({
+          on: isSketchUpdate,
+          answer: { status: 200, body: {} },
+          after: Effect.sync(() => onshape.branches().forEach(({ id }) => inBranch(world, id))),
+        });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+        assert.strictEqual(state.failure.reason, "unexpected-result");
+        assert.strictEqual(state.failure.mismatch?.field, `${constraint}.queryString`);
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+for (const lose of ["request", "answer"] as const) {
+  scenario(
+    `L1 R9 a constraint is pointed elsewhere, its ids change, and the ${lose} is lost`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(all(changeFeature("#width", '"80 mm"', '"90 mm"'), pointAt(originQuery)));
+        onshape.interfere({
+          on: isUpdate,
+          after: Effect.sync(() => onshape.renumberIds("Side hole point")),
+        });
+        onshape.interfere({ on: isSketchUpdate, lose });
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.include(sketchInMain(world), "Origin", "the edit was lost");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+for (const [isLost, namesConstraint] of [
+  [true, true],
+  [false, true],
+  [false, false],
+]) {
+  scenario(
+    `L1 a constraint ${namesConstraint ? "" : "without its id "}synced with old node ids is pointed elsewhere, and the update is ${isLost ? "lost" : "ignored"}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        onshape.edit(onshape.mainId, "saves the sketch again", saveAgain);
+        world.syncNodeIdsOnly();
+        world.change(pointAt(originQuery));
+        if (!namesConstraint) {
+          world.change(changeFeature("Side hole point", '"entityId":"alignBore",', ""));
+        }
+        onshape.interfere({
+          on: isSketchUpdate,
+          ...(isLost ? { lose: "request" } : { answer: { status: 200, body: {} } }),
+        });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isLost) {
+          if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+          const field = `${constraint}.queryString`;
+          return assert.strictEqual(
+            state.failure.mismatch?.field,
+            namesConstraint ? field : field.replace("alignBore", "0"),
+          );
+        }
+        assert.strictEqual(state._tag, "interrupted");
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.include(sketchInMain(world), "Origin", "the edit was lost");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+const savesOnBranch: ReadonlyArray<readonly [title: string, change: Change]> = [
+  ["without changing it", saveAgain],
+  [
+    "and a last digit changes",
+    all(saveAgain, changeFeature("Side hole point", '"x":0.025', '"x":0.025000000000000005')),
+  ],
+  [
+    "with half of the same edit",
+    all(saveAgain, changeFeature("Side hole point", '"25 mm"', '"30 mm"')),
+  ],
+];
+for (const [title, change] of savesOnBranch) {
+  scenario(
+    `L1 the update is lost, and someone saves the sketch on the branch ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(agentHole);
+        yield* applyAndMerge(world);
+        world.change(pointAt(originQuery));
+        if (title.includes("half")) {
+          world.change(changeFeature("Side hole point", '"25 mm"', '"30 mm"'));
+        }
+        onshape.interfere({ on: isSketchUpdate, lose: "request" });
+        yield* world.apply;
+        const { branchWorkspaceId } = yield* world.settled;
+        onshape.edit(branchWorkspaceId!, "saves the sketch again", change);
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.include(sketchInMain(world), "Origin", "the edit was lost");
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
+
+scenario(
+  "M4 someone edits the branch before its first list arrives",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      world.change(pointAt(originQuery));
+      onshape.interfere({ on: isListRead, lose: "request" });
+      yield* world.apply;
+      const { branchWorkspaceId } = yield* world.settled;
+      onshape.edit(
+        branchWorkspaceId!,
+        "Side hole to 6 mm",
+        changeFeature("Side hole", '"5 mm"', '"6 mm"'),
+      );
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "branch-changed" },
+      });
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+scenario("R1 a cut-off edit that landed is not blamed for what someone else changed", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Vheight", "lengthValue", "35 mm"));
+    onshape.interfere({ on: isUpdate, lose: "answer" });
+    yield* world.apply;
+    const { branchWorkspaceId } = yield* world.settled;
+    onshape.edit(branchWorkspaceId!, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: {
+        _tag: "stopped",
+        reason: "branch-changed",
+        mismatch: {
+          featureId: OnshapeFeatureId.make("Boss"),
+          name: "Boss",
+          field: "parameters.depth",
+        },
+      },
+    });
   }),
 );
 
