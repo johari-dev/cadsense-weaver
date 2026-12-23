@@ -64,7 +64,9 @@ export interface PickOptions {
  *
  * By default it names the feature, as an agent would: a plane or the origin, a sketch's curves,
  * points and only region, and the end faces of an extrude that added material. If a later size cuts
- * what it names in pieces, it names them all, in Onshape too.
+ * what it names in pieces, it names those that are left, and if the extrude gets another end (a
+ * hole's circle that moves out of the profile), that one too. That's how std
+ * describes these queries.
  *
  * With `saved` it's what Onshape saves for a pick (PickQuery.ts reads these): also the sides and
  * edges an extrude or revolve made from sketch curves, and the edges its boolean left where it met a
