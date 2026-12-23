@@ -56,6 +56,7 @@ const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => strin
   const entitiesOf = entitiesByBody(geometry);
   const edges = new Map<string, TessellatedEdges>();
   const faceFeatureIds: Record<string, ReadonlyArray<OnshapeFeatureId>> = {};
+  const solidParts: Record<string, boolean> = {};
 
   const bodies = meshes.map(({ bodyId, groups, outline }): TessellatedBody => {
     const owned = entitiesOf(bodyId);
@@ -72,7 +73,9 @@ const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => strin
       faceEnds[face]! += faceEnds[face - 1]!;
     }
     edges.set(bodyId, linesOf(owned.EDGE, outline));
-    const maker = geometry.entities.get(bodyId)?.createdBy[0] ?? "";
+    const body = geometry.entities.get(bodyId);
+    solidParts[bodyId] = body?.bodyType === "SOLID";
+    const maker = body?.createdBy[0] ?? "";
     return {
       id: bodyId,
       name: nameOf(maker),
@@ -84,7 +87,7 @@ const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => strin
       faceEnds,
     };
   });
-  const details: ModelDetails = { partColors: {}, faceFeatureIds };
+  const details: ModelDetails = { partColors: {}, solidParts, faceFeatureIds };
   return writeModelFile(bodies, edges, details);
 };
 

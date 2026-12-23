@@ -50,7 +50,11 @@ function parts(bodies: ReadonlyArray<Flat>) {
     edges.set(flat.id, lines);
     return body;
   });
-  const file = writeModelFile(tessellated, edges, { partColors: {}, faceFeatureIds: {} });
+  const file = writeModelFile(tessellated, edges, {
+    partColors: {},
+    solidParts: {},
+    faceFeatureIds: {},
+  });
   const length = new DataView(file.buffer).getUint32(4, true);
   const header = JSON.parse(new TextDecoder().decode(file.subarray(8, 8 + length))) as {
     readonly parts: ReadonlyArray<{ readonly mesh: number; readonly edgeIds: Array<string> }>;

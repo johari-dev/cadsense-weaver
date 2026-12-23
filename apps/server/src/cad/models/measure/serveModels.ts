@@ -61,6 +61,7 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
       facesGlb,
       edgesJson,
       partColors: new Map(),
+      solidParts: new Map(),
       faceFeatureIds: new Map(),
     });
     if (file === null) return yield* Effect.die("The model has no parts.");
@@ -95,7 +96,7 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
     return NodeFS.statSync(modelPath).size;
   });
   const { bodies, edges } = robotBodies();
-  const details = { partColors: {}, faceFeatureIds: {} };
+  const details = { partColors: {}, solidParts: {}, faceFeatureIds: {} };
   const robot = addCopies(writeModelFile(bodies, edges, details));
   const robotBytes = yield* place("robot-1", robot);
   // Otherwise the same model with padding, which makes it another file.

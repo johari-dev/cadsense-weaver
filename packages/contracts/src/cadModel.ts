@@ -40,6 +40,8 @@ export const CadPart = Schema.Struct({
   /** Column-major 4x4. Rotation and translation only, so mirrored parts need a mesh of their own. */
   transform: Schema.Array(Schema.Finite).check(Schema.isMinLength(16), Schema.isMaxLength(16)),
   color: CadColor,
+  /** Whether the body encloses a volume, unlike a surface. Left out when unknown. */
+  isSolid: Schema.optionalKey(Schema.Boolean),
   /** Faces painted differently from the part, by position in `faceIds`. */
   faceColors: Schema.Array(Schema.Struct({ face: NonNegativeInt, color: CadColor })),
   /**
