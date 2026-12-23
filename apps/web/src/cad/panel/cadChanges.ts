@@ -45,8 +45,8 @@ export function lengthUnit(features: ReadonlyArray<OnshapeFeature>): "in" | "mm"
   let inches = 0;
   let metric = 0;
   for (const { expression } of features.flatMap((feature) => sizesOf(feature).sizes)) {
-    if (/\d\.?\s*\*?\s*(?:in|inch|inches|ft|foot|feet)\b/.test(expression)) inches += 1;
-    else if (/\d\.?\s*\*?\s*(?:mm|cm|m|(?:milli|centi)?meters?)\b/.test(expression)) metric += 1;
+    if (/\d[.\s)]*\*?\s*(?:in|inch|inches|ft|foot|feet)\b/.test(expression)) inches += 1;
+    else if (/\d[.\s)]*\*?\s*(?:mm|cm|m|(?:milli|centi)?meters?)\b/.test(expression)) metric += 1;
   }
   return inches > metric ? "in" : "mm";
 }
