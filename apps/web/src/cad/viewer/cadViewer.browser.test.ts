@@ -888,23 +888,25 @@ it("draws only a soft black shadow around the model, and nothing else", async ()
 });
 
 it("outlines a black part, which a dark panel would swallow, and no other", async () => {
-  const BLACK: CadColor = [18, 18, 20, 255];
-  /** The brightest a color's weakest channel gets just left of the first cube, which tells gray from red. */
-  const beside = async (color: CadColor) => {
+  /** How many pixels at the border of a cube are light gray, as only the outline is there. */
+  const outlined = async (color: CadColor, camera: CadCamera) => {
     using opened = await openCubes([{ ...THREE_CUBES[0]!, color }]);
-    const { canvas } = opened.viewer;
-    const data = pixels(canvas, canvas.width, canvas.height);
-    const left = (200 - 0.005 * PIXELS_PER_METER) * (canvas.width / 400);
-    const row = (canvas.height / 2) * canvas.width;
-    return Math.max(
-      ...Array.from({ length: 5 }, (_, i) => {
-        const at = (row + Math.round(left) - 4 + i) * 4;
-        return Math.min(...data.slice(at, at + 3));
-      }),
-    );
+    const { viewer } = opened;
+    await viewer.show("cubes", camera);
+    const { width, height } = viewer.canvas;
+    const data = pixels(viewer.canvas, width, height);
+    return Array.from({ length: width * height }, (_, i) => data.slice(i * 4, i * 4 + 4)).filter(
+      ([red, green, blue, alpha]) =>
+        alpha! < 250 &&
+        Math.min(red!, green!, blue!) > 100 &&
+        Math.max(red!, green!, blue!) - Math.min(red!, green!, blue!) < 40,
+    ).length;
   };
-  expect(await beside(BLACK)).toBeGreaterThan(60);
-  expect(await beside(RED)).toBeLessThan(40);
+  const fromBelow = { ...FRONT_CAMERA, azimuth: -1, elevation: -0.5 };
+  expect(await outlined([18, 18, 20, 255], FRONT_CAMERA)).toBeGreaterThan(50);
+  // Poorly lit, and so small that there is little more of it than the lines on its edges.
+  expect(await outlined([150, 0, 0, 255], fromBelow)).toBe(0);
+  expect(await outlined(RED, { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 30 })).toBe(0);
 });
 
 it("switches to another version of a model without moving the view or going blank", async () => {

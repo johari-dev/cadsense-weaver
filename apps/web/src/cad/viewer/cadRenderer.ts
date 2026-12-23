@@ -193,6 +193,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const buffers = (
       [
         [gl.RGBA8, gl.COLOR_ATTACHMENT0],
+        [gl.RG8, gl.COLOR_ATTACHMENT1],
         [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT],
       ] as const
     ).map(([format, attachment]) => {
@@ -204,14 +205,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     });
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     const picture = texture(width, height, gl.RGBA8);
+    const darkness = texture(width, height, gl.RG8);
     const depth = texture(width, height, gl.DEPTH_COMPONENT24);
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
     const flat = framebuffer(picture, depth);
+    const flatDarkness = framebuffer(darkness, null);
     const occlusionBuffers = occlusion.map((each) => framebuffer(each, null));
     const free = () => {
       for (const each of buffers) gl.deleteRenderbuffer(each);
-      for (const each of [picture, depth, ...occlusion]) gl.deleteTexture(each);
-      for (const each of [multisampled, flat, ...occlusionBuffers]) gl.deleteFramebuffer(each);
+      for (const each of [picture, darkness, depth, ...occlusion]) gl.deleteTexture(each);
+      for (const each of [multisampled, flat, flatDarkness, ...occlusionBuffers])
+        gl.deleteFramebuffer(each);
     };
     checkMemory(free);
     return {
@@ -221,7 +225,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       halfHeight,
       multisampled,
       flat,
+      flatDarkness,
       picture,
+      darkness,
       depth,
       occlusion,
       occlusionBuffers,
@@ -792,6 +798,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { eye, floorRadius, near, far, matrix } = lookAt(model, bounds, camera, aspect);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
+    // Only solid surfaces say how dark they are.
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.depthMask(true);
@@ -828,6 +836,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.uniform1f(surface("faceState"), 0);
     };
     drawFaces(false);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
 
     if (CAD_LOOK.floor && eye[2] > bounds.floor) {
       const at = use("floor");
@@ -887,6 +896,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const area = [0, 0, width, height] as const;
     const planes = gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT;
     gl.blitFramebuffer(...area, ...area, planes, gl.NEAREST);
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.flatDarkness);
+    gl.blitFramebuffer(...area, ...area, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
 
     gl.bindVertexArray(empty);
     gl.viewport(0, 0, targets.halfWidth, targets.halfHeight);
@@ -914,8 +927,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     bindTexture(0, targets.picture, finish("picture"));
     bindTexture(1, targets.depth, finish("depthMap"));
     bindTexture(2, targets.occlusion[0]!, finish("occlusion"));
+    bindTexture(3, targets.darkness, finish("darkness"));
     gl.uniform2f(finish("range"), near, far);
-    gl.uniform1f(finish("rimWidth"), CAD_LOOK.rim.width * ratio);
+    gl.uniform1f(finish("rimWidth"), Math.max(1, CAD_LOOK.rim.width * ratio));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

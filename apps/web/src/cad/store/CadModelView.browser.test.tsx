@@ -31,6 +31,7 @@ import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import { type CadModelPhase, type CadModelSlotProps, cadPanelSlots } from "../panel/slots";
 import { CadModelView } from "./CadModelView";
+import { createCadStills } from "./cadStills";
 import blockUrl from "./fixtures/block.cadm?url";
 
 // Failures these guard against: the panel is told a model is live while another is on screen, so it
@@ -288,6 +289,16 @@ it("shows the panel itself around the model, live or still, also after the theme
   await app.show();
   await vi.waitFor(() => expect(phases.at(-1)).toBe("live"), SLOW);
   await vi.waitFor(async () => expect(await savedStills()).toBeGreaterThan(before), SLOW);
+  // Read back from the disk, as after a restart: clear, with a shadow, around a solid model.
+  const saved = (await createCadStills().get(`${scopedThreadKey(thread)}:synced`))!.picture;
+  const copy = new OffscreenCanvas(saved.width, saved.height).getContext("2d")!;
+  copy.drawImage(saved, 0, 0);
+  const { data } = copy.getImageData(0, 0, saved.width, saved.height);
+  const alphas = new Set(data.filter((_, i) => i % 4 === 3));
+  expect(data[3]).toBe(0);
+  expect(alphas).toContain(255);
+  expect([...alphas].filter((alpha) => alpha > 5 && alpha < 50).length).toBeGreaterThan(20);
+
   const dark = await expectBlended();
   await act(() => void setAppearanceMode("light"));
   const light = await expectBlended();

@@ -140,9 +140,13 @@ in vec3 facing;
 in vec4 base;
 in float state;
 uniform vec3 eye;
-out vec4 result;
+layout(location = 0) out vec4 result;
+/** How dark the part's own color is, whatever light falls on it, and that there is a part. */
+layout(location = 1) out vec2 darkness;
 void main() {
   Material material = highlighted(surface(toLinear(base.rgb)), state);
+  vec3 own = toSrgb(material.color);
+  darkness = vec2(1.0 - smoothstep(0.15, 0.3, max(own.r, max(own.g, own.b))), 1.0);
   vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
   result = dithered(lit(material, world, n, v), base.a);
@@ -330,8 +334,9 @@ void main() {
 uniform sampler2D picture;
 uniform sampler2D depthMap;
 uniform sampler2D occlusion;
+uniform sampler2D darkness;
 uniform vec2 range;
-/** In pixels. */
+/** In pixels, at least one. */
 uniform float rimWidth;
 out vec4 result;
 /** The way to one of eight spots around a pixel, some rim widths away. */
@@ -348,17 +353,12 @@ float rim(ivec2 p, float covered) {
   // No shadow on the floor is this dense.
   beside = smoothstep(0.4, 1.0, beside);
   if (beside == 0.0) return 0.0;
-  // The part's color comes from further in, because the line on its silhouette is always dark. An
-  // average, so one more line does not make a part dark, nor one highlight make it bright.
-  float bright = 0.0, found = 0.0;
-  for (int i = 0; i < 16; i++) {
-    vec4 inside = texelFetch(picture, p + around(i, i < 8 ? 3.0 : 6.0), 0);
-    if (inside.a < 0.95) continue;
-    bright += max(inside.r, max(inside.g, inside.b));
-    found += 1.0;
-  }
-  if (found == 0.0) return 0.0;
-  return beside * (1.0 - smoothstep(0.12, 0.22, bright / found)) * (1.0 - covered) * ${float(look.rim.opacity)};
+  // Two steps in, because the line on a silhouette lies half outside the part.
+  vec2 found = vec2(0.0);
+  for (int i = 0; i < 16; i++)
+    found += texelFetch(darkness, p + around(i, i < 8 ? 1.0 : 2.0), 0).rg;
+  if (found.g == 0.0) return 0.0;
+  return beside * found.r / found.g * (1.0 - covered) * ${float(look.rim.opacity)};
 }
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
