@@ -8,6 +8,11 @@ import {
   type CadBatchInput,
   type CadDiscardInput,
   type CadMergeInput,
+  type CadMilestone,
+  CadMilestoneId,
+  type CadReadMilestoneInput,
+  type CadRestoreMilestoneInput,
+  type CadSaveMilestoneInput,
   type CadBatchState,
   type CadDraft,
   type CadDraftVersion,
@@ -193,6 +198,27 @@ const versionOf = (draft: CadDraft, undoTo: number | null): CadDraftVersion => (
   workingFeatures: draft.workingFeatures,
 });
 
+type SavedMilestone = CadMilestone & Pick<CadDraft, "workingFeatures">;
+
+/** A draft someone kept, by default one with only the first change. */
+export const milestoneOf = (
+  name: string | null,
+  draftRevision: number,
+  fields: Partial<SavedMilestone> = {},
+): SavedMilestone => ({
+  milestoneId: CadMilestoneId.make(`milestone-${draftRevision}`),
+  name,
+  author: "agent",
+  savedAt: "2026-03-17T19:12:28.000Z",
+  draftRevision,
+  source,
+  partStudio: "Gearbox plate",
+  featureCount: BASE.length,
+  canRestore: true,
+  workingFeatures: applyOperations(BASE, CHANGES.slice(0, 1)),
+  ...fields,
+});
+
 export interface CadWorld {
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
@@ -200,6 +226,8 @@ export interface CadWorld {
   readonly batch: CadBatch | null;
   /** What this computer made of the draft. Null on a server that cannot rebuild one. */
   readonly rebuild: CadLocalRebuild | null;
+  /** Null when the server cannot read them. */
+  readonly milestones: ReadonlyArray<SavedMilestone> | null;
 }
 
 type OnshapeWork =
@@ -231,6 +259,7 @@ const EMPTY: CadWorld = {
   syncing: false,
   batch: null,
   rebuild: null,
+  milestones: [],
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -254,6 +283,28 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     const { batch } = SubscriptionRef.getUnsafe(world);
     return batch === null ? Effect.die("no batch") : Effect.succeed(batch);
   });
+  /** After a moment, as from a real server: a button must keep the focus until the answer. */
+  const draftAt = (revision: number) =>
+    Effect.suspend(() => {
+      const { draft } = SubscriptionRef.getUnsafe(world);
+      return draft?.revision === revision && !refusesSaves
+        ? Effect.succeed(draft)
+        : Effect.fail(new CadRequestError({ reason: "draft-changed" }));
+    }).pipe(Effect.delay("100 millis"));
+  const findMilestone = (milestoneId: CadMilestoneId) =>
+    Effect.suspend(() => {
+      const found = SubscriptionRef.getUnsafe(world).milestones?.find(
+        (one) => one.milestoneId === milestoneId,
+      );
+      return found
+        ? Effect.succeed(found)
+        : Effect.fail(new CadRequestError({ reason: "unknown-milestone" }));
+    });
+  const keepMilestone = (saved: SavedMilestone) =>
+    SubscriptionRef.update(world, (state) => ({
+      ...state,
+      milestones: [...(state.milestones ?? []), saved],
+    }));
   const answers = [
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
     answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
@@ -295,6 +346,48 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
         return { revision: next.revision };
       }),
+    ),
+    answerRpc(CAD_WS_METHODS.subscribeMilestones, () =>
+      pick(({ milestones }) => milestones).pipe(
+        Stream.mapEffect((milestones) =>
+          milestones === null
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : Effect.succeed(milestones.map(({ workingFeatures: _, ...milestone }) => milestone)),
+        ),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.readMilestone, ({ milestoneId }: CadReadMilestoneInput) =>
+      findMilestone(milestoneId).pipe(
+        Effect.map(({ workingFeatures }) => ({ baseFeatures: BASE, workingFeatures })),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.saveMilestone, ({ revision, name }: CadSaveMilestoneInput) =>
+      Effect.gen(function* () {
+        const { workingFeatures } = yield* draftAt(revision);
+        const saved = milestoneOf(name, revision, { author: "user", workingFeatures });
+        yield* keepMilestone(saved);
+        const { workingFeatures: _, ...milestone } = saved;
+        return milestone;
+      }),
+    ),
+    answerRpc(
+      CAD_WS_METHODS.restoreMilestone,
+      ({ revision, milestoneId }: CadRestoreMilestoneInput) =>
+        Effect.gen(function* () {
+          const draft = yield* draftAt(revision);
+          const { workingFeatures } = yield* findMilestone(milestoneId);
+          yield* keepMilestone(
+            milestoneOf(null, revision, { author: "user", workingFeatures: draft.workingFeatures }),
+          );
+          const next: CadDraft = {
+            ...draft,
+            revision: revision + 1,
+            workingFeatures,
+            operations: draftOperations(draft.baseFeatures, workingFeatures),
+          };
+          yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
+          return { revision: next.revision };
+        }),
     ),
     answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
       work({ method: "import", input }, Effect.void),

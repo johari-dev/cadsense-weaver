@@ -49,6 +49,25 @@ export const cadEnvironment = {
     tag: CAD_WS_METHODS.readHistory,
     ...rereadOnNewRevision,
   }),
+  /** Oldest first, from every Part Studio this thread has had. */
+  milestones: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:milestones",
+    tag: CAD_WS_METHODS.subscribeMilestones,
+  }),
+  /** A milestone's features, which never change. */
+  milestone: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:milestone",
+    tag: CAD_WS_METHODS.readMilestone,
+    staleTimeMs: Number.POSITIVE_INFINITY,
+  }),
+  saveMilestone: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:save-milestone",
+    tag: CAD_WS_METHODS.saveMilestone,
+  }),
+  restoreMilestone: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:restore-milestone",
+    tag: CAD_WS_METHODS.restoreMilestone,
+  }),
   readDraftVersion: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:read-draft-version",
     tag: CAD_WS_METHODS.readDraftVersion,

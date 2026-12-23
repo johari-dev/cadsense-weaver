@@ -32,6 +32,7 @@ import {
   type CadShape,
   dismissalOf,
   hasBranches,
+  isOfPart,
   locksDraft,
   modelRevision,
   openingSource,
@@ -61,6 +62,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
+  // They are only in the row of shapes, and each edit makes the server read them again.
+  const milestonesQuery = useEnvironmentQuery(
+    rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
+  );
+  const [isMerging, setMerging] = useState(false);
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
@@ -130,14 +136,29 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       if (!isOnScreen) setHeld(null);
     };
     // A server that cannot rebuild a draft itself has nothing to put in the row.
+    const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const row =
-      rebuild !== null && (hasChanges || hasBranch) ? (
+      rebuild !== null &&
+      (hasChanges || hasBranch || milestones.length > 0 || milestonesQuery.error !== null) ? (
         <CadShapeRow
           key={threadKey}
           threadRef={threadRef}
           copy={copy}
           batch={batch}
           rebuild={rebuild}
+          milestones={milestones}
+          isMerging={isMerging}
+          milestonesProblem={
+            milestonesQuery.error === null ? null : (
+              <div className="flex flex-wrap items-center gap-2 px-1">
+                <p role="alert" className="text-destructive-foreground">
+                  <T>Your milestones could not be loaded.</T>{" "}
+                  {cadFailureText(milestonesQuery.failure, messages)}
+                </p>
+                <RetryButton onClick={milestonesQuery.refresh} />
+              </div>
+            )
+          }
           shapes={shapes}
           shown={source._tag}
           onShow={show}
@@ -165,6 +186,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             hasRow={row !== null}
             localResult={result}
             onCompare={hasBranch && row === null ? show : null}
+            onMerging={setMerging}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
@@ -351,6 +373,7 @@ function OpenedPartStudio(props: {
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
+  readonly onMerging: (isMerging: boolean) => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -376,6 +399,13 @@ function OpenedPartStudio(props: {
     null,
     DismissedBatch,
   );
+  const { onMerging } = props;
+  const isMerging = actions.pending === "merge";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the row of shapes is beside the model and must not change the draft under a merge, whose state comes from the server only later
+  useEffect(() => {
+    onMerging(isMerging);
+    return () => onMerging(false);
+  }, [isMerging, onMerging]);
   const [measuring, setMeasuring] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
@@ -483,7 +513,7 @@ function OpenedPartStudio(props: {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
-          readOnly={batch !== null && (actions.pending === "merge" || locksDraft(batch, draft))}
+          readOnly={batch !== null && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={
             <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />

@@ -57,7 +57,8 @@ export function CadChangeList(props: {
         const Icon = KIND_ICONS[change.kind];
         return (
           <li
-            key={change.featureId}
+            // A feature that changed place is deleted and added.
+            key={`${change.kind} ${change.featureId}`}
             className="flex min-h-7 items-center gap-2 px-3 py-1 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]"
           >
             <Icon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />

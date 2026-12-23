@@ -128,19 +128,22 @@ export function CadModelPicture(props: CadPictureSlotProps) {
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   /** What the canvas has a picture of, null when that is no longer the model it was asked for. */
   const [drawn, setDrawn] = useState<string | null>(null);
-  const draw = useEffectEvent((tile: ImageBitmap | null) => {
-    setDrawn(tile === null ? null : request);
+  const draw = (tile: ImageBitmap | null, of: string) => {
+    setDrawn(tile === null ? null : of);
     if (tile === null || canvas.current === null) return;
     canvas.current.width = tile.width;
     canvas.current.height = tile.height;
     canvas.current.getContext("2d")?.drawImage(tile, 0, 0);
     tile.close();
-  });
-  const watch = useEffectEvent(() =>
-    cadModels.watchTile({ environmentId, threadId }, props.source, revision, draw),
+  };
+  // A late tile belongs to the model it was asked for, not to the newest one.
+  const watch = useEffectEvent((of: string) =>
+    cadModels.watchTile({ environmentId, threadId }, props.source, revision, (tile) =>
+      draw(tile, of),
+    ),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- pictures are kept outside React, and the request names the model
-  useEffect(() => watch(), [request]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pictures are kept outside React, and the request names the model
+  useEffect(() => watch(request), [request]);
   return (
     <canvas
       ref={canvas}
