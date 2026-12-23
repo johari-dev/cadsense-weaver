@@ -32,9 +32,9 @@ export class CadMirror extends Context.Service<
     readonly listDraftVersions: (
       input: CadThreadInput,
     ) => Effect.Effect<ReadonlyArray<CadDraftVersionSummary>, CadLocalError>;
+    /** Only the app restores, so the new version's author is `user`. */
     readonly restoreDraftVersion: (
       input: CadRestoreDraftVersionInput,
-      author: CadDraftAuthor,
     ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
     readonly status: (input: CadThreadInput) => Stream.Stream<CadLocalCopyStatus, CadLocalError>;
   }

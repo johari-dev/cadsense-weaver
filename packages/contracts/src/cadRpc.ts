@@ -285,7 +285,7 @@ export const CadBatchRpcGroup = RpcGroup.make(
 
 /**
  * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
- * `checking`, and dropped once it is merged or discarded.
+ * `checking`, if it could be read at all, and dropped once the batch is merged or discarded.
  */
 const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
   payload: CadReadModelInput,

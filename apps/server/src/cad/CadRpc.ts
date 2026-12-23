@@ -28,7 +28,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
         [CAD_WS_METHODS.listDraftVersions]: (input) => mirror.listDraftVersions(input),
-        [CAD_WS_METHODS.restoreDraftVersion]: (input) => mirror.restoreDraftVersion(input, "user"),
+        [CAD_WS_METHODS.restoreDraftVersion]: (input) => mirror.restoreDraftVersion(input),
         [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
       }),
     ),
