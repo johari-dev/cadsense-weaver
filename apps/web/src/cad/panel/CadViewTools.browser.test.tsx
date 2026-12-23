@@ -4,7 +4,7 @@ import { CAD_WS_METHODS, type CadModelFile, type CadReadModelInput } from "@t3to
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -28,29 +28,46 @@ import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
 // unit, or stay after their model is gone; a click that measures also edits; the model stays pulled
-// apart where nothing can put it together.
+// apart where nothing can put it together; editing is not connected, so a size typed on the model
+// never reaches the draft.
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
 const thread = threadWithHistory("thread-tools", 1);
 const button = (name: string) => page.getByRole("button", { name });
+const plateDepth = page.getByRole("textbox", { name: "Plate Depth" });
 
 installFakeSocket();
+
+/** The block's file, with the feature "Plate" named as the maker of every face. */
+async function blockMadeByPlate() {
+  const file = await (await fetch(blockUrl)).arrayBuffer();
+  const start = 8 + new DataView(file).getUint32(4, true);
+  const header = JSON.parse(new TextDecoder().decode(file.slice(8, start)));
+  for (const part of header.parts) part.faceFeatureIds = part.faceIds.map(() => ["plate"]);
+  const text = JSON.stringify(header);
+  const json = new TextEncoder().encode(text.padEnd(Math.ceil(text.length / 4) * 4));
+  const lead = file.slice(0, 8);
+  new DataView(lead).setUint32(4, json.byteLength, true);
+  return new Blob([lead, json, file.slice(start)]);
+}
 
 /** The app on a block of 80 by 60 by 30 mm, with the real viewer and the real editing layer. */
 async function openBlock(width: number) {
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread]));
   const cad = stack.use(installFakeCad({ draft: draftOf([], 1) }));
-  const { size } = await (await fetch(blockUrl)).blob();
+  const block = await blockMadeByPlate();
+  const relativeUrl = URL.createObjectURL(block);
+  stack.defer(() => URL.revokeObjectURL(relativeUrl));
   stack.use(
     answerRpc(CAD_WS_METHODS.readModel, ({ source }: CadReadModelInput) =>
       Effect.succeed({
         modelId: source._tag,
         source,
         microversionId: SYNCED,
-        relativeUrl: blockUrl,
-        byteLength: size,
+        relativeUrl,
+        byteLength: block.size,
       } satisfies CadModelFile),
     ),
   );
@@ -116,13 +133,35 @@ it.each([
   await expect.element(measured, SLOW).toMatchTextContent(/7\.44 in²/);
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-measure-${label}.png` });
   // The click measured, so it did not open the face's sizes for editing too.
-  await expect.element(page.getByText(/Not known which feature made this/)).not.toBeInTheDocument();
+  await expect.element(plateDepth).not.toBeInTheDocument();
 
   await button("Measure").click();
   await expect.element(measured).not.toBeInTheDocument();
   await button("Views").click();
   await expect.element(page.getByRole("menuitem", { name: "Isometric" })).toBeVisible();
   await page.screenshot({ path: `__screenshots__/cad-panel/tools-views-${label}.png` });
+});
+
+it.each([
+  ["narrow", 380],
+  ["wide", 760],
+] as const)("types a size on the model and applies it, %s", async (label, width) => {
+  await using app = await openBlock(width);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  await userEvent.keyboard("0.25{Enter}");
+
+  await button("1 change").click();
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes).toMatchTextContent(/Plate.*0\.1875 in 0\.25 in/);
+  await expect.element(plateDepth).toHaveValue("0.25 in");
+  await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-size-${label}.png` });
+  await button("Apply").click();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 2 } }]);
 });
 
 it("shows sizes in the unit the Part Studio uses", async () => {

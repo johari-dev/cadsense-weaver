@@ -16,7 +16,9 @@ import {
   type CadLocalCopyStatus,
   type CadLocalError,
   type CadOperation,
+  CadRequestError,
   type CadSyncInput,
+  type CadUpdateDraftInput,
   OnshapeDocumentId,
   OnshapeElementId,
   type OnshapeFeature,
@@ -30,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { applyOperations } from "../src/cad/edit/cadFeatures";
 import { answerRpc } from "./fakeEnvironment";
 
 const id = (digit: string) => digit.repeat(24);
@@ -197,6 +200,22 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
     ),
     answerRpc(CAD_WS_METHODS.readHistory, () => Effect.succeed([])),
+    answerRpc(CAD_WS_METHODS.updateDraft, ({ revision, operations }: CadUpdateDraftInput) =>
+      Effect.gen(function* () {
+        const { draft } = yield* SubscriptionRef.get(world);
+        if (draft?.revision !== revision) {
+          return yield* new CadRequestError({ reason: "draft-changed" });
+        }
+        const next: CadDraft = {
+          ...draft,
+          revision: revision + 1,
+          workingFeatures: applyOperations(draft.workingFeatures, operations),
+          operations: [...draft.operations, ...operations],
+        };
+        yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
+        return { revision: next.revision };
+      }),
+    ),
     answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
       work({ method: "import", input }, Effect.void),
     ),
