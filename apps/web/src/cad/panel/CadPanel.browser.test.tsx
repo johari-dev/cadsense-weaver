@@ -604,11 +604,9 @@ it("offers neither Sync nor Apply for a part Onshape has never seen", async () =
   expect(cad.calls).toEqual([]);
 });
 
-// A new part. Failures these guard against: one can be started before anybody can see it; starting one
-// asks for a sign-in or drops a part unasked; it is sent without the click, somewhere else, or as an
-// older draft than the one on screen; a refusal loses the link or goes unexplained; the old place keeps
-// its branch; an unfinished batch of another part locks this one or passes for its shape; an answer that
-// never came passes for a yes; the keyboard's place is lost.
+// A new part. It must not start unasked or before anybody can see it, go anywhere without the click, to
+// another link or with edits the panel does not show, or leave a branch behind. A refusal or a lost answer
+// says so and keeps the link. A batch of another part stays apart. The keyboard keeps its place.
 
 // The app reads a draft again only for a new revision, so no two scenarios here may share one.
 const newPart = (revision: number, operations = CHANGES) => {
