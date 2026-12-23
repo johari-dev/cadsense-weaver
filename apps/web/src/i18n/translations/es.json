@@ -2429,6 +2429,115 @@
   "41641060bcd240e1": ["La búsqueda está limitada a ", ["count"], " caracteres."],
   "78d84dfb70888176": "Falló la solicitud al entorno.",
   "78a3c5c5e2ef4710": "Esta conexión no puede cambiar hilos ni proyectos.",
+  "6e9011b6403c3131": "Onshape no creó la rama temporal",
+  "c7d49a59ffcb6d97": "Onshape rechazó un cambio",
+  "c03f53e1fd69f1af": "Onshape no pudo comprobar los cambios",
+  "e7f3379a0027ad26": "Onshape rechazó la fusión",
+  "cc16bd014629c258": "Onshape no eliminó la rama temporal",
+  "50c9c58a16e62511": "Los cambios no se pudieron reconstruir",
+  "774362878616028a": [["name"], " no se pudo reconstruir"],
+  "3048e6f34e67028e": [["count"], " operaciones no se pudieron reconstruir"],
+  "3b875e4979a798c4": "Los cambios no se aplicaron",
+  "e8d8915a4fcaf776": "Comprobando en Onshape",
+  "d5f4d3f37dbe449a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conflicto con Onshape"],
+        "other": [["count"], " conflictos con Onshape"]
+      }
+    ]
+  ],
+  "cd5ecc149906cb2e": "Listo para fusionar",
+  "f76849bae0544ee1": "Fusionando en tu espacio de trabajo principal",
+  "dfad555b47820975": "Fusionado, aún sin comprobar",
+  "d60b6b409d88cae5": "Fusionado",
+  "efe729776443333a": ["Fusionado, pero ", ["name"], " ahora falla"],
+  "8cb9d607b9b00169": "Fusionado, pero algunas operaciones ahora fallan",
+  "aae3b11f604b07ac": "Se perdió el contacto durante la fusión",
+  "8ffce154133b6216": "Se perdió el contacto al aplicar",
+  "3cbc97f9fabbdbea": "Descartado",
+  "86915327e6ba860b": "Crear una rama temporal",
+  "e5f63f225c4e0bb1": ["Enviar cambios, ", ["sent"], " de ", ["total"]],
+  "df93f8f56248b1f3": "Reconstruir todas las operaciones",
+  "d988300118aca95b": "Operaciones con problemas",
+  "3fc5c982f4e884b2": "¿Eliminar la rama temporal?",
+  "b7c7035b1f232b87": "¿Volver a tu borrador?",
+  "d966b0ae7bd3b273": "Lo que se fusionó permanece en Onshape. La rama aún tiene tu versión de cada cambio, así que compáralas primero si algo no parece correcto.",
+  "df08b958e8a55894": "Tu borrador conserva los cambios, así que puedes editarlos y volver a aplicarlos. Tu espacio de trabajo principal no ha cambiado.",
+  "24894c6827082fb9": "Eliminar rama",
+  "2fbd421139ce3c29": "Volver",
+  "7f592dbf86d985e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fusionar ", ["count"], " cambio"],
+        "other": ["Fusionar ", ["count"], " cambios"]
+      }
+    ]
+  ],
+  "c48605b120b24f1f": "¿Fusionar en tu espacio de trabajo principal?",
+  "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
+  "351e448945b7d9a3": "Eliminar rama temporal",
+  "01221f0f8bc33c79": "Volver al borrador",
+  "db319a6f2f0a5ac9": [
+    "Estas operaciones no se pudieron reconstruir en Onshape tras los cambios del borrador: ",
+    ["names"],
+    ". Averigua por qué y corrige el borrador."
+  ],
+  "54aa046892677e0e": "Reintentar",
+  "2c0ba99068606e4d": [
+    "El borrador entra en conflicto con ediciones más recientes de Onshape en estas operaciones: ",
+    ["names"],
+    ". Ayúdame a resolverlo."
+  ],
+  "e1609479ef833e4e": "Conflictos",
+  "8da2cb2319c96a81": "Descartar",
+  "a7b54d86002d3d2f": [
+    "Tras la fusión, estas operaciones fallan en el espacio de trabajo principal de Onshape: ",
+    ["names"],
+    ". Averigua por qué y corrígelas en el borrador."
+  ],
+  "f615a29453a4740b": "Comprobar y continuar",
+  "0ee4ae0e083e1d07": "Tu espacio de trabajo principal no ha cambiado.",
+  "9262a0c62d753c7d": "Ya tenía este problema antes de tus cambios.",
+  "220dd709fd1254db": "Onshape no dio ningún motivo.",
+  "38a0133bac4562ca": "Lo causó otro cambio del borrador.",
+  "24042b75dca973e0": "Tú lo eliminaste y alguien lo editó en Onshape.",
+  "2a9613effdf7cc1f": "Tú lo editaste y alguien lo eliminó en Onshape.",
+  "7fd3732c01edb54b": [
+    "Ambos lados cambiaron ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "8defb90bbdad952e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " es ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " aquí y ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " en Onshape."
+  ],
+  "f47b3a43fabab92a": "Preguntar al agente",
+  "c247046823a09042": "Tu borrador tiene cambios más recientes que no forman parte de esto.",
+  "bb999959a731c504": "Las ediciones que se hagan ahora en el borrador no formarán parte de esto.",
+  "2f401109a37384f1": "Onshape ha cambiado desde tu última sincronización, así que tus cambios se aplicaron a su versión actual. Revísalo antes de fusionar.",
+  "c288675224089d43": "El borrador cambió después de esta comprobación. La fusión no incluye esos cambios más recientes y tu próxima sincronización los elimina. Para conservarlos, descarta y vuelve a aplicar.",
+  "4980b06457cbc3b8": "Comprobar qué pasó",
   "5c2718d4f7ef8bb4": "Falló la autenticación.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -3880,6 +3989,141 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Conectando…",
   "fb4516dffeebe159": "Terminado",
+  "87ad265aed249d1e": "El borrador ha cambiado desde entonces, así que esto no puede continuar. Vuelve a él y aplícalo de nuevo.",
+  "d31e8bf6d3330003": [
+    "Onshape no dio ningún motivo (código ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "ebdad1f4c4b54fc9": "Puedes descartar estos cambios cuando esto termine.",
+  "98c7d361d995c4d4": "Alguien cambió lo mismo en Onshape desde tu última sincronización.",
+  "7b123455d6de8716": "Vuelve a tu borrador, quita estos cambios y aplícalo de nuevo.",
+  "0d234fc2460e727b": "Todas las operaciones se reconstruyeron en la rama temporal.",
+  "848ee5fe869a3015": "Todas las operaciones se reconstruyeron, pero algunas tienen advertencias. Revísalas antes de fusionar.",
+  "cd6272a0bfd4b1bf": "Tus cambios no rompieron nada en la rama temporal.",
+  "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
+  "db2491c45e7d72ff": "Esto no se puede cancelar.",
+  "0f9163ebb5e8eca8": "Tu espacio de trabajo principal tiene los cambios. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
+  "88dc34e3e1d56f6b": "Todas las operaciones que funcionaban antes se siguen reconstruyendo.",
+  "7eee6d4e65d04cca": "Tu espacio de trabajo principal tiene los cambios y nada se rompió.",
+  "bf7fe2c2c97f3549": "Tu espacio de trabajo principal tiene los cambios. Corrígelos aquí y vuelve a aplicar, o restaura la versión anterior desde el historial del documento en Onshape.",
+  "b40eb841c52ffd48": "Puede que tu espacio de trabajo principal tenga los cambios o puede que no. Compruébalo antes de hacer cualquier otra cosa.",
+  "d16debbaee65e143": "Es posible que algunos cambios estén en la rama temporal.",
+  "f25315c0fa93b677": "Alguien guardó en Onshape justo antes de la fusión. Donde ambos cambiasteis lo mismo, solo se conservó una versión. Revísalo en Onshape.",
+  "c4fbc547ee87cc4c": "Elimina la rama temporal antes de volver a aplicar.",
+  "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",
+  "1df41176a3a54517": "Tu borrador tiene cambios más recientes que no están en Onshape. Al sincronizar se pierden.",
+  "09763c231b8c2625": ["Antes ", ["value"]],
+  "bdad1a43dd00bd8f": "Cambios",
+  "19d4b890532a5103": "Añadido",
+  "d6c8fad26b565faa": "Eliminado",
+  "9c39f79714e552f3": "Suprimido",
+  "de02d28b79b5c4bf": "Ya no suprimido",
+  "a71c2d05144ce7fe": "Otros ajustes cambiados",
+  "6e57dc3c1bf5c113": "No se pudo abrir el Part Studio.",
+  "1649c97966fd5933": "No se pudo sincronizar.",
+  "ee3c39fc7f90233e": "No se pudo aplicar.",
+  "ce0f9fc4dc271bdf": "No se pudo fusionar.",
+  "a5ead274d8d5e7cd": "No se pudo comprobar la fusión.",
+  "1b943196d2ee29f8": "No se pudo eliminar la rama temporal.",
+  "b2f7eb99ddad8e4d": "No se pudo abrir el panel de CAD",
+  "4dee5b05d907e4dd": ["CAD: ", ["name"]],
+  "3cd5655c19b9e56a": "CAD",
+  "b8b7e55e859d6fa6": "Weaver no puede acceder a Onshape aquí",
+  "c72fa6fca71a90b2": "Inicia sesión para abrir un Part Studio",
+  "389cde33ff35694b": "Inicias sesión en la propia página de Onshape, en un perfil de navegador aparte que los agentes no pueden abrir.",
+  "123244ed4f04afb6": "Abriendo el Part Studio",
+  "b0f1adb2d72f219f": "Abrir un Part Studio",
+  "eac3fdbd54f6745c": "Weaver lo está leyendo de Onshape.",
+  "2b81b2a1e6dbbca4": "Weaver guarda una copia local. Los cambios se quedan aquí hasta que los apliques.",
+  "823ac4923057da19": "Enlace del Part Studio de Onshape",
+  "96819f7d630127c1": "Pega un enlace de un Part Studio de Onshape",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cambio"],
+        "other": [["count"], " cambios"]
+      }
+    ]
+  ],
+  "8fba3c0d14789cf4": "Modelo que se muestra",
+  "ffe3e64f5d8f1328": "Iniciar sesión en Onshape",
+  "115c69de3202f664": "Abrir",
+  "f528505b2ec9ed59": "Has cerrado sesión en Onshape.",
+  "6b83b3663573e05f": "No se pudieron leer algunas ediciones de los archivos de trabajo, así que no están en el borrador. Corrígelas antes de aplicar.",
+  "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
+  "e321d312eb7386a8": "Aplicar",
+  "edd1de301d7731b6": "Cargando el modelo",
+  "59943ef3d2b22064": "Cargando el modelo. Esta es tu última vista.",
+  "015b26723fc334ee": "No se pudo mostrar el modelo. Tu borrador está a salvo.",
+  "9d4ca5bfe0e839ba": "Weaver no pudo leer el modelo con tus cambios. La comprobación sigue siendo válida.",
+  "fe5edd4e8448009a": "Aún no hay ningún modelo que mostrar.",
+  "670722dfb01d3282": "Con cambios",
+  "2641e96ead74fb75": "Sincronizado",
+  "0f6b2643a191e0f1": "Aún sin fusionar",
+  "d4e5d648a4dd8fae": "Según la última sincronización",
+  "368eb73a01ecd1b4": "Sincronizar",
+  "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "93907bfdcd618aba": "¿Sustituir tu borrador por lo que hay en Onshape?",
+  "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",
+  "ac6dea871fbb98e0": "¿Descartar tus ediciones y sincronizar?",
+  "a06b930b2948b089": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Descartar ", ["count"], " cambio y sincronizar?"],
+        "other": ["¿Descartar ", ["count"], " cambios y sincronizar?"]
+      }
+    ]
+  ],
+  "5450fdff194131ec": "Alguien guardó en Onshape justo antes de la fusión, así que su versión puede haber sustituido a la tuya. Tu borrador aún tiene tu versión, y al sincronizar se pierde.",
+  "36a6af9bad36aae5": "Los cambios fusionados están a salvo en Onshape. Se pierde todo lo que tú o un agente hayáis cambiado en el borrador desde que lo aplicaste.",
+  "deba9eed6f3d440f": "Los cambios fusionados están a salvo en Onshape.",
+  "683dc366889aea12": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado.",
+  "0a0c2a6ced68cc27": "También se pierden los cambios hechos en el borrador desde que lo aplicaste.",
+  "fbb58e13ea31de2c": "También se pierden las ediciones de los archivos de trabajo que no se pudieron leer.",
+  "8a578eea54700f6e": "Descartar cambios y sincronizar",
+  "42faa3833abdafcd": "Sincronizando",
+  "24ff6e2760fd26d8": "Sincronizar",
+  "21c06c0cf7db5f32": [
+    "Sincronizado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
+  "26b505531753470b": "Abre primero un Part Studio en este hilo.",
+  "618565bc477744cc": "El borrador tiene cambios que se perderían.",
+  "e8abd55ae337cb96": "El borrador acaba de cambiar. Revisa los cambios e inténtalo de nuevo.",
+  "197c19b16bd8486d": "Esta edición es de una operación que ya no está en el borrador.",
+  "64cd0c5464f738b3": "Esta edición no encaja con las operaciones del borrador.",
+  "149db350506fe249": "Esa versión del borrador ya no está disponible.",
+  "e4d15e29411c364f": "El Part Studio no dejaba de cambiar mientras Weaver lo leía. Inténtalo de nuevo.",
+  "706830d48c877577": "Weaver no pudo leer o guardar la copia local en este equipo.",
+  "7117c16984e3a231": "Este modelo aún no se puede ver.",
+  "85641bb750b41ecc": "El borrador no tiene cambios que aplicar.",
+  "a8af0705025a888f": "Primero fusiona o descarta los cambios que ya aplicaste.",
+  "638fd31ce6e2755e": "El estado de estos cambios ya es otro, así que esto ya no se puede hacer.",
+  "0ff098528b476c91": "Esta versión de la aplicación aún no puede hacer esto.",
+  "8edf81fc41a4fafd": "Has cerrado sesión en Onshape. Inicia sesión para continuar.",
+  "b9b28f2f7853bc91": "Este Part Studio se abrió con otra cuenta de Onshape. Inicia sesión con esa cuenta.",
+  "f14e820daf426ffc": "Onshape bloqueó esta solicitud.",
+  "041b87d934c17361": "Onshape está limitando las solicitudes. Inténtalo más tarde.",
+  "4576155d41be55a0": [
+    "Onshape está limitando las solicitudes. Inténtalo de nuevo en ",
+    ["minutes"],
+    " min."
+  ],
+  "09095266e0bbf81e": "Onshape ha cambiado y esta aplicación aún no es compatible. Actualiza la aplicación.",
+  "1af1121a289137bd": "Weaver no pudo conectar con Onshape. Comprueba tu conexión.",
+  "0f6d03b1323bca27": "Algo salió mal. Inténtalo de nuevo.",
   "4f612bf1873cfdc6": "Reintentando…",
   "fe07417ad744e88c": "Acceso de los agentes",
   "bb13948928f4ce11": "Instalando…",

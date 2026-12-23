@@ -1,0 +1,737 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type CadBatchFailure,
+  type CadBatchState,
+  CAD_WS_METHODS,
+  CadRequestError,
+  OnshapeFeatureId,
+  OnshapeUnavailableError,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { create } from "zustand";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+// Its first transform is slow; importing it here keeps that out of the tests' timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import {
+  batchOf,
+  type CadWorld,
+  CHANGES,
+  draftOf,
+  installFakeCad,
+  MOVED,
+  problem,
+  SYNCED,
+} from "../../../test/fakeCad";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  streamReply,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { installFakeSocket } from "../../../test/fakeSocket";
+import { act, render } from "../../../test/render";
+import {
+  type CadEditSlotProps,
+  type CadModelPhase,
+  type CadModelSlotProps,
+  cadPanelSlots,
+} from "./slots";
+
+// Failures these guard against: a state shows nothing or no way on; Onshape is asked for something
+// nobody clicked, or by one stray press; Apply or Sync acts on a draft the user did not see; merged
+// changes look pending; the wrong model passes for the changed one; a refusal goes unexplained; a
+// vanished button drops the keyboard's place; a streaming reply renders the panel.
+
+/** How far the stand-in for the viewer has come. */
+const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
+
+const renders: Array<string> = [];
+
+/** Stands where the viewer will be: a plate that says which version it shows. */
+function StandInModel({ source, children }: CadModelSlotProps) {
+  renders.push(source._tag);
+  const { phase } = usePhase();
+  const drawn = phase === "live" || phase === "still";
+  return (
+    <>
+      {drawn ? (
+        <svg
+          role="img"
+          aria-label={source._tag === "batch" ? "Plate from the branch" : "Synced plate"}
+          viewBox="0 0 760 540"
+          preserveAspectRatio="xMidYMid slice"
+          className="absolute inset-0 size-full bg-card text-muted-foreground"
+        >
+          <path
+            d="M90 300 430 175 Q500 160 510 215 L590 400 Q600 470 530 470 L100 340 Q60 320 90 300Z"
+            fill="currentColor"
+          />
+          <ellipse
+            cx="430"
+            cy="225"
+            rx={source._tag === "batch" ? 56 : 44}
+            ry={source._tag === "batch" ? 32 : 25}
+            fill={source._tag === "batch" ? "var(--color-info)" : "var(--color-card)"}
+          />
+        </svg>
+      ) : null}
+      {children(phase)}
+    </>
+  );
+}
+
+/** Stands where the editing controls will be, and says whether they would work. */
+const StandInEditLayer = ({ readOnly }: CadEditSlotProps) => (
+  <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
+);
+
+/** The panel as it ships, with the stand-in in the viewer's slot. */
+function fillSlots(): Disposable {
+  const shipped = { ...cadPanelSlots };
+  Object.assign(cadPanelSlots, {
+    Model: StandInModel,
+    EditLayer: StandInEditLayer,
+    signIn: () => {},
+  });
+  return { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, shipped) };
+}
+
+const NARROW = 380;
+const WIDE = 760;
+// The panel's width is kept by thread.
+const threads = {
+  [NARROW]: threadWithHistory("thread-narrow", 1),
+  [WIDE]: threadWithHistory("thread-wide", 1),
+};
+const thread = threads[WIDE];
+const CAD_THREAD = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+
+const socket = installFakeSocket();
+
+async function openPanel(width: keyof typeof threads) {
+  const ref = scopeThreadRef(ENVIRONMENT_ID, threads[width].id);
+  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
+  localStorage.setItem("t3code:theme-appearance-mode", "dark");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1500, 700);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ref.threadId}`] }),
+  );
+  await router.load();
+  const app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() => useRightPanelStore.getState().open(ref, "cad"));
+  return app;
+}
+
+const button = (name: string | RegExp) => page.getByRole("button", { name });
+
+type Scene = {
+  readonly show: Partial<CadWorld>;
+  readonly says: string | null;
+  readonly next?: string | RegExp;
+  /** Live unless named. */
+  readonly phase?: CadModelPhase;
+};
+
+const signedIn = {
+  _tag: "signed-in",
+  accountId: draftOf([], 1).manifest.accountId,
+  name: "T",
+} as const;
+const draft = draftOf(CHANGES, 3);
+const synced = draftOf([], 4, MOVED);
+const during = (state: CadBatchState, fields = {}): Partial<CadWorld> => ({
+  session: signedIn,
+  draft,
+  batch: batchOf(state, fields),
+});
+const failed = (failure: CadBatchFailure) => during({ _tag: "failed", failure });
+const merge = { mergedInto: SYNCED, microversionId: MOVED };
+const raced = { mergedInto: MOVED, microversionId: MOVED };
+const cleared = { branchWorkspaceId: null };
+
+/** One entry or more for every state, so a new one must say what the panel shows for it. */
+const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
+  draft: [
+    {
+      show: during({ _tag: "draft" }, { branchWorkspaceId: null }),
+      says: "Create a temporary branch",
+    },
+  ],
+  applying: [
+    {
+      show: during({ _tag: "applying", appliedOperations: 1 }),
+      says: "Edits made to the draft now will not be part of this.",
+    },
+  ],
+  checking: [{ show: during({ _tag: "checking" }), says: "Rebuild every feature" }],
+  conflicted: [
+    {
+      show: during({
+        _tag: "conflicted",
+        conflicts: [
+          {
+            _tag: "same-field",
+            featureId: OnshapeFeatureId.make("bore"),
+            name: "Bearing bore",
+            field: "holeDiameterV3",
+            base: { expression: "1.125 in" },
+            local: { expression: "1.250 in" },
+            main: { expression: "1.375 in" },
+          },
+          {
+            _tag: "edit-versus-delete",
+            featureId: OnshapeFeatureId.make("plate"),
+            name: "Plate",
+            deletedBy: "main",
+          },
+        ],
+      }),
+      says: "2 conflicts with Onshape",
+      next: "Back to draft",
+    },
+  ],
+  "ready-to-merge": [
+    {
+      show: during({ _tag: "ready-to-merge", problems: [] }),
+      says: "Ready to merge",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-without-model",
+      show: during({ _tag: "ready-to-merge", problems: [] }),
+      phase: "empty",
+      says: "Weaver could not read the model with your changes. The check still counts.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-on-newer-main",
+      show: during({ _tag: "ready-to-merge", problems: [] }, { checkedAgainst: MOVED }),
+      says: "your changes were put on its current version.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-warning",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [problem({ status: "WARNING", reason: "This hole does not reach the part." })],
+      }),
+      says: "Every feature rebuilt, but some have warnings. Look at them before you merge.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-newer-changes",
+      show: { ...during({ _tag: "ready-to-merge", problems: [] }), draft: draftOf(CHANGES, 5) },
+      says: "To keep them, discard and apply again.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-unreadable-file",
+      show: {
+        ...during({ _tag: "ready-to-merge", problems: [] }),
+        draft: { ...draft, workingFilesProblem: "features[2] has no name." },
+      },
+      says: "features[2] has no name.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-with-old-problem",
+      show: during({ _tag: "ready-to-merge", problems: [problem({ brokenBefore: true })] }),
+      says: "Your changes broke nothing on the temporary branch.",
+      next: "Merge 3 changes",
+    },
+  ],
+  merging: [{ show: during({ _tag: "merging" }), says: "This cannot be cancelled." }],
+  "merged-unverified": [
+    {
+      show: during({ _tag: "merged-unverified", ...merge }),
+      says: "Weaver has not confirmed yet that every feature still rebuilds there.",
+      next: "Check what happened",
+    },
+  ],
+  merged: [
+    {
+      show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
+      says: "Your main workspace has the changes, and nothing broke.",
+      next: "Done",
+    },
+    {
+      name: "merged-with-other-edits",
+      show: during({ _tag: "merged", ...raced }),
+      says: "Where you both changed the same thing, only one version was kept.",
+      next: "Sync",
+    },
+    {
+      name: "merged-branch-left",
+      show: {
+        ...during({ _tag: "merged", ...merge }),
+        draft: draftOf(CHANGES.slice(0, 1), 7, MOVED),
+      },
+      says: "Your main workspace has the changes, and nothing broke.",
+      next: "Delete temporary branch",
+    },
+  ],
+  "merged-broken": [
+    {
+      show: {
+        ...during({ _tag: "merged-broken", ...merge, problems: [problem()] }),
+        draft: synced,
+      },
+      says: "Merged, but Bore lead-in is now broken",
+      next: "Ask agent",
+    },
+  ],
+  failed: [
+    {
+      show: failed({ _tag: "rebuild-failed", problems: [problem()] }),
+      says: "Bore lead-in did not rebuild",
+      next: "Back to draft",
+    },
+    {
+      name: "failed-refused",
+      show: failed({
+        _tag: "rejected",
+        step: "operation",
+        operationIndex: 1,
+        status: 400,
+        message: "The expression could not be read.",
+      }),
+      says: "Onshape refused a change",
+      next: "Back to draft",
+    },
+    {
+      name: "failed-unreachable",
+      show: failed({ _tag: "onshape", error: new OnshapeUnavailableError({ maybeSent: false }) }),
+      says: "The changes were not applied",
+      next: "Try again",
+    },
+  ],
+  interrupted: [
+    {
+      show: during({ _tag: "interrupted", during: "applying" }),
+      says: "Lost contact while applying",
+      next: "Check and continue",
+    },
+    {
+      name: "interrupted-merge",
+      show: during({ _tag: "interrupted", during: "merging" }),
+      says: "Lost contact while merging",
+      next: "Check what happened",
+    },
+  ],
+  discarded: [{ show: during({ _tag: "discarded" }), says: "3 changes", next: "Apply" }],
+};
+
+const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boolean }> = [
+  {
+    name: "signed-out",
+    show: { session: { _tag: "signed-out" }, draft: null, batch: null },
+    says: "Sign in to open a Part Studio",
+    next: "Sign in to Onshape",
+  },
+  {
+    name: "empty",
+    show: { session: signedIn },
+    says: "Open a Part Studio",
+    next: "Open",
+  },
+  { name: "importing", show: { syncing: true }, says: "Opening the Part Studio" },
+  {
+    name: "loading",
+    show: { syncing: false, draft: draftOf([], 1) },
+    phase: "loading",
+    says: "Loading the model",
+  },
+  {
+    name: "loading-last-view",
+    show: {},
+    phase: "still",
+    says: "Loading the model. This is your last view of it.",
+  },
+  {
+    name: "model-failed",
+    show: {},
+    phase: "failed",
+    says: "The model could not be shown. Your draft is safe.",
+  },
+  {
+    name: "viewing",
+    show: { syncing: false, draft: draftOf([], 1) },
+    // Narrow, the time is left to the button's name.
+    says: null,
+    next: /^Synced .* Sync$/,
+  },
+  {
+    name: "draft-signed-out",
+    show: { draft, session: { _tag: "signed-out" } },
+    says: "You are signed out of Onshape.",
+    next: "Sign in to Onshape",
+  },
+  {
+    name: "draft-unreadable-file",
+    show: {
+      session: signedIn,
+      draft: { ...draft, workingFilesProblem: "features[2] has no name." },
+    },
+    says: "Fix them before you apply.",
+    next: "3 changes",
+  },
+  {
+    name: "draft-with-changes",
+    show: { draft },
+    says: "The model does not show your changes yet.",
+    next: "Apply",
+  },
+  ...Object.entries(BATCH_SCENES).flatMap(([state, scenes]) =>
+    scenes.map((scene) => ({ name: state, card: state !== "discarded", ...scene })),
+  ),
+];
+
+it.each([
+  ["narrow", NARROW],
+  ["wide", WIDE],
+] as const)("says what happened and what to do next in every state, %s", async (label, width) => {
+  using _environment = installFakeEnvironment([threads[width]]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ session: { _tag: "signed-out" } });
+  await using _app = await openPanel(width);
+  const panel = page.getByRole("region", { name: /^CAD/ });
+  await expect.element(panel).toBeVisible();
+  expect(panel.element().getBoundingClientRect().width).toBeCloseTo(width, -1);
+
+  for (const { name, show, says, next, card, phase = "live" } of SCENES) {
+    await act(() => {
+      usePhase.setState({ phase });
+      return cad.set(show);
+    });
+    // The announcement for screen readers repeats the card's title, so look in the card itself.
+    const place = card && phase === "live" ? panel.getByRole("region") : panel;
+    if (says !== null) {
+      await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
+    }
+    if (next !== undefined) {
+      await expect
+        .element(panel.getByRole("button", { name: next }).first())
+        .toBeInViewport({ ratio: 1 });
+    }
+    expect(panel.element().scrollWidth, `${name} is wider than the panel`).toBeLessThanOrEqual(
+      panel.element().clientWidth,
+    );
+    await panel.screenshot({ path: `__screenshots__/cad-panel/${name}-${label}.png` });
+  }
+  // Every state came and went, and nobody clicked.
+  expect(cad.calls).toEqual([]);
+});
+
+it("applies the draft on screen, with an agent's edits next to the user's", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
+  await using _app = await openPanel(WIDE);
+  await button("1 change").click();
+  await act(() => cad.set({ draft }));
+
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes.getByRole("listitem")).toHaveLength(3);
+  await expect.element(changes).toMatchTextContent(/1\.125 in 1\.250 in/);
+  await expect.element(button("3 changes")).toBeVisible();
+
+  cad.refuse(new CadRequestError({ reason: "draft-changed" }));
+  await button("Apply").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/The draft changed a moment ago/);
+  expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
+});
+
+it("merges and discards only after a second, deliberate step", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  await using _app = await openPanel(WIDE);
+  const merge = page
+    .getByRole("region", { name: "Ready to merge" })
+    .getByRole("button", { name: "Merge 3 changes" });
+
+  await expect.element(merge).toBeVisible();
+  merge.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toMatchTextContent(/Hole 4/);
+  // Cancel has the focus, so pressing Enter again backs out.
+  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await button("Discard").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(cad.calls).toEqual([]);
+
+  await merge.click();
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  const { batchId } = batchOf({ _tag: "merging" });
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "merge", input: { batchId } }]),
+  );
+  await button("Discard").click();
+  await button("Delete branch").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "merge" },
+      { method: "discard", input: { batchId } },
+    ]),
+  );
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect
+    .element(page.getByRole("status").filter({ hasText: "Merging into your main workspace" }))
+    .toBeInTheDocument();
+  const panel = page.getByRole("region", { name: /^CAD/ }).element();
+  await vi.waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+});
+
+it("shows which version of the model it is, and compares them", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+
+  await act(() => cad.set(during({ _tag: "ready-to-merge", problems: [] })));
+  await expect.element(page.getByRole("img", { name: "Plate from the branch" })).toBeVisible();
+  await expect.element(page.getByText("Not merged yet")).toBeVisible();
+  await button("Synced").click();
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+  await expect.element(page.getByText("Not merged yet")).not.toBeInTheDocument();
+});
+
+it("asks before a sync drops changes, and names the draft it asked about", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
+  await using _app = await openPanel(WIDE);
+  await button("1 change").click();
+  await button(/Sync$/).click();
+  await expect.element(page.getByRole("alertdialog")).toMatchTextContent(/Drop 1 change and sync/);
+  // The agent edits the draft while the question is open.
+  await act(() => cad.set({ draft }));
+  await button("Drop changes and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 2 } }]),
+  );
+});
+
+it("does not offer merged changes again before the local copy has caught up", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...merge }));
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText(/Your local copy is from before the merge/)).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  // All its changes are in Onshape, so there is nothing to ask about.
+  await button(/Sync$/).click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 3 } }]),
+  );
+  await act(() =>
+    cad.set({ draft: synced, batch: batchOf({ _tag: "merged", ...merge }, cleared) }),
+  );
+  await button("Done").click();
+  await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+
+  // The server still has the batch, and going away and coming back must not bring its card back.
+  await act(() => useRightPanelStore.getState().open(CAD_THREAD, "files"));
+  await act(() => useRightPanelStore.getState().open(CAD_THREAD, "cad"));
+  await expect.element(button(/Sync$/)).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+});
+
+it("asks before a sync drops what changed in the draft since the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    ...during({ _tag: "merged", ...merge }),
+    draft: draftOf(CHANGES, 5),
+  });
+  await using _app = await openPanel(WIDE);
+  await expect
+    .element(
+      page.getByText("Your draft has newer changes that are not in Onshape. Syncing drops them."),
+    )
+    .toBeVisible();
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/Drop your newer changes and sync/);
+  expect(cad.calls).toEqual([]);
+  await button("Drop changes and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 5 } }]),
+  );
+});
+
+it("locks the draft while edits to it would be lost", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  for (const state of [
+    { _tag: "merging" },
+    { _tag: "interrupted", during: "merging" },
+    { _tag: "merged", ...merge },
+  ] as const) {
+    await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+    await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+    await act(() => cad.set({ batch: batchOf(state) }));
+    await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+  }
+  await act(() => cad.set({ draft: synced }));
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  await expect
+    .element(page.getByText("Delete the temporary branch before you apply again."))
+    .toBeVisible();
+});
+
+it("asks before a sync drops a version that another save may have replaced", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...raced }));
+  await using _app = await openPanel(WIDE);
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/their version may have replaced yours/);
+  await userEvent.keyboard("{Enter}");
+  expect(cad.calls).toEqual([]);
+});
+
+it("finds out what became of a merge, and shows a worse result even after Done", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    ...during({ _tag: "merged-unverified", ...merge }, cleared),
+    draft: draftOf([], 8, MOVED),
+  });
+  await using _app = await openPanel(WIDE);
+  await button("Check what happened").click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
+  cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
+  await button("Check what happened").click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/^Could not check the merge/);
+  await button("Done").click();
+  await expect.element(button(/Sync$/)).toBeVisible();
+  await act(() =>
+    cad.set({
+      batch: batchOf({ _tag: "merged-broken", ...merge, problems: [problem()] }, cleared),
+    }),
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Merged, but Bore lead-in is now broken" }))
+    .toBeVisible();
+});
+
+it("lets the user agree to lose edits the draft does not have", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({
+    draft: { ...draftOf([], 1), workingFilesProblem: "features[2] has no name." },
+  });
+  await using _app = await openPanel(WIDE);
+  await button(/Sync$/).click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/Edits to the working files that could not be read are lost too/);
+  expect(cad.calls).toEqual([]);
+  await button("Drop changes and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 1 } }]),
+  );
+});
+
+it("says so when the draft can no longer be read, and tries again", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("1 change")).toBeVisible();
+  {
+    using _broken = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.die(new Error("disk")));
+    await act(() => cad.set({ draft }));
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/Something went wrong/);
+  }
+  await button("Try again").click();
+  await expect.element(button("3 changes")).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("lists everything a change does", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const [thicker] = CHANGES;
+  if (thicker?._tag !== "update-feature") throw new Error("The first change edits the plate.");
+  using _cad = installFakeCad({
+    draft: draftOf(
+      [{ ...thicker, feature: { ...thicker.feature, suppressed: true, direction: "up" } }],
+      6,
+    ),
+  });
+  await using _app = await openPanel(WIDE);
+  await button("1 change").click();
+  await expect
+    .element(page.getByRole("list", { name: "Changes" }))
+    .toMatchTextContent(/0\.250 in.*Suppressed.*Other settings changed/);
+});
+
+it("does not render while a reply streams", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Apply")).toBeVisible();
+  await act(() => streamReply(thread.id, "Starting"));
+  await expect.element(page.getByText("Starting")).toBeVisible();
+
+  const before = renders.length;
+  expect(before).toBeGreaterThan(0);
+  for (let step = 1; step <= 20; step++) {
+    await act(() => streamReply(thread.id, `Starting and at step ${step}`));
+  }
+  await expect.element(page.getByText("Starting and at step 20")).toBeVisible();
+  expect(renders.length - before).toBe(0);
+});
+
+// Last, because the app waits before it connects again.
+it("does not call a merge failed when only its answer was lost", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
+  await using _app = await openPanel(WIDE);
+  await button("Merge 3 changes").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+  await act(() => socket.drop());
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await expect.element(page.getByText(/Could not merge/)).not.toBeInTheDocument();
+
+  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(page.getByText("This cannot be cancelled.")).toBeVisible();
+});

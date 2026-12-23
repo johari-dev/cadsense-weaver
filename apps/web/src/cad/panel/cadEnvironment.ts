@@ -1,0 +1,75 @@
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
+import { CAD_WS_METHODS } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+
+const localCopy = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:cad:local-copy",
+  tag: CAD_WS_METHODS.subscribeLocalCopy,
+});
+
+/** For what changes only with the draft. The local copy's status says when that is. */
+const rereadOnNewRevision = {
+  staleTimeMs: Number.POSITIVE_INFINITY,
+  refreshTrigger: (target: Parameters<typeof localCopy>[0]) =>
+    Atom.map(
+      localCopy(target),
+      (result) => AsyncResult.getOrElse(result, () => null)?.copy?.draftRevision ?? null,
+    ),
+};
+
+/** The CAD calls a client makes. Only `importPartStudio`, `sync`, `apply`, `merge` and `discard` reach Onshape. */
+export const cadEnvironment = {
+  session: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:session",
+    tag: CAD_WS_METHODS.subscribeSession,
+  }),
+  localCopy,
+  batch: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:batch",
+    tag: CAD_WS_METHODS.subscribeBatch,
+  }),
+  draft: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:draft",
+    tag: CAD_WS_METHODS.readDraft,
+    ...rereadOnNewRevision,
+  }),
+  history: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:history",
+    tag: CAD_WS_METHODS.readHistory,
+    ...rereadOnNewRevision,
+  }),
+  readDraftVersion: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:read-draft-version",
+    tag: CAD_WS_METHODS.readDraftVersion,
+  }),
+  updateDraft: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:update-draft",
+    tag: CAD_WS_METHODS.updateDraft,
+  }),
+  importPartStudio: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:import",
+    tag: CAD_WS_METHODS.importPartStudio,
+  }),
+  sync: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:sync",
+    tag: CAD_WS_METHODS.sync,
+  }),
+  apply: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:apply",
+    tag: CAD_WS_METHODS.apply,
+  }),
+  merge: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:merge",
+    tag: CAD_WS_METHODS.merge,
+  }),
+  discard: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:discard",
+    tag: CAD_WS_METHODS.discard,
+  }),
+};

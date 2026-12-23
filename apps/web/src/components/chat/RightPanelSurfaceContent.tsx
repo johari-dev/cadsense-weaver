@@ -14,6 +14,7 @@ import {
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
+const CadPanel = lazy(() => import("../../cad/panel/CadPanel"));
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 interface RightPanelFileProps {
@@ -54,7 +55,11 @@ export function RightPanelSurfaceContent(props: {
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "cad":
-      return null;
+      return (
+        <Suspense fallback={null}>
+          <CadPanel threadRef={threadRef} visible={visible} />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

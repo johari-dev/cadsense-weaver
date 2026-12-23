@@ -2451,6 +2451,115 @@
   "41641060bcd240e1": ["Die Suche ist auf ", ["count"], " Zeichen begrenzt."],
   "78d84dfb70888176": "Die Anfrage an die Umgebung ist fehlgeschlagen.",
   "78a3c5c5e2ef4710": "Diese Verbindung kann keine Threads oder Projekte ändern.",
+  "6e9011b6403c3131": "Onshape hat den temporären Branch nicht erstellt",
+  "c7d49a59ffcb6d97": "Onshape hat eine Änderung abgelehnt",
+  "c03f53e1fd69f1af": "Onshape konnte die Änderungen nicht prüfen",
+  "e7f3379a0027ad26": "Onshape hat das Zusammenführen abgelehnt",
+  "cc16bd014629c258": "Onshape hat den temporären Branch nicht gelöscht",
+  "50c9c58a16e62511": "Die Änderungen ließen sich nicht neu aufbauen",
+  "774362878616028a": [["name"], " ließ sich nicht neu aufbauen"],
+  "3048e6f34e67028e": [["count"], " Features ließen sich nicht neu aufbauen"],
+  "3b875e4979a798c4": "Die Änderungen wurden nicht angewendet",
+  "e8d8915a4fcaf776": "Prüfung in Onshape",
+  "d5f4d3f37dbe449a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Konflikt mit Onshape"],
+        "other": [["count"], " Konflikte mit Onshape"]
+      }
+    ]
+  ],
+  "cd5ecc149906cb2e": "Bereit zum Zusammenführen",
+  "f76849bae0544ee1": "Wird in deinen Hauptarbeitsbereich zusammengeführt",
+  "dfad555b47820975": "Zusammengeführt, noch nicht geprüft",
+  "d60b6b409d88cae5": "Zusammengeführt",
+  "efe729776443333a": ["Zusammengeführt, aber ", ["name"], " ist jetzt defekt"],
+  "8cb9d607b9b00169": "Zusammengeführt, aber einige Features sind jetzt defekt",
+  "aae3b11f604b07ac": "Verbindung beim Zusammenführen verloren",
+  "8ffce154133b6216": "Verbindung beim Anwenden verloren",
+  "3cbc97f9fabbdbea": "Verworfen",
+  "86915327e6ba860b": "Temporären Branch erstellen",
+  "e5f63f225c4e0bb1": ["Änderungen senden, ", ["sent"], " von ", ["total"]],
+  "df93f8f56248b1f3": "Alle Features neu aufbauen",
+  "d988300118aca95b": "Features mit Problemen",
+  "3fc5c982f4e884b2": "Temporären Branch löschen?",
+  "b7c7035b1f232b87": "Zurück zu deinem Entwurf?",
+  "d966b0ae7bd3b273": "Was zusammengeführt wurde, bleibt in Onshape. Der Branch enthält noch deine Version jeder Änderung. Vergleiche sie zuerst, falls etwas falsch aussieht.",
+  "df08b958e8a55894": "Dein Entwurf behält seine Änderungen, du kannst sie also bearbeiten und erneut anwenden. Dein Hauptarbeitsbereich ist unverändert.",
+  "24894c6827082fb9": "Branch löschen",
+  "2fbd421139ce3c29": "Zurück",
+  "7f592dbf86d985e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung zusammenführen"],
+        "other": [["count"], " Änderungen zusammenführen"]
+      }
+    ]
+  ],
+  "c48605b120b24f1f": "In deinen Hauptarbeitsbereich zusammenführen?",
+  "b1b9bdf047f19a96": "Alle, die dieses Dokument öffnen können, sehen diese Änderungen.",
+  "351e448945b7d9a3": "Temporären Branch löschen",
+  "01221f0f8bc33c79": "Zurück zum Entwurf",
+  "db319a6f2f0a5ac9": [
+    "Diese Features ließen sich in Onshape nach den Änderungen des Entwurfs nicht neu aufbauen: ",
+    ["names"],
+    ". Finde heraus, warum, und korrigiere den Entwurf."
+  ],
+  "54aa046892677e0e": "Erneut versuchen",
+  "2c0ba99068606e4d": [
+    "Der Entwurf steht bei diesen Features im Konflikt mit neueren Änderungen in Onshape: ",
+    ["names"],
+    ". Hilf mir, das zu lösen."
+  ],
+  "e1609479ef833e4e": "Konflikte",
+  "8da2cb2319c96a81": "Verwerfen",
+  "a7b54d86002d3d2f": [
+    "Nach dem Zusammenführen sind diese Features im Hauptarbeitsbereich von Onshape defekt: ",
+    ["names"],
+    ". Finde heraus, warum, und behebe sie im Entwurf."
+  ],
+  "f615a29453a4740b": "Prüfen und fortfahren",
+  "0ee4ae0e083e1d07": "Dein Hauptarbeitsbereich ist unverändert.",
+  "9262a0c62d753c7d": "Hatte dieses Problem schon vor deinen Änderungen.",
+  "220dd709fd1254db": "Onshape hat keinen Grund genannt.",
+  "38a0133bac4562ca": "Eine andere Änderung im Entwurf hat das verursacht.",
+  "24042b75dca973e0": "Du hast es gelöscht, und jemand hat es in Onshape bearbeitet.",
+  "2a9613effdf7cc1f": "Du hast es bearbeitet, und jemand hat es in Onshape gelöscht.",
+  "7fd3732c01edb54b": [
+    "Beide Seiten haben ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " geändert."
+  ],
+  "8defb90bbdad952e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist hier ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " und in Onshape ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "f47b3a43fabab92a": "Agenten fragen",
+  "c247046823a09042": "Dein Entwurf enthält neuere Änderungen, die hier nicht enthalten sind.",
+  "bb999959a731c504": "Änderungen, die jetzt am Entwurf gemacht werden, sind hier nicht enthalten.",
+  "2f401109a37384f1": "Onshape hat sich seit deiner letzten Synchronisierung geändert, daher wurden deine Änderungen auf die aktuelle Version angewendet. Sieh es dir vor dem Zusammenführen an.",
+  "c288675224089d43": "Der Entwurf wurde nach dieser Prüfung geändert. Beim Zusammenführen fehlen diese neueren Änderungen, und deine nächste Synchronisierung verwirft sie. Um sie zu behalten, verwirf und wende erneut an.",
+  "4980b06457cbc3b8": "Prüfen, was passiert ist",
   "5c2718d4f7ef8bb4": "Authentifizierung fehlgeschlagen.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
@@ -3915,6 +4024,141 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Verbinde…",
   "fb4516dffeebe159": "Fertig",
+  "87ad265aed249d1e": "Der Entwurf wurde seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zu ihm zurück und wende ihn erneut an.",
+  "d31e8bf6d3330003": [
+    "Onshape hat keinen Grund genannt (Code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
+  "98c7d361d995c4d4": "Jemand hat seit deiner letzten Synchronisierung dieselben Dinge in Onshape geändert.",
+  "7b123455d6de8716": "Geh zurück zu deinem Entwurf, nimm diese Änderungen heraus und wende ihn dann erneut an.",
+  "0d234fc2460e727b": "Alle Features wurden auf dem temporären Branch neu aufgebaut.",
+  "848ee5fe869a3015": "Alle Features wurden neu aufgebaut, aber einige haben Warnungen. Sieh sie dir vor dem Zusammenführen an.",
+  "cd6272a0bfd4b1bf": "Deine Änderungen haben auf dem temporären Branch nichts beschädigt.",
+  "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
+  "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
+  "0f9163ebb5e8eca8": "Dein Hauptarbeitsbereich enthält die Änderungen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
+  "88dc34e3e1d56f6b": "Alle Features, die vorher funktionierten, lassen sich weiterhin neu aufbauen.",
+  "7eee6d4e65d04cca": "Dein Hauptarbeitsbereich enthält die Änderungen, und nichts wurde beschädigt.",
+  "bf7fe2c2c97f3549": "Dein Hauptarbeitsbereich enthält die Änderungen. Behebe sie hier und wende sie erneut an, oder stelle die frühere Version über den Dokumentverlauf in Onshape wieder her.",
+  "b40eb841c52ffd48": "Dein Hauptarbeitsbereich enthält die Änderungen vielleicht, vielleicht auch nicht. Prüfe das, bevor du etwas anderes tust.",
+  "d16debbaee65e143": "Einige Änderungen sind möglicherweise auf dem temporären Branch.",
+  "f25315c0fa93b677": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert. Wo ihr beide dasselbe geändert habt, blieb nur eine Version erhalten. Sieh es dir in Onshape an.",
+  "c4fbc547ee87cc4c": "Lösche den temporären Branch, bevor du erneut anwendest.",
+  "0da81292839ee215": "Deine lokale Kopie stammt von vor dem Zusammenführen. Synchronisiere, um sie zu aktualisieren.",
+  "1df41176a3a54517": "Dein Entwurf enthält neuere Änderungen, die nicht in Onshape sind. Beim Synchronisieren gehen sie verloren.",
+  "09763c231b8c2625": ["Vorher ", ["value"]],
+  "bdad1a43dd00bd8f": "Änderungen",
+  "19d4b890532a5103": "Hinzugefügt",
+  "d6c8fad26b565faa": "Gelöscht",
+  "9c39f79714e552f3": "Unterdrückt",
+  "de02d28b79b5c4bf": "Nicht mehr unterdrückt",
+  "a71c2d05144ce7fe": "Andere Einstellungen geändert",
+  "6e57dc3c1bf5c113": "Das Part Studio konnte nicht geöffnet werden.",
+  "1649c97966fd5933": "Synchronisieren fehlgeschlagen.",
+  "ee3c39fc7f90233e": "Anwenden fehlgeschlagen.",
+  "ce0f9fc4dc271bdf": "Zusammenführen fehlgeschlagen.",
+  "a5ead274d8d5e7cd": "Das Zusammenführen konnte nicht geprüft werden.",
+  "1b943196d2ee29f8": "Der temporäre Branch konnte nicht gelöscht werden.",
+  "b2f7eb99ddad8e4d": "Der CAD-Bereich konnte nicht geöffnet werden",
+  "4dee5b05d907e4dd": ["CAD: ", ["name"]],
+  "3cd5655c19b9e56a": "CAD",
+  "b8b7e55e859d6fa6": "Weaver kann Onshape hier nicht erreichen",
+  "c72fa6fca71a90b2": "Melde dich an, um ein Part Studio zu öffnen",
+  "389cde33ff35694b": "Du meldest dich auf der Seite von Onshape an, in einem separaten Browserprofil, das Agenten nicht öffnen können.",
+  "123244ed4f04afb6": "Part Studio wird geöffnet",
+  "b0f1adb2d72f219f": "Part Studio öffnen",
+  "eac3fdbd54f6745c": "Weaver liest es aus Onshape.",
+  "2b81b2a1e6dbbca4": "Weaver behält eine lokale Kopie. Änderungen bleiben hier, bis du sie anwendest.",
+  "823ac4923057da19": "Link zum Onshape Part Studio",
+  "96819f7d630127c1": "Link zu einem Onshape Part Studio einfügen",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung"],
+        "other": [["count"], " Änderungen"]
+      }
+    ]
+  ],
+  "8fba3c0d14789cf4": "Angezeigtes Modell",
+  "ffe3e64f5d8f1328": "Bei Onshape anmelden",
+  "115c69de3202f664": "Öffnen",
+  "f528505b2ec9ed59": "Du bist bei Onshape abgemeldet.",
+  "6b83b3663573e05f": "Einige Änderungen an den Arbeitsdateien konnten nicht gelesen werden und sind daher nicht im Entwurf. Korrigiere sie vor dem Anwenden.",
+  "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
+  "e321d312eb7386a8": "Anwenden",
+  "edd1de301d7731b6": "Modell wird geladen",
+  "59943ef3d2b22064": "Modell wird geladen. Das ist deine letzte Ansicht davon.",
+  "015b26723fc334ee": "Das Modell konnte nicht angezeigt werden. Dein Entwurf ist sicher.",
+  "9d4ca5bfe0e839ba": "Weaver konnte das Modell mit deinen Änderungen nicht lesen. Die Prüfung gilt trotzdem.",
+  "fe5edd4e8448009a": "Es gibt noch kein Modell zum Anzeigen.",
+  "670722dfb01d3282": "Mit Änderungen",
+  "2641e96ead74fb75": "Synchronisiert",
+  "0f6b2643a191e0f1": "Noch nicht zusammengeführt",
+  "d4e5d648a4dd8fae": "Stand der letzten Synchronisierung",
+  "368eb73a01ecd1b4": "Synchronisieren",
+  "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "93907bfdcd618aba": "Entwurf durch den Stand in Onshape ersetzen?",
+  "97aa021f60c451e1": "Deine neueren Änderungen verwerfen und synchronisieren?",
+  "ac6dea871fbb98e0": "Deine Bearbeitungen verwerfen und synchronisieren?",
+  "a06b930b2948b089": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung verwerfen und synchronisieren?"],
+        "other": [["count"], " Änderungen verwerfen und synchronisieren?"]
+      }
+    ]
+  ],
+  "5450fdff194131ec": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, daher hat diese Version deine möglicherweise ersetzt. Dein Entwurf enthält noch deine Version, und das Synchronisieren verwirft sie.",
+  "36a6af9bad36aae5": "Die zusammengeführten Änderungen sind sicher in Onshape. Alles, was du oder ein Agent seit dem Anwenden am Entwurf geändert hat, geht verloren.",
+  "deba9eed6f3d440f": "Die zusammengeführten Änderungen sind sicher in Onshape.",
+  "683dc366889aea12": "Dadurch wird dein Entwurf durch die aktuelle Version aus Onshape ersetzt. Nicht zusammengeführte Änderungen gehen verloren.",
+  "0a0c2a6ced68cc27": "Auch Änderungen am Entwurf seit dem Anwenden gehen verloren.",
+  "fbb58e13ea31de2c": "Auch Änderungen an den Arbeitsdateien, die nicht gelesen werden konnten, gehen verloren.",
+  "8a578eea54700f6e": "Änderungen verwerfen und synchronisieren",
+  "42faa3833abdafcd": "Synchronisierung läuft",
+  "24ff6e2760fd26d8": "Synchronisieren",
+  "21c06c0cf7db5f32": [
+    "Synchronisiert ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "62fdf315821def87": "Dieser Link öffnet kein Onshape Part Studio.",
+  "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
+  "618565bc477744cc": "Der Entwurf enthält Änderungen, die dabei verloren gingen.",
+  "e8abd55ae337cb96": "Der Entwurf wurde gerade geändert. Prüfe die Änderungen und versuche es erneut.",
+  "197c19b16bd8486d": "Diese Bearbeitung gilt für ein Feature, das der Entwurf nicht mehr enthält.",
+  "64cd0c5464f738b3": "Diese Bearbeitung passt nicht zu den Features des Entwurfs.",
+  "149db350506fe249": "Diese Version des Entwurfs ist nicht mehr verfügbar.",
+  "e4d15e29411c364f": "Das Part Studio wurde ständig geändert, während Weaver es gelesen hat. Versuche es erneut.",
+  "706830d48c877577": "Weaver konnte die lokale Kopie auf diesem Computer nicht lesen oder speichern.",
+  "7117c16984e3a231": "Dieses Modell kann noch nicht angezeigt werden.",
+  "85641bb750b41ecc": "Der Entwurf enthält keine Änderungen zum Anwenden.",
+  "a8af0705025a888f": "Führe zuerst die bereits angewendeten Änderungen zusammen oder verwirf sie.",
+  "638fd31ce6e2755e": "Der Stand dieser Änderungen ist inzwischen ein anderer, daher geht das nicht mehr.",
+  "0ff098528b476c91": "Diese Version der App kann das noch nicht.",
+  "8edf81fc41a4fafd": "Du bist bei Onshape abgemeldet. Melde dich an, um fortzufahren.",
+  "b9b28f2f7853bc91": "Dieses Part Studio wurde mit einem anderen Onshape-Konto geöffnet. Melde dich mit diesem Konto an.",
+  "f14e820daf426ffc": "Onshape hat diese Anfrage blockiert.",
+  "041b87d934c17361": "Onshape begrenzt derzeit Anfragen. Versuche es später erneut.",
+  "4576155d41be55a0": [
+    "Onshape begrenzt derzeit Anfragen. Versuche es in ",
+    ["minutes"],
+    " Min. erneut."
+  ],
+  "09095266e0bbf81e": "Onshape hat sich geändert, und diese App unterstützt das noch nicht. Aktualisiere die App.",
+  "1af1121a289137bd": "Weaver konnte Onshape nicht erreichen. Prüfe deine Verbindung.",
+  "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "4f612bf1873cfdc6": "Neuer Versuch…",
   "fe07417ad744e88c": "Agentenzugriff",
   "bb13948928f4ce11": "Wird installiert…",

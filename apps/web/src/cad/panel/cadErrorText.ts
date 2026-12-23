@@ -1,0 +1,73 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { CadError, type CadRequestError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
+
+import type { MessageResolver } from "../../i18n/messages";
+
+const isCadError = Schema.is(CadError);
+
+function requestErrorText(reason: CadRequestError["reason"], resolve: MessageResolver): string {
+  switch (reason) {
+    case "not-a-part-studio":
+      return resolve(msg("This link does not open an Onshape Part Studio."));
+    case "no-local-copy":
+      return resolve(msg("Open a Part Studio in this thread first."));
+    case "draft-has-edits":
+      return resolve(msg("The draft has changes that this would drop."));
+    case "draft-changed":
+      return resolve(msg("The draft changed a moment ago. Check the changes and try again."));
+    case "unknown-feature":
+      return resolve(msg("This edit is for a feature the draft no longer has."));
+    case "invalid-edit":
+      return resolve(msg("This edit does not fit the draft's features."));
+    case "unknown-version":
+      return resolve(msg("That version of the draft is no longer available."));
+    case "main-keeps-changing":
+      return resolve(msg("The Part Studio kept changing while Weaver read it. Try again."));
+    case "storage-failed":
+      return resolve(msg("Weaver could not read or save the local copy on this computer."));
+    case "no-model":
+      return resolve(msg("This model is not ready to view."));
+    case "nothing-to-apply":
+      return resolve(msg("The draft has no changes to apply."));
+    case "batch-in-progress":
+      return resolve(msg("Merge or discard the changes you already applied first."));
+    case "batch-not-ready":
+      return resolve(msg("These changes have moved on, so this can no longer be done."));
+  }
+}
+
+function cadErrorText(error: CadError, resolve: MessageResolver): string {
+  switch (error._tag) {
+    case "CadRequestError":
+      return requestErrorText(error.reason, resolve);
+    case "CadNotAvailableError":
+      return resolve(msg("This version of the app cannot do this yet."));
+    case "OnshapeSignedOutError":
+      return resolve(msg("You are signed out of Onshape. Sign in to continue."));
+    case "OnshapeWrongAccountError":
+      return resolve(
+        msg("This Part Studio was opened with another Onshape account. Sign in with that one."),
+      );
+    case "OnshapeBlockedError":
+      if (error.reason === "blocked") return resolve(msg("Onshape blocked this request."));
+      return error.retryAfterSeconds === undefined
+        ? resolve(msg("Onshape is limiting requests. Try again later."))
+        : resolve(
+            msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
+          );
+    case "OnshapeVersionMismatchError":
+      return resolve(
+        msg("Onshape has changed and this app does not support it yet. Update the app."),
+      );
+    case "OnshapeUnavailableError":
+      return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+  }
+}
+
+/** Any failure of a CAD call, in the user's language. */
+export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>
+  isCadError(error)
+    ? cadErrorText(error, resolve)
+    : (errorDisplayMessage(error, resolve) ?? resolve(msg("Something went wrong. Try again.")));

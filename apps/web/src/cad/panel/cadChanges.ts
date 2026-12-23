@@ -1,0 +1,111 @@
+import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const Parameter = Schema.StructWithRest(
+  Schema.Struct({
+    parameterId: Schema.optionalKey(Schema.String),
+    expression: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+const decodeParameters = Schema.decodeUnknownOption(Schema.Array(Parameter));
+const parametersOf = ({ parameters }: OnshapeFeature) =>
+  Option.getOrElse(decodeParameters(parameters), () => []);
+
+/** What the user typed for each parameter that takes a size or a count. */
+const expressionsOf = (feature: OnshapeFeature) =>
+  new Map(
+    parametersOf(feature).flatMap(({ parameterId, expression }) =>
+      parameterId !== undefined && typeof expression === "string"
+        ? [[parameterId, expression] as const]
+        : [],
+    ),
+  );
+
+/** All of a feature that a change does not spell out: picks, directions, options. */
+const otherSettings = (feature: OnshapeFeature) => {
+  const { name: _name, suppressed: _suppressed, parameters: _parameters, ...others } = feature;
+  return {
+    others,
+    parameters: parametersOf(feature).map((parameter) => {
+      if (typeof parameter.expression !== "string") return parameter;
+      // Onshape works `value` out from the expression.
+      const { expression: _expression, value: _value, ...rest } = parameter;
+      return rest;
+    }),
+  };
+};
+
+/** Onshape's name for a setting, as words: `holeDiameterV3` is "hole diameter". */
+export const fieldLabel = (field: string) =>
+  field
+    .replace(/V\d+$/, "")
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .toLowerCase();
+
+export interface CadChange {
+  readonly featureId: string;
+  readonly kind: "added" | "edited" | "deleted";
+  readonly name: string;
+  readonly values: ReadonlyArray<{
+    /** Onshape's name for it, unique within the change. */
+    readonly field: string;
+    readonly from: string;
+    readonly to: string;
+  }>;
+  /** Null when the change leaves it as it was. */
+  readonly suppressed: boolean | null;
+  /** It also changes something that `values` and `suppressed` do not show. */
+  readonly other: boolean;
+}
+
+/** A draft's operations as a person reads them, whoever made them. */
+export function cadChanges(
+  operations: ReadonlyArray<CadOperation>,
+  baseFeatures: ReadonlyArray<OnshapeFeature>,
+): ReadonlyArray<CadChange> {
+  const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
+  return operations.map((operation): CadChange => {
+    switch (operation._tag) {
+      case "add-feature": {
+        const { featureId, name } = operation.feature;
+        return { featureId, kind: "added", name, values: [], suppressed: null, other: false };
+      }
+      case "delete-feature": {
+        const { featureId } = operation;
+        const name = base.get(featureId)?.name ?? featureId;
+        return { featureId, kind: "deleted", name, values: [], suppressed: null, other: false };
+      }
+      case "update-feature": {
+        const { feature } = operation;
+        const before = base.get(feature.featureId);
+        const change = {
+          featureId: feature.featureId,
+          kind: "edited",
+          name: feature.name,
+        } as const;
+        if (before === undefined) return { ...change, values: [], suppressed: null, other: true };
+        const old = expressionsOf(before);
+        const values = [...expressionsOf(feature)].flatMap(([id, to]) => {
+          const from = old.get(id);
+          return from === undefined || from === to ? [] : [{ field: id, from, to }];
+        });
+        if (before.name !== feature.name) {
+          values.push({ field: "name", from: before.name, to: feature.name });
+        }
+        const isSuppressed = feature.suppressed ?? false;
+        const suppressed = isSuppressed === (before.suppressed ?? false) ? null : isSuppressed;
+        return {
+          ...change,
+          values,
+          suppressed,
+          other:
+            (values.length === 0 && suppressed === null) ||
+            !Equal.equals(otherSettings(before), otherSettings(feature)),
+        };
+      }
+    }
+  });
+}

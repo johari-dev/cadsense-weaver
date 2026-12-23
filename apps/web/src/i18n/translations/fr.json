@@ -2434,6 +2434,114 @@
   "41641060bcd240e1": ["La recherche est limitée à ", ["count"], " caractères."],
   "78d84dfb70888176": "La requête à l’environnement a échoué.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
+  "6e9011b6403c3131": "Onshape n'a pas créé la branche temporaire",
+  "c7d49a59ffcb6d97": "Onshape a refusé une modification",
+  "c03f53e1fd69f1af": "Onshape n'a pas pu vérifier les modifications",
+  "e7f3379a0027ad26": "Onshape a refusé la fusion",
+  "cc16bd014629c258": "Onshape n'a pas supprimé la branche temporaire",
+  "50c9c58a16e62511": "Les modifications n'ont pas pu être reconstruites",
+  "774362878616028a": [["name"], " n'a pas pu être reconstruit"],
+  "3048e6f34e67028e": [["count"], " fonctions n'ont pas pu être reconstruites"],
+  "3b875e4979a798c4": "Les modifications n'ont pas été appliquées",
+  "e8d8915a4fcaf776": "Vérification dans Onshape",
+  "d5f4d3f37dbe449a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conflit avec Onshape"],
+        "other": [["count"], " conflits avec Onshape"]
+      }
+    ]
+  ],
+  "cd5ecc149906cb2e": "Prêt à fusionner",
+  "f76849bae0544ee1": "Fusion dans votre espace de travail principal",
+  "dfad555b47820975": "Fusionné, pas encore vérifié",
+  "d60b6b409d88cae5": "Fusionné",
+  "efe729776443333a": ["Fusionné, mais ", ["name"], " est maintenant en erreur"],
+  "8cb9d607b9b00169": "Fusionné, mais certaines fonctions sont maintenant en erreur",
+  "aae3b11f604b07ac": "Contact perdu pendant la fusion",
+  "8ffce154133b6216": "Contact perdu pendant l'application",
+  "3cbc97f9fabbdbea": "Abandonné",
+  "86915327e6ba860b": "Créer une branche temporaire",
+  "e5f63f225c4e0bb1": ["Envoyer les modifications, ", ["sent"], " sur ", ["total"]],
+  "df93f8f56248b1f3": "Reconstruire toutes les fonctions",
+  "d988300118aca95b": "Fonctions avec problèmes",
+  "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
+  "b7c7035b1f232b87": "Revenir à votre brouillon ?",
+  "d966b0ae7bd3b273": "Ce qui a été fusionné reste dans Onshape. La branche contient encore votre version de chaque modification : comparez d'abord si quelque chose semble incorrect.",
+  "df08b958e8a55894": "Votre brouillon conserve ses modifications : vous pouvez les retoucher et les appliquer à nouveau. Votre espace de travail principal est inchangé.",
+  "24894c6827082fb9": "Supprimer la branche",
+  "2fbd421139ce3c29": "Revenir",
+  "7f592dbf86d985e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fusionner ", ["count"], " modification"],
+        "other": ["Fusionner ", ["count"], " modifications"]
+      }
+    ]
+  ],
+  "c48605b120b24f1f": "Fusionner dans votre espace de travail principal ?",
+  "b1b9bdf047f19a96": "Toutes les personnes qui peuvent ouvrir ce document verront ces modifications.",
+  "351e448945b7d9a3": "Supprimer la branche temporaire",
+  "01221f0f8bc33c79": "Revenir au brouillon",
+  "db319a6f2f0a5ac9": [
+    "Ces fonctions n'ont pas pu être reconstruites dans Onshape après les modifications du brouillon : ",
+    ["names"],
+    ". Trouve pourquoi et corrige le brouillon."
+  ],
+  "54aa046892677e0e": "Réessayer",
+  "2c0ba99068606e4d": [
+    "Le brouillon est en conflit avec des modifications plus récentes dans Onshape sur ces fonctions : ",
+    ["names"],
+    ". Aide-moi à résoudre cela."
+  ],
+  "e1609479ef833e4e": "Conflits",
+  "8da2cb2319c96a81": "Abandonner",
+  "a7b54d86002d3d2f": [
+    "Après la fusion, ces fonctions sont en erreur dans l'espace de travail principal d'Onshape : ",
+    ["names"],
+    ". Trouve pourquoi et corrige-les dans le brouillon."
+  ],
+  "f615a29453a4740b": "Vérifier et continuer",
+  "0ee4ae0e083e1d07": "Votre espace de travail principal est inchangé.",
+  "9262a0c62d753c7d": "Avait déjà ce problème avant vos modifications.",
+  "220dd709fd1254db": "Onshape n'a pas donné de raison.",
+  "38a0133bac4562ca": "Une autre modification du brouillon en est la cause.",
+  "24042b75dca973e0": "Vous l'avez supprimé, et quelqu'un l'a modifié dans Onshape.",
+  "2a9613effdf7cc1f": "Vous l'avez modifié, et quelqu'un l'a supprimé dans Onshape.",
+  "7fd3732c01edb54b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a été modifié des deux côtés."
+  ],
+  "8defb90bbdad952e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vaut ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ici et ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " dans Onshape."
+  ],
+  "f47b3a43fabab92a": "Demander à l'agent",
+  "c247046823a09042": "Votre brouillon contient des modifications plus récentes qui n'en font pas partie.",
+  "bb999959a731c504": "Les modifications apportées maintenant au brouillon n'en feront pas partie.",
+  "2f401109a37384f1": "Onshape a changé depuis votre dernière synchronisation : vos modifications ont été appliquées à sa version actuelle. Vérifiez le résultat avant de fusionner.",
+  "c288675224089d43": "Le brouillon a changé après cette vérification. La fusion n'inclut pas ces modifications plus récentes, et votre prochaine synchronisation les supprimera. Pour les garder, abandonnez puis appliquez à nouveau.",
+  "4980b06457cbc3b8": "Vérifier ce qui s'est passé",
   "5c2718d4f7ef8bb4": "Échec de l’authentification.",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
@@ -3903,6 +4011,137 @@
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
   "2972f2817ea47c52": "Connexion…",
   "fb4516dffeebe159": "Terminé",
+  "87ad265aed249d1e": "Le brouillon a changé depuis, cette opération ne peut donc pas continuer. Revenez-y et appliquez à nouveau.",
+  "d31e8bf6d3330003": [
+    "Onshape n'a pas donné de raison (code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",
+  "98c7d361d995c4d4": "Quelqu'un a modifié les mêmes éléments dans Onshape depuis votre dernière synchronisation.",
+  "7b123455d6de8716": "Revenez à votre brouillon, retirez ces modifications, puis appliquez à nouveau.",
+  "0d234fc2460e727b": "Toutes les fonctions ont été reconstruites sur la branche temporaire.",
+  "848ee5fe869a3015": "Toutes les fonctions ont été reconstruites, mais certaines ont des avertissements. Examinez-les avant de fusionner.",
+  "cd6272a0bfd4b1bf": "Vos modifications n'ont rien cassé sur la branche temporaire.",
+  "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
+  "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
+  "0f9163ebb5e8eca8": "Votre espace de travail principal contient les modifications. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
+  "88dc34e3e1d56f6b": "Toutes les fonctions qui marchaient avant se reconstruisent toujours.",
+  "7eee6d4e65d04cca": "Votre espace de travail principal contient les modifications, et rien n'a été cassé.",
+  "bf7fe2c2c97f3549": "Votre espace de travail principal contient les modifications. Corrigez-les ici et appliquez à nouveau, ou restaurez la version précédente depuis l'historique du document dans Onshape.",
+  "b40eb841c52ffd48": "Votre espace de travail principal contient peut-être les modifications, ou peut-être pas. Vérifiez avant de faire autre chose.",
+  "d16debbaee65e143": "Certaines modifications sont peut-être sur la branche temporaire.",
+  "f25315c0fa93b677": "Quelqu'un a enregistré dans Onshape juste avant la fusion. Là où vous avez modifié la même chose, une seule version a été gardée. Vérifiez le résultat dans Onshape.",
+  "c4fbc547ee87cc4c": "Supprimez la branche temporaire avant d'appliquer à nouveau.",
+  "0da81292839ee215": "Votre copie locale date d'avant la fusion. Synchronisez pour la mettre à jour.",
+  "1df41176a3a54517": "Votre brouillon contient des modifications plus récentes qui ne sont pas dans Onshape. La synchronisation les supprime.",
+  "09763c231b8c2625": ["Avant : ", ["value"]],
+  "bdad1a43dd00bd8f": "Modifications",
+  "19d4b890532a5103": "Ajouté",
+  "d6c8fad26b565faa": "Supprimé",
+  "9c39f79714e552f3": "Désactivé",
+  "de02d28b79b5c4bf": "Réactivé",
+  "a71c2d05144ce7fe": "Autres réglages modifiés",
+  "6e57dc3c1bf5c113": "Impossible d'ouvrir le Part Studio.",
+  "1649c97966fd5933": "Impossible de synchroniser.",
+  "ee3c39fc7f90233e": "Impossible d'appliquer.",
+  "ce0f9fc4dc271bdf": "Impossible de fusionner.",
+  "a5ead274d8d5e7cd": "Impossible de vérifier la fusion.",
+  "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
+  "b2f7eb99ddad8e4d": "Impossible d'ouvrir le panneau CAO",
+  "4dee5b05d907e4dd": ["CAO : ", ["name"]],
+  "3cd5655c19b9e56a": "CAO",
+  "b8b7e55e859d6fa6": "Weaver ne peut pas joindre Onshape ici",
+  "c72fa6fca71a90b2": "Connectez-vous pour ouvrir un Part Studio",
+  "389cde33ff35694b": "Vous vous connectez sur la page d'Onshape, dans un profil de navigateur séparé que les agents ne peuvent pas ouvrir.",
+  "123244ed4f04afb6": "Ouverture du Part Studio",
+  "b0f1adb2d72f219f": "Ouvrir un Part Studio",
+  "eac3fdbd54f6745c": "Weaver le lit depuis Onshape.",
+  "2b81b2a1e6dbbca4": "Weaver garde une copie locale. Les modifications restent ici jusqu'à ce que vous les appliquiez.",
+  "823ac4923057da19": "Lien du Part Studio Onshape",
+  "96819f7d630127c1": "Collez un lien de Part Studio Onshape",
+  "999f23e3d03f1bde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modification"],
+        "other": [["count"], " modifications"]
+      }
+    ]
+  ],
+  "8fba3c0d14789cf4": "Modèle à afficher",
+  "ffe3e64f5d8f1328": "Se connecter à Onshape",
+  "115c69de3202f664": "Ouvrir",
+  "f528505b2ec9ed59": "Vous êtes déconnecté d'Onshape.",
+  "6b83b3663573e05f": "Certaines modifications des fichiers de travail n'ont pas pu être lues et ne sont donc pas dans le brouillon. Corrigez-les avant d'appliquer.",
+  "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
+  "e321d312eb7386a8": "Appliquer",
+  "edd1de301d7731b6": "Chargement du modèle",
+  "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",
+  "015b26723fc334ee": "Impossible d'afficher le modèle. Votre brouillon est intact.",
+  "9d4ca5bfe0e839ba": "Weaver n'a pas pu lire le modèle avec vos modifications. La vérification reste valable.",
+  "fe5edd4e8448009a": "Il n'y a pas encore de modèle à afficher.",
+  "670722dfb01d3282": "Avec modifications",
+  "2641e96ead74fb75": "Synchronisé",
+  "0f6b2643a191e0f1": "Pas encore fusionné",
+  "d4e5d648a4dd8fae": "Tel que synchronisé",
+  "368eb73a01ecd1b4": "Synchroniser",
+  "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
+  "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
+  "97aa021f60c451e1": "Abandonner vos modifications plus récentes et synchroniser ?",
+  "ac6dea871fbb98e0": "Abandonner vos modifications et synchroniser ?",
+  "a06b930b2948b089": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Abandonner ", ["count"], " modification et synchroniser ?"],
+        "other": ["Abandonner ", ["count"], " modifications et synchroniser ?"]
+      }
+    ]
+  ],
+  "5450fdff194131ec": "Quelqu'un a enregistré dans Onshape juste avant la fusion : sa version a peut-être remplacé la vôtre. Votre brouillon contient encore votre version, et la synchronisation la supprime.",
+  "36a6af9bad36aae5": "Les modifications fusionnées sont en sécurité dans Onshape. Tout ce que vous ou un agent avez modifié dans le brouillon depuis l'application est perdu.",
+  "deba9eed6f3d440f": "Les modifications fusionnées sont en sécurité dans Onshape.",
+  "683dc366889aea12": "Votre brouillon sera remplacé par la version actuelle d'Onshape. Les modifications non fusionnées seront perdues.",
+  "0a0c2a6ced68cc27": "Les modifications apportées au brouillon depuis l'application sont également perdues.",
+  "fbb58e13ea31de2c": "Les modifications des fichiers de travail qui n'ont pas pu être lues sont également perdues.",
+  "8a578eea54700f6e": "Abandonner et synchroniser",
+  "42faa3833abdafcd": "Synchronisation",
+  "24ff6e2760fd26d8": "Synchroniser",
+  "21c06c0cf7db5f32": [
+    "Synchronisé ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "62fdf315821def87": "Ce lien n'ouvre pas un Part Studio Onshape.",
+  "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
+  "618565bc477744cc": "Le brouillon contient des modifications qui seraient perdues.",
+  "e8abd55ae337cb96": "Le brouillon vient de changer. Vérifiez les modifications et réessayez.",
+  "197c19b16bd8486d": "Cette modification concerne une fonction que le brouillon ne contient plus.",
+  "64cd0c5464f738b3": "Cette modification ne correspond pas aux fonctions du brouillon.",
+  "149db350506fe249": "Cette version du brouillon n'est plus disponible.",
+  "e4d15e29411c364f": "Le Part Studio n'a pas cessé de changer pendant que Weaver le lisait. Réessayez.",
+  "706830d48c877577": "Weaver n'a pas pu lire ou enregistrer la copie locale sur cet ordinateur.",
+  "7117c16984e3a231": "Ce modèle n'est pas prêt à être affiché.",
+  "85641bb750b41ecc": "Le brouillon n'a aucune modification à appliquer.",
+  "a8af0705025a888f": "Fusionnez ou abandonnez d'abord les modifications déjà appliquées.",
+  "638fd31ce6e2755e": "L'état de ces modifications a changé, cette action n'est donc plus possible.",
+  "0ff098528b476c91": "Cette version de l'application ne peut pas encore faire cela.",
+  "8edf81fc41a4fafd": "Vous êtes déconnecté d'Onshape. Connectez-vous pour continuer.",
+  "b9b28f2f7853bc91": "Ce Part Studio a été ouvert avec un autre compte Onshape. Connectez-vous avec ce compte.",
+  "f14e820daf426ffc": "Onshape a bloqué cette requête.",
+  "041b87d934c17361": "Onshape limite les requêtes. Réessayez plus tard.",
+  "4576155d41be55a0": ["Onshape limite les requêtes. Réessayez dans ", ["minutes"], " min."],
+  "09095266e0bbf81e": "Onshape a changé et cette application ne le prend pas encore en charge. Mettez l'application à jour.",
+  "1af1121a289137bd": "Weaver n'a pas pu joindre Onshape. Vérifiez votre connexion.",
+  "0f6d03b1323bca27": "Un problème est survenu. Réessayez.",
   "4f612bf1873cfdc6": "Nouvelle tentative…",
   "fe07417ad744e88c": "Accès des agents",
   "bb13948928f4ce11": "Installation…",
