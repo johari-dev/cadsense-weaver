@@ -49,12 +49,13 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton } from "./CadSyncButton";
+import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
-import { CAD_SURFACE_CLASS } from "./surface";
+import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
@@ -579,6 +580,9 @@ function OpenedPartStudio(props: {
     if (isMilestoneGone) reportGone();
   }, [isMilestoneGone]);
   const [measuring, setMeasuring] = useState(false);
+  /** The part that is cut open, so that another one opens whole. */
+  const [cutPart, setCutPart] = useState<string | null>(null);
+  const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
 
@@ -592,6 +596,10 @@ function OpenedPartStudio(props: {
 
   const draft = draftQuery.data;
   const copy = localCopy.data?.copy;
+  const from = copy?.onshape?.source;
+  // A copied document keeps its elements' ids.
+  const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
+  const cutting = cutPart === openPart;
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit.
   const shows =
@@ -659,7 +667,7 @@ function OpenedPartStudio(props: {
         }
       />
       {toolbar && measuring && viewer !== null ? (
-        <p role="status" className={NOTE_CLASS}>
+        <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : props.onCompare === null &&
@@ -667,7 +675,7 @@ function OpenedPartStudio(props: {
         draft !== null &&
         draft.operations.length > 0 &&
         phase === "live" ? (
-        <p className={cn(NOTE_CLASS, "text-muted-foreground")}>
+        <p className={cn(CAD_NOTE_CLASS, "text-muted-foreground")}>
           <T>The model does not show your changes yet.</T>
         </p>
       ) : null}
@@ -679,9 +687,20 @@ function OpenedPartStudio(props: {
           milestone={props.milestone}
         />
       ) : null}
+      {cutting ? (
+        <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
+      ) : null}
     </>
   );
-  const viewTools = <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />;
+  const viewTools = (
+    <CadViewTools
+      viewer={viewer}
+      measuring={measuring}
+      onMeasure={setMeasuring}
+      cutting={cutting}
+      onCut={(isOn) => setCutPart(isOn ? openPart : null)}
+    />
+  );
   const isUnreadable = phase === "empty" || phase === "failed";
   // Comparing with the synced model does not end the wait for the rebuilt one.
   const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
@@ -725,6 +744,16 @@ function OpenedPartStudio(props: {
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
+      {/* Before the editing layer, whose controls lie over the arrow. */}
+      {cutting ? (
+        <CadSection
+          key={openPart}
+          viewer={viewer}
+          unit={draft === null ? "mm" : lengthUnit(draft.workingFeatures)}
+          bar={sectionBar}
+          onClose={() => setCutPart(null)}
+        />
+      ) : null}
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
@@ -743,6 +772,10 @@ function OpenedPartStudio(props: {
           notes={notesAboveToolbar ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
+          onEscape={() => {
+            setCutPart(null);
+            return cutting;
+          }}
           onHoldModel={props.onHoldModel}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
@@ -919,8 +952,6 @@ function isLoading(phase: CadModelPhase): boolean {
   }
 }
 
-const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");
-
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {
   readonly phase: CadModelPhase;
@@ -931,25 +962,25 @@ function ModelNote(props: {
   switch (props.phase) {
     case "loading":
       return (
-        <p role="status" className={NOTE_CLASS}>
+        <p role="status" className={CAD_NOTE_CLASS}>
           <T>Loading the model</T>
         </p>
       );
     case "still":
       return (
-        <p role="status" className={NOTE_CLASS}>
+        <p role="status" className={CAD_NOTE_CLASS}>
           <T>Loading the model. This is your last view of it.</T>
         </p>
       );
     case "failed":
       return (
-        <p role="alert" className={NOTE_CLASS}>
+        <p role="alert" className={CAD_NOTE_CLASS}>
           <T>The model could not be shown. Your draft is safe.</T>
         </p>
       );
     case "empty":
       return (
-        <p role="status" className={NOTE_CLASS}>
+        <p role="status" className={CAD_NOTE_CLASS}>
           {props.source._tag === "batch" ? (
             <T>There is no model of your changes to show. The check still counts.</T>
           ) : props.isUnbuilt ? (
@@ -975,7 +1006,7 @@ function VersionSwitch(props: {
   const gt = useGT();
   const shown = props.source._tag;
   return (
-    <div className={cn(NOTE_CLASS, "flex flex-wrap items-center justify-center gap-2 py-1.5")}>
+    <div className={cn(CAD_NOTE_CLASS, "flex flex-wrap items-center justify-center gap-2 py-1.5")}>
       <ToggleGroup
         aria-label={gt`Model to show`}
         value={[shown]}

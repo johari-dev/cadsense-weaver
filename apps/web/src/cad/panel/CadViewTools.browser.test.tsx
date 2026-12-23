@@ -61,12 +61,16 @@ const plateDepth = page.getByRole("textbox", { name: "Plate Depth" });
 
 installFakeSocket();
 
-/** The block's file, with the feature "Plate" named as the maker of every face. */
-async function blockMadeByPlate() {
+/** The block's file, with "Plate" named as the maker of every face. Null as in files that do not say what is solid. */
+async function blockMadeByPlate(isSolid: boolean | null) {
   const file = await (await fetch(blockUrl)).arrayBuffer();
   const start = 8 + new DataView(file).getUint32(4, true);
   const header = JSON.parse(new TextDecoder().decode(file.slice(8, start)));
-  for (const part of header.parts) part.faceFeatureIds = part.faceIds.map(() => ["plate"]);
+  for (const part of header.parts)
+    Object.assign(part, {
+      faceFeatureIds: part.faceIds.map(() => ["plate"]),
+      ...(isSolid !== null && { isSolid }),
+    });
   const text = JSON.stringify(header);
   const json = new TextEncoder().encode(text.padEnd(Math.ceil(text.length / 4) * 4));
   const lead = file.slice(0, 8);
@@ -75,11 +79,16 @@ async function blockMadeByPlate() {
 }
 
 /** The app on a block of 80 by 60 by 30 mm, with the real viewer and the real editing layer. */
-async function openBlock(width: number, revision = 1, theme: "dark" | "light" = "dark") {
+async function openBlock(
+  width: number,
+  revision = 1,
+  theme: "dark" | "light" = "dark",
+  isSolid: boolean | null = true,
+) {
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread]));
   const cad = stack.use(installFakeCad({ draft: draftOf([], revision) }));
-  const block = await blockMadeByPlate();
+  const block = await blockMadeByPlate(isSolid);
   const relativeUrl = URL.createObjectURL(block);
   stack.defer(() => URL.revokeObjectURL(relativeUrl));
   stack.use(
@@ -91,7 +100,8 @@ async function openBlock(width: number, revision = 1, theme: "dark" | "light" = 
             (source._tag === "batch" && source.batchId === NO_MODEL)
           ? Effect.fail(new CadRequestError({ reason: "no-model" }))
           : Effect.succeed({
-              modelId: source._tag,
+              // The app keeps models from one test to the next, and an id always means the same file.
+              modelId: isSolid === null ? `${source._tag}-older` : source._tag,
               source,
               microversionId: SYNCED,
               relativeUrl,
@@ -138,6 +148,8 @@ async function openBlock(width: number, revision = 1, theme: "dark" | "light" = 
       const panels = useRightPanelStore.getState().byThreadKey;
       return panels[scopedThreadKey(ref)]?.isOpen === true;
     },
+    close: () => act(() => useRightPanelStore.getState().close(ref)),
+    reopen: () => act(() => useRightPanelStore.getState().open(ref, "cad")),
     maximize: () => act(() => useRightPanelStore.getState().setMaximized(ref, true)),
     clickModel: () => canvas.click(),
     clickBesideModel: () => canvas.click({ position: { x: 8, y: 500 } }),
@@ -493,4 +505,202 @@ it.each([
   await expect.element(page.getByText("Green is added")).not.toBeInTheDocument();
   expect(drawn).toHaveBeenLastCalledWith(null);
   await vi.waitFor(() => expect(onFace().green - onFace().red).toBeLessThan(50), SLOW);
+});
+
+it.each([
+  ["narrow", 380, "dark"],
+  ["wide", 760, "light"],
+] as const)("cuts the model open and drags the cut, %s", async (label, width, theme) => {
+  await using app = await openBlock(width, 1, theme);
+  const viewer = app.shown.viewer!;
+  const picture = (name: string) =>
+    app.panel.screenshot({ path: `__screenshots__/cad-panel/section-${name}-${label}.png` });
+  /** The cut has a blue tint, and the block is gray. */
+  const isCutAt = (point: Vec3) =>
+    vi.waitFor(() => {
+      const { red, blue } = app.colorAt(point);
+      expect(blue - red).toBeGreaterThan(40);
+    }, SLOW);
+  const bar = page.getByRole("group", { name: "Section" });
+  const grip = page.getByRole("slider", { name: "Position of the cut" });
+
+  // From the front right, whatever another test looked at last.
+  viewer.setView("isometric");
+  await vi.waitFor(async () => {
+    expect(viewer.camera()!.azimuth).toBeCloseTo(-Math.PI / 4, 3);
+    expect(await viewer.capture()).not.toBeNull();
+  }, SLOW);
+  const { target } = viewer.camera()!;
+  // Through the middle, facing the user.
+  await button("Section").click();
+  await expect.element(bar).toMatchTextContent(/Cut 0 in/);
+  await isCutAt([0, 0.02, -0.005]);
+  await picture("opened");
+  await button("Cut across Y").click();
+  await isCutAt([-0.03, 0, -0.005]);
+  await expect.element(button("Cut across Y")).toHaveAttribute("aria-pressed", "true");
+  await button("Cut across X").click();
+  await isCutAt([0, 0.02, -0.005]);
+
+  const canvas = page.elementLocator(viewer.canvas);
+  await userEvent.dragAndDrop(grip, canvas, {
+    force: true,
+    targetPosition: viewer.project([0.01, 0, 0])!,
+  });
+  // 10 mm. In one jump, perspective makes it a little more.
+  await expect.element(bar).toMatchTextContent(/Cut 0\.(39|40)\d* in/);
+  await isCutAt([0.01, 0.02, -0.005]);
+  await picture("dragged");
+  await grip.element().focus();
+  await userEvent.keyboard("{Home}{ArrowUp}");
+  await expect.element(bar).toMatchTextContent(/Cut 1\.509 in/);
+  await userEvent.keyboard("{End}");
+  await expect.element(bar).toMatchTextContent(/Cut 1\.559 in/);
+
+  // The other half, seen from its own side.
+  await button("Turn around").click();
+  await vi.waitFor(() => expect(viewer.camera()!.azimuth).toBeCloseTo((-3 * Math.PI) / 4, 2), SLOW);
+  await isCutAt([0.0396, 0.02, -0.005]);
+  for (const axis of [0, 1, 2] as const)
+    expect(viewer.camera()!.target[axis]).toBeCloseTo(target[axis], 6);
+  await picture("turned");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bar).not.toBeInTheDocument();
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
+  // Pictures of the model are kept again.
+  await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull(), SLOW);
+});
+
+it.each([
+  ["narrow", 380, 71],
+  ["wide", 760, 101],
+] as const)(
+  "keeps the cut while the user compares versions, %s",
+  async (label, width, revision) => {
+    await using app = await openBlock(width, revision, "light", null);
+    app.shown.viewer!.setView("isometric");
+    await vi.waitFor(async () => expect(await app.shown.viewer!.capture()).not.toBeNull(), SLOW);
+    const bar = page.getByRole("group", { name: "Section" });
+    const hollow = page.getByText("Parts look hollow until the next change from Onshape.");
+    await button("Section").click();
+    await expect.element(hollow).toBeVisible();
+    await page.getByRole("slider", { name: "Position of the cut" }).element().focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/section-hollow-${label}.png` });
+
+    // The card of a batch takes the toolbar's place, and the way to end the cut must stay.
+    const cutAgain = vi.spyOn(app.shown.viewer!, "setSection");
+    await act(() =>
+      app.cad.set({
+        draft: draftOf(CHANGES, revision + 2),
+        batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
+      }),
+    );
+    await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
+    await expect.element(button("Section")).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
+    await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
+    await vi.waitFor(() => expect(cutAgain).toHaveBeenCalled(), SLOW);
+    // Without it, Escape would go to the chat and stop the agent.
+    await expect.element(page.getByRole("slider", { name: "Position of the cut" })).toHaveFocus();
+    expect(cutAgain.mock.calls).not.toContainEqual([null]);
+    // Nothing at the bottom covers them, also not the batch's card.
+    for (const name of ["Cut across X", "Cut across Y", "Cut across Z", "Turn around"])
+      await vi.waitFor(() => expect(isOnTop(button(name)), name).toBe(true));
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/section-batch-${label}.png` });
+    // Another batch, whose model is on its way. Until then drags go to the model, not to a hidden arrow.
+    const slider = page.getByRole("slider", { name: "Position of the cut" }).element();
+    await act(() =>
+      app.cad.set({
+        batch: batchOf(
+          { _tag: "ready-to-merge", problems: [] },
+          { batchId: CadBatchId.make(SLOW_MODEL) },
+        ),
+      }),
+    );
+    await vi.waitFor(() => expect(app.shown.viewer).toBeNull(), SLOW);
+    await vi.waitFor(() => expect(getComputedStyle(slider).pointerEvents).toBe("none"));
+    await button("Close section").click();
+    await expect.element(bar).not.toBeInTheDocument();
+    expect(cutAgain).toHaveBeenLastCalledWith(null);
+  },
+);
+
+it("leaves the toolbar, zooming, circling and Escape alone while the model is cut", async () => {
+  await using app = await openBlock(760, 81);
+  const viewer = app.shown.viewer!;
+  const bar = page.getByRole("group", { name: "Section" });
+  const arrow = page.getByRole("slider", { name: "Position of the cut" });
+  const lookFrom = async (camera: Parameters<CadViewer["show"]>[1]) => {
+    await act(() => viewer.show("synced", camera));
+    await vi.waitFor(async () => expect(await viewer.capture()).not.toBeNull(), SLOW);
+  };
+  const front = {
+    target: [0, 0, 0],
+    azimuth: -Math.PI / 2,
+    elevation: 0.3,
+    distance: 0.4,
+  } as const;
+  await lookFrom(front);
+  await button("Section").click();
+  await expect.element(bar).toMatchTextContent(/Cut 0 in/);
+
+  const box = arrow.element().getBoundingClientRect();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const wheel = { clientX: at.x, clientY: at.y, deltaY: 200, bubbles: true, cancelable: true };
+  const scroll = new WheelEvent("wheel", wheel);
+  arrow.element().dispatchEvent(scroll);
+  expect(scroll.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(viewer.camera()!.distance).toBeGreaterThan(0.42), SLOW);
+
+  // The middle of the model is far below the panel, and the arrow waits above the toolbar.
+  await lookFrom({ ...front, target: [0, 0, 0.3] });
+  for (const name of ["Section", "Views", "Add hole", "Extrude a face", "Turn around"])
+    expect(isOnTop(button(name)), name).toBe(true);
+  expect(isOnTop(arrow)).toBe(true);
+
+  await lookFrom(front);
+  await button("Circle an area to ask about").click();
+  const prompt = page.getByText("Draw around part of the model.");
+  await expect.element(prompt).toBeVisible();
+  expect(prompt.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    bar.element().getBoundingClientRect().bottom,
+  );
+  // From the middle of the arrow, which must not take it for a drag.
+  await drawAround(at, { x: at.x + 40, y: at.y + 40 });
+  await expect.element(page.getByRole("textbox", { name: "Request" }), SLOW).toBeVisible();
+  await expect.element(bar).toMatchTextContent(/Cut 0 in/);
+
+  // One Escape for each thing that is open, and only then one for the rest of the app. The request
+  // keeps its own to itself.
+  const used: Array<boolean> = [];
+  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
+  window.addEventListener("keydown", listen);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", listen) };
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("textbox", { name: "Request" })).not.toBeInTheDocument();
+  await expect.element(bar).toBeVisible();
+  await arrow.element().focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bar).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(used).toEqual([true, false]);
+});
+
+it("comes back to the view the user had while the model was cut", async () => {
+  await using app = await openBlock(760, 91);
+  app.shown.viewer!.setView("isometric");
+  await vi.waitFor(async () => expect(await app.shown.viewer!.capture()).not.toBeNull(), SLOW);
+  await button("Section").click();
+  await app.lookFromTop();
+  await app.close();
+  await expect.element(button("Section")).not.toBeInTheDocument();
+  await app.reopen();
+  await expect.element(button("Section"), SLOW).toBeEnabled();
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
+  await vi.waitFor(
+    () => expect(app.shown.viewer?.camera()?.elevation).toBeCloseTo(Math.PI / 2, 3),
+    SLOW,
+  );
 });

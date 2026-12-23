@@ -1,6 +1,7 @@
 import { ArrowUpIcon, LassoIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
@@ -42,6 +43,8 @@ export function CadCircle(props: {
   /** Puts the request in the chat box. False when it could not, and the request stays here. */
   readonly onAsk: (found: ReadonlyArray<CadEditFound>, request: string) => boolean;
   readonly onClose: () => void;
+  /** Where to say what to do, among the notes above the toolbar. */
+  readonly prompt: HTMLElement | null;
 }) {
   const { viewer } = props;
   const [outline, setOutline] = useState<ReadonlyArray<ScreenPoint>>([]);
@@ -129,14 +132,14 @@ export function CadCircle(props: {
       {search === null ? null : (
         <RequestCard onAsk={props.onAsk} onClose={props.onClose} search={search} />
       )}
-      {search === null && outline.length === 0 ? (
-        <p
-          className="absolute inset-x-2.5 bottom-14 mx-auto w-fit rounded-md border bg-card px-2 py-1"
-          role="status"
-        >
-          <T>Draw around part of the model.</T>
-        </p>
-      ) : null}
+      {props.prompt !== null && search === null && outline.length === 0
+        ? createPortal(
+            <p className="rounded-md border bg-card px-2 py-1" role="status">
+              <T>Draw around part of the model.</T>
+            </p>,
+            props.prompt,
+          )
+        : null}
     </>
   );
 }

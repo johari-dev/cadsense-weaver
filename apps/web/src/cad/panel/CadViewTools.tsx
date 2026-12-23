@@ -1,5 +1,5 @@
 import { T, useGT, useMessages, msg } from "gt-react";
-import { MaximizeIcon, Rotate3dIcon, RulerIcon } from "lucide-react";
+import { MaximizeIcon, Rotate3dIcon, RulerIcon, SquareSplitHorizontalIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -26,8 +26,10 @@ export function CadViewTools(props: {
   readonly viewer: CadViewer | null;
   readonly measuring: boolean;
   readonly onMeasure: (measuring: boolean) => void;
+  readonly cutting: boolean;
+  readonly onCut: (cutting: boolean) => void;
 }) {
-  const { viewer, measuring } = props;
+  const { viewer, measuring, cutting } = props;
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
@@ -46,6 +48,22 @@ export function CadViewTools(props: {
             onClick={() => props.onMeasure(!measuring)}
           >
             <RulerIcon aria-hidden />
+          </Button>
+        }
+      />
+      <SharedTooltipTrigger
+        label={gt`Section`}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            disabled={disabled && !cutting}
+            aria-label={gt`Section`}
+            aria-pressed={cutting}
+            data-pressed={cutting ? "" : undefined}
+            onClick={() => props.onCut(!cutting)}
+          >
+            <SquareSplitHorizontalIcon aria-hidden />
           </Button>
         }
       />

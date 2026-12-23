@@ -52,6 +52,22 @@ export function orbit(camera: CadCamera, dx: number, dy: number): CadCamera {
   };
 }
 
+/** Looks at the same target from the other side of a plane, given by its normal of length one. */
+export function lookAcross(camera: CadCamera, normal: Vec3): CadCamera {
+  const reflect = (axis: Vec3) => add(axis, normal, -2 * dot(axis, normal));
+  const back = reflect(cameraFrame(camera).back);
+  // Looking straight up or down, only the azimuth says which way the picture is turned.
+  const level =
+    Math.hypot(back[0], back[1]) > 1e-6
+      ? back
+      : reflect([Math.cos(camera.azimuth), Math.sin(camera.azimuth), 0]);
+  return {
+    ...camera,
+    azimuth: Math.atan2(level[1], level[0]),
+    elevation: Math.asin(Math.min(1, Math.max(-1, back[2]))),
+  };
+}
+
 /** Pixels are measured on a canvas `height` pixels tall. What sits at the target's depth follows the pointer. */
 export function pan(camera: CadCamera, dx: number, dy: number, height: number): CadCamera {
   const { right, up } = cameraFrame(camera);

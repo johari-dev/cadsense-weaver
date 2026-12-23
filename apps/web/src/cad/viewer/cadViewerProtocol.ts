@@ -8,6 +8,7 @@ import type {
   CadPick,
   CadPickMode,
   CadSection,
+  CadShownModel,
   CadStandardView,
   CadViewerFailure,
   Vec3,
@@ -48,6 +49,7 @@ export type CadViewerMessage =
   | { type: "resume" }
   | { type: "release"; modelId: string }
   | { type: "view"; view: CadStandardView | "fit"; animate: boolean }
+  | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "select"; ids: ReadonlyArray<string> }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
@@ -71,8 +73,13 @@ export type CadViewerReply =
       explode: number;
       width: number;
       height: number;
-      /** How far each part moves when fully exploded, by id. Null if the model is still the same. */
-      partOffsets: ReadonlyMap<string, Vec3> | null;
+      /** Null if the model is still the same. */
+      model:
+        | (CadShownModel & {
+            /** How far each part moves when fully exploded, by id. */
+            readonly partOffsets: ReadonlyMap<string, Vec3>;
+          })
+        | null;
     }
   /** The canvas shows nothing. */
   | { type: "blank" }
