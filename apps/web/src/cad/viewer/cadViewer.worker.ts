@@ -65,7 +65,11 @@ let dirty = false;
 /** A `show` waiting for its picture to reach the canvas. */
 let showing: { call: number; drawn: boolean } | null = null;
 
+/** The direction to fit the model from once the canvas has a size, because the fit depends on it. */
+let fitFrom: Pick<CadCamera, "azimuth" | "elevation"> | null = null;
+
 const moving = () => goal !== null;
+const hasSize = () => size.width > 0 && size.height > 0;
 const aspect = () => size.width / size.height;
 
 /** Every change ends up here, and no change means no frame. */
@@ -81,10 +85,16 @@ function onFrame(now: number) {
     post({ type: "answer", call: showing.call, output: null });
     showing = null;
   }
-  if (!renderer || !shown || size.width === 0) return;
+  if (!renderer || !shown || !hasSize()) return;
 
   let settled = false;
-  if (goal) {
+  if (fitFrom) {
+    shown = { ...shown, camera: fitted(shown.model, fitFrom, shown.explode) };
+    fitFrom = null;
+    dirty = true;
+  }
+  // `show` promises its own camera's picture, so nothing moves before that is drawn.
+  if (goal && !showing) {
     const next = approach(shown.camera, goal, 1 - Math.exp((movedAt - now) / ease));
     const arrived = looksSame(next, goal);
     shown = { ...shown, camera: arrived ? goal : next };
@@ -112,7 +122,14 @@ function onFrame(now: number) {
     dirty = false;
     if (canvas.width !== size.width) canvas.width = size.width;
     if (canvas.height !== size.height) canvas.height = size.height;
-    renderer.draw(shown.model, shown, size.ratio);
+    try {
+      renderer.draw(shown.model, shown, size.ratio);
+    } catch (cause) {
+      if (!showing) throw cause;
+      fail(showing.call)(cause);
+      showing = null;
+      return;
+    }
     if (showing) showing.drawn = true;
     if (reported?.camera !== shown.camera || reported.size !== size) {
       reported = { camera: shown.camera, size };
@@ -126,7 +143,7 @@ function onFrame(now: number) {
 }
 
 function pick([x, y]: readonly [number, number]): CadHit | null {
-  if (!shown || size.width === 0) return null;
+  if (!shown || !hasSize()) return null;
   const [width, height] = [size.width / size.ratio, size.height / size.ratio];
   const ray = cameraRay(shown.camera, (x / width) * 2 - 1, 1 - (y / height) * 2, aspect());
   return pickModel(shown.model.geometry, ray, {
@@ -140,7 +157,7 @@ function pick([x, y]: readonly [number, number]): CadHit | null {
 function fitted(
   model: CadGpuModel,
   direction: Pick<CadCamera, "azimuth" | "elevation">,
-  explode = 0,
+  explode: number,
 ) {
   return fitCamera(
     direction,
@@ -177,7 +194,13 @@ function setMeasured(hits: typeof measured) {
     highlights: {
       ...shown.highlights,
       selected: hits.map(({ entity }) => entity),
-      measured: measurement?.distance ?? null,
+      measured:
+        first && second && measurement?.distance
+          ? [
+              { point: measurement.distance.from, part: first.entity.part },
+              { point: measurement.distance.to, part: second.entity.part },
+            ]
+          : null,
     },
   };
   post({ type: "measure", measurement });
@@ -190,6 +213,7 @@ function show(modelId: string, camera: CadCamera | null, call: number) {
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
   showing = { call, drawn: false };
   goal = null;
+  fitFrom = camera ? null : STANDARD_VIEWS.isometric;
   if (shown?.modelId !== modelId) {
     clearHover();
     measured = [];
@@ -200,23 +224,26 @@ function show(modelId: string, camera: CadCamera | null, call: number) {
       explode: 0,
       section: null,
       highlights: NO_HIGHLIGHTS,
-      camera: camera ?? defaultCamera(model),
+      // Until the next frame, which fits it.
+      camera: camera ?? NO_CAMERA,
     };
-  } else shown = { ...shown, camera: camera ?? defaultCamera(model, shown.explode) };
+  } else shown = { ...shown, camera: camera ?? shown.camera };
   hoverPending = true;
   requestFrame();
 }
 
-/** The fit depends on the canvas's shape. Before the canvas has one, a square stands in for it. */
-const defaultCamera = (model: CadGpuModel, explode = 0) =>
-  size.width === 0
-    ? fitCamera(
-        STANDARD_VIEWS.isometric,
-        model.geometry.center,
-        partCorners(model.geometry, explode),
-        1,
-      )
-    : fitted(model, STANDARD_VIEWS.isometric, explode);
+const NO_CAMERA: CadCamera = { target: [0, 0, 0], azimuth: 0, elevation: 0, distance: 1 };
+
+function read(bytes: ArrayBuffer) {
+  try {
+    return readCadModel(bytes);
+  } catch (cause) {
+    // Reading past the end of a cut-off file throws a RangeError, and a damaged header a SyntaxError.
+    throw isCadViewerError(cause)
+      ? cause
+      : new CadViewerError({ reason: "invalid-model", detail: String(cause) });
+  }
+}
 
 function answer(message: CadViewerCall) {
   const { call } = message;
@@ -224,22 +251,25 @@ function answer(message: CadViewerCall) {
   switch (message.name) {
     case "load": {
       const { modelId, bytes } = message.input;
-      if (!models.has(modelId)) models.set(modelId, renderer.upload(readCadModel(bytes)));
+      if (!models.has(modelId)) models.set(modelId, renderer.upload(read(bytes)));
       const { gpuBytes } = models.get(modelId)!;
       return post({ type: "answer", call, output: { gpuBytes } });
     }
     case "show":
       return show(message.input.modelId, message.input.camera, call);
     case "capture": {
-      if (!shown || size.width === 0 || shown.section || shown.explode > 0 || moving() || dragging)
+      // A picture that `show` has yet to draw is not the current one.
+      const waiting = (showing && !showing.drawn) || fitFrom || moving() || dragging;
+      if (!shown || !hasSize() || waiting || shown.section || shown.explode > 0)
         return post({ type: "answer", call, output: null });
-      const { camera } = shown;
+      const { camera, highlights } = shown;
       canvas.width = size.width;
       canvas.height = size.height;
       renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size.ratio);
       const captured = createImageBitmap(canvas);
       // Put the live picture back in the same task, so the one without highlights never shows.
-      renderer.draw(shown.model, shown, size.ratio);
+      if (highlights.hovered || highlights.selected.length > 0)
+        renderer.draw(shown.model, shown, size.ratio);
       if (suspended) renderer.freeTargets();
       return void captured.then(
         (image) => post({ type: "answer", call, output: { image, camera } }, [image]),
@@ -250,10 +280,9 @@ function answer(message: CadViewerCall) {
 }
 
 const fail = (call: number) => (cause: unknown) => {
-  // Reading past the end of a cut-off file throws a RangeError, and a damaged header a SyntaxError.
   const { reason, detail = "" } = isCadViewerError(cause)
     ? cause
-    : { reason: "invalid-model" as const, detail: String(cause) };
+    : { reason: "unsupported" as const, detail: String(cause) };
   post({ type: "failure", call, reason, detail });
 };
 
@@ -304,8 +333,9 @@ function receive(message: CadViewerMessage) {
       goal = null;
       if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
       showing = null;
+      reported = null;
       renderer?.clear();
-      return;
+      return post({ type: "blank" });
     }
     case "pickMode":
       pickMode = message.mode;
@@ -315,13 +345,24 @@ function receive(message: CadViewerMessage) {
       hoverAt = message.at;
       hoverPending = true;
       return requestFrame(false);
+    case "dragEnd":
+      dragging = false;
+      hoverPending = true;
+      requestFrame(false);
+      // Already at rest when the button came up, so nothing else would report it.
+      if (shown && !moving()) post({ type: "settled" });
+      return;
   }
   // The rest act on the model on screen.
-  if (!shown || size.width === 0) return;
+  if (!shown) return;
   switch (message.type) {
     case "view": {
       const direction =
-        message.view === "fit" ? (goal ?? shown.camera) : STANDARD_VIEWS[message.view];
+        message.view === "fit" ? (fitFrom ?? goal ?? shown.camera) : STANDARD_VIEWS[message.view];
+      if (!hasSize() || fitFrom) {
+        fitFrom = direction;
+        return requestFrame();
+      }
       return moveTo(
         fitted(shown.model, direction, shown.explode),
         message.animate ? EASE.view : 1e-3,
@@ -347,6 +388,10 @@ function receive(message: CadViewerMessage) {
     case "measuring":
       measuring = message.on;
       return setMeasured([]);
+  }
+  // And these say where the pointer is on it, which takes a picture to point at.
+  if (!hasSize() || fitFrom) return;
+  switch (message.type) {
     case "click": {
       const hit = pick(message.at);
       if (measuring)
@@ -367,12 +412,6 @@ function receive(message: CadViewerMessage) {
         EASE.drag,
       );
     }
-    case "dragEnd":
-      dragging = false;
-      // Already at rest when the button came up, so nothing else would report it.
-      if (!moving()) post({ type: "settled" });
-      hoverPending = true;
-      return requestFrame(false);
     case "wheel": {
       const now = performance.now();
       let from = goal ?? shown.camera;

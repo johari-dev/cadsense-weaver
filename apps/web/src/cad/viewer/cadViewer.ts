@@ -89,6 +89,9 @@ export function createCadViewer(): CadViewer {
       case "drawn":
         drawn = data;
         return viewChange.emit();
+      case "blank":
+        drawn = null;
+        return viewChange.emit();
       case "settled":
         return settled.emit();
       case "hover":
@@ -122,22 +125,6 @@ export function createCadViewer(): CadViewer {
   }
 
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
-  canvas.addEventListener("pointerdown", (event) => {
-    if (press) return;
-    press = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
-    canvas.setPointerCapture(event.pointerId);
-    // Stops the middle button from starting to scroll the page.
-    if (event.button === 1) event.preventDefault();
-  });
-  canvas.addEventListener("pointermove", (event) => {
-    if (!press) return send({ type: "hover", at: [event.offsetX, event.offsetY] });
-    if (event.pointerId !== press.id) return;
-    const by = [event.clientX - press.x, event.clientY - press.y] as const;
-    if (!press.dragging && Math.hypot(...by) < CLICK_SLOP) return;
-    press = { id: press.id, x: event.clientX, y: event.clientY, dragging: true };
-    const pans = (event.buttons & 4) !== 0 || event.ctrlKey || event.shiftKey;
-    send({ type: "drag", action: pans ? "pan" : "orbit", by });
-  });
   const release = (event: PointerEvent) => {
     if (event.pointerId !== press?.id) return;
     if (press.dragging) {
@@ -147,6 +134,26 @@ export function createCadViewer(): CadViewer {
       send({ type: "click", at: [event.offsetX, event.offsetY] });
     press = null;
   };
+  canvas.addEventListener("pointerdown", (event) => {
+    // A second finger. The same pointer again means its release never arrived.
+    if (press && press.id !== event.pointerId) return;
+    if (press) release(event);
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+    canvas.setPointerCapture(event.pointerId);
+    // Stops the middle button from starting to scroll the page.
+    if (event.button === 1) event.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!press) return send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    if (event.pointerId !== press.id) return;
+    // Released where the canvas could not see it, such as while it moved to another parent.
+    if (event.buttons === 0) return release(event);
+    const by = [event.clientX - press.x, event.clientY - press.y] as const;
+    if (!press.dragging && Math.hypot(...by) < CLICK_SLOP) return;
+    press = { id: press.id, x: event.clientX, y: event.clientY, dragging: true };
+    const pans = (event.buttons & 4) !== 0 || event.ctrlKey || event.shiftKey;
+    send({ type: "drag", action: pans ? "pan" : "orbit", by });
+  });
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
   canvas.addEventListener("pointerleave", () => send({ type: "hover", at: null }));

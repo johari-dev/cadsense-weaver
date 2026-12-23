@@ -1,10 +1,4 @@
-import {
-  CadViewerError,
-  type CadCamera,
-  type CadMeasurement,
-  type CadSection,
-  type Vec3,
-} from "./cadViewerTypes";
+import { CadViewerError, type CadCamera, type CadSection, type Vec3 } from "./cadViewerTypes";
 import { add, cameraFrame, dot, subtract, TAN_HALF_FOV, viewProjection } from "./cadCamera";
 import {
   entityPoints,
@@ -34,10 +28,16 @@ interface Batch {
   readonly color: ReadonlyArray<number> | null;
 }
 
+interface CadAnchor {
+  readonly point: Vec3;
+  readonly part: number;
+}
+
 export interface CadHighlights {
   readonly hovered: CadEntity | null;
   readonly selected: ReadonlyArray<CadEntity>;
-  readonly measured: CadMeasurement["distance"];
+  /** A line between two points of the assembled model, each on the part it moves with. */
+  readonly measured: readonly [CadAnchor, CadAnchor] | null;
 }
 export const NO_HIGHLIGHTS: CadHighlights = { hovered: null, selected: [], measured: null };
 
@@ -61,6 +61,8 @@ export interface CadGpuModel {
   readonly states: WebGLBuffer;
   /** Points the bound vertex array at a mesh and the parts that draw it, starting with `instance`. */
   readonly pointAt: (mesh: number, instance: number, edges: boolean) => void;
+  /** For drawing one part at a time. */
+  readonly partArray: WebGLVertexArrayObject;
   readonly free: () => void;
 }
 
@@ -135,6 +137,10 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.texParameteri(gl.TEXTURE_2D, size, filter);
     return created;
   }
+  /** WebGL carries on without the memory it could not get, and the picture would be blank. */
+  function checkMemory() {
+    if (gl.getError() === gl.OUT_OF_MEMORY) throw new CadViewerError({ reason: "out-of-memory" });
+  }
   function framebuffer(
     color: WebGLTexture | null,
     depth: WebGLTexture | null,
@@ -153,7 +159,27 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniform1i(at, unit);
   };
 
-  // Everything here depends on the canvas size, and suspending frees it.
+  let shadowTargets: ReturnType<typeof createShadowTargets> | null = null;
+  function createShadowTargets() {
+    const shadowMap = texture(SHADOW_SIZE, SHADOW_SIZE, gl.DEPTH_COMPONENT16, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    const shadowBuffer = framebuffer(null, shadowMap);
+    const contacts = [0, 1].map(() => texture(CONTACT_SIZE, CONTACT_SIZE, gl.R8, gl.LINEAR));
+    const contactBuffers = contacts.map((each) => framebuffer(each, null));
+    checkMemory();
+    return {
+      shadowMap,
+      shadowBuffer,
+      contacts,
+      contactBuffers,
+      free: () => {
+        for (const each of [shadowMap, ...contacts]) gl.deleteTexture(each);
+        for (const each of [shadowBuffer, ...contactBuffers]) gl.deleteFramebuffer(each);
+      },
+    };
+  }
+
+  // Everything here depends on the canvas size.
   let targets: ReturnType<typeof createTargets> | null = null;
   function createTargets(width: number, height: number) {
     const multisampled = gl.createFramebuffer();
@@ -176,6 +202,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
     const flat = framebuffer(picture, depth, gl.DEPTH_STENCIL_ATTACHMENT);
     const occlusionBuffers = occlusion.map((each) => framebuffer(each, null));
+    checkMemory();
     return {
       width,
       height,
@@ -195,11 +222,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     };
   }
 
-  const shadowMap = texture(SHADOW_SIZE, SHADOW_SIZE, gl.DEPTH_COMPONENT16, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-  const shadowBuffer = framebuffer(null, shadowMap);
-  const contacts = [0, 1].map(() => texture(CONTACT_SIZE, CONTACT_SIZE, gl.R8, gl.LINEAR));
-  const contactBuffers = contacts.map((each) => framebuffer(each, null));
   const empty = gl.createVertexArray();
   const lineArray = gl.createVertexArray();
   const lineBuffer = gl.createBuffer();
@@ -210,8 +232,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.vertexAttribPointer(index, 3, gl.FLOAT, false, 24, index * 12);
     gl.vertexAttribDivisor(index, 1);
   }
-  /** Drawn faces that are highlighted use this one, pointed at a different part each time. */
-  const faceArray = gl.createVertexArray();
   gl.bindVertexArray(null);
 
   function upload(geometry: CadGeometry): CadGpuModel {
@@ -358,7 +378,20 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
           color: null,
         });
     }
+    const partArray = gl.createVertexArray();
+    vertexArrays.push(partArray);
     gl.bindVertexArray(null);
+    const free = () => {
+      for (const each of vertexArrays) gl.deleteVertexArray(each);
+      for (const each of [positions, normals, edgePoints, instances, states, indices, stripIndices])
+        gl.deleteBuffer(each);
+    };
+    try {
+      checkMemory();
+    } catch (cause) {
+      free();
+      throw cause;
+    }
     return {
       geometry,
       gpuBytes,
@@ -368,19 +401,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       instanceOf,
       states,
       pointAt,
-      free: () => {
-        for (const each of vertexArrays) gl.deleteVertexArray(each);
-        for (const each of [
-          positions,
-          normals,
-          edgePoints,
-          instances,
-          states,
-          indices,
-          stripIndices,
-        ])
-          gl.deleteBuffer(each);
-      },
+      partArray,
+      free,
     };
   }
 
@@ -399,6 +421,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   // What the shadow textures currently hold, and where.
   let shadows: ReturnType<typeof drawShadows> | null = null;
   function drawShadows(model: CadGpuModel, explode: number, section: CadSection | null) {
+    const { shadowMap, shadowBuffer, contacts, contactBuffers } = (shadowTargets ??=
+      createShadowTargets());
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (const corner of partCorners(model.geometry, explode))
@@ -468,7 +492,20 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         gl.uniform2f(at("stride"), dx / CONTACT_SIZE, dy / CONTACT_SIZE);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-    return { model, explode, section, center, radius, matrix, floor, reach };
+    return {
+      shadowMap,
+      contact: contacts[0]!,
+      model,
+      explode,
+      section,
+      min,
+      max,
+      center,
+      radius,
+      matrix,
+      floor,
+      reach,
+    };
   }
 
   /**
@@ -511,11 +548,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const faces: Array<{ entity: CadEntity; state: number }> = [];
     const segments: Array<number> = [];
     const lines: Array<{ start: number; count: number; color: string; width: number }> = [];
-    const addLine = (points: ArrayLike<number>, moved: Vec3, color: string, width: number) => {
+    const moved = (point: Vec3, part: number) =>
+      add(point, geometry.explodeOffsets[part]!, explode);
+    const addLine = (points: ReadonlyArray<Vec3>, color: string, width: number) => {
       const start = segments.length / 6;
-      for (let at = 0; at + 3 < points.length; at += 3)
-        for (let i = 0; i < 6; i++) segments.push(points[at + i]! + moved[i % 3]! * explode);
-      lines.push({ start, count: segments.length / 6 - start, color, width });
+      for (let i = 0; i + 1 < points.length; i++) segments.push(...points[i]!, ...points[i + 1]!);
+      lines.push({ start, count: points.length - 1, color, width });
     };
     for (const [entity, state, look] of [
       ...(hovered ? [[hovered, 1, CAD_LOOK.hover] as const] : []),
@@ -523,22 +561,19 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     ]) {
       if (entity.kind === "part") states[model.instanceOf[entity.part]!] = state;
       else if (entity.kind === "face") faces.push({ entity, state });
-      else
-        addLine(
-          entityPoints(geometry, entity),
-          geometry.explodeOffsets[entity.part]!,
-          look.edgeColor,
-          look.edgeWidth,
+      else {
+        const flat = entityPoints(geometry, entity);
+        const points = Array.from({ length: flat.length / 3 }, (_, i) =>
+          moved([flat[i * 3]!, flat[i * 3 + 1]!, flat[i * 3 + 2]!], entity.part),
         );
+        addLine(points, look.edgeColor, look.edgeWidth);
+      }
     }
     const occluded = lines.length;
-    if (measured)
-      addLine(
-        [...measured.from, ...measured.to],
-        [0, 0, 0],
-        CAD_LOOK.measure.color,
-        CAD_LOOK.measure.width,
-      );
+    if (measured) {
+      const ends = measured.map(({ point, part }) => moved(point, part));
+      addLine(ends, CAD_LOOK.measure.color, CAD_LOOK.measure.width);
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, model.states);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, states);
     gl.bindBuffer(gl.ARRAY_BUFFER, lineBuffer);
@@ -566,12 +601,18 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     )
       highlighted = writeHighlights(model, explode, highlights);
 
-    const { eye } = cameraFrame(camera);
+    const { eye, back } = cameraFrame(camera);
     const aspect = width / height;
     const floorRadius = model.geometry.diagonal * (CAD_LOOK.floor?.radius ?? 0);
     const away = Math.hypot(...subtract(eye, shadows.center));
     const far = away + Math.max(shadows.radius, floorRadius * Math.SQRT2) * 1.05;
-    const near = Math.max(away - shadows.radius * 1.05, camera.distance * 0.05, far * 1e-5);
+    // As far out as the nearest corner of the model's box allows, because depth is most precise there.
+    let nearest = Infinity;
+    for (const x of [shadows.min[0], shadows.max[0]])
+      for (const y of [shadows.min[1], shadows.max[1]])
+        for (const z of [shadows.min[2], shadows.max[2]])
+          nearest = Math.min(nearest, dot(subtract(eye, [x, y, z]), back));
+    const near = Math.max(nearest * 0.99, camera.distance * 0.005);
     const matrix = viewProjection(camera, aspect, near, far);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.multisampled);
@@ -598,11 +639,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniform1f(surface("explode"), explode);
     gl.uniform3f(surface("eye"), ...eye);
     gl.uniformMatrix4fv(surface("shadowMatrix"), false, shadows.matrix);
-    bindTexture(0, shadowMap, surface("shadowMap"));
+    bindTexture(0, shadows.shadowMap, surface("shadowMap"));
     gl.uniform1f(surface("faceState"), 0);
     drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
     const drawFaces = () => {
-      gl.bindVertexArray(faceArray);
+      gl.bindVertexArray(model.partArray);
       gl.uniform4f(surface("faceColor"), 0, 0, 0, 0);
       for (const { entity, state } of highlighted!.faces) {
         const { start, end } = entityRange(model.geometry, entity);
@@ -622,7 +663,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.uniformMatrix4fv(at("viewProjection"), false, matrix);
       gl.uniform4f(at("disc"), shadows.center[0], shadows.center[1], shadows.floor, floorRadius);
       gl.uniform1f(at("contactScale"), floorRadius / shadows.reach);
-      bindTexture(0, contacts[0]!, at("contact"));
+      bindTexture(0, shadows.contact, at("contact"));
       gl.bindVertexArray(empty);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
@@ -639,7 +680,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     if (model.translucent.length > 0) {
       // Only the nearest see-through surface is drawn, so their order does not matter.
       use("surface", section);
-      bindTexture(0, shadowMap, surface("shadowMap"));
+      bindTexture(0, shadows.shadowMap, surface("shadowMap"));
       gl.depthMask(true);
       gl.colorMask(false, false, false, false);
       drawBatches(model.translucent, gl.TRIANGLES, surface("faceColor"));
@@ -711,15 +752,19 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.clearColor(...hexToRgb(CAD_LOOK.background), 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
-    /** Frees what depends on the canvas size. The next `draw` makes it again. */
+    /** Frees everything but the models. The next `draw` makes it again. */
     freeTargets: () => {
       targets?.free();
-      targets = null;
+      shadowTargets?.free();
+      targets = shadowTargets = shadows = null;
+      // Nothing may draw for a long time, and deletions wait in a queue until something sends them.
+      gl.flush();
     },
     forget: (model: CadGpuModel) => {
       if (shadows?.model === model) shadows = null;
       if (highlighted?.model === model) highlighted = null;
       model.free();
+      gl.flush();
     },
     dispose: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),
   };

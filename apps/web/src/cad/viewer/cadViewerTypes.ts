@@ -63,6 +63,8 @@ export class CadViewerError extends Schema.TaggedError<CadViewerError>()("CadVie
     "unsupported",
     /** The bytes are not a model file this build reads. */
     "invalid-model",
+    /** The graphics device has no room for the model or the picture. */
+    "out-of-memory",
     "not-loaded",
     /** A newer `show` or a `release` took its place. */
     "superseded",
@@ -97,8 +99,8 @@ export interface CadViewer {
   show(modelId: string, camera: CadCamera | null): Promise<void>;
   /**
    * The current view at the canvas's resolution and look, without hover, selection or measurements.
-   * Null when `camera` alone would not bring the same picture back: nothing is shown, the view is
-   * sectioned or exploded, or the camera is still moving.
+   * Null when `camera` alone would not bring the same picture back: nothing is on the canvas yet, the
+   * view is sectioned or exploded, or the camera is still moving.
    */
   capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
   /** Stops drawing and frees everything but the loaded models. */
@@ -124,7 +126,7 @@ export interface CadViewer {
    * canvas's top left corner. Null behind the camera, and before the first picture.
    */
   project(point: Vec3): { readonly x: number; readonly y: number } | null;
-  /** The answers of `project` changed. At most once per picture. */
+  /** The answers of `project` changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
   /** The camera came to rest after the user or `setView` moved it. */
   onCameraSettled(listener: () => void): Unsubscribe;
