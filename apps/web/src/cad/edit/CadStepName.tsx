@@ -40,11 +40,13 @@ const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string =
 /** Names one saved step. Suspends while it loads. */
 export function CadStepName(props: {
   readonly step: Promise<DraftStep | null>;
+  /** Put before the name, and left out with it. */
+  readonly prefix?: string;
   /** Shown when the step cannot be loaded. */
   readonly fallback: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
   const step = use(props.step);
-  return step === null ? props.fallback : stepText(gt, m, step);
+  return step === null ? props.fallback : `${props.prefix ?? ""}${stepText(gt, m, step)}`;
 }

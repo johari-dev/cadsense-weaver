@@ -518,7 +518,7 @@ function StepButton(props: {
       {action}
       {step === null ? null : (
         <Suspense>
-          <CadStepName fallback={null} step={step} />
+          <CadStepName fallback={null} prefix=": " step={step} />
         </Suspense>
       )}
     </>
