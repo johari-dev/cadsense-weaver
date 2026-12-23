@@ -35,7 +35,7 @@ import {
   shownBatch,
 } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
-import { CadExplode, CadMeasure, CadViewTools } from "./CadViewTools";
+import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -302,7 +302,6 @@ function OpenedPartStudio(props: {
     DismissedBatch,
   );
   const [measuring, setMeasuring] = useState(false);
-  const [exploded, setExploded] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const holdsFocus = useRef(false);
 
@@ -318,7 +317,7 @@ function OpenedPartStudio(props: {
   const batch = shownBatch(latest, draft, dismissed);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
-  // Without the toolbar there is no way to turn these off, so they rest until it is back.
+  // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
   const toolbar = batch === null && !isLoading(phase);
   const { signIn, EditLayer, BatchChecks } = cadPanelSlots;
   const notices = (
@@ -382,22 +381,15 @@ function OpenedPartStudio(props: {
           readOnly={batch !== null && (actions.pending === "merge" || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={
-            <CadViewTools
-              viewer={viewer}
-              measuring={measuring}
-              onMeasure={setMeasuring}
-              exploded={exploded}
-              onExplode={setExploded}
-            />
+            <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />
           }
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}
-      {viewer === null ? null : <CadExplode viewer={viewer} amount={toolbar ? exploded : 0} />}
       {viewer !== null && draft !== null && toolbar && measuring ? (
-        <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} apart={exploded > 0} />
+        <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} />
       ) : null}
       <BatchAnnouncement batch={batch} />
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">

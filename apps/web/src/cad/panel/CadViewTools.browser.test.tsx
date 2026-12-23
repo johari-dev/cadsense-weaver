@@ -27,9 +27,9 @@ import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: a button does nothing to the model; numbers are wrong, in the wrong
-// unit, or stay after their model is gone; a click that measures also edits; the model stays pulled
-// apart where nothing can put it together; editing is not connected, so a size typed on the model
-// never reaches the draft.
+// unit, or stay after their model is gone; a click that measures also edits; measuring goes on where
+// nothing can turn it off; editing is not connected, so a size typed on the model never reaches the
+// draft.
 
 /** The viewer draws in software here, which can take seconds. */
 const SLOW = { timeout: 10_000 };
@@ -197,32 +197,20 @@ it("leaves the toolbar clickable under a note about pending changes", async () =
   await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
 });
 
-it("puts the model together, and stops measuring, while the toolbar is away", async () => {
+it("stops measuring while the toolbar is away", async () => {
   await using app = await openBlock(760);
-  const { viewer } = app.shown;
-  // The viewer has no still of a model that is pulled apart.
-  const isWhole = async () => (await viewer!.capture()) !== null;
-  await vi.waitFor(async () => expect(await isWhole()).toBe(true), SLOW);
+  const measured = page.getByRole("status").filter({ hasText: "Area" });
   await button("Measure").click();
   await app.clickModel();
-  await expect.element(page.getByRole("status").filter({ hasText: "Area" }), SLOW).toBeVisible();
-  await button("Pull parts apart").click();
-  await page.getByRole("slider", { name: "Pull parts apart" }).fill("0.5");
-  await vi.waitFor(async () => expect(await isWhole()).toBe(false), SLOW);
+  await expect.element(measured, SLOW).toBeVisible();
 
   await act(() =>
     app.cad.set({ draft: draftOf(CHANGES, 3), batch: batchOf({ _tag: "checking" }) }),
   );
   await expect.element(button("Measure")).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("status").filter({ hasText: "Area" }))
-    .not.toBeInTheDocument();
-  await vi.waitFor(async () => expect(await isWhole()).toBe(true), SLOW);
+  await expect.element(measured).not.toBeInTheDocument();
 
   await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
-  await vi.waitFor(async () => expect(await isWhole()).toBe(false), SLOW);
-  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(page.getByRole("status").filter({ hasText: "Area" }))
-    .not.toBeInTheDocument();
+  await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
+  await expect.element(measured).not.toBeInTheDocument();
 });

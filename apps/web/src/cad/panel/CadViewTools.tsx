@@ -1,10 +1,9 @@
 import { T, useGT, useMessages, msg } from "gt-react";
-import { MaximizeIcon, Rotate3dIcon, RulerIcon, UngroupIcon } from "lucide-react";
+import { MaximizeIcon, Rotate3dIcon, RulerIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
@@ -27,15 +26,11 @@ export function CadViewTools(props: {
   readonly viewer: CadViewer | null;
   readonly measuring: boolean;
   readonly onMeasure: (measuring: boolean) => void;
-  /** From 0, assembled, to 1. */
-  readonly exploded: number;
-  readonly onExplode: (amount: number) => void;
 }) {
-  const { viewer, measuring, exploded } = props;
+  const { viewer, measuring } = props;
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
-  const apart = exploded > 0 ? gt`Pull parts apart, on` : gt`Pull parts apart`;
   return (
     <>
       <SharedTooltipTrigger
@@ -54,40 +49,6 @@ export function CadViewTools(props: {
           </Button>
         }
       />
-      <Popover>
-        <SharedTooltipTrigger
-          label={gt`Pull parts apart`}
-          render={
-            <PopoverTrigger
-              disabled={disabled}
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={apart}
-                  data-pressed={exploded > 0 ? "" : undefined}
-                />
-              }
-            >
-              <UngroupIcon aria-hidden />
-            </PopoverTrigger>
-          }
-        />
-        <PopoverPopup side="top" padding="compact" width="sm">
-          <label className="flex items-center gap-2 text-xs">
-            <T>Pull parts apart</T>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={exploded}
-              onChange={(event) => props.onExplode(Number(event.currentTarget.value))}
-              className="min-w-0 flex-1 accent-primary"
-            />
-          </label>
-        </PopoverPopup>
-      </Popover>
       <Menu>
         <SharedTooltipTrigger
           label={gt`Views`}
@@ -117,14 +78,6 @@ export function CadViewTools(props: {
   );
 }
 
-/** Mount it while a model is live. The viewer forgets the amount whenever it shows another model. */
-export function CadExplode(props: { readonly viewer: CadViewer; readonly amount: number }) {
-  const { viewer, amount } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the viewer, which lives outside React
-  useEffect(() => viewer.setExplode(amount), [viewer, amount]);
-  return null;
-}
-
 const MIDDLE = (a: Vec3, b: Vec3): Vec3 => [
   (a[0] + b[0]) / 2,
   (a[1] + b[1]) / 2,
@@ -143,7 +96,6 @@ const UNITS = {
 export function CadMeasure(props: {
   readonly viewer: CadViewer;
   readonly unit: keyof typeof UNITS;
-  readonly apart: boolean;
 }) {
   const { viewer, unit } = props;
   const [measurement, setMeasurement] = useState<CadMeasurement | null>(null);
@@ -163,12 +115,7 @@ export function CadMeasure(props: {
       <p role="status" className="sr-only">
         {values.map(([label, value]) => `${label} ${value}`).join(", ")}
       </p>
-      {measurement === null ? null : props.apart ? (
-        // The viewer says where a spot was before the parts were pulled apart, so do not point at it.
-        <div className="absolute inset-x-2.5 bottom-24 flex justify-center">
-          <MeasuredValues values={values} />
-        </div>
-      ) : (
+      {measurement === null ? null : (
         <BesideMeasurement viewer={viewer} measurement={measurement}>
           <MeasuredValues values={values} />
         </BesideMeasurement>
