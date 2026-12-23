@@ -9,172 +9,63 @@
   "8dfa88276f3b6917": "This version of Cadsense Weaver does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "db7fa515dbc1dc6f": [
     "Another Cadsense Weaver process is using the data folder ",
-    [
-      "folder"
-    ],
+    ["folder"],
     ". Quit it, then open Cadsense Weaver again."
   ],
   "2c3813a1e4de4360": [
     "Another Cadsense Weaver process (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ") is using the data folder ",
-    [
-      "folder"
-    ],
+    ["folder"],
     ". Quit it, then open Cadsense Weaver again."
   ],
-  "4b99117c06a10209": [
-    "Versión ",
-    [
-      "version"
-    ],
-    ". Registros: ",
-    [
-      "logDir"
-    ]
-  ],
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "51e41cb31311954e": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     ". Cadsense Weaver tries again in the background. Logs: ",
-    [
-      "logDir"
-    ]
+    ["logDir"]
   ],
   "1382cef46795c718": "Cadsense Weaver could not start",
   "8930286b4c6e67d8": "Ninguna autoridad de confianza emitió este certificado.",
   "fafa28a9a0c86ad8": "Este certificado no es para esta dirección.",
   "534feb3050ddeb82": "Este certificado ha caducado o aún no es válido.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " quiere usar tu cámara y tu micrófono"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " quiere usar tu micrófono"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " quiere usar tu cámara"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " quiere usar tu cámara y tu micrófono"],
+  "b1ae3d5ae4066f18": [["origin"], " quiere usar tu micrófono"],
+  "fae6dfa023d0a4a4": [["origin"], " quiere usar tu cámara"],
   "9fe084119fee1062": "macOS blocked Cadsense Weaver from using your camera and microphone",
   "8b8515195e6c9e57": "macOS blocked Cadsense Weaver from using your microphone",
   "3048044f03b57ab3": "macOS blocked Cadsense Weaver from using your camera",
   "c345d00924a92be1": "Abrir",
   "744985ab3a0d1e4e": "Cancelar",
-  "7fbe6d61df6b59b8": [
-    "¿Abrir este enlace ",
-    [
-      "protocol"
-    ],
-    "?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "Una página del navegador quiere abrir otra aplicación:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["¿Abrir este enlace ", ["protocol"], "?"],
+  "e2bde7802b0fb8b2": ["Una página del navegador quiere abrir otra aplicación:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Confiar y recordar",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " tiene un certificado que no es de confianza"
-  ],
-  "cf80c5ce72c27154": [
-    "Emitido para: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Emitido por: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Válido: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Huella digital: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " tiene un certificado que no es de confianza"],
+  "cf80c5ce72c27154": ["Emitido para: ", ["name"]],
+  "b6276c40af82225c": ["Emitido por: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Válido: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Huella digital: ", ["fingerprint"]],
   "adb80c5e0028772a": "Confía en él solo si sabes que este certificado pertenece al sitio. Al borrar las cookies de este perfil del navegador se olvida.",
-  "08b5d738539b7463": [
-    "No se pudo confiar en el certificado de ",
-    [
-      "host"
-    ]
-  ],
+  "08b5d738539b7463": ["No se pudo confiar en el certificado de ", ["host"]],
   "b88d4421e09f0820": "Cadsense Weaver could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " quiere conocer tu ubicación"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " quiere ver el texto y las imágenes copiados al portapapeles"
-  ],
+  "50f30c68d9047924": [["origin"], " quiere conocer tu ubicación"],
+  "d2531b5fc19c58b3": [["origin"], " quiere ver el texto y las imágenes copiados al portapapeles"],
   "3dc72d36f773ee32": "Salir",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "¿Salir de esta página?",
   "024cc23f99870bbd": "Es posible que los cambios que hiciste no se guarden.",
-  "2605288cfd106cc8": [
-    "Vista previa · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Vista previa · ", ["title"]],
   "5fc83e63e028cfed": "Vista previa del navegador",
-  "461d2709ee66419a": [
-    "Acerca de ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["Acerca de ", ["appName"]],
   "87111169e6f002e4": "Ajustes...",
   "4a68edd86ac8138e": "Servicios",
-  "ea5807311cde5ccb": [
-    "Ocultar ",
-    [
-      "appName"
-    ]
-  ],
+  "ea5807311cde5ccb": ["Ocultar ", ["appName"]],
   "ed6261c81e85b1be": "Ocultar otros",
   "683ee862a8f20cb3": "Mostrar todo",
-  "3b81d07d6c446645": [
-    "Salir de ",
-    [
-      "appName"
-    ]
-  ],
+  "3b81d07d6c446645": ["Salir de ", ["appName"]],
   "0d91c5bf1f88e860": "Archivo",
   "3d4f5cfdfbc1ee83": "Cerrar las herramientas de desarrollo",
   "2fc9e196cf9b50a6": "Cerrar ventana",

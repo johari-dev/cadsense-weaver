@@ -142,6 +142,7 @@ export const AuthStandardClientScopes = [
   AuthAccessWriteScope,
 ] as const;
 
+/** @alias Both roles hold the same scopes today; callers still say which one they mean. */
 export const AuthAdministrativeClientScopes = AuthStandardClientScopes;
 
 export const AuthTokenExchangeGrantType =

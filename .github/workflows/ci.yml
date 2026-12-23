@@ -1,19 +1,60 @@
 name: CI
 
-# Started by hand; every run does the full set of checks.
+# Pull requests run what their changes can affect; pushes to main and manual runs do
+# the full set. Read the result from the "All checks" job.
+#
+# Private repositories pay for every job in whole minutes, so a job costs its setup
+# (about 45 s) plus rounding: prefer adding a step over adding a job or a shard.
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# A new push to a PR replaces its running checks. On main the running one finishes, and
+# only the newest waiting push runs after it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Each job below runs unless its output here is exactly 'false', so a missing answer
+  # runs it.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+      test_server: ${{ steps.changes.outputs.test_server }}
+      test_web: ${{ steps.changes.outputs.test_web }}
+      test: ${{ steps.changes.outputs.test }}
+      test_filters: ${{ steps.changes.outputs.test_filters }}
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      # A PR checks out its merge into main, whose first parent is main.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+
+      - name: List the jobs this change needs
+        id: changes
+        run: |
+          set -o pipefail
+          node .github/scripts/ci-changes.cjs ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }} \
+            | tee -a "$GITHUB_OUTPUT"
+
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint formats every file, docs included, and type checks the whole workspace.
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -26,6 +67,7 @@ jobs:
             exit 1
           fi
 
+      # Lint runs every time, so it alone saves the pnpm store the other jobs restore.
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
@@ -56,8 +98,10 @@ jobs:
 
   build:
     name: Build
+    needs: changes
+    if: needs.changes.outputs.build != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -69,6 +113,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -146,21 +192,25 @@ jobs:
         timeout-minutes: 3
         run: node apps/web/scripts/verify-built-boot.ts
 
-  # Everything except `t3` (apps/server) and the web app, which has its own job
-  # below. `--parallel` drops the package dependency ordering that `vp run`
+  # The affected packages except `t3` (apps/server) and the web app, which have their
+  # own jobs below. `--parallel` drops the package dependency ordering that `vp run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
   # workspace deps from source, so ordering only bought us idle runners between
   # dependency layers. The concurrency limit matches the runner's 2 vCPUs.
   test:
     name: Test
+    needs: changes
+    if: needs.changes.outputs.test != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -175,12 +225,14 @@ jobs:
 
       - name: Test
         env:
+          TEST_FILTERS: ${{ needs.changes.outputs.test_filters }}
           T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/client-wire-benchmark.md
           T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
           # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 2 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test 2>&1 | python3 -u -c '
+          # Unquoted so each filter is its own argument.
+          vp run --parallel --concurrency-limit 2 $TEST_FILTERS test 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
@@ -220,8 +272,10 @@ jobs:
   # file, not by Chromium, so a second runner (and Vite server) halves the job.
   test_web:
     name: Test Web ${{ matrix.shard }}
+    needs: changes
+    if: needs.changes.outputs.test_web != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -232,6 +286,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
@@ -268,18 +324,22 @@ jobs:
   # recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
   test_server:
     name: Test Server ${{ matrix.shard }}
+    needs: changes
+    if: needs.changes.outputs.test_server != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -380,8 +440,10 @@ jobs:
 
   rust:
     name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -397,3 +459,23 @@ jobs:
 
       - name: Test the resource monitor
         run: cargo test --locked --manifest-path native/resource-monitor/Cargo.toml
+
+  # The one check to wait for. Runs even when a job fails or is cancelled, because GitHub
+  # counts a skipped check as passing. A job may be skipped only when Changes passed and
+  # said it is not needed.
+  all_checks:
+    name: All checks
+    needs: [changes, lint, build, test, test_web, test_server, rust]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every needed job to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '
+            .changes.result == "success" and .lint.result == "success" and
+            all(.[]; .result == "success" or .result == "skipped")
+          ' <<< "$NEEDS"

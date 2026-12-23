@@ -9,172 +9,69 @@
   "8dfa88276f3b6917": "This version of Cadsense Weaver does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "db7fa515dbc1dc6f": [
     "Another Cadsense Weaver process is using the data folder ",
-    [
-      "folder"
-    ],
+    ["folder"],
     ". Quit it, then open Cadsense Weaver again."
   ],
   "2c3813a1e4de4360": [
     "Another Cadsense Weaver process (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ") is using the data folder ",
-    [
-      "folder"
-    ],
+    ["folder"],
     ". Quit it, then open Cadsense Weaver again."
   ],
-  "4b99117c06a10209": [
-    "バージョン ",
-    [
-      "version"
-    ],
-    "。ログ: ",
-    [
-      "logDir"
-    ]
-  ],
+  "4b99117c06a10209": ["バージョン ", ["version"], "。ログ: ", ["logDir"]],
   "51e41cb31311954e": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     ". Cadsense Weaver tries again in the background. Logs: ",
-    [
-      "logDir"
-    ]
+    ["logDir"]
   ],
   "1382cef46795c718": "Cadsense Weaver could not start",
   "8930286b4c6e67d8": "この証明書は信頼された認証局によって発行されていません。",
   "fafa28a9a0c86ad8": "この証明書はこのアドレス用ではありません。",
   "534feb3050ddeb82": "この証明書は期限切れか、まだ有効になっていません。",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " がカメラとマイクの使用を求めています"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " がマイクの使用を求めています"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " がカメラの使用を求めています"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " がカメラとマイクの使用を求めています"],
+  "b1ae3d5ae4066f18": [["origin"], " がマイクの使用を求めています"],
+  "fae6dfa023d0a4a4": [["origin"], " がカメラの使用を求めています"],
   "9fe084119fee1062": "macOS blocked Cadsense Weaver from using your camera and microphone",
   "8b8515195e6c9e57": "macOS blocked Cadsense Weaver from using your microphone",
   "3048044f03b57ab3": "macOS blocked Cadsense Weaver from using your camera",
   "c345d00924a92be1": "開く",
   "744985ab3a0d1e4e": "キャンセル",
-  "7fbe6d61df6b59b8": [
-    "この ",
-    [
-      "protocol"
-    ],
-    " リンクを開きますか？"
-  ],
+  "7fbe6d61df6b59b8": ["この ", ["protocol"], " リンクを開きますか？"],
   "e2bde7802b0fb8b2": [
     "ブラウザー内のページが別のアプリケーションを開こうとしています:\n\n",
-    [
-      "url"
-    ]
+    ["url"]
   ],
   "c4e4ae0b8fe1b147": "信頼して記憶",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " の証明書は信頼されていません"
-  ],
-  "cf80c5ce72c27154": [
-    "発行先: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "発行者: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "有効期間: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "フィンガープリント: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " の証明書は信頼されていません"],
+  "cf80c5ce72c27154": ["発行先: ", ["name"]],
+  "b6276c40af82225c": ["発行者: ", ["name"]],
+  "d6aea91e5a2a33c0": ["有効期間: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["フィンガープリント: ", ["fingerprint"]],
   "adb80c5e0028772a": "この証明書がサイトのものであると確信できる場合にのみ信頼してください。このブラウザープロファイルの Cookie を消去すると、この設定は失われます。",
-  "08b5d738539b7463": [
-    [
-      "host"
-    ],
-    " の証明書を信頼できませんでした"
-  ],
+  "08b5d738539b7463": [["host"], " の証明書を信頼できませんでした"],
   "b88d4421e09f0820": "Cadsense Weaver could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
   "68efd8afc5acda41": "許可",
   "b99b41c2bbd45a69": "ブロック",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " が位置情報へのアクセスを求めています"
-  ],
+  "50f30c68d9047924": [["origin"], " が位置情報へのアクセスを求めています"],
   "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
+    ["origin"],
     " がクリップボードにコピーされたテキストと画像の表示を求めています"
   ],
   "3dc72d36f773ee32": "離れる",
   "21da1557b49dac2b": "とどまる",
   "91e43e48467582a4": "このページを離れますか？",
   "024cc23f99870bbd": "行った変更が保存されない可能性があります。",
-  "2605288cfd106cc8": [
-    "プレビュー · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["プレビュー · ", ["title"]],
   "5fc83e63e028cfed": "ブラウザープレビュー",
-  "461d2709ee66419a": [
-    [
-      "appName"
-    ],
-    " について"
-  ],
+  "461d2709ee66419a": [["appName"], " について"],
   "87111169e6f002e4": "設定...",
   "4a68edd86ac8138e": "サービス",
-  "ea5807311cde5ccb": [
-    [
-      "appName"
-    ],
-    " を隠す"
-  ],
+  "ea5807311cde5ccb": [["appName"], " を隠す"],
   "ed6261c81e85b1be": "ほかを隠す",
   "683ee862a8f20cb3": "すべてを表示",
-  "3b81d07d6c446645": [
-    [
-      "appName"
-    ],
-    " を終了"
-  ],
+  "3b81d07d6c446645": [["appName"], " を終了"],
   "0d91c5bf1f88e860": "ファイル",
   "3d4f5cfdfbc1ee83": "開発者ツールを閉じる",
   "2fc9e196cf9b50a6": "ウィンドウを閉じる",

@@ -5,7 +5,7 @@
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. The CI
-// workflow, started by hand, runs the full test suites and the jobs listed in
+// workflow runs the affected packages' full test suites and the jobs listed in
 // the summary.
 //
 //   vp run check:changed                  compare against the closest merge base with any remote main
@@ -695,7 +695,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     );
   }
   const ciOnly = Object.entries({
-    "full test suites": outputs.test,
+    "full test suites": outputs.test_server || outputs.test_web || outputs.test,
     build: outputs.build,
     rust: outputs.rust,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
