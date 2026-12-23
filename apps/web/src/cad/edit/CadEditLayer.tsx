@@ -28,6 +28,7 @@ import {
   type CadEditViewer,
   DraftWriter,
   type ReadVersion,
+  saveProblem,
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
@@ -66,7 +67,13 @@ export interface CadEditLayerProps {
 type Selection =
   | { readonly from: "list"; readonly featureId: string }
   /** `featureId` is the maker being shown, null when nobody knows who made the face. */
-  | { readonly from: "model"; readonly pick: CadEditPick; readonly featureId: string | null };
+  | {
+      readonly from: "model";
+      readonly pick: CadEditPick;
+      readonly featureId: string | null;
+      /** A sync replaces the model, and with it the face. */
+      readonly syncedAt: string;
+    };
 
 interface Deleting {
   readonly feature: OnshapeFeature;
@@ -78,19 +85,28 @@ interface Deleting {
 
 /** Everything editing draws over the model. It fills the viewer's box and lets clicks through. */
 export function CadEditLayer(props: CadEditLayerProps) {
+  const { environmentId, threadId } = props.threadRef;
+  // Revisions count per thread, so one thread's loaded versions must never serve another's undo.
+  return <ThreadEditLayer key={`${environmentId} ${threadId}`} {...props} />;
+}
+
+function ThreadEditLayer(props: CadEditLayerProps) {
   const { draft, history, readVersion, viewer, readOnly, updateDraft } = props;
   const gt = useGT();
   const root = useRef<HTMLDivElement>(null);
   const [writer] = useState(() => new DraftWriter({ draft, history }));
   const [versions] = useState(() => new VersionCache());
   const [cardOpen, setCardOpen] = useState(false);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [lastSelection, setSelection] = useState<Selection | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each saved draft to the queue of edits waiting for it
   useEffect(() => writer.show({ draft, history }), [writer, draft, history]);
 
+  const { syncedAt } = draft.manifest;
+  const selection =
+    lastSelection?.from === "model" && lastSelection.syncedAt !== syncedAt ? null : lastSelection;
   const select = (next: Selection | null) => {
     setSelection(next);
     setNotice(null);
@@ -98,7 +114,11 @@ export function CadEditLayer(props: CadEditLayerProps) {
     else viewer?.select([next.from === "model" ? next.pick.id : next.featureId]);
   };
   const onPick = useEffectEvent((pick: CadEditPick | null) => {
-    select(pick === null ? null : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null });
+    select(
+      pick === null
+        ? null
+        : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, syncedAt },
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => viewer?.onSelect((pick) => onPick(pick)), [viewer]);
@@ -108,7 +128,15 @@ export function CadEditLayer(props: CadEditLayerProps) {
     options?: { readonly needsHistory: boolean },
   ) => {
     setNotice(null);
-    return writer.run({ threadId: props.threadRef.threadId, updateDraft, gt, ...options }, build);
+    return writer.run(
+      {
+        threadId: props.threadRef.threadId,
+        updateDraft,
+        explain: (failure) => saveProblem(gt, failure),
+        ...options,
+      },
+      build,
+    );
   };
   const editOrNotify = async (...input: Parameters<typeof edit>) => setNotice(await edit(...input));
 
@@ -196,8 +224,9 @@ export function CadEditLayer(props: CadEditLayerProps) {
     };
     const keyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
+      // A size field whose text is already saved has nothing of its own to undo.
       const types = target.closest(
-        "input, textarea, [contenteditable]:not([contenteditable=false])",
+        "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
       );
       if (event.defaultPrevented || types !== null) return;
       onKeyDown(event, target === page.body ? clickedInside : holds(target));
@@ -217,6 +246,7 @@ export function CadEditLayer(props: CadEditLayerProps) {
         key={`${feature.featureId} ${size.key}`}
         autoFocus={autoFocus}
         featureName={feature.name}
+        onLost={setNotice}
         onSave={(expression) => saveSize(feature, size, expression)}
         readOnly={readOnly}
         size={size}

@@ -1,5 +1,5 @@
 import { useMessages, useGT } from "gt-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -22,11 +22,14 @@ export function CadSizeField(props: {
   readonly autoFocus?: boolean;
   readonly unknownVariable: (expression: string) => string | null;
   readonly onSave: (expression: string) => Promise<EditProblem>;
+  /** The field closed with text that was not saved, so its own message is gone. */
+  readonly onLost: (problem: string) => void;
 }) {
   const { size, was } = props;
   const gt = useGT();
   const m = useMessages();
   const messageId = useId();
+  const input = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
@@ -37,6 +40,14 @@ export function CadSizeField(props: {
   const message =
     problem ??
     (missing === null ? null : gt`#${{ name: missing }} is not defined above this feature.`);
+
+  const lose = (reason: string) =>
+    props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
+  const close = useEffectEvent(() => {
+    if (problem !== null) lose(problem);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
+  useEffect(() => () => close(), []);
 
   const save = async () => {
     if (typed === null || saving.current) return;
@@ -64,8 +75,14 @@ export function CadSizeField(props: {
     saving.current = true;
     const failure = await props.onSave(next.expression);
     saving.current = false;
+    if (failure !== null && input.current === null) return lose(failure);
     setProblem(failure);
-    if (failure === null) setTyped(null);
+    // Anything typed during the save is newer, and starts from the value just saved.
+    if (failure === null) {
+      setTyped((now) =>
+        now === null || now.text === typed.text ? null : { ...now, seen: next.expression },
+      );
+    }
   };
 
   return (
@@ -98,6 +115,7 @@ export function CadSizeField(props: {
             aria-label={`${props.featureName} ${label}`}
             autoComplete="off"
             autoFocus={props.autoFocus ?? false}
+            data-saved={typed === null ? "" : undefined}
             className="field-sizing-content min-w-6 max-w-56 bg-transparent outline-none selection:bg-primary selection:text-primary-foreground"
             onBlur={() => void save()}
             onChange={(event) => {
@@ -118,6 +136,7 @@ export function CadSizeField(props: {
                 setProblem(null);
               }
             }}
+            ref={input}
             spellCheck={false}
             value={typed?.text ?? size.expression}
           />

@@ -149,7 +149,12 @@ class StandInViewer implements CadEditViewer {
   }
 }
 
-function Panel(props: { server: StandInServer; viewer: StandInViewer; readOnly?: boolean }) {
+function Panel(props: {
+  server: StandInServer;
+  viewer: StandInViewer;
+  readOnly?: boolean;
+  thread?: string;
+}) {
   const { server, viewer } = props;
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
@@ -163,7 +168,7 @@ function Panel(props: { server: StandInServer; viewer: StandInViewer; readOnly?:
           {...state}
           threadRef={{
             environmentId: EnvironmentId.make("environment-1"),
-            threadId: ThreadId.make("thread-1"),
+            threadId: ThreadId.make(props.thread ?? "thread-1"),
           }}
           readOnly={props.readOnly ?? false}
           readVersion={server.readVersion}
@@ -313,6 +318,55 @@ it("leaves undo in a text box to the text box", async () => {
   await panel.viewer.clickFace([BORE]);
   await userEvent.keyboard("7{Control>}z{/Control}{Escape}");
   expect(panel.server.features).toBe(features);
+});
+
+it("undoes a size that was just saved while its field still has focus", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9{Enter}");
+  await expect.element(panel.screen.getByRole("button", { name: /^Undo: Bore/ })).toBeEnabled();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expect.poll(() => panel.server.features).toEqual(bracket);
+});
+
+it("says what was not saved when another face is clicked", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BASE]);
+  await userEvent.keyboard("{Control>}a{/Control}12{Enter}");
+  await panel.viewer.clickFace([BORE]);
+  await expect
+    .element(
+      panel.screen.getByText("Base Depth was not saved. Add a unit, such as 6 mm or 0.25 in."),
+    )
+    .toBeVisible();
+
+  // The same when the server refuses it after the field is gone.
+  let letThrough = () => {};
+  panel.server.gate = new Promise((resolve) => {
+    letThrough = resolve;
+  });
+  await userEvent.keyboard("9{Enter}");
+  await panel.viewer.clickFace([BOSS]);
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect.element(panel.screen.getByText(/^Bore Diameter was not saved\./)).toBeVisible();
+});
+
+it("never undoes into another thread's version", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await act(() => {
+    first.save("user", bracket.slice(0, 3));
+    first.save("user", bracket.slice(0, 2));
+    second.save("user", bracket.slice(0, 9));
+    second.save("user", bracket.slice(0, 8));
+  });
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  await expect.element(screen.getByRole("button", { name: /^Undo: Delete/ })).toBeEnabled();
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  await screen.getByRole("button", { name: /^Undo: Delete/ }).click();
+  await expect.poll(() => second.features).toEqual(bracket.slice(0, 9));
 });
 
 it("restores an earlier version as a step of its own", async () => {

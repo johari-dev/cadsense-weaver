@@ -67,6 +67,19 @@ type BuildEdit = (
 
 const isRequestError = Schema.is(CadRequestError);
 
+type SaveFailure = Extract<Awaited<ReturnType<UpdateDraft>>, { readonly _tag: "Failure" }>;
+
+/** Says why a save failed. The translator is its own parameter so that the catalog finds the text. */
+export const saveProblem = (gt: ReturnType<typeof useGT>, failure: SaveFailure): string => {
+  if (isAtomCommandOutcomeUnknown(failure)) {
+    return gt`The connection dropped, so this change may not be saved. Check it before trying again.`;
+  }
+  const error = squashAtomCommandFailure(failure);
+  return isRequestError(error) && error.reason === "draft-changed"
+    ? gt`The draft just changed somewhere else. Check it, then try again.`
+    : gt`Not saved. ${{ reason: atomCommandFailureMessage(failure) }}`;
+};
+
 /**
  * Saves edits one at a time. Each waits until the draft on screen includes the one before it, so two
  * quick edits both land, and is refused if anyone else changed the draft since.
@@ -90,7 +103,7 @@ export class DraftWriter {
     input: {
       readonly threadId: ThreadId;
       readonly updateDraft: UpdateDraft;
-      readonly gt: ReturnType<typeof useGT>;
+      readonly explain: (failure: SaveFailure) => string;
       /** Also wait for the version list to catch up with the draft. */
       readonly needsHistory?: boolean;
     },
@@ -112,14 +125,7 @@ export class DraftWriter {
         await this.#caughtUp(false);
         return null;
       }
-      const { gt } = input;
-      if (isAtomCommandOutcomeUnknown(saved)) {
-        return gt`The connection dropped, so this change may not be saved. Check it before trying again.`;
-      }
-      const error = squashAtomCommandFailure(saved);
-      return isRequestError(error) && error.reason === "draft-changed"
-        ? gt`The draft just changed somewhere else. Check it, then try again.`
-        : gt`Not saved. ${{ reason: atomCommandFailureMessage(saved) }}`;
+      return input.explain(saved);
     });
     this.#queue = result.catch(() => {});
     return result;
