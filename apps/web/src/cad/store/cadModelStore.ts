@@ -37,12 +37,12 @@ export interface CadModelStoreInput {
   readonly gpuLimitBytes: number;
 }
 
-/** Between tries while the server is away or a download was cut off. */
+/** Before starting again after the connection dropped in the middle of a download. */
 const RETRY_MS = 500;
 /** After this many in a row it is not the connection: the question before each download waits for that. */
 const MAX_LOST_DOWNLOADS = 3;
-/** Viewers lost in a row before any showed a model. Another would go the same way. */
-const MAX_LOST_VIEWERS = 2;
+/** A viewer lost this soon after another is not bad luck, and the next would go the same way. */
+const REPEATED_LOSS_MS = 60_000;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
 
@@ -84,7 +84,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     readonly pause: () => void;
     readonly fail: (error: unknown) => void;
   }> = [];
-  let lostViewers = 0;
+  let lostAt = -Infinity;
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -99,11 +99,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         loadedViewer = null;
         viewer.dispose();
         viewer.canvas.remove();
-        const panel = panels.at(-1);
-        if (!panel) return;
-        lostViewers += 1;
-        if (lostViewers < MAX_LOST_VIEWERS) panel.resume();
-        else panel.fail(new Error("The CAD viewer keeps stopping."));
+        const isRepeated = performance.now() - lostAt < REPEATED_LOSS_MS;
+        lostAt = performance.now();
+        if (isRepeated) panels.at(-1)?.fail(new Error("The CAD viewer keeps stopping."));
+        else panels.at(-1)?.resume();
       });
       return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
     });
@@ -152,11 +151,15 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let live: { readonly viewer: CadViewer; readonly modelId: string } | null = null;
     /** Where the user last looked from, kept because the viewer forgets it with a dropped model. */
     let view: CadCamera | null = null;
-    /** What a capture would be of. Null from asking the viewer for a model until it is drawn. */
+    /**
+     * What a capture would be of. Null from asking the viewer for a model until it is drawn. Kept
+     * while a newer model loads, because the user can still turn this one.
+     */
     let drawn: {
       readonly viewer: CadViewer;
       readonly key: string;
       readonly modelId: string;
+      readonly stopCapturing: () => void;
     } | null = null;
 
     const setStill = (next: CadStill | null) => {
@@ -173,10 +176,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
       }
       if (next !== null) onState({ phase: "still" });
     };
-    const hideLive = () => {
-      if (live) live.viewer.canvas.style.visibility = "hidden";
-      live = null;
+    const forgetDrawn = () => {
+      drawn?.stopCapturing();
       drawn = null;
+    };
+    const hideLive = () => {
+      forgetDrawn();
+      if (live === null) return;
+      view = live.viewer.camera() ?? view;
+      live.viewer.canvas.style.visibility = "hidden";
+      live = null;
     };
 
     const capture = async () => {
@@ -218,7 +227,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
       const from = canHandOver ? "current" : (still?.camera ?? view ?? last?.camera ?? null);
-      drawn = null;
+      forgetDrawn();
       await viewer.show(file.modelId, from);
       if (signal.aborted) return;
       viewer.canvas.style.visibility = "";
@@ -226,12 +235,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
       live = { viewer, modelId: file.modelId };
       view = null;
       lostDownloads = 0;
-      lostViewers = 0;
-      drawn = { viewer, key, modelId: file.modelId };
-      signal.addEventListener(
-        "abort",
-        viewer.onCameraSettled(() => void capture()),
-      );
+      drawn = {
+        viewer,
+        key,
+        modelId: file.modelId,
+        stopCapturing: viewer.onCameraSettled(() => void capture()),
+      };
       onState({ phase: "live", viewer });
       // The view may also have come from the thread's other model.
       if (!hasStill || from !== last.camera) await capture();
@@ -263,7 +272,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (signal.aborted) return;
         lostDownloads += 1;
         if (!isServerLost(error) || lostDownloads >= MAX_LOST_DOWNLOADS) return fail(error);
-        // From the start, for an address that has not expired and a model that may have changed.
+        // From the start, because the model may have changed while the server was away.
         setTimeout(() => {
           if (!signal.aborted) run();
         }, RETRY_MS);

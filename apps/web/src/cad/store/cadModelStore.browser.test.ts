@@ -614,3 +614,44 @@ it("repeats a download the server dropped, but not forever", async () => {
   await app.until("failed");
   expect(app.downloads.length).toBe(6);
 });
+
+it.each(["another panel", "a lost GPU", "another thread"] as const)(
+  "comes back from %s at a view chosen while a newer model was loading",
+  async (interruption) => {
+    await using app = await setUp();
+    app.models.set("a", "red");
+    app.open("a");
+    await app.until("live");
+    app.fake.orbit(1);
+    await app.saved();
+    const release = app.holdDownloads();
+    app.models.set("a", "green");
+    app.show(synced, "2");
+    // Long enough for the download to begin, during which the red model can still be turned.
+    await app.saved();
+    app.fake.orbit(5);
+    await app.saved();
+    if (interruption === "another panel") app.openBeside("b").close();
+    if (interruption === "a lost GPU") app.fake.lose();
+    if (interruption === "another thread") {
+      app.open("b");
+      app.open("a", synced, "2");
+    }
+    release();
+    await app.until("live");
+    expect(app.seen()).toBe("green");
+    expect(app.fake.shows.at(-1)?.camera).toEqual(view(5));
+  },
+);
+
+it("gives up on a viewer that keeps dying after it has drawn", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.fake.lose();
+  await app.until("live");
+  app.fake.lose();
+  expect(app.states.at(-1)).toBe("failed");
+  expect(app.seen()).toBe(null);
+});
