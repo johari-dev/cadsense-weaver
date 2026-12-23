@@ -1,6 +1,15 @@
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
-import { fromList, seamEdges, ShapeSet, subShapes, type Oc, type Shape } from "./occt.ts";
+import {
+  fromList,
+  planeFacing,
+  seamEdges,
+  ShapeSet,
+  subShapes,
+  surfaceKind,
+  type Oc,
+  type Shape,
+} from "./occt.ts";
 
 /** A FeatureScript attribute on an entity. Unnamed ones are std's legacy form. */
 export interface EntityAttribute {
@@ -48,9 +57,12 @@ export interface Entity {
   readonly createdBy: readonly string[];
   /**
    * Its other creators, per std's `qCreatedBy`: a split piece is also created by the split (and its
-   * original's creator), and a merged entity by every merged entity's creators and the merge.
+   * original's creator), and a merged entity by every merged entity's creators and the merge. A cut
+   * that splits a face isn't its creator, as recorded in Onshape.
    */
   readonly alsoCreatedBy?: readonly (readonly string[])[];
+  /** Cuts that split this edge or vertex. Whether Onshape counts them as creators isn't recorded. */
+  readonly splitBy?: readonly (readonly string[])[];
   readonly construction: boolean;
   readonly sketch: SketchOrigin | null;
   /** Extrude caps, for `qCapEntity`. */
@@ -119,6 +131,14 @@ export interface GeometryState {
    * pick can name one that later operations changed.
    */
   readonly origins: ReadonlyMap<string, readonly Origin[]>;
+}
+
+/** A flat face's normal, out of its solid; null for any other face. */
+function flatNormal(oc: Oc, face: Shape): readonly [number, number, number] | null {
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+  if (surfaceKind(surface) !== "Plane") return null;
+  const [x, y, z] = planeFacing(surface.Plane());
+  return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
 }
 
 export const emptyGeometry: GeometryState = {
@@ -522,12 +542,21 @@ export function replaceBodies(
       )
       .map((entity) => entity.id),
   );
-  /** An entity's other creators: none, or `sources`' creators and this operation (see Entity). */
+  /**
+   * An entity's other creators: none, or `sources`' creators and this operation (see Entity).
+   * Also the cuts that split it, which may be others.
+   */
   const alsoCreatedBy = (
     sources: readonly Entity[],
-    split: boolean,
+    wasSplit: boolean,
     createdBy: readonly string[],
-  ): { alsoCreatedBy?: readonly (readonly string[])[] } => {
+  ): Pick<Entity, "alsoCreatedBy" | "splitBy"> => {
+    const cut = wasSplit && replacement.pieceOf !== undefined && sources[0]?.type !== "BODY";
+    const split = wasSplit && !cut;
+    const splitBy = [
+      ...sources.flatMap((source) => source.splitBy ?? []),
+      ...(cut && sources[0]?.type !== "FACE" ? [replacement.createdBy] : []),
+    ];
     const creators =
       sources.length > 1 || split
         ? [
@@ -542,7 +571,10 @@ export function replaceBodies(
       seen.add(key);
       return true;
     });
-    return unique.length ? { alsoCreatedBy: unique } : {};
+    return {
+      ...(unique.length ? { alsoCreatedBy: unique } : {}),
+      ...(splitBy.length ? { splitBy } : {}),
+    };
   };
 
   replacement.results.forEach((result, index) => {
@@ -557,6 +589,19 @@ export function replaceBodies(
     const origins = new ShapeSet<Entity[]>(oc);
     const cameFrom = (shape: Shape, entity: Entity) => {
       if (present.has(shape)) origins.set(shape, [...(origins.get(shape) ?? []), entity]);
+    };
+    /**
+     * Whether a flat face can go on as `shape`. One that stood against another part's face is gone
+     * once they're joined, though OpenCascade says it became the face around it. A cut's walls and
+     * floor face the other way from the tool's.
+     */
+    const facesOn = (shape: Shape, source: Entity) => {
+      const face = source.type === "FACE" ? faces.find((one) => one.IsSame(shape)) : undefined;
+      if (!face) return true;
+      const [a, b] = [flatNormal(oc, face), flatNormal(oc, source.shape)];
+      if (!a || !b) return true;
+      const tool = replacement.pieceOf !== undefined && !kept(source.body);
+      return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0 !== tool;
     };
     // New sub-shape -> the old entities it continues (itself or modified, not generated).
     const continues = new ShapeSet<Entity[]>(oc);
@@ -579,6 +624,7 @@ export function replaceBodies(
           present.has(shape) && !allModified.slice(0, i).some((before) => before.IsSame(shape)),
       );
       for (const shape of modified.length ? modified : [entity.shape]) {
+        if (!facesOn(shape, entity)) continue;
         cameFrom(shape, entity);
         carryOn(shape, entity);
       }

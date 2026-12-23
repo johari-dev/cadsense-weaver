@@ -49,7 +49,8 @@ import { solidVolumes } from "./partStudio.ts";
  * sketch takes in a nested region it should leave out, or leaves out one it should take; an id is
  * read as the Part Studio's own geometry when it's something else; a pick filed under an
  * operation's own name finds nothing, or finds another operation's; a pick that finds nothing
- * leaves the feature to be built on the others; a pick the feature itself used up counts as one that
+ * leaves the feature to be built on the others; a face counts as made by a cut that only split it, or
+ * by a boss that only stands on it; a pick the feature itself used up counts as one that
  * found nothing; a sketch only its alignments spoil is reported as Onshape failing.
  */
 
@@ -2193,5 +2194,69 @@ export const third = function(context is Context, id is Id) { println(getVariabl
           ]),
         ),
       ).toMatch(/What Onshape counts as the ends of Rev_2 isn't certain/);
+  });
+
+  it("counts as a feature's own what Onshape does, once a cut split it or a boss stands on it", () => {
+    // As recorded in Onshape: a block, a slot across it, and a block flush with its end.
+    const slotted = [
+      rectangle("A_1", TOP, [0, 0], [40, 20]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "NEW"),
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "6 mm"),
+      ]),
+      rectangle("Slot_1", made("DUMMY", "FACE", "Up_1/planeOp"), [10, -1], [15, 21]),
+      set(
+        extrude("Slot_2", regionsOf("Slot_1"), "20 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "A_2/opExtrude", sides("A_1")),
+        ]),
+        flag("oppositeDirection", false),
+      ),
+    ];
+    const flush = [
+      rectangle("B_1", TOP, [40, 0], [60, 20]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "A_2/opExtrude", sides("A_1")),
+      ]),
+    ];
+    const boss = [
+      sketch(
+        "Boss_1",
+        made("CAP_FACE", "FACE", "Block_2/opExtrude", { ...sides("Block_1"), isStart: false }),
+        [circle("boss", [10, 10], 5)],
+      ),
+      extrude("Boss_2", regionsOf("Boss_1"), "3 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    const facesBy = (features: readonly FeatureJson[], id: string) => {
+      const result = replay(features);
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === id),
+      ).length;
+    };
+    // Two walls and a floor. The top's two pieces, and the sides, are still the block's.
+    expect(facesBy(slotted, "Slot_2")).toBe(3);
+    expect(facesBy(slotted, "A_2")).toBe(7);
+    // Its own end, and the four faces that run on into the block's.
+    expect(facesBy([...slotted, ...flush], "B_2")).toBe(5);
+    // Its side and its top, not the face it stands on.
+    expect(facesBy([...block, ...boss], "Boss_2")).toBe(2);
+    expect(facesBy([...block, ...boss], "Block_2")).toBe(6);
+
+    // Whether the block's edges the slot split are the slot's too isn't recorded.
+    expect(
+      why(
+        replay([
+          ...slotted,
+          rounded("Round_1", "0.5 mm", 'qCreatedBy(makeId("Slot_2"), EntityType.EDGE)'),
+        ]),
+      ),
+    ).toMatch(/edges Slot_2 split/);
   });
 });

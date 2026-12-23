@@ -357,6 +357,16 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "CREATED_BY": {
       const made = madeBy("featureId");
+      if (
+        env.pick !== undefined &&
+        all(
+          ({ type: kind, splitBy }) =>
+            splitBy?.some(made) === true && (entityType === null || entityType === kind),
+        ).length
+      )
+        return env.unsupported(
+          `Whether Onshape counts the edges ${joined(locatedId("featureId"))} split as its own isn't known. Pick the edges of its faces instead.`,
+        );
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
       return all(
         (entity) =>
