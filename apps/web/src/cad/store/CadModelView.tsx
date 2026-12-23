@@ -1,0 +1,110 @@
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import {
+  createEnvironmentRpcCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  CAD_WS_METHODS,
+  CadNotAvailableError,
+  CadRequestError,
+  type CadModelSource,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readPreparedConnection } from "../../state/session";
+import type { CadViewer } from "../viewer/cadViewerTypes";
+import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
+import { createCadStills } from "./cadStills";
+import { downloadModel } from "./downloadModel";
+
+/** Room for about four full robots, and hundreds of single parts. */
+const GPU_LIMIT_BYTES = 1024 ** 3;
+
+const readModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:cad:read-model",
+  tag: CAD_WS_METHODS.readModel,
+});
+const isNotAvailable = Schema.is(CadNotAvailableError);
+const isRequestError = Schema.is(CadRequestError);
+
+const stills = createCadStills();
+void stills.warmUp();
+
+const cadModels = createCadModelStore({
+  createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
+  readModel: async ({ environmentId, threadId }, source) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      readModelCommand,
+      { environmentId, input: { threadId, source } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return result.value;
+    const error = squashAtomCommandFailure(result);
+    if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model"))
+      return null;
+    throw error;
+  },
+  download: async ({ environmentId }, file, signal) => {
+    const connection = readPreparedConnection(environmentId);
+    const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
+    if (!url) throw new Error("The model's server is not connected.");
+    return downloadModel(url, file.byteLength, signal);
+  },
+  stills,
+  gpuLimitBytes: GPU_LIMIT_BYTES,
+});
+
+/** See `createCadModelStore`. For a thread row's hover, beside the thread's own prefetch. */
+export const prepareCadModel = cadModels.prepare;
+
+/**
+ * One of a thread's models, filling its parent, with `children` over it. `revision` comes from
+ * the server's live status: a new one means the model may have changed. `viewer` is set while the phase is live.
+ */
+export function CadModelView(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+  readonly source: CadModelSource;
+  readonly revision: string;
+  readonly children: (phase: CadModelState["phase"], viewer: CadViewer | null) => ReactNode;
+}) {
+  const { visible, revision } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const opened = useRef<OpenCadModel>(null);
+  const [state, setState] = useState<CadModelState>({ phase: "loading" });
+  // The parent may pass new objects for the same thread and model, so the effects go by their ids.
+  const { environmentId, threadId } = props.threadRef;
+  const batchId = props.source._tag === "batch" ? props.source.batchId : null;
+
+  // Layout effects, so a still is in place before the browser paints the thread's text.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
+  useLayoutEffect(() => {
+    if (!visible || !host.current) return;
+    const model = cadModels.open({ environmentId, threadId }, host.current, setState);
+    opened.current = model;
+    return () => {
+      opened.current = null;
+      model.close();
+    };
+  }, [environmentId, threadId, visible]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs after the effect above, which may have opened another thread
+  useLayoutEffect(() => {
+    const source =
+      batchId === null ? ({ _tag: "synced" } as const) : ({ _tag: "batch", batchId } as const);
+    opened.current?.show(source, revision);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect above opened another thread or closed this one
+  }, [environmentId, threadId, visible, batchId, revision]);
+
+  return (
+    <div className="relative size-full overflow-hidden">
+      <div ref={host} className="absolute inset-0 overflow-hidden" />
+      {props.children(state.phase, state.phase === "live" ? state.viewer : null)}
+    </div>
+  );
+}
