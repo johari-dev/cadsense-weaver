@@ -112,11 +112,15 @@ interface Quantity {
   readonly power: number;
 }
 
+/** Longer ones are not worth reading, and could nest too deep to. */
+const MAX_LENGTH_TEXT = 500;
+
 /**
  * The length in meters of plain arithmetic such as `#width / 2 + 3 mm`, with `variables` in meters.
  * Null for anything else, a function or `1 1/2 in` for example: callers then know nothing about it.
  */
 export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): number | null => {
+  if (text.length > MAX_LENGTH_TEXT) return null;
   const tokens = [...text.trim().matchAll(new RegExp(TOKEN.source, "gy"))];
   if (tokens.map(([token]) => token).join("") !== text.trim()) return null;
   let at = 0;
