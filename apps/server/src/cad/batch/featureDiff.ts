@@ -1,0 +1,479 @@
+import {
+  type CadConflict,
+  type CadOperation,
+  CadRequestError,
+  type OnshapeFeature,
+  type OnshapeFeatureId,
+} from "@t3tools/contracts";
+import * as Result from "effect/Result";
+import type * as Schema from "effect/Schema";
+
+import { hasQuery, isEdited, isJsonObject, sameFeatureJson } from "./sameFeatureJson.ts";
+
+type Json = Schema.Json;
+type JsonObject = { readonly [key: string]: Json };
+type FeatureIds = Readonly<Record<OnshapeFeatureId, OnshapeFeatureId>>;
+
+/**
+ * For features the batch leaves alone on its own branch, where one of its steps may be what changed the
+ * ids. Everywhere else ids follow the shared rule.
+ */
+const sameButForIds = (left: Json | undefined, right: Json | undefined): boolean => {
+  const withoutIds = (value: Json | undefined): Json | undefined => {
+    if (Array.isArray(value)) return value.map((item: Json) => withoutIds(item) ?? null);
+    if (!isJsonObject(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).flatMap(([key, item]) =>
+        key === "deterministicIds" ? [] : [[key, withoutIds(item) ?? null]],
+      ),
+    );
+  };
+  return sameFeatureJson(withoutIds(left), withoutIds(right));
+};
+
+const byId = (features: ReadonlyArray<OnshapeFeature>) =>
+  new Map(features.map((feature) => [feature.featureId, feature]));
+
+/**
+ * The operations that turn `base` into `working`, in an order in which each can work: a feature only
+ * refers to earlier ones, so adds and edits go in build order, and deletes go last, from the end.
+ */
+export const diffFeatures = (
+  base: ReadonlyArray<OnshapeFeature>,
+  working: ReadonlyArray<OnshapeFeature>,
+): Result.Result<ReadonlyArray<CadOperation>, CadRequestError> => {
+  const baseById = byId(base);
+  const workingById = byId(working);
+  const kept = base.filter(({ featureId }) => workingById.has(featureId));
+  const keptInDraft = working.filter(({ featureId }) => baseById.has(featureId));
+  if (
+    workingById.size !== working.length ||
+    kept.some(({ featureId }, index) => keptInDraft[index]?.featureId !== featureId)
+  ) {
+    return Result.fail(new CadRequestError({ reason: "reordered" }));
+  }
+
+  const written = working.flatMap((feature, index): Array<CadOperation> => {
+    const before = baseById.get(feature.featureId);
+    if (before === undefined) {
+      const afterFeatureId = working[index - 1]?.featureId ?? null;
+      return [{ _tag: "add-feature", feature, afterFeatureId }];
+    }
+    return isEdited(before, feature) ? [{ _tag: "update-feature", feature }] : [];
+  });
+  const deleted = base
+    .filter(({ featureId }) => !workingById.has(featureId))
+    .toReversed()
+    .map(({ featureId }): CadOperation => ({ _tag: "delete-feature", featureId }));
+  return Result.succeed([...written, ...deleted]);
+};
+
+/** A parameter, or one of the feature's own fields. They are kept apart because their names overlap. */
+interface Field {
+  readonly in: "parameters" | "feature";
+  readonly name: string;
+}
+
+const parameterId = (parameter: Json) =>
+  isJsonObject(parameter) && typeof parameter.parameterId === "string"
+    ? parameter.parameterId
+    : null;
+
+const parametersOf = (feature: OnshapeFeature): ReadonlyArray<Json> =>
+  Array.isArray(feature.parameters) ? feature.parameters : [];
+
+const fieldsOf = (...features: ReadonlyArray<OnshapeFeature>): ReadonlyArray<Field> => {
+  const parameters = new Set(
+    features.flatMap(parametersOf).flatMap((parameter) => parameterId(parameter) ?? []),
+  );
+  const own = new Set(features.flatMap((feature) => Object.keys(feature)));
+  for (const name of ["featureId", "nodeId", "parameters"]) own.delete(name);
+  return [
+    ...[...parameters].map((name): Field => ({ in: "parameters", name })),
+    ...[...own].map((name): Field => ({ in: "feature", name })),
+  ];
+};
+
+const read = (feature: OnshapeFeature, field: Field): Json | undefined =>
+  field.in === "feature"
+    ? feature[field.name]
+    : parametersOf(feature).find((parameter) => parameterId(parameter) === field.name);
+
+const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): OnshapeFeature => {
+  if (field.in === "feature") {
+    const { [field.name]: _replaced, ...rest } = feature;
+    // The rest keeps the typed fields unless one of them is the field being written.
+    return { ...rest, ...(value === undefined ? {} : { [field.name]: value }) } as OnshapeFeature;
+  }
+  const parameters = parametersOf(feature);
+  const index = parameters.findIndex((parameter) => parameterId(parameter) === field.name);
+  if (index === -1) return { ...feature, parameters: [...parameters, ...(value ? [value] : [])] };
+  return {
+    ...feature,
+    parameters: parameters.flatMap((parameter, at) =>
+      at === index ? (value === undefined ? [] : [value]) : [parameter],
+    ),
+  };
+};
+
+const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
+  fieldsOf(base, working).filter((field) => isEdited(read(base, field), read(working, field)));
+
+/** One write to the branch. `operationIndex` points into the plan the user approved. */
+export type BatchStep = { readonly operationIndex: number } & (
+  | { readonly _tag: "add"; readonly feature: OnshapeFeature }
+  /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
+  | { readonly _tag: "update"; readonly from: OnshapeFeature; readonly to: OnshapeFeature }
+  | { readonly _tag: "delete"; readonly featureId: OnshapeFeatureId }
+);
+
+/** A reference that is nothing but its ids, as in a sketch, and has lost them. */
+const isEmptyReference = (value: JsonObject) =>
+  Array.isArray(value.deterministicIds) &&
+  value.deterministicIds.length === 0 &&
+  !hasQuery(value) &&
+  (value.queryStatement === undefined || value.queryStatement === null);
+
+/** Names an item of a list by its own id, so that one added before it does not matter. */
+const keyOf = (item: Json, index: number) => {
+  if (!isJsonObject(item)) return String(index);
+  const { entityId } = item;
+  return parameterId(item) ?? (typeof entityId === "string" ? entityId : String(index));
+};
+
+/**
+ * Fills in the emptied references of a feature about to be sent, because sending them back would cut
+ * them. Main's own ids come first. An older copy only counts where main's reference is still the same
+ * one, which its `nodeId` tells: someone who picks another gets a new one.
+ */
+const withReferences = (
+  feature: OnshapeFeature,
+  main: OnshapeFeature,
+  olderCopies: ReadonlyArray<OnshapeFeature>,
+) => {
+  let isComplete = true;
+  const child = (parent: Json | undefined, key: string): Json | undefined => {
+    if (Array.isArray(parent)) {
+      return parent.find((one: Json, at: number) => keyOf(one, at) === key);
+    }
+    return isJsonObject(parent) ? parent[key] : undefined;
+  };
+  const visit = (
+    value: Json,
+    inMain: Json | undefined,
+    older: ReadonlyArray<Json | undefined>,
+  ): Json => {
+    const visitChild = (item: Json, key: string) =>
+      visit(
+        item,
+        child(inMain, key),
+        older.map((copy) => child(copy, key)),
+      );
+    if (Array.isArray(value)) {
+      return value.map((item: Json, index) => visitChild(item, keyOf(item, index)));
+    }
+    if (!isJsonObject(value)) return value;
+    if (!isEmptyReference(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, visitChild(item, key)]),
+      );
+    }
+    const current = isJsonObject(inMain) ? inMain : undefined;
+    const known = [
+      current,
+      ...older
+        .filter(isJsonObject)
+        .filter(({ nodeId }) => current === undefined || current.nodeId === nodeId),
+    ].find((copy) => Array.isArray(copy?.deterministicIds) && copy.deterministicIds.length > 0);
+    if (known?.deterministicIds === undefined) {
+      isComplete = false;
+      return value;
+    }
+    return { ...value, deterministicIds: known.deterministicIds };
+  };
+  return { feature: visit(feature, main, olderCopies) as OnshapeFeature, isComplete };
+};
+
+/**
+ * Fits the plan onto main as it is now. Only the fields the draft changed are written, so edits made
+ * to main since the sync survive. Steps main already contains are left out.
+ */
+export const planSteps = (input: {
+  readonly base: ReadonlyArray<OnshapeFeature>;
+  readonly main: ReadonlyArray<OnshapeFeature>;
+  readonly operations: ReadonlyArray<CadOperation>;
+}): {
+  readonly conflicts: ReadonlyArray<CadConflict>;
+  readonly steps: ReadonlyArray<BatchStep>;
+  /** Features to update with references main's list left out and no copy knows. Not to be sent. */
+  readonly unreadable: ReadonlyArray<OnshapeFeatureId>;
+} => {
+  const baseById = byId(input.base);
+  const mainById = byId(input.main);
+  const conflicts: Array<CadConflict> = [];
+  const steps: Array<BatchStep> = [];
+  const unreadable: Array<OnshapeFeatureId> = [];
+  const isMainUnread = lacksIds(input.main);
+
+  input.operations.forEach((operation, operationIndex) => {
+    if (operation._tag === "add-feature") {
+      steps.push({ _tag: "add", operationIndex, feature: operation.feature });
+      return;
+    }
+    const featureId =
+      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
+    const base = baseById.get(featureId);
+    const main = mainById.get(featureId);
+    if (base === undefined) return;
+    const conflict = { featureId, name: base.name };
+
+    if (operation._tag === "delete-feature") {
+      if (main === undefined) return;
+      const isEditedInMain = fieldsOf(base, main).some(
+        (field) => !sameFeatureJson(read(base, field), read(main, field)),
+      );
+      if (isEditedInMain) {
+        conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "local" });
+      }
+      steps.push({ _tag: "delete", operationIndex, featureId });
+      return;
+    }
+
+    if (main === undefined) {
+      conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "main" });
+      return;
+    }
+    const local = operation.feature;
+    let to = main;
+    for (const field of editedFields(base, local)) {
+      const values = {
+        base: read(base, field),
+        local: read(local, field),
+        main: read(main, field),
+      };
+      const isChangedInMain = !sameFeatureJson(values.base, values.main);
+      if (isChangedInMain && !isEdited(values.main, values.local)) continue;
+      if (isChangedInMain) {
+        conflicts.push({
+          _tag: "same-field",
+          ...conflict,
+          field: field.name,
+          ...(values.base === undefined ? {} : { base: values.base }),
+          ...(values.local === undefined ? {} : { local: values.local }),
+          ...(values.main === undefined ? {} : { main: values.main }),
+        });
+      }
+      to = write(to, field, values.local);
+    }
+    if (to === main) return;
+    // In a list that has ids, an empty reference is really empty, and goes back as it is.
+    const filled = withReferences(to, main, isMainUnread ? [base, local] : []);
+    if (isMainUnread && !filled.isComplete) unreadable.push(featureId);
+    steps.push({ _tag: "update", operationIndex, from: main, to: filled.feature });
+  });
+  return { conflicts, steps, unreadable };
+};
+
+/** Where a new feature goes: before the next draft feature that already exists, or at the end. */
+export const insertionIndex = (input: {
+  readonly working: ReadonlyArray<OnshapeFeature>;
+  readonly current: ReadonlyArray<OnshapeFeatureId>;
+  readonly featureIds: FeatureIds;
+  readonly placeholder: OnshapeFeatureId;
+}) => {
+  const at = input.working.findIndex(({ featureId }) => featureId === input.placeholder);
+  for (const { featureId } of input.working.slice(at + 1)) {
+    const index = input.current.indexOf(input.featureIds[featureId] ?? featureId);
+    if (index !== -1) return index;
+  }
+  return input.current.length;
+};
+
+/** The branch's feature order once the first `count` steps have landed. */
+export const orderAfter = (input: {
+  readonly start: ReadonlyArray<OnshapeFeature>;
+  readonly working: ReadonlyArray<OnshapeFeature>;
+  readonly steps: ReadonlyArray<BatchStep>;
+  readonly count: number;
+  readonly featureIds: FeatureIds;
+}): ReadonlyArray<OnshapeFeatureId> =>
+  input.steps.slice(0, input.count).reduce<ReadonlyArray<OnshapeFeatureId>>(
+    (current, step) => {
+      if (step._tag === "update") return current;
+      if (step._tag === "delete") return current.filter((id) => id !== step.featureId);
+      const placeholder = step.feature.featureId;
+      const index = insertionIndex({ ...input, current, placeholder });
+      return current.toSpliced(index, 0, input.featureIds[placeholder] ?? placeholder);
+    },
+    input.start.map(({ featureId }) => featureId),
+  );
+
+/**
+ * A feature ready to send. Placeholders become the ids Onshape chose. A readable query goes without
+ * the ids Onshape filled in, because sending those back freezes the pick. A compressed pick keeps them,
+ * unless its list came back empty: then its text alone says what it picks.
+ */
+export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): OnshapeFeature => {
+  const placeholders = Object.entries(featureIds);
+  const visit = (value: Json, key: string): Json => {
+    if (typeof value === "string") {
+      if (key === "featureId" || key === "featureIds") {
+        return placeholders.find(([placeholder]) => placeholder === value)?.[1] ?? value;
+      }
+      return placeholders.reduce(
+        (text, [placeholder, id]) => text.replaceAll(`"${placeholder}"`, () => `"${id}"`),
+        value,
+      );
+    }
+    if (Array.isArray(value)) return value.map((item: Json) => visit(item, key));
+    if (!isJsonObject(value)) return value;
+    const { deterministicIds, queryString } = value;
+    const hasIds = Array.isArray(deterministicIds) && deterministicIds.length > 0;
+    const isCompressed = typeof queryString === "string" && queryString.includes("qCompressed(");
+    const dropsIds = hasQuery(value) && !(isCompressed && hasIds);
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([name]) => !(dropsIds && name === "deterministicIds"))
+        .map(([name, item]) => [name, visit(item, name)]),
+    );
+  };
+  return visit(feature, "") as OnshapeFeature;
+};
+
+/**
+ * Whether Onshape stored what was sent. It adds fields of its own, so only the ones we sent count, and
+ * it recomputes a quantity's `value` and `units` from its `expression`. A pick without a query may come
+ * back with another id, because Onshape follows trimmed geometry; `exactIds` rules that out.
+ */
+const holds = (
+  sent: Json | undefined,
+  stored: Json | undefined,
+  { exactIds }: { readonly exactIds: boolean },
+): boolean => {
+  if (typeof sent === "number" && typeof stored === "number") {
+    return Math.abs(sent - stored) <= 1e-9 * Math.max(1, Math.abs(sent));
+  }
+  if (sent === null || sent === undefined) return stored === null || stored === undefined;
+  if (Array.isArray(sent)) {
+    return (
+      Array.isArray(stored) &&
+      stored.length === sent.length &&
+      sent.every((item: Json, index) => holds(item, stored[index], { exactIds }))
+    );
+  }
+  if (!isJsonObject(sent)) return sent === stored;
+  const isBlank = (value: Json | undefined) => typeof value !== "string" || value.trim() === "";
+  return (
+    isJsonObject(stored) &&
+    Object.entries(sent).every(
+      ([key, value]) =>
+        key === "nodeId" ||
+        (key === "queryString" && isBlank(value)) ||
+        (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
+        ((key === "value" || key === "units") && !isBlank(sent.expression)) ||
+        holds(value, stored[key], { exactIds }),
+    )
+  );
+};
+
+/**
+ * Whether the branch is exactly its starting point plus the first `count` steps: the same order, the
+ * written features as sent, and every other feature untouched apart from ids Onshape fills in.
+ */
+export const isBranchAfter = (
+  input: Parameters<typeof orderAfter>[0] & { readonly actual: ReadonlyArray<OnshapeFeature> },
+) => {
+  const { actual, featureIds } = input;
+  const order = orderAfter(input);
+  const expected = new Map(input.start.map((feature) => [feature.featureId, feature]));
+  const sent = new Map<
+    OnshapeFeatureId,
+    { readonly feature: OnshapeFeature; readonly from: OnshapeFeature | null }
+  >();
+  for (const step of input.steps.slice(0, input.count)) {
+    if (step._tag === "delete") continue;
+    const feature = toSend(step._tag === "add" ? step.feature : step.to, featureIds);
+    sent.set(feature.featureId, { feature, from: step._tag === "add" ? null : step.from });
+  }
+  return (
+    actual.length === order.length &&
+    actual.every((feature, index) => {
+      if (feature.featureId !== order[index]) return false;
+      const written = sent.get(feature.featureId);
+      if (written === undefined) return sameButForIds(expected.get(feature.featureId), feature);
+      if (holds(written.feature, feature, { exactIds: true })) return true;
+      // With another id than the one sent, only a feature that did change can hold the update.
+      const isUntouched = written.from !== null && sameFeatureJson(written.from, feature);
+      return !isUntouched && holds(written.feature, feature, { exactIds: false });
+    })
+  );
+};
+
+/**
+ * Whether main holds all the draft asked for, as the checked branch holds it. Covers operations that
+ * needed no step because main already had them.
+ */
+export const holdsPlan = (input: {
+  readonly base: ReadonlyArray<OnshapeFeature>;
+  readonly operations: ReadonlyArray<CadOperation>;
+  readonly checked: ReadonlyArray<OnshapeFeature>;
+  readonly main: ReadonlyArray<OnshapeFeature>;
+  readonly featureIds: FeatureIds;
+}) => {
+  const [base, checked, main] = [byId(input.base), byId(input.checked), byId(input.main)];
+  return input.operations.every((operation) => {
+    if (operation._tag === "delete-feature") return !main.has(operation.featureId);
+    const { featureId } = operation.feature;
+    const id = input.featureIds[featureId] ?? featureId;
+    const before = base.get(featureId);
+    const onBranch = checked.get(id);
+    const inMain = main.get(id);
+    if (onBranch === undefined || inMain === undefined) return false;
+    const fields =
+      before === undefined ? fieldsOf(onBranch, inMain) : editedFields(before, operation.feature);
+    return fields.every((field) => sameFeatureJson(read(onBranch, field), read(inMain, field)));
+  });
+};
+
+interface Pick {
+  readonly isEmpty: boolean;
+  readonly parameterId: string | null;
+}
+
+/** Each saved pick in a feature, with whether it finds any geometry. */
+const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
+  const visit = (value: Json | undefined, owner: string | null): ReadonlyArray<Pick> => {
+    if (Array.isArray(value)) return value.flatMap((item: Json) => visit(item, owner));
+    if (!isJsonObject(value)) return [];
+    const parameter = parameterId(value) ?? owner;
+    const { deterministicIds } = value;
+    return [
+      ...(Array.isArray(deterministicIds)
+        ? [{ isEmpty: deterministicIds.length === 0, parameterId: parameter }]
+        : []),
+      ...Object.values(value).flatMap((item) => visit(item, parameter)),
+    ];
+  };
+  return visit(feature, null);
+};
+
+/**
+ * The picks of a feature Onshape has just added that find no geometry, although it may report `OK`.
+ * Only the answer to the add proves this. A feature list may leave out ids for no reason.
+ */
+export const lostPicks = (added: OnshapeFeature) =>
+  // A suppressed feature is not built, so its picks say nothing.
+  added.suppressed === true ? [] : picksOf(added).filter(({ isEmpty }) => isEmpty);
+
+/** True when a list has picks but no ids at all, so it says nothing about any of them. */
+export const lacksIds = (features: ReadonlyArray<OnshapeFeature>) => {
+  const picks = features.flatMap(picksOf);
+  return picks.length > 0 && picks.every(({ isEmpty }) => isEmpty);
+};
+
+export const sameFeaturesButForIds = (
+  left: ReadonlyArray<OnshapeFeature>,
+  right: ReadonlyArray<OnshapeFeature>,
+) =>
+  left.length === right.length &&
+  left.every((feature, index) => sameButForIds(feature, right[index]));

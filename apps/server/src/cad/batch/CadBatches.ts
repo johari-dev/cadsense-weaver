@@ -1,33 +1,1171 @@
 import {
   type CadApplyInput,
-  type CadBatch,
+  CadBatch,
+  CadBatchFailure,
+  CadBatchId,
   type CadBatchInput,
+  type CadBatchState,
   type CadError,
+  CadFeatureProblem,
   type CadLocalError,
-  CadNotAvailableError,
+  CadRequestError,
   type CadThreadInput,
+  type OnshapeError,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeFeatureStatus,
+  OnshapeMicroversionId,
+  OnshapeUserId,
+  OnshapeWorkspaceId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
+import * as Path from "effect/Path";
 
-/** Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it. */
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as ServerConfig from "../../config.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as BatchOnshape from "./BatchOnshape.ts";
+import {
+  diffFeatures,
+  holdsPlan,
+  insertionIndex,
+  isBranchAfter,
+  lacksIds,
+  lostPicks,
+  orderAfter,
+  planSteps,
+  sameFeaturesButForIds,
+  toSend,
+} from "./featureDiff.ts";
+
+/**
+ * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
+ * Only `merge` writes to the main workspace, and only these methods start any of it.
+ */
 export class CadBatches extends Context.Service<
   CadBatches,
   {
+    /** Also continues this draft's batch if it was cut off. */
     readonly apply: (input: CadApplyInput) => Effect.Effect<CadBatch, CadError>;
+    /**
+     * After a merge whose answer was lost, only finds out whether it landed. When main has moved
+     * since the check, applies the batch to a fresh branch instead, for the user to merge again.
+     */
     readonly merge: (input: CadBatchInput) => Effect.Effect<CadBatch, CadError>;
+    /** On a merged batch, only removes branches that were left behind. */
     readonly discard: (input: CadBatchInput) => Effect.Effect<CadBatch, CadError>;
     readonly latest: (input: CadThreadInput) => Stream.Stream<CadBatch | null, CadLocalError>;
   }
 >()("t3/cad/batch/CadBatches") {}
 
-const notAvailable = () => Effect.fail(new CadNotAvailableError());
+const Features = Schema.Array(OnshapeFeature);
+type Features = typeof Features.Type;
 
-export const layer = Layer.succeed(CadBatches)({
-  apply: notAvailable,
-  merge: notAvailable,
-  discard: notAvailable,
-  latest: () => Stream.fail(new CadNotAvailableError()),
+/** A batch with all it needs to go on after a restart, saved before every call that writes. */
+const SavedBatch = Schema.Struct({
+  formatVersion: Schema.Literal(1),
+  batch: CadBatch,
+  accountId: OnshapeUserId,
+  apiVersion: Schema.String,
+  /** The draft's two lists when the user clicked Apply. */
+  baseFeatures: Features,
+  workingFeatures: Features,
+  /** The branch before the first step, which is main as it was at `checkedAgainst`. */
+  start: Schema.NullOr(Features),
+  /** How main's features rebuilt before this batch, as of the sync or the last branch. */
+  statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
+  /** Added features that came back with an empty pick, and the parameter it is in. */
+  emptyPicks: Schema.Array(
+    Schema.Struct({
+      featureId: OnshapeFeatureId,
+      parameterId: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /** This batch moved the branch's rollback bar, so a bar off the end is not main's doing. */
+  movedRollbackBar: Schema.Boolean,
+  /** How many steps are known to have landed. */
+  landedSteps: Schema.Int,
+  /** The branch as it passed its check. A merge accepts no other. */
+  checked: Schema.NullOr(
+    Schema.Struct({
+      microversionId: OnshapeMicroversionId,
+      features: Features,
+      problems: Schema.Array(CadFeatureProblem),
+    }),
+  ),
+  /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
+  creatingBranch: Schema.Boolean,
+  /** Branches replaced because main moved, as they were checked. Kept until the user merges or discards. */
+  retiredBranches: Schema.Array(
+    Schema.Struct({ workspaceId: OnshapeWorkspaceId, microversionId: OnshapeMicroversionId }),
+  ),
+  /** Every id Onshape gave this batch's features, on any branch. Found in main, they prove a merge. */
+  createdFeatureIds: Schema.Array(OnshapeFeatureId),
+  /**
+   * Main when a merge was first sent, null before that. While main is still that, no merge landed.
+   * Kept when the plan starts over on a newer main, which may already hold the merge.
+   */
+  mergeSentAt: Schema.NullOr(OnshapeMicroversionId),
 });
+type SavedBatch = typeof SavedBatch.Type;
+
+const SavedBatchJson = Schema.fromJsonString(SavedBatch);
+const decodeSaved = Schema.decodeEffect(SavedBatchJson);
+const encodeSaved = Schema.encodeEffect(SavedBatchJson);
+
+/** Ends the work with a failed batch. */
+class BatchStopped extends Schema.TaggedError<BatchStopped>()("BatchStopped", {
+  failure: CadBatchFailure,
+}) {}
+
+type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
+const stopped = (reason: StopReason) => new BatchStopped({ failure: { _tag: "stopped", reason } });
+
+const isStopped = Schema.is(BatchStopped);
+
+/** Turns Onshape's refusal of one step into the batch's failure. */
+const rejected =
+  (
+    step: Extract<CadBatchFailure, { readonly _tag: "rejected" }>["step"],
+    operationIndex: number | null = null,
+  ) =>
+  <A, E>(
+    effect: Effect.Effect<A, E | BatchOnshape.OnshapeRejected>,
+  ): Effect.Effect<A, E | BatchStopped> =>
+    Effect.catchIf(effect, BatchOnshape.isRejected, ({ status, message }) =>
+      Effect.fail(
+        new BatchStopped({ failure: { _tag: "rejected", step, operationIndex, status, message } }),
+      ),
+    );
+
+/** Whether a write that failed this way may still have taken effect. */
+const mayHaveLanded = (error: OnshapeError | BatchOnshape.OnshapeRejected) =>
+  (error._tag === "OnshapeUnavailableError" && error.maybeSent) ||
+  // The version is read from the answer, so the call went through.
+  error._tag === "OnshapeVersionMismatchError";
+
+const requestError = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
+
+const branchName = ({ batch, retiredBranches }: SavedBatch) =>
+  `weaver-${batch.batchId}-${retiredBranches.length + 1}`;
+
+/** This batch's branches, each with its microversion when it passed its check, null if it has not. */
+const branchesOf = ({ batch, checked, retiredBranches }: SavedBatch) => [
+  ...retiredBranches,
+  ...(batch.branchWorkspaceId === null
+    ? []
+    : [
+        {
+          workspaceId: batch.branchWorkspaceId,
+          microversionId: checked?.microversionId ?? null,
+        },
+      ]),
+];
+
+const withState = (saved: SavedBatch, state: CadBatchState): SavedBatch => ({
+  ...saved,
+  batch: { ...saved.batch, state },
+});
+
+const idsOf = (features: ReadonlyArray<Pick<OnshapeFeature, "featureId">>) =>
+  features.map(({ featureId }) => featureId);
+
+/** The plan fitted onto the branch's starting point. Always the same for the same saved batch. */
+const stepsOf = (saved: SavedBatch, start: Features) =>
+  planSteps({
+    base: saved.baseFeatures,
+    main: start,
+    operations: saved.batch.plan.operations,
+  });
+
+const isMerged = (state: CadBatchState) =>
+  state._tag === "merged" || state._tag === "merged-broken";
+
+const hasLanded = (state: CadBatchState) => isMerged(state) || state._tag === "merged-unverified";
+
+const isBroken = (status: OnshapeFeatureStatus) => status === "ERROR" || status === "UNKNOWN";
+
+/** Onshape drops a pick whose geometry is gone, builds the rest, and still reports `OK`. */
+const lostPickProblem = (
+  { featureId, name, featureType }: OnshapeFeature,
+  operationIndex: number | null,
+  parameterId: string | null,
+): CadFeatureProblem => ({
+  featureId,
+  name,
+  featureType,
+  status: "ERROR",
+  reason: "An earlier change removed something this feature was attached to.",
+  parameterId,
+  operationIndex,
+  brokenBefore: false,
+});
+
+const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
+
+const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
+  const created = new Set(saved.createdFeatureIds);
+  return main.some(({ featureId }) => created.has(featureId));
+};
+
+/** Weaver sent a merge, or the branch holds new features and someone may have merged it by hand. */
+const mayBeMerged = ({ createdFeatureIds, mergeSentAt }: SavedBatch) =>
+  mergeSentAt !== null || createdFeatureIds.length > 0;
+
+/** Whether main holds everything the draft asked for, as it was on the checked branch. */
+const isAllInMain = ({ batch, baseFeatures, checked }: SavedBatch, main: Features) =>
+  checked !== null &&
+  holdsPlan({
+    base: baseFeatures,
+    operations: batch.plan.operations,
+    checked: checked.features,
+    main,
+    featureIds: batch.featureIds,
+  });
+
+/**
+ * Whether a merge whose answer was lost did land. Ids Onshape made for this batch reach main no other
+ * way. Without any, main must hold the whole result; less than that proves nothing.
+ */
+const didLand = (saved: SavedBatch, main: Features) =>
+  saved.createdFeatureIds.length > 0
+    ? holdsCreatedFeature(saved, main)
+    : saved.start !== null &&
+      saved.checked !== null &&
+      // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
+      !sameFeaturesButForIds(saved.start, saved.checked.features) &&
+      isAllInMain(saved, main);
+
+const make = Effect.gen(function* () {
+  const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const mirror = yield* CadMirror.CadMirror;
+  const random = yield* SecureRandom.SecureRandom;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const scope = yield* Effect.scope;
+
+  type Ref = SubscriptionRef.SubscriptionRef<SavedBatch | null>;
+  const refs = new Map<ThreadId, Ref>();
+  const loading = yield* KeyedLock.make<ThreadId>();
+  /** Held by one user action at a time. Background work is kept apart from them by the batch's state. */
+  const actions = yield* KeyedLock.make<ThreadId>();
+
+  const fileOf = (threadId: ThreadId) =>
+    path.join(stateDir, "cad-batches", `${encodeURIComponent(threadId)}.json`);
+
+  const storageFailed = (cause: unknown) =>
+    Effect.logError("Could not read or save a CAD batch", { cause }).pipe(
+      Effect.andThen(Effect.fail(requestError("storage-failed"))),
+    );
+
+  /** A file that cannot be read is an error, never "no batch": it may be the only record of a branch. */
+  const load = Effect.fn("CadBatches.load")(function* (threadId: ThreadId) {
+    const file = fileOf(threadId);
+    if (!(yield* fs.exists(file))) return null;
+    const saved = yield* Effect.flatMap(fs.readFileString(file), decodeSaved);
+    switch (saved.batch.state._tag) {
+      // The process that was doing this is gone.
+      case "applying":
+      case "checking":
+        return withState(saved, { _tag: "interrupted", during: "applying" });
+      case "merging":
+        return withState(saved, { _tag: "interrupted", during: "merging" });
+      default:
+        return saved;
+    }
+  }, Effect.catch(storageFailed));
+
+  const open = (threadId: ThreadId) =>
+    loading.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const known = refs.get(threadId);
+        if (known !== undefined) return known;
+        const ref: Ref = yield* SubscriptionRef.make(yield* load(threadId));
+        refs.set(threadId, ref);
+        return ref;
+      }),
+    );
+
+  /** Clients never see a state that a crash could undo. */
+  const save = (threadId: ThreadId, ref: Ref, saved: SavedBatch) =>
+    encodeSaved(saved).pipe(
+      Effect.flatMap((contents) =>
+        writeFileStringAtomically({ filePath: fileOf(threadId), contents }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.catch(storageFailed),
+      Effect.andThen(SubscriptionRef.set(ref, saved)),
+      Effect.uninterruptible,
+      Effect.as(saved),
+    );
+
+  /** One thread's saved batch, and the calls it may make. */
+  const jobFor = (threadId: ThreadId, ref: Ref, first: SavedBatch) => {
+    const onshape = BatchOnshape.make({
+      bridge,
+      source: first.batch.plan.source,
+      accountId: first.accountId,
+      apiVersion: first.apiVersion,
+    });
+    let current = first;
+    const set = (next: SavedBatch) =>
+      save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
+    return {
+      threadId,
+      ref,
+      onshape,
+      mainId: first.batch.plan.source.workspaceId,
+      get saved() {
+        return current;
+      },
+      set,
+      setState: (state: CadBatchState) => set(withState(current, state)),
+    };
+  };
+  type Job = ReturnType<typeof jobFor>;
+
+  /** Every feature that is not fine. When the batch broke any, also why, as far as Onshape says. */
+  const findProblems = Effect.fn("CadBatches.findProblems")(function* (
+    job: Job,
+    workspaceId: OnshapeWorkspaceId,
+    now: BatchOnshape.BranchFeatures,
+    emptyPicks: SavedBatch["emptyPicks"] = [],
+  ) {
+    const { batch, statuses } = job.saved;
+    const operationIndexes = new Map(
+      batch.plan.operations.map((operation, index) => {
+        const id =
+          operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
+        return [batch.featureIds[id] ?? id, index];
+      }),
+    );
+
+    const problems = now.features.flatMap((feature): Array<CadFeatureProblem> => {
+      const { featureId, name, featureType } = feature;
+      const status = now.statuses[featureId] ?? "UNKNOWN";
+      const operationIndex = operationIndexes.get(featureId) ?? null;
+      const lost = emptyPicks.find((pick) => pick.featureId === featureId);
+      if (lost !== undefined && !isBroken(status)) {
+        return [lostPickProblem(feature, operationIndex, lost.parameterId)];
+      }
+      if (status === "OK" || status === "INFO") return [];
+      const before = statuses[featureId];
+      return [
+        {
+          featureId,
+          name,
+          featureType,
+          status,
+          reason: null,
+          parameterId: null,
+          operationIndex,
+          brokenBefore: before === "ERROR" || (before === "WARNING" && status === "WARNING"),
+        },
+      ];
+    });
+    if (!problems.some(blocks)) return { problems, isBlocked: false };
+    const failed = problems.filter(({ status, reason }) => isBroken(status) && reason === null);
+    if (failed.length === 0) return { problems, isBlocked: false };
+    // The verdict stands without the reasons, so a refusal here only leaves them out.
+    return yield* job.onshape.failureReasons(workspaceId, idsOf(failed)).pipe(
+      Effect.map((reasons) => ({
+        problems: problems.map((problem) => ({ ...problem, ...reasons.get(problem.featureId) })),
+        isBlocked: false,
+      })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          problems,
+          // Running out of reasons is normal. Anything else means stop until the user acts.
+          isBlocked: error._tag === "OnshapeBlockedError" && error.reason === "blocked",
+        }),
+      ),
+    );
+  });
+
+  /** Finds the branch an earlier, cut-off attempt may have made, before making one. */
+  const ensureBranch = Effect.fn("CadBatches.ensureBranch")(function* (job: Job) {
+    const existing = job.saved.batch.branchWorkspaceId;
+    if (existing !== null) return existing;
+    const name = branchName(job.saved);
+    const cutOff = job.saved.creatingBranch
+      ? yield* job.onshape.findBranch(name).pipe(rejected("create-branch"))
+      : undefined;
+    yield* job.set({ ...job.saved, creatingBranch: true });
+    const notCreated = () => job.set({ ...job.saved, creatingBranch: false });
+    const branch =
+      cutOff ??
+      (yield* job.onshape.createBranch(name).pipe(
+        Effect.tapError((error) => (mayHaveLanded(error) ? Effect.void : notCreated())),
+        rejected("create-branch"),
+      ));
+    if (branch.id === job.mainId) {
+      yield* notCreated();
+      return yield* stopped("unexpected-result");
+    }
+    yield* job.set({
+      ...job.saved,
+      creatingBranch: false,
+      batch: {
+        ...job.saved.batch,
+        branchWorkspaceId: branch.id,
+        // A new branch answers with the microversion of the main it was made from.
+        checkedAgainst: branch.microversion,
+      },
+    });
+    return branch.id;
+  });
+
+  /** Works out from the branch itself whether the step that was cut off landed. */
+  const recoverStep = Effect.fn("CadBatches.recoverStep")(function* (
+    job: Job,
+    start: Features,
+    now: BatchOnshape.BranchFeatures,
+  ) {
+    const { saved } = job;
+    const { steps } = stepsOf(saved, start);
+    const step = steps[saved.landedSteps];
+    const isAfter = ({ batch, landedSteps }: SavedBatch) =>
+      isBranchAfter({
+        start: start,
+        working: saved.workingFeatures,
+        steps,
+        count: landedSteps,
+        featureIds: batch.featureIds,
+        actual: now.features,
+      });
+
+    if (step !== undefined) {
+      const known = new Set<string>([...idsOf(start), ...Object.values(saved.batch.featureIds)]);
+      const added = now.features.find(({ featureId }) => !known.has(featureId));
+      const landed =
+        step._tag !== "add"
+          ? { ...saved, landedSteps: saved.landedSteps + 1 }
+          : added &&
+            recordAdd(
+              saved,
+              step.feature.featureId,
+              added.featureId,
+              // The add's own answer was lost, so the list has to do, if it has any ids.
+              lacksIds(now.features) ? [] : lostPicks(added),
+            );
+      if (landed && isAfter(landed)) {
+        yield* job.set(landed);
+        return;
+      }
+    }
+    if (isAfter(saved)) return;
+    return yield* stopped(lacksIds(now.features) ? "picks-unreadable" : "branch-changed");
+  });
+
+  const recordAdd = (
+    saved: SavedBatch,
+    placeholder: OnshapeFeatureId,
+    featureId: OnshapeFeatureId,
+    lost: ReturnType<typeof lostPicks>,
+  ): SavedBatch => ({
+    ...saved,
+    emptyPicks: [
+      ...saved.emptyPicks,
+      ...lost.slice(0, 1).map(({ parameterId }) => ({ featureId, parameterId })),
+    ],
+    landedSteps: saved.landedSteps + 1,
+    createdFeatureIds: [...saved.createdFeatureIds, featureId],
+    batch: {
+      ...saved.batch,
+      featureIds: { ...saved.batch.featureIds, [placeholder]: featureId },
+    },
+  });
+
+  const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    start: Features,
+  ) {
+    const { steps } = stepsOf(job.saved, start);
+    for (const [index, step] of steps.entries()) {
+      if (index < job.saved.landedSteps) continue;
+      const { saved } = job;
+      const { featureIds } = saved.batch;
+      yield* job.setState({ _tag: "applying", appliedOperations: step.operationIndex });
+
+      const sent = rejected("operation", step.operationIndex);
+
+      if (step._tag === "add") {
+        const placeholder = step.feature.featureId;
+        const working = saved.workingFeatures;
+        const current = orderAfter({
+          start: start,
+          working,
+          steps,
+          count: index,
+          featureIds,
+        });
+        const at = insertionIndex({ working, current, featureIds, placeholder });
+        const inMiddle = at < current.length;
+        if (inMiddle) {
+          yield* job.set({ ...job.saved, movedRollbackBar: true });
+          yield* job.onshape.moveRollbackBar(branchId, at).pipe(sent);
+        }
+        const added = yield* job.onshape
+          .addFeature(branchId, toSend(step.feature, featureIds))
+          .pipe(sent);
+        const lost = lostPicks(added);
+        yield* job.set(recordAdd(job.saved, placeholder, added.featureId, lost));
+        // A delete still to come may bring the geometry back, as when a chamfer replaces a fillet. The
+        // check of the whole branch decides then.
+        const mayComeBack = steps.slice(index + 1).some(({ _tag }) => _tag === "delete");
+        if (lost[0] !== undefined && !mayComeBack) {
+          const problems = [lostPickProblem(added, step.operationIndex, lost[0].parameterId)];
+          return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
+        }
+        if (inMiddle) {
+          yield* job.onshape.moveRollbackBar(branchId, current.length + 1).pipe(sent);
+        }
+      } else {
+        yield* (
+          step._tag === "update"
+            ? job.onshape.updateFeature(branchId, toSend(step.to, featureIds))
+            : job.onshape.deleteFeature(branchId, step.featureId)
+        ).pipe(sent);
+        yield* job.set({ ...job.saved, landedSteps: index + 1 });
+      }
+    }
+  });
+
+  /** Reads the branch, with the microversion it had just before, so that a later edit shows. */
+  const readBranch = Effect.fn("CadBatches.readBranch")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const microversionId = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
+    return { microversionId, now };
+  });
+
+  /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
+  const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    start: Features,
+    alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
+  ) {
+    yield* job.setState({ _tag: "checking" });
+    const { microversionId, now } = alreadyRead ?? (yield* readBranch(job, branchId));
+
+    const { saved } = job;
+    const { steps } = stepsOf(saved, start);
+    const isAsPlanned = isBranchAfter({
+      start: start,
+      working: saved.workingFeatures,
+      steps,
+      count: steps.length,
+      featureIds: saved.batch.featureIds,
+      actual: now.features,
+    });
+    if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
+    // Only a list that shows the geometry again clears an empty pick.
+    const stillEmpty = saved.emptyPicks.filter(({ featureId }) =>
+      now.features.some(
+        (feature) => feature.featureId === featureId && lostPicks(feature).length > 0,
+      ),
+    );
+    // The missing ids may be all that is wrong, and only another read can tell.
+    if (lacksIds(now.features) && (!isAsPlanned || stillEmpty.length > 0)) {
+      return yield* stopped("picks-unreadable");
+    }
+    if (!isAsPlanned || !now.isRolledToEnd) return yield* stopped("unexpected-result");
+
+    const { problems } = yield* findProblems(job, branchId, now, stillEmpty);
+    if (problems.some(blocks)) {
+      return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
+    }
+    yield* job.set({
+      ...withState(job.saved, { _tag: "ready-to-merge", problems }),
+      checked: { microversionId, features: now.features, problems },
+    });
+  });
+
+  /** What the branch started from. A new batch on an unchanged main knows that from its draft. */
+  const findStart = Effect.fn("CadBatches.findStart")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { batch, baseFeatures } = job.saved;
+    const isMainAsSynced = batch.checkedAgainst === batch.plan.source.microversionId;
+    if (isMainAsSynced && stepsOf(job.saved, baseFeatures).unreadable.length === 0) {
+      yield* job.set({ ...job.saved, start: baseFeatures });
+      return baseFeatures;
+    }
+    const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
+    // The batch was merged after all, late or by hand. Going on would add its features a second time.
+    if (holdsCreatedFeature(job.saved, now.features)) {
+      yield* job.setState({
+        _tag: "merged-unverified",
+        mergedInto: null,
+        microversionId: now.microversionId,
+        unchecked: true,
+      });
+      return null;
+    }
+    if (!now.isRolledToEnd) return yield* stopped("rolled-back");
+    yield* job.set({ ...job.saved, start: now.features, statuses: now.statuses });
+    return now.features;
+  });
+
+  /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
+  const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job) {
+    const branchId = yield* ensureBranch(job);
+    const isResumed = job.saved.start !== null;
+    const start = job.saved.start ?? (yield* findStart(job, branchId));
+    if (start === null) return;
+    // Every time, because a crash may have come between saving the start and this verdict.
+    const { conflicts, steps, unreadable } = stepsOf(job.saved, start);
+    if (conflicts.length > 0) return yield* job.setState({ _tag: "conflicted", conflicts });
+    if (unreadable.length > 0) {
+      yield* job.set({ ...job.saved, start: null });
+      return yield* stopped("picks-unreadable");
+    }
+
+    if (isResumed) {
+      if (job.saved.landedSteps === steps.length) yield* job.setState({ _tag: "checking" });
+      const read = yield* readBranch(job, branchId);
+      yield* recoverStep(job, start, read.now);
+      if (!read.now.isRolledToEnd) {
+        if (!job.saved.movedRollbackBar) return yield* stopped("rolled-back");
+        yield* job.onshape
+          .moveRollbackBar(branchId, read.now.features.length)
+          .pipe(rejected("check"));
+      } else if (job.saved.landedSteps === steps.length) {
+        return yield* checkBranch(job, branchId, start, read);
+      }
+    }
+    yield* sendSteps(job, branchId, start);
+    yield* checkBranch(job, branchId, start, null);
+  });
+
+  /** Whether the draft may be replaced by main, because main holds everything in it. */
+  const finishMerge = Effect.fn("CadBatches.finishMerge")(function* (
+    job: Job,
+    main: BatchOnshape.BranchFeatures,
+    result: {
+      readonly mergedInto: OnshapeMicroversionId | null;
+      readonly microversionId: OnshapeMicroversionId;
+      readonly unchecked: boolean;
+    },
+  ) {
+    const merged = {
+      mergedInto: result.mergedInto,
+      microversionId: main.microversionId,
+      unchecked: result.unchecked || main.microversionId !== result.microversionId,
+    };
+    if (!main.isRolledToEnd) {
+      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      return false;
+    }
+    const { problems, isBlocked } = yield* findProblems(job, job.mainId, main);
+    yield* job.setState(
+      problems.some(blocks)
+        ? { _tag: "merged-broken", ...merged, problems }
+        : { _tag: "merged", ...merged },
+    );
+    return !isBlocked && isAllInMain(job.saved, main.features);
+  });
+
+  /** With `onlyUnchanged`, leaves branches someone has edited since their check. */
+  const removeBranches = Effect.fn("CadBatches.removeBranches")(function* (
+    job: Job,
+    { onlyUnchanged }: { readonly onlyUnchanged: boolean },
+  ) {
+    for (const { workspaceId, microversionId } of branchesOf(job.saved)) {
+      if (onlyUnchanged) {
+        const now = yield* job.onshape.microversion(workspaceId).pipe(
+          Effect.catchIf(
+            (error) => BatchOnshape.isRejected(error) && error.status === 404,
+            // Already gone, which deleting it confirms.
+            () => Effect.succeed(microversionId),
+          ),
+        );
+        if (now !== microversionId) continue;
+      }
+      yield* job.onshape.deleteBranch(workspaceId);
+      const { saved } = job;
+      const { branchWorkspaceId } = saved.batch;
+      yield* job.set({
+        ...saved,
+        retiredBranches: saved.retiredBranches.filter((one) => one.workspaceId !== workspaceId),
+        batch: {
+          ...saved.batch,
+          branchWorkspaceId: branchWorkspaceId === workspaceId ? null : branchWorkspaceId,
+        },
+      });
+    }
+  });
+
+  /** The batch the client means, or `batch-not-ready` if it has been replaced. */
+  const jobOf = Effect.fn("CadBatches.jobOf")(function* ({ threadId, batchId }: CadBatchInput) {
+    const ref = yield* open(threadId);
+    const saved = yield* SubscriptionRef.get(ref);
+    if (saved === null || saved.batch.batchId !== batchId) {
+      return yield* requestError("batch-not-ready");
+    }
+    return jobFor(threadId, ref, saved);
+  });
+
+  /**
+   * Brings the merged result into the local copy, unless the draft has newer edits, then removes the
+   * branches. Runs only when main holds the whole draft; otherwise both stay for the user to decide.
+   */
+  const afterMerge = Effect.fn("CadBatches.afterMerge")(
+    function* (input: CadBatchInput) {
+      const job = yield* jobOf(input);
+      const { plan, state } = job.saved.batch;
+      if (!isMerged(state)) return;
+      yield* mirror.sync({ threadId: input.threadId, discardRevision: plan.draftRevision }).pipe(
+        Effect.catchTags({
+          CadRequestError: (error) =>
+            Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
+        }),
+      );
+      if (state._tag === "merged" && !state.unchecked) {
+        yield* removeBranches(job, { onlyUnchanged: true });
+      }
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+    // The merge itself is done and saved. What is left over, the user can sync or discard.
+    (effect) =>
+      Effect.catch(effect, (error) =>
+        Effect.logWarning("Did not finish cleaning up after a CAD merge", { error }),
+      ),
+  );
+
+  const sendMerge = Effect.fn("CadBatches.sendMerge")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { mergedFrom, mergedInto, microversionId } = yield* job.onshape
+      .merge(branchId)
+      .pipe(rejected("merge"));
+    const { batch, checked } = job.saved;
+    const result = {
+      mergedInto,
+      microversionId,
+      unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
+    };
+    yield* job.setState({ _tag: "merged-unverified", ...result });
+    const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
+    return yield* finishMerge(job, main, result);
+  });
+
+  /**
+   * Reads main to learn what became of a merge. Never sends one. `isUnknown` when there is no proof
+   * either way, because main has changed since.
+   */
+  const settleMerge = Effect.fn("CadBatches.settleMerge")(function* (job: Job) {
+    const { batch, checked, mergeSentAt } = job.saved;
+    const { state } = batch;
+    if (state._tag === "merged-unverified") {
+      const main = yield* job.onshape.features(job.mainId);
+      return { mayRefresh: yield* finishMerge(job, main, state), isUnknown: false };
+    }
+    // An unchanged main holds no merge, and that costs no feature list to find out.
+    const now = yield* job.onshape.microversion(job.mainId);
+    // Until a new branch has been read, `checkedAgainst` may be the very main that holds the merge.
+    const hasMoved = job.saved.start === null || now !== (mergeSentAt ?? batch.checkedAgainst);
+    if (hasMoved) {
+      const main = yield* job.onshape.features(job.mainId);
+      if (didLand(job.saved, main.features)) {
+        const { microversionId } = main;
+        const result = { mergedInto: null, microversionId, unchecked: true };
+        return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
+      }
+    }
+    if (state._tag === "interrupted" && state.during === "merging") {
+      yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
+    }
+    return { mayRefresh: false, isUnknown: hasMoved };
+  });
+
+  /** Turns the end of background work into a state the user can act on. */
+  const settle = (
+    job: Job,
+    work: Effect.Effect<void, OnshapeError | BatchStopped | CadRequestError>,
+  ) => {
+    const interrupted = (during: "applying" | "merging") =>
+      job.setState({ _tag: "interrupted", during });
+    /** A 404 may mean the branch, but also the Part Studio or a feature in it. Only the branch itself can tell. */
+    const isBranchGone = (failure: CadBatchFailure) => {
+      const branchId = job.saved.batch.branchWorkspaceId;
+      const mayBeGone =
+        failure._tag === "rejected" &&
+        failure.status === 404 &&
+        (failure.step === "operation" || failure.step === "check");
+      return mayBeGone && branchId !== null
+        ? job.onshape.microversion(branchId).pipe(
+            Effect.as(false),
+            Effect.catch((error) =>
+              Effect.succeed(BatchOnshape.isRejected(error) && error.status === 404),
+            ),
+          )
+        : Effect.succeed(false);
+    };
+    const fail = Effect.fnUntraced(function* (failure: CadBatchFailure) {
+      if (!(yield* isBranchGone(failure))) {
+        return yield* job.setState({ _tag: "failed", failure });
+      }
+      const next = withState(job.saved, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "branch-missing" },
+      });
+      return yield* job.set({ ...next, batch: { ...next.batch, branchWorkspaceId: null } });
+    });
+    const merging = () => job.saved.batch.state._tag === "merging";
+    return work.pipe(
+      Effect.catch((error) => {
+        if (error._tag === "BatchStopped") return fail(error.failure);
+        if (error._tag === "CadRequestError") return Effect.fail(error);
+        // Main has the changes; only reading them back failed.
+        if (job.saved.batch.state._tag === "merged-unverified") return Effect.void;
+        const isUnknown = merging()
+          ? mayHaveLanded(error)
+          : error._tag === "OnshapeUnavailableError" && error.maybeSent;
+        const { _tag } = job.saved.batch.state;
+        return isUnknown
+          ? interrupted(merging() ? "merging" : "applying")
+          : fail({
+              _tag: "onshape",
+              error,
+              during: _tag === "checking" || _tag === "merging" ? _tag : "applying",
+            });
+      }),
+      // Saving itself may be what failed, so this only frees the batch in memory.
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logError("A CAD batch stopped unexpectedly", cause).pipe(
+            Effect.andThen(
+              SubscriptionRef.set(
+                job.ref,
+                job.saved.batch.state._tag === "merged-unverified"
+                  ? job.saved
+                  : withState(job.saved, {
+                      _tag: "interrupted",
+                      during: merging() ? "merging" : "applying",
+                    }),
+              ),
+            ),
+          ),
+      ),
+      Effect.orDie,
+      Effect.asVoid,
+    );
+  };
+
+  const inBackground = (effect: Effect.Effect<void>) =>
+    Effect.forkIn(Effect.interruptible(effect), scope);
+
+  /** Saves `next` and starts the work on it, or does neither. */
+  const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
+    job.set(next).pipe(
+      Effect.tap(() => inBackground(work)),
+      Effect.map(({ batch }) => batch),
+      Effect.uninterruptible,
+    );
+
+  const startApply = (job: Job, next: SavedBatch) =>
+    startWork(
+      job,
+      withState(next, { _tag: "applying", appliedOperations: appliedOperations(next) }),
+      settle(job, applyBatch(job)),
+    );
+
+  /** Steps main already had are not sent, so the count of steps is not the count of operations. */
+  const appliedOperations = (saved: SavedBatch) =>
+    saved.start === null
+      ? 0
+      : (stepsOf(saved, saved.start).steps[saved.landedSteps]?.operationIndex ??
+        saved.batch.plan.operations.length);
+
+  /** `settleMerge` for a click, which also finishes what a landed merge leaves to do. */
+  const settleFor = Effect.fn("CadBatches.settleFor")(function* (job: Job, input: CadBatchInput) {
+    const { mayRefresh, isUnknown } = yield* settleMerge(job);
+    if (mayRefresh) yield* inBackground(afterMerge(input));
+    return { isUnknown };
+  });
+
+  const apply = Effect.fn("CadBatches.apply")(
+    function* ({ threadId, revision }: CadApplyInput) {
+      const ref = yield* open(threadId);
+      const draft = yield* mirror.readDraft({ threadId });
+      if (draft.revision !== revision) return yield* requestError("draft-changed");
+      // The draft leaves out edits the user made to its files, so it is not what they expect to send.
+      if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
+      const { source, accountId, apiVersion } = draft.manifest;
+
+      const previous = yield* SubscriptionRef.get(ref);
+      if (previous !== null) {
+        const { state, plan } = previous.batch;
+        const sameSource =
+          plan.source.elementId === source.elementId &&
+          plan.source.microversionId === source.microversionId;
+        const cutOff =
+          (state._tag === "interrupted" && state.during === "applying") ||
+          (state._tag === "failed" &&
+            (state.failure._tag === "onshape" ||
+              (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
+        if (cutOff && sameSource && plan.draftRevision === revision) {
+          return yield* startApply(jobFor(threadId, ref, previous), previous);
+        }
+        const alreadyMerged =
+          plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
+        // A draft from another source was synced or imported since, so it holds none of that batch.
+        if (state._tag === "failed" && sameSource && mayBeMerged(previous)) {
+          const { batchId } = previous.batch;
+          const job = jobFor(threadId, ref, previous);
+          yield* settleFor(job, { threadId, batchId }).pipe(BatchOnshape.refusedMeansBlocked);
+          if (hasLanded(job.saved.batch.state)) return yield* requestError(alreadyMerged);
+        }
+        const merged = hasLanded(state);
+        if (merged && sameSource) {
+          return yield* requestError(alreadyMerged);
+        }
+        const over = merged || state._tag === "discarded" || state._tag === "failed";
+        if (!over || previous.creatingBranch || branchesOf(previous).length > 0)
+          return yield* requestError("batch-in-progress");
+      }
+
+      const operations = yield* Effect.fromResult(
+        diffFeatures(draft.baseFeatures, draft.workingFeatures),
+      );
+      if (operations.length === 0) return yield* requestError("nothing-to-apply");
+      const next: SavedBatch = {
+        formatVersion: 1,
+        batch: {
+          batchId: CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+          plan: { source, draftRevision: revision, operations },
+          state: { _tag: "draft" },
+          branchWorkspaceId: null,
+          checkedAgainst: null,
+          featureIds: {},
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        },
+        accountId,
+        apiVersion,
+        baseFeatures: draft.baseFeatures,
+        workingFeatures: draft.workingFeatures,
+        start: null,
+        statuses: draft.manifest.featureStatuses,
+        emptyPicks: [],
+        movedRollbackBar: false,
+        landedSteps: 0,
+        checked: null,
+        creatingBranch: false,
+        retiredBranches: [],
+        createdFeatureIds: [],
+        mergeSentAt: null,
+      };
+      return yield* startApply(jobFor(threadId, ref, next), next);
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+  );
+
+  /** Main moved: the old branch must not be merged, so the plan starts over from main as it is now. */
+  const applyAgain = (job: Job, checkedBranch: SavedBatch["retiredBranches"][number]) =>
+    startApply(job, {
+      ...job.saved,
+      batch: {
+        ...job.saved.batch,
+        branchWorkspaceId: null,
+        checkedAgainst: null,
+        featureIds: {},
+      },
+      retiredBranches: [...job.saved.retiredBranches, checkedBranch],
+      start: null,
+      emptyPicks: [],
+      movedRollbackBar: false,
+      landedSteps: 0,
+      checked: null,
+    });
+
+  /** Merges whose result is being read back right now. */
+  const verifying = new Map<ThreadId, Deferred.Deferred<void>>();
+
+  /** Lets that finish first, so that a click never does the same work beside it. */
+  const verifiedJobOf = Effect.fn("CadBatches.verifiedJobOf")(function* (input: CadBatchInput) {
+    const job = yield* jobOf(input);
+    const pending = verifying.get(input.threadId);
+    if (job.saved.batch.state._tag !== "merged-unverified" || pending === undefined) return job;
+    yield* Deferred.await(pending);
+    return yield* jobOf(input);
+  });
+
+  const mergeInBackground = Effect.fn("CadBatches.mergeInBackground")(function* (
+    job: Job,
+    input: CadBatchInput,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const verified = yield* Deferred.make<void>();
+    verifying.set(input.threadId, verified);
+    let mayRefresh = false;
+    yield* settle(
+      job,
+      sendMerge(job, branchId).pipe(
+        Effect.map((isAllThere) => {
+          mayRefresh = isAllThere;
+        }),
+      ),
+    ).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          verifying.delete(input.threadId);
+          return Deferred.succeed(verified, undefined);
+        }),
+      ),
+    );
+    if (mayRefresh) yield* afterMerge(input);
+  });
+
+  const merge = Effect.fn("CadBatches.merge")(
+    function* (input: CadBatchInput) {
+      const job = yield* verifiedJobOf(input);
+      const { state, branchWorkspaceId: branchId, checkedAgainst } = job.saved.batch;
+      if (isMerged(state)) return job.saved.batch;
+      if (
+        state._tag === "merged-unverified" ||
+        (state._tag === "interrupted" && state.during === "merging")
+      ) {
+        yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
+        return job.saved.batch;
+      }
+      const { checked } = job.saved;
+      if (state._tag !== "ready-to-merge" || branchId === null || checked === null) {
+        return yield* requestError("batch-not-ready");
+      }
+      // An earlier merge whose answer was lost may have landed since. Someone may even have removed
+      // its branch, so main is asked first.
+      if (job.saved.mergeSentAt !== null) {
+        yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
+        if (job.saved.batch.state._tag !== "ready-to-merge") return job.saved.batch;
+      }
+
+      // Nothing has been written yet, so a failed read leaves the batch ready.
+      const isAsChecked = yield* job.onshape.microversion(branchId).pipe(
+        rejected("check"),
+        Effect.filterOrFail(
+          (microversionId) => microversionId === checked.microversionId,
+          () => stopped("branch-changed"),
+        ),
+        Effect.as(true),
+        Effect.catchIf(isStopped, (stop) => settle(job, Effect.fail(stop)).pipe(Effect.as(false))),
+      );
+      if (!isAsChecked) return job.saved.batch;
+
+      const mainNow = yield* job.onshape
+        .microversion(job.mainId)
+        .pipe(BatchOnshape.refusedMeansBlocked);
+      if (mainNow !== checkedAgainst) {
+        return yield* applyAgain(job, {
+          workspaceId: branchId,
+          microversionId: checked.microversionId,
+        });
+      }
+      return yield* startWork(
+        job,
+        {
+          ...withState(job.saved, { _tag: "merging" }),
+          mergeSentAt: job.saved.mergeSentAt ?? mainNow,
+        },
+        mergeInBackground(job, input, branchId),
+      );
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+  );
+
+  /** A branch whose creation was never answered may exist all the same. */
+  const findUnconfirmedBranch = Effect.fn("CadBatches.findUnconfirmedBranch")(function* (job: Job) {
+    if (!job.saved.creatingBranch) return;
+    const branch = yield* job.onshape.findBranch(branchName(job.saved));
+    yield* job.set({
+      ...job.saved,
+      creatingBranch: false,
+      batch: {
+        ...job.saved.batch,
+        branchWorkspaceId: branch?.id ?? null,
+        checkedAgainst: branch?.microversion ?? null,
+      },
+    });
+  });
+
+  const discard = Effect.fn("CadBatches.discard")(
+    function* (input: CadBatchInput) {
+      const job = yield* verifiedJobOf(input);
+      const { state } = job.saved.batch;
+      switch (state._tag) {
+        case "applying":
+        case "checking":
+        case "merging":
+        case "discarded":
+          return yield* requestError("batch-not-ready");
+      }
+      // Main has the changes, so only the branches are left to remove.
+      if (hasLanded(state)) {
+        yield* findUnconfirmedBranch(job).pipe(
+          Effect.andThen(removeBranches(job, { onlyUnchanged: false })),
+          BatchOnshape.refusedMeansBlocked,
+        );
+        return job.saved.batch;
+      }
+      let mayBeInMain = false;
+      if (mayBeMerged(job.saved)) {
+        const { isUnknown } = yield* settleFor(job, input).pipe(
+          Effect.catchIf(
+            (error) => BatchOnshape.isRejected(error) && error.status === 404,
+            // Main's Part Studio is gone, so nothing can be proven any more.
+            () => Effect.succeed({ isUnknown: true }),
+          ),
+          BatchOnshape.refusedMeansBlocked,
+        );
+        if (hasLanded(job.saved.batch.state)) return job.saved.batch;
+        mayBeInMain = isUnknown && job.saved.mergeSentAt !== null;
+      }
+      yield* Effect.gen(function* () {
+        yield* findUnconfirmedBranch(job);
+        yield* removeBranches(job, { onlyUnchanged: false });
+        yield* job.setState({ _tag: "discarded", mayBeInMain });
+      }).pipe(
+        rejected("discard"),
+        Effect.catchIf(isStopped, (stop) => settle(job, Effect.fail(stop))),
+      );
+      return job.saved.batch;
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+  );
+
+  return CadBatches.of({
+    apply,
+    merge,
+    discard,
+    latest: ({ threadId }) =>
+      Stream.unwrap(Effect.map(open(threadId), SubscriptionRef.changes)).pipe(
+        Stream.map((saved) => saved?.batch ?? null),
+      ),
+  });
+});
+
+export const layer = Layer.effect(CadBatches, make);

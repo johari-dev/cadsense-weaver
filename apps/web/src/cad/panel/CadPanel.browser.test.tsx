@@ -161,8 +161,8 @@ const during = (state: CadBatchState, fields = {}): Partial<CadWorld> => ({
   batch: batchOf(state, fields),
 });
 const failed = (failure: CadBatchFailure) => during({ _tag: "failed", failure });
-const merge = { mergedInto: SYNCED, microversionId: MOVED };
-const raced = { mergedInto: MOVED, microversionId: MOVED };
+const merge = { mergedInto: SYNCED, microversionId: MOVED, unchecked: false };
+const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
 
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
@@ -316,7 +316,23 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
     {
       name: "failed-unreachable",
-      show: failed({ _tag: "onshape", error: new OnshapeUnavailableError({ maybeSent: false }) }),
+      show: failed({
+        _tag: "onshape",
+        error: new OnshapeUnavailableError({ maybeSent: false }),
+        during: "applying",
+      }),
+      says: "The changes were not applied",
+      next: "Try again",
+    },
+    {
+      name: "failed-stopped",
+      show: failed({ _tag: "stopped", reason: "branch-changed" }),
+      says: "The changes were not applied",
+      next: "Back to draft",
+    },
+    {
+      name: "failed-unreadable",
+      show: failed({ _tag: "stopped", reason: "picks-unreadable" }),
       says: "The changes were not applied",
       next: "Try again",
     },
@@ -334,7 +350,9 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Check what happened",
     },
   ],
-  discarded: [{ show: during({ _tag: "discarded" }), says: "3 changes", next: "Apply" }],
+  discarded: [
+    { show: during({ _tag: "discarded", mayBeInMain: false }), says: "3 changes", next: "Apply" },
+  ],
 };
 
 const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boolean }> = [

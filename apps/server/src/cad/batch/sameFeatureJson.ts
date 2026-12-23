@@ -1,0 +1,54 @@
+import type * as Schema from "effect/Schema";
+
+type Json = Schema.Json;
+type JsonObject = { readonly [key: string]: Json };
+
+export const isJsonObject = (value: Json | undefined): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Whether a pick or reference says what it finds, instead of only listing ids. */
+export const hasQuery = ({ queryString }: JsonObject) =>
+  typeof queryString === "string" && queryString.trim() !== "";
+
+const idsOf = ({ deterministicIds }: JsonObject): ReadonlyArray<Json> =>
+  Array.isArray(deterministicIds) ? deterministicIds : [];
+
+/** `nodeId` never counts: Onshape gives a feature new ones whenever it is written. */
+const compare = (
+  before: Json | undefined,
+  after: Json | undefined,
+  options: { readonly gainedIdsCount: boolean },
+): boolean => {
+  if (before === after) return true;
+  if (Array.isArray(before) && Array.isArray(after)) {
+    return (
+      before.length === after.length &&
+      before.every((item: Json, index) => compare(item, after[index], options))
+    );
+  }
+  if (!isJsonObject(before) || !isJsonObject(after)) return false;
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].every((key) => {
+    if (key === "nodeId") return true;
+    if (key !== "deterministicIds") return compare(before[key], after[key], options);
+    // Onshape fills in the ids beside a query. A query that differs is found under its own key.
+    if (hasQuery(before) || hasQuery(after)) return true;
+    const [idsBefore, idsAfter] = [idsOf(before), idsOf(after)];
+    if (idsAfter.length === 0) return true;
+    if (idsBefore.length === 0) return !options.gainedIdsCount;
+    return compare(idsBefore, idsAfter, options);
+  });
+};
+
+/**
+ * Whether two copies read from Onshape mean the same. It sometimes leaves all ids out of a list, so
+ * only another set of ids, on a pick without a query, is a difference.
+ */
+export const sameFeatureJson = (left: Json | undefined, right: Json | undefined) =>
+  compare(left, right, { gainedIdsCount: false });
+
+/**
+ * Whether the draft was edited. Here a pick without a query that had no ids and now has some counts
+ * too: the copy came without them, and a person or an agent has picked something since.
+ */
+export const isEdited = (base: Json | undefined, working: Json | undefined) =>
+  !compare(base, working, { gainedIdsCount: true });
