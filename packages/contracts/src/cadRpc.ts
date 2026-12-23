@@ -12,7 +12,7 @@ import {
   CadOperation,
 } from "./cadBatch.ts";
 import { CadManifest } from "./cadDocument.ts";
-import { CadModelFile } from "./cadModel.ts";
+import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
 export const CAD_WS_METHODS = {
@@ -53,6 +53,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "unknown-version",
     "main-keeps-changing",
     "storage-failed",
+    "no-model",
     "nothing-to-apply",
     "batch-in-progress",
     "batch-not-ready",
@@ -78,6 +79,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
         return "The local copy could not be read or saved on this computer.";
+      case "no-model":
+        return "This model is not ready to view.";
       case "nothing-to-apply":
         return "The draft has no changes to apply.";
       case "batch-in-progress":
@@ -184,6 +187,12 @@ const CadSubscribeSessionRpc = Rpc.make(CAD_WS_METHODS.subscribeSession, {
 /** Who is signed in to Onshape. Served by `apps/server/src/cad/OnshapeBridge.ts`. */
 export const CadSessionRpcGroup = RpcGroup.make(CadSubscribeSessionRpc);
 
+export const CadReadModelInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  source: CadModelSource,
+});
+export type CadReadModelInput = typeof CadReadModelInput.Type;
+
 /** Returns once the local copy is saved. */
 const CadImportPartStudioRpc = Rpc.make(CAD_WS_METHODS.importPartStudio, {
   payload: CadImportInput,
@@ -274,8 +283,12 @@ export const CadBatchRpcGroup = RpcGroup.make(
   CadSubscribeBatchRpc,
 );
 
+/**
+ * Fails with `no-model` when that source has none. A batch's model is saved before the batch leaves
+ * `checking`, and dropped once it is merged or discarded.
+ */
 const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
-  payload: CadThreadInput,
+  payload: CadReadModelInput,
   success: CadModelFile,
   error: localError,
 });

@@ -2,7 +2,9 @@ import {
   type CadLocalError,
   type CadModelFile,
   CadNotAvailableError,
-  type CadThreadInput,
+  type CadBatchInput,
+  type CadModelSource,
+  type CadReadModelInput,
   type OnshapeMicroversionId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -14,17 +16,27 @@ import * as Layer from "effect/Layer";
 export class CadModels extends Context.Service<
   CadModels,
   {
-    readonly read: (input: CadThreadInput) => Effect.Effect<CadModelFile, CadLocalError>;
-    /** Builds and keeps a thread's model from Onshape's tessellated faces and edges, as they arrived. */
+    readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
+    /**
+     * Builds a model from Onshape's tessellated faces and edges, as they arrived. A thread keeps one
+     * synced model and one batch model side by side; each save replaces only its own kind.
+     */
     readonly save: (input: {
       readonly threadId: ThreadId;
+      readonly source: CadModelSource;
       readonly microversionId: OnshapeMicroversionId;
       readonly faces: unknown;
       readonly edges: unknown;
     }) => Effect.Effect<CadModelFile, CadLocalError>;
+    /** Drops a merged or discarded batch's model. Does nothing when it has none. */
+    readonly dropBatch: (input: CadBatchInput) => Effect.Effect<void, CadLocalError>;
   }
 >()("t3/cad/models/CadModels") {}
 
 const notAvailable = () => Effect.fail(new CadNotAvailableError());
 
-export const layer = Layer.succeed(CadModels)({ read: notAvailable, save: notAvailable });
+export const layer = Layer.succeed(CadModels)({
+  read: notAvailable,
+  save: notAvailable,
+  dropBatch: notAvailable,
+});

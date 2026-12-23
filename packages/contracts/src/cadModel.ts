@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CadBatchId } from "./cadBatch.ts";
 import { OnshapeMicroversionId } from "./cadDocument.ts";
 
 const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
@@ -80,10 +81,19 @@ export const CadModelHeader = Schema.Struct({
 });
 export type CadModelHeader = typeof CadModelHeader.Type;
 
+/** Which of a thread's models: the local copy as last synced, or what a batch rebuilt on its branch. */
+export const CadModelSource = Schema.Union([
+  Schema.TaggedStruct("synced", {}),
+  Schema.TaggedStruct("batch", { batchId: CadBatchId }),
+]);
+export type CadModelSource = typeof CadModelSource.Type;
+
 /** Where to download a model file. The bytes never pass through the RPC socket. */
 export const CadModelFile = Schema.Struct({
   /** Names the content: the same id always means the same bytes. */
   modelId: TrimmedNonEmptyString,
+  source: CadModelSource,
+  /** Of the main workspace or the batch's branch, as `source` says. */
   microversionId: OnshapeMicroversionId,
   relativeUrl: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,

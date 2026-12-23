@@ -15,7 +15,8 @@ const callFields = {
 /**
  * A call to Onshape, failing with `OnshapeWrongAccountError` unless `accountId` is signed in. Only a
  * read may omit it, before the account is known. The caller names the route because the same GET belongs to either one:
- * `apply` covers everything from Apply to Merge or Discard, `read` covers the rest and cannot write.
+ * `apply` covers everything from Apply to Merge or Discard except reading the checked branch's faces
+ * and edges. `read` covers that and the rest, and cannot write.
  */
 export const OnshapeCall = Schema.Union([
   Schema.Struct({
