@@ -57,6 +57,9 @@ import {
 // changes look pending; the wrong model passes for the changed one; a refusal goes unexplained; a
 // vanished button drops the keyboard's place; a streaming reply renders the panel.
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- a test here takes a picture of 24 states, which CI draws in software: that took over 15 s, none of it a hidden wait.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** How far the stand-in for the viewer has come. */
 const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
 
