@@ -1,5 +1,6 @@
 import type {
   CadDraft,
+  CadDraftVersionSummary,
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
@@ -33,7 +34,6 @@ import {
 } from "./cadEditing";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
-  type CadDraftVersion,
   dependentsOf,
   draftOperations,
   type FeatureSize,
@@ -51,7 +51,7 @@ export interface CadEditLayerProps {
   readonly threadRef: ScopedThreadRef;
   readonly draft: CadDraft;
   /** The draft's saved versions, newest first. */
-  readonly history: ReadonlyArray<CadDraftVersion>;
+  readonly history: ReadonlyArray<CadDraftVersionSummary>;
   readonly readVersion: ReadVersion;
   /** Null while the model loads. */
   readonly viewer: CadEditViewer | null;
@@ -159,7 +159,7 @@ export function CadEditLayer(props: CadEditLayerProps) {
     } else setDeleting({ feature, dependents, unreadable, revision: draft.revision });
   };
 
-  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersion>) => number | null) =>
+  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) =>
     void editOrNotify(
       async (shown) => {
         const revision = choose(shown.history);
@@ -354,7 +354,7 @@ export function CadEditLayer(props: CadEditLayerProps) {
         {props.toolbar ? (
           <div
             aria-label={gt`Model tools`}
-            className="pointer-events-auto flex items-center gap-0.5 rounded-[10px] border bg-card/92 p-1 shadow-xl"
+            className="pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
             role="toolbar"
           >
             {props.viewTools === null ? null : (
@@ -421,7 +421,7 @@ function PickedFace(props: {
     [...props.workingFeatures, ...props.baseFeatures].find(({ featureId }) => featureId === id)
       ?.name ?? id;
   return (
-    <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-[10px] border bg-card/92 p-1 shadow-xl">
+    <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl">
       {makers.length === 0 ? (
         <>
           <span className="px-1.5">

@@ -1,4 +1,9 @@
-import type { CadDraft, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadDraftVersionSummary,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import {
   BoxIcon,
   CircleIcon,
@@ -24,7 +29,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import type { ReadVersion, VersionCache } from "./cadEditing";
-import { type CadDraftVersion, type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
+import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
 import { useStepName } from "./CadStepName";
 
 const TABS = [
@@ -103,7 +108,7 @@ export function FeatureActions(props: {
 
 interface CardProps {
   readonly draft: CadDraft;
-  readonly history: ReadonlyArray<CadDraftVersion>;
+  readonly history: ReadonlyArray<CadDraftVersionSummary>;
   readonly versions: VersionCache;
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
@@ -124,7 +129,7 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-4rem)] w-62.5 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-[10px] border bg-card/92 shadow-xl"
+      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-4rem)] w-62.5 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <ToggleGroup
@@ -133,11 +138,9 @@ export function CadFeatureCard(props: CardProps) {
             if (next !== undefined) setTab(next as Tab);
           }}
           value={[tab]}
-          variant="ghost"
-          size="xs"
         >
           {TABS.map(({ id, label }) => (
-            <Toggle key={id} value={id} className="px-2 font-normal text-xs sm:text-xs">
+            <Toggle key={id} value={id}>
               {m(label)}
             </Toggle>
           ))}
@@ -231,7 +234,7 @@ function Variables(props: CardProps) {
             className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs"
           >
             <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">#{variable.name}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-2xs">#{variable.name}</span>
             {feature === undefined || variable.size === null ? (
               <span className="max-w-32 truncate text-muted-foreground tabular-nums">
                 {variable.expression}
@@ -253,7 +256,7 @@ function Versions(props: CardProps) {
     user: gt`You`,
     agent: gt`Agent`,
     files: gt`File edit`,
-  } satisfies Record<CadDraftVersion["author"], string>;
+  } satisfies Record<CadDraftVersionSummary["author"], string>;
   return (
     <ol className="py-1">
       {history.map((version, index) => {
@@ -282,7 +285,7 @@ function Versions(props: CardProps) {
                   </Suspense>
                 )}
               </div>
-              <div className="truncate text-[11px] text-muted-foreground">
+              <div className="truncate text-2xs text-muted-foreground">
                 {before === undefined ? null : `${authors[version.author]} · `}
                 <RelativeTime timestamp={version.savedAt} />
               </div>

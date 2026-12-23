@@ -1,4 +1,10 @@
-import type { CadDraft, CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadDraftVersionSummary,
+  CadOperation,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import type * as Schema from "effect/Schema";
@@ -553,25 +559,16 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
   return changed.size === 1 ? step : { kind: "several", count: changed.size };
 };
 
-/** One saved version of the draft, as the server lists it. */
-export interface CadDraftVersion {
-  readonly revision: number;
-  readonly author: "user" | "agent" | "files";
-  readonly savedAt: string;
-  /** Equal for two versions with the same features. */
-  readonly contentId: string;
-}
-
 /**
  * Where undo and redo lead, worked out from the saved versions alone so that a reload or another
  * window agrees. A version equal to the one before the current step was an undo, and one equal to
  * the last undone step was a redo. `history` is newest first.
  */
 export const undoRedo = (
-  history: ReadonlyArray<CadDraftVersion>,
+  history: ReadonlyArray<CadDraftVersionSummary>,
 ): { readonly undo: number | null; readonly redo: number | null } => {
-  const past: Array<CadDraftVersion> = [];
-  const undone: Array<CadDraftVersion> = [];
+  const past: Array<CadDraftVersionSummary> = [];
+  const undone: Array<CadDraftVersionSummary> = [];
   for (const version of history.toReversed()) {
     const { contentId } = version;
     if (contentId === past.at(-1)?.contentId) continue;

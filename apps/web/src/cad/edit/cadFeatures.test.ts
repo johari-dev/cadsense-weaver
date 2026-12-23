@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import type { CadDraftVersionSummary, CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { OnshapeFeature as OnshapeFeatureSchema } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,7 +11,6 @@ import {
   draftStep,
   setSize,
   sizesOf,
-  type CadDraftVersion,
   typedExpression,
   undoRedo,
   unknownVariable,
@@ -244,7 +243,7 @@ describe("versions", () => {
     const after = (contents: string) =>
       undoRedo(
         [...contents]
-          .map((contentId, index): CadDraftVersion => ({
+          .map((contentId, index): CadDraftVersionSummary => ({
             revision: index + 1,
             author: "user",
             savedAt: "2026-12-23T00:00:00.000Z",

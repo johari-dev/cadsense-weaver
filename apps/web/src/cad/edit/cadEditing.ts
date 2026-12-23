@@ -1,5 +1,6 @@
 import {
   type CadDraft,
+  type CadDraftVersionSummary,
   type CadOperation,
   CadRequestError,
   type CadUpdateDraftInput,
@@ -15,8 +16,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import type { useGT } from "gt-react";
-
-import type { CadDraftVersion } from "./cadFeatures";
 
 type Vec3 = readonly [number, number, number];
 type Unsubscribe = () => void;
@@ -55,7 +54,7 @@ export type EditProblem = string | null;
 interface Shown {
   readonly draft: CadDraft;
   /** Newest first. */
-  readonly history: ReadonlyArray<CadDraftVersion>;
+  readonly history: ReadonlyArray<CadDraftVersionSummary>;
 }
 
 /** Works out an edit from the draft as it is when the edit's turn comes, or says why it cannot. */
