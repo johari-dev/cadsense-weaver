@@ -4012,6 +4012,7 @@
   "b40eb841c52ffd48": "Puede que tu espacio de trabajo principal tenga los cambios o puede que no. Compruébalo antes de hacer cualquier otra cosa.",
   "d16debbaee65e143": "Es posible que algunos cambios estén en la rama temporal.",
   "f25315c0fa93b677": "Alguien guardó en Onshape justo antes de la fusión. Donde ambos cambiasteis lo mismo, solo se conservó una versión. Revísalo en Onshape.",
+  "c4fbc547ee87cc4c": "Elimina la rama temporal antes de volver a aplicar.",
   "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",
   "1df41176a3a54517": "Tu borrador tiene cambios más recientes que no están en Onshape. Al sincronizar se pierden.",
   "09763c231b8c2625": ["Antes ", ["value"]],
@@ -4025,6 +4026,7 @@
   "1649c97966fd5933": "No se pudo sincronizar.",
   "ee3c39fc7f90233e": "No se pudo aplicar.",
   "ce0f9fc4dc271bdf": "No se pudo fusionar.",
+  "a5ead274d8d5e7cd": "No se pudo comprobar la fusión.",
   "1b943196d2ee29f8": "No se pudo eliminar la rama temporal.",
   "b2f7eb99ddad8e4d": "No se pudo abrir el panel de CAD",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4079,10 +4081,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado y también las ediciones de los archivos de trabajo que no se pudieron leer.",
   "5450fdff194131ec": "Alguien guardó en Onshape justo antes de la fusión, así que su versión puede haber sustituido a la tuya. Tu borrador aún tiene tu versión, y al sincronizar se pierde.",
   "36a6af9bad36aae5": "Los cambios fusionados están a salvo en Onshape. Se pierde todo lo que tú o un agente hayáis cambiado en el borrador desde que lo aplicaste.",
   "683dc366889aea12": "Esto sustituye tu borrador por la versión actual de Onshape. Se pierden los cambios que no hayas fusionado.",
+  "0a0c2a6ced68cc27": "También se pierden los cambios hechos en el borrador desde que lo aplicaste.",
+  "fbb58e13ea31de2c": "También se pierden las ediciones de los archivos de trabajo que no se pudieron leer.",
   "8a578eea54700f6e": "Descartar cambios y sincronizar",
   "42faa3833abdafcd": "Sincronizando",
   "24ff6e2760fd26d8": "Sincronizar",

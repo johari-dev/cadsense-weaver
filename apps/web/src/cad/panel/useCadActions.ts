@@ -9,7 +9,7 @@ import { useState } from "react";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
 
-export type CadAction = "import" | "sync" | "apply" | "merge" | "discard";
+export type CadAction = "import" | "sync" | "apply" | "merge" | "check" | "discard";
 
 interface ActionState {
   /** One at a time: each may change what the others would do. */
@@ -65,6 +65,9 @@ export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situ
       run("apply", apply({ environmentId, input: { threadId, revision } })),
     merge: (batchId: CadBatchId) =>
       run("merge", merge({ environmentId, input: { threadId, batchId } })),
+    /** In a state where the server only finds out what became of a merge. */
+    checkMerge: (batchId: CadBatchId) =>
+      run("check", merge({ environmentId, input: { threadId, batchId } })),
     discard: (batchId: CadBatchId) =>
       run("discard", discard({ environmentId, input: { threadId, batchId } })),
   };

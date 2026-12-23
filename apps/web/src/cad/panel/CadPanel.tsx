@@ -25,7 +25,7 @@ import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
-import { dismissalOf, isWorking, openingSource, shownBatch } from "./cadStage";
+import { dismissalOf, locksDraft, openingSource, shownBatch } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -235,6 +235,7 @@ const FAILED_TITLES = {
   sync: msg("Could not sync."),
   apply: msg("Could not apply."),
   merge: msg("Could not merge."),
+  check: msg("Could not check the merge."),
   discard: msg("Could not delete the temporary branch."),
 } satisfies Record<CadAction, unknown>;
 
@@ -355,7 +356,7 @@ function OpenedPartStudio(props: {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
-          readOnly={batch !== null && isWorking(batch.state)}
+          readOnly={batch !== null && locksDraft(batch, draft)}
           toolbar={batch === null && !isLoading(phase)}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />

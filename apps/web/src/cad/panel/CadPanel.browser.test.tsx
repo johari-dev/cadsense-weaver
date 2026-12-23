@@ -41,7 +41,12 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import { type CadModelPhase, type CadModelSlotProps, cadPanelSlots } from "./slots";
+import {
+  type CadEditSlotProps,
+  type CadModelPhase,
+  type CadModelSlotProps,
+  cadPanelSlots,
+} from "./slots";
 
 // Failures these guard against: a state shows nothing or no way on; Onshape is asked for something
 // nobody clicked, or by one stray press; Apply or Sync acts on a draft the user did not see; merged
@@ -86,10 +91,19 @@ function StandInModel({ source, children }: CadModelSlotProps) {
   );
 }
 
+/** Stands where the editing controls will be, and says whether they would work. */
+const StandInEditLayer = ({ readOnly }: CadEditSlotProps) => (
+  <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
+);
+
 /** The panel as it ships, with the stand-in in the viewer's slot. */
 function fillSlots(): Disposable {
   const shipped = { ...cadPanelSlots };
-  Object.assign(cadPanelSlots, { Model: StandInModel, signIn: () => {} });
+  Object.assign(cadPanelSlots, {
+    Model: StandInModel,
+    EditLayer: StandInEditLayer,
+    signIn: () => {},
+  });
   return { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, shipped) };
 }
 
@@ -566,6 +580,29 @@ it("asks before a sync drops what changed in the draft since the merge", async (
   );
 });
 
+it("locks the draft while edits to it would be lost", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  for (const state of [
+    { _tag: "merging" },
+    { _tag: "interrupted", during: "merging" },
+    { _tag: "merged", ...merge },
+  ] as const) {
+    await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+    await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+    await act(() => cad.set({ batch: batchOf(state) }));
+    await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+  }
+  await act(() => cad.set({ draft: synced }));
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  await expect
+    .element(page.getByText("Delete the temporary branch before you apply again."))
+    .toBeVisible();
+});
+
 it("asks before a sync drops a version that another save may have replaced", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -589,6 +626,9 @@ it("finds out what became of a merge, and shows a worse result even after Done",
   await using _app = await openPanel(WIDE);
   await button("Check what happened").click();
   await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
+  cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
+  await button("Check what happened").click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/^Could not check the merge/);
   await button("Done").click();
   await expect.element(button(/Sync$/)).toBeVisible();
   await act(() =>
@@ -611,7 +651,7 @@ it("lets the user agree to lose edits the draft does not have", async () => {
   await button(/Sync$/).click();
   await expect
     .element(page.getByRole("alertdialog"))
-    .toMatchTextContent(/edits to the working files that could not be read/);
+    .toMatchTextContent(/Edits to the working files that could not be read are lost too/);
   expect(cad.calls).toEqual([]);
   await button("Drop changes and sync").click();
   await vi.waitFor(() =>

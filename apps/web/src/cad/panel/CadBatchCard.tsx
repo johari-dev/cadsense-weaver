@@ -405,7 +405,7 @@ function CheckMergeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "ac
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.merge(batch.batchId)}
+      onClick={() => void actions.checkMerge(batch.batchId)}
     >
       <T>Check what happened</T>
     </Button>
@@ -648,7 +648,7 @@ export function CadBatchCard(props: BatchCardProps) {
             </T>
           </p>
           <SavedMeanwhile batch={batch} />
-          <CopyBehind batch={batch} draft={draft} />
+          <LeftToDo batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -667,7 +667,7 @@ export function CadBatchCard(props: BatchCardProps) {
             )}
           </p>
           <SavedMeanwhile batch={batch} />
-          <CopyBehind batch={batch} draft={draft} />
+          <LeftToDo batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -697,7 +697,7 @@ export function CadBatchCard(props: BatchCardProps) {
           </p>
           <ProblemList problems={state.problems} merged />
           <SavedMeanwhile batch={batch} />
-          <CopyBehind batch={batch} draft={draft} />
+          <LeftToDo batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -753,8 +753,15 @@ const SavedMeanwhile = ({ batch }: Pick<BatchCardProps, "batch">) =>
     </p>
   ) : null;
 
-function CopyBehind({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
-  if (!isCopyBehind(batch, draft)) return null;
+/** What is left to do before the next changes can be applied. */
+function LeftToDo({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
+  if (!isCopyBehind(batch, draft)) {
+    return batch.branchWorkspaceId === null ? null : (
+      <p>
+        <T>Delete the temporary branch before you apply again.</T>
+      </p>
+    );
+  }
   return (
     <>
       <p>

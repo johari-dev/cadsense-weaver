@@ -1,10 +1,4 @@
-import type {
-  CadBatch,
-  CadBatchState,
-  CadDraft,
-  CadFeatureProblem,
-  CadModelSource,
-} from "@t3tools/contracts";
+import type { CadBatch, CadDraft, CadFeatureProblem, CadModelSource } from "@t3tools/contracts";
 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
@@ -52,21 +46,23 @@ export function shownBatch(
   }
 }
 
-/** Nothing may edit the draft or start other work while Onshape is being written to. */
-export function isWorking(state: CadBatchState): boolean {
-  switch (state._tag) {
+/** Edits made now would be left out of what Onshape has, and the next sync would drop them. */
+export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
+  switch (batch.state._tag) {
     case "draft":
     case "applying":
     case "checking":
     case "merging":
       return true;
-    case "conflicted":
-    case "ready-to-merge":
+    case "interrupted":
+      return batch.state.during === "merging";
     case "merged-unverified":
     case "merged":
     case "merged-broken":
+      return isCopyBehind(batch, draft);
+    case "conflicted":
+    case "ready-to-merge":
     case "failed":
-    case "interrupted":
     case "discarded":
       return false;
   }

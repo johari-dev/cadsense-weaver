@@ -4033,6 +4033,7 @@
   "b40eb841c52ffd48": "Seu espaço de trabalho principal pode ou não ter as alterações. Verifique antes de fazer qualquer outra coisa.",
   "d16debbaee65e143": "Algumas alterações podem estar na ramificação temporária.",
   "f25315c0fa93b677": "Alguém salvou no Onshape logo antes da mesclagem. Onde os dois lados alteraram a mesma coisa, só uma versão foi mantida. Confira no Onshape.",
+  "c4fbc547ee87cc4c": "Exclua a ramificação temporária antes de aplicar de novo.",
   "0da81292839ee215": "Sua cópia local é de antes da mesclagem. Sincronize para atualizá-la.",
   "1df41176a3a54517": "Seu rascunho tem alterações mais recentes que não estão no Onshape. A sincronização as descarta.",
   "09763c231b8c2625": ["Antes ", ["value"]],
@@ -4046,6 +4047,7 @@
   "1649c97966fd5933": "Não foi possível sincronizar.",
   "ee3c39fc7f90233e": "Não foi possível aplicar.",
   "ce0f9fc4dc271bdf": "Não foi possível mesclar.",
+  "a5ead274d8d5e7cd": "Não foi possível verificar a mesclagem.",
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
   "b2f7eb99ddad8e4d": "Não foi possível abrir o painel de CAD",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4100,10 +4102,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas, assim como as edições nos arquivos de trabalho que não puderam ser lidas.",
   "5450fdff194131ec": "Alguém salvou no Onshape logo antes da mesclagem, então a versão dessa pessoa pode ter substituído a sua. Seu rascunho ainda tem a sua versão, e a sincronização a descarta.",
   "36a6af9bad36aae5": "As alterações mescladas estão seguras no Onshape. Tudo o que você ou um agente alterou no rascunho desde que aplicou será perdido.",
   "683dc366889aea12": "Isto substitui seu rascunho pela versão atual do Onshape. As alterações que você não mesclou serão perdidas.",
+  "0a0c2a6ced68cc27": "As alterações feitas no rascunho desde que você aplicou também serão perdidas.",
+  "fbb58e13ea31de2c": "As edições nos arquivos de trabalho que não puderam ser lidas também serão perdidas.",
   "8a578eea54700f6e": "Descartar alterações e sincronizar",
   "42faa3833abdafcd": "Sincronizando",
   "24ff6e2760fd26d8": "Sincronizar",

@@ -4047,6 +4047,7 @@
   "b40eb841c52ffd48": "Dein Hauptarbeitsbereich enthält die Änderungen vielleicht, vielleicht auch nicht. Prüfe das, bevor du etwas anderes tust.",
   "d16debbaee65e143": "Einige Änderungen sind möglicherweise auf dem temporären Branch.",
   "f25315c0fa93b677": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert. Wo ihr beide dasselbe geändert habt, blieb nur eine Version erhalten. Sieh es dir in Onshape an.",
+  "c4fbc547ee87cc4c": "Lösche den temporären Branch, bevor du erneut anwendest.",
   "0da81292839ee215": "Deine lokale Kopie stammt von vor dem Zusammenführen. Synchronisiere, um sie zu aktualisieren.",
   "1df41176a3a54517": "Dein Entwurf enthält neuere Änderungen, die nicht in Onshape sind. Beim Synchronisieren gehen sie verloren.",
   "09763c231b8c2625": ["Vorher ", ["value"]],
@@ -4060,6 +4061,7 @@
   "1649c97966fd5933": "Synchronisieren fehlgeschlagen.",
   "ee3c39fc7f90233e": "Anwenden fehlgeschlagen.",
   "ce0f9fc4dc271bdf": "Zusammenführen fehlgeschlagen.",
+  "a5ead274d8d5e7cd": "Das Zusammenführen konnte nicht geprüft werden.",
   "1b943196d2ee29f8": "Der temporäre Branch konnte nicht gelöscht werden.",
   "b2f7eb99ddad8e4d": "Der CAD-Bereich konnte nicht geöffnet werden",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4114,10 +4116,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Dadurch wird dein Entwurf durch die aktuelle Version aus Onshape ersetzt. Nicht zusammengeführte Änderungen gehen verloren, ebenso die Änderungen an den Arbeitsdateien, die nicht gelesen werden konnten.",
   "5450fdff194131ec": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, daher hat diese Version deine möglicherweise ersetzt. Dein Entwurf enthält noch deine Version, und das Synchronisieren verwirft sie.",
   "36a6af9bad36aae5": "Die zusammengeführten Änderungen sind sicher in Onshape. Alles, was du oder ein Agent seit dem Anwenden am Entwurf geändert hat, geht verloren.",
   "683dc366889aea12": "Dadurch wird dein Entwurf durch die aktuelle Version aus Onshape ersetzt. Nicht zusammengeführte Änderungen gehen verloren.",
+  "0a0c2a6ced68cc27": "Auch Änderungen am Entwurf seit dem Anwenden gehen verloren.",
+  "fbb58e13ea31de2c": "Auch Änderungen an den Arbeitsdateien, die nicht gelesen werden konnten, gehen verloren.",
   "8a578eea54700f6e": "Änderungen verwerfen und synchronisieren",
   "42faa3833abdafcd": "Synchronisierung läuft",
   "24ff6e2760fd26d8": "Synchronisieren",

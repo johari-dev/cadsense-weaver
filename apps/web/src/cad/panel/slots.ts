@@ -33,7 +33,7 @@ export interface CadEditSlotProps {
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** An earlier version's features, null if they could not be read. */
   readonly readVersion: (revision: number) => Promise<ReadonlyArray<OnshapeFeature> | null>;
-  /** Work on the draft's batch is running. */
+  /** Edits made now would be lost, because a batch of this draft is on its way into Onshape. */
   readonly readOnly: boolean;
   /** False while a card needs the toolbar's place at the bottom. */
   readonly toolbar: boolean;

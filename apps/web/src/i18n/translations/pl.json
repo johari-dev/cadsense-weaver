@@ -4259,6 +4259,7 @@
   "b40eb841c52ffd48": "Główny obszar roboczy może zawierać zmiany, ale nie musi. Sprawdź to, zanim zrobisz cokolwiek innego.",
   "d16debbaee65e143": "Niektóre zmiany mogą być na tymczasowej gałęzi.",
   "f25315c0fa93b677": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Tam, gdzie obie strony zmieniły to samo, zachowano tylko jedną wersję. Obejrzyj wynik w Onshape.",
+  "c4fbc547ee87cc4c": "Usuń tymczasową gałąź przed ponownym zastosowaniem.",
   "0da81292839ee215": "Kopia lokalna pochodzi sprzed scalenia. Zsynchronizuj ją, aby była aktualna.",
   "1df41176a3a54517": "Wersja robocza zawiera nowsze zmiany, których nie ma w Onshape. Synchronizacja je usunie.",
   "09763c231b8c2625": ["Wcześniej ", ["value"]],
@@ -4272,6 +4273,7 @@
   "1649c97966fd5933": "Nie udało się zsynchronizować.",
   "ee3c39fc7f90233e": "Nie udało się zastosować.",
   "ce0f9fc4dc271bdf": "Nie udało się scalić.",
+  "a5ead274d8d5e7cd": "Nie udało się sprawdzić scalenia.",
   "1b943196d2ee29f8": "Nie udało się usunąć tymczasowej gałęzi.",
   "b2f7eb99ddad8e4d": "Nie udało się otworzyć panelu CAD",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4330,10 +4332,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone, podobnie jak zmiany w plikach roboczych, których nie udało się odczytać.",
   "5450fdff194131ec": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, więc jego wersja mogła zastąpić Twoją. Wersja robocza nadal zawiera Twoje zmiany, a synchronizacja je usunie.",
   "36a6af9bad36aae5": "Scalone zmiany są bezpieczne w Onshape. Wszystko, co Ty lub agent zmieniliście w wersji roboczej od czasu zastosowania, zostanie utracone.",
   "683dc366889aea12": "Wersja robocza zostanie zastąpiona bieżącą wersją z Onshape. Niescalone zmiany zostaną utracone.",
+  "0a0c2a6ced68cc27": "Zmiany wprowadzone w wersji roboczej od czasu zastosowania również zostaną utracone.",
+  "fbb58e13ea31de2c": "Zmiany w plikach roboczych, których nie udało się odczytać, również zostaną utracone.",
   "8a578eea54700f6e": "Odrzuć zmiany i zsynchronizuj",
   "42faa3833abdafcd": "Synchronizowanie",
   "24ff6e2760fd26d8": "Synchronizuj",

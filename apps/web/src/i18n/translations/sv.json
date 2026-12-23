@@ -4008,6 +4008,7 @@
   "b40eb841c52ffd48": "Din huvudarbetsyta kanske har ändringarna, kanske inte. Kontrollera innan du gör något annat.",
   "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
   "f25315c0fa93b677": "Någon sparade i Onshape precis före sammanslagningen. Där ni båda ändrade samma sak behölls bara en version. Granska resultatet i Onshape.",
+  "c4fbc547ee87cc4c": "Ta bort den tillfälliga grenen innan du tillämpar igen.",
   "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
   "1df41176a3a54517": "Ditt utkast har nyare ändringar som inte finns i Onshape. De försvinner när du synkroniserar.",
   "09763c231b8c2625": ["Tidigare ", ["value"]],
@@ -4021,6 +4022,7 @@
   "1649c97966fd5933": "Det gick inte att synkronisera.",
   "ee3c39fc7f90233e": "Det gick inte att tillämpa.",
   "ce0f9fc4dc271bdf": "Det gick inte att slå samman.",
+  "a5ead274d8d5e7cd": "Det gick inte att kontrollera sammanslagningen.",
   "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
   "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4075,10 +4077,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade, liksom de ändringar i arbetsfilerna som inte kunde läsas.",
   "5450fdff194131ec": "Någon sparade i Onshape precis före sammanslagningen, så deras version kan ha ersatt din. Ditt utkast har fortfarande din version, och den försvinner när du synkroniserar.",
   "36a6af9bad36aae5": "De sammanslagna ändringarna finns säkert i Onshape. Allt som du eller en agent har ändrat i utkastet sedan du tillämpade går förlorat.",
   "683dc366889aea12": "Det här ersätter ditt utkast med den aktuella versionen från Onshape. Ändringar som du inte har slagit samman går förlorade.",
+  "0a0c2a6ced68cc27": "Ändringar som gjorts i utkastet sedan du tillämpade går också förlorade.",
+  "fbb58e13ea31de2c": "Ändringar i arbetsfilerna som inte kunde läsas går också förlorade.",
   "8a578eea54700f6e": "Kassera ändringar och synkronisera",
   "42faa3833abdafcd": "Synkroniserar",
   "24ff6e2760fd26d8": "Synkronisera",

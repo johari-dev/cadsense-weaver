@@ -4034,6 +4034,7 @@
   "b40eb841c52ffd48": "Votre espace de travail principal contient peut-être les modifications, ou peut-être pas. Vérifiez avant de faire autre chose.",
   "d16debbaee65e143": "Certaines modifications sont peut-être sur la branche temporaire.",
   "f25315c0fa93b677": "Quelqu'un a enregistré dans Onshape juste avant la fusion. Là où vous avez modifié la même chose, une seule version a été gardée. Vérifiez le résultat dans Onshape.",
+  "c4fbc547ee87cc4c": "Supprimez la branche temporaire avant d'appliquer à nouveau.",
   "0da81292839ee215": "Votre copie locale date d'avant la fusion. Synchronisez pour la mettre à jour.",
   "1df41176a3a54517": "Votre brouillon contient des modifications plus récentes qui ne sont pas dans Onshape. La synchronisation les supprime.",
   "09763c231b8c2625": ["Avant : ", ["value"]],
@@ -4047,6 +4048,7 @@
   "1649c97966fd5933": "Impossible de synchroniser.",
   "ee3c39fc7f90233e": "Impossible d'appliquer.",
   "ce0f9fc4dc271bdf": "Impossible de fusionner.",
+  "a5ead274d8d5e7cd": "Impossible de vérifier la fusion.",
   "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
   "b2f7eb99ddad8e4d": "Impossible d'ouvrir le panneau CAO",
   "4dee5b05d907e4dd": ["CAO : ", ["name"]],
@@ -4101,10 +4103,11 @@
       }
     ]
   ],
-  "9e9c65c3fdf541d4": "Votre brouillon sera remplacé par la version actuelle d'Onshape. Les modifications non fusionnées seront perdues, ainsi que celles des fichiers de travail qui n'ont pas pu être lues.",
   "5450fdff194131ec": "Quelqu'un a enregistré dans Onshape juste avant la fusion : sa version a peut-être remplacé la vôtre. Votre brouillon contient encore votre version, et la synchronisation la supprime.",
   "36a6af9bad36aae5": "Les modifications fusionnées sont en sécurité dans Onshape. Tout ce que vous ou un agent avez modifié dans le brouillon depuis l'application est perdu.",
   "683dc366889aea12": "Votre brouillon sera remplacé par la version actuelle d'Onshape. Les modifications non fusionnées seront perdues.",
+  "0a0c2a6ced68cc27": "Les modifications apportées au brouillon depuis l'application sont également perdues.",
+  "fbb58e13ea31de2c": "Les modifications des fichiers de travail qui n'ont pas pu être lues sont également perdues.",
   "8a578eea54700f6e": "Abandonner et synchroniser",
   "42faa3833abdafcd": "Synchronisation",
   "24ff6e2760fd26d8": "Synchroniser",
