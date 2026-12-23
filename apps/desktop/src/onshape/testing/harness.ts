@@ -1356,11 +1356,47 @@ const play = async () => {
       return { requests: sent.length, before, keyGone };
     },
 
-    stillSignedIn: async () => ({
-      read: await read(MICROVERSION),
-      sessions: await sessionsSeen(1),
-      cookieNames: Object.keys(savedCookie()).sort(),
-    }),
+    stillSignedIn: async () => {
+      const seen = { read: await read(MICROVERSION), sessions: await sessionsSeen(1) };
+      // Whatever comes next needs the sign-in, and would fail without saying why.
+      if (!saved()) throw new Error(`The sign-in is gone: ${JSON.stringify(seen)}`);
+      return { ...seen, cookieNames: Object.keys(savedCookie()).sort() };
+    },
+
+    /** The page moves on after signing in, while the app is still asking who that was. */
+    asksOnce: async () => {
+      const signInSlowly = async (userCloses: boolean) => {
+        await run(profile.signOut);
+        const asked = { signedOut: 0, signedIn: 0 };
+        const { promise, resolve: answer } = Promise.withResolvers<void>();
+        site.replies.set(SESSION_INFO, async (request, response) => {
+          const user = site.userOf(request);
+          if (user === undefined) {
+            asked.signedOut++;
+            return site.json(response, 204, undefined);
+          }
+          asked.signedIn++;
+          await promise;
+          const headers = { "set-cookie": site.cookiesFor(request) };
+          site.json(response, 200, { id: USERS[user], name: user }, headers);
+        });
+        const { window, signIn } = await openSignIn();
+        await until("the question about the page itself", () => asked.signedOut > 0);
+        const signedIn = signIn("ada");
+        await until("the question who signed in", () => asked.signedIn > 0);
+        await until("the page to move on", () =>
+          window.webContents.getURL().endsWith("/documents"),
+        );
+        if (userCloses) window.close();
+        answer();
+        await signedIn;
+        await until("the sign-in to be saved", saved);
+        // Twice as long as the app lets a page settle before it asks.
+        await sleep(1_000);
+        return { questions: asked.signedIn, newest: await isSavedNewest() };
+      };
+      return { appCloses: await signInSlowly(false), userCloses: await signInSlowly(true) };
+    },
 
     quitDuringSave: async () => {
       await read(MICROVERSION);
