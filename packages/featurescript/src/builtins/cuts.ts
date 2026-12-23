@@ -29,6 +29,18 @@ export function cutEach(
   tools: readonly Shape[],
   finish: (algorithm: Cut, inputs: readonly Shape[]) => Result | null,
 ): (Result & { readonly pieceOf: (solid: Shape) => readonly string[] }) | null {
+  const cut = (target: Shape, by: readonly Shape[]) => {
+    const algorithm = kind === "Cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
+    algorithm.SetArguments(toList(oc, [target]));
+    algorithm.SetTools(toList(oc, by));
+    algorithm.SetNonDestructive(true);
+    return finish(algorithm, [target, ...by]);
+  };
+  const [only, ...others] = targets;
+  if (only && others.length === 0) {
+    const result = cut(only.shape, tools);
+    return result && { ...result, pieceOf: () => [only.id] };
+  }
   const reaches = tools.map((tool) => boxOf(oc, tool));
   const all = new oc.TopoDS_Compound();
   const builder = new oc.TopoDS_Builder();
@@ -57,11 +69,7 @@ export function cutEach(
       }
       continue;
     }
-    const algorithm = kind === "Cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
-    algorithm.SetArguments(toList(oc, [target]));
-    algorithm.SetTools(toList(oc, near));
-    algorithm.SetNonDestructive(true);
-    const result = finish(algorithm, [target, ...near]);
+    const result = cut(target, near);
     if (!result) return null;
     cuts.push({ inputs, history: result.history });
     for (const solid of subShapes(oc, result.shape, "SOLID")) {
