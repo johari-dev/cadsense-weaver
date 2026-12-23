@@ -35,6 +35,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "batch-in-progress":
       return resolve(msg("Merge or discard the changes you already applied first."));
     case "batch-not-ready":
+    case "batch-changed":
     case "already-merged":
     case "edited-since-merge":
       return resolve(msg("These changes have moved on, so this can no longer be done."));

@@ -127,6 +127,7 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.subscribeLocalCopy]: "cad",
   [CAD_WS_METHODS.apply]: "cad",
   [CAD_WS_METHODS.merge]: "cad",
+  [CAD_WS_METHODS.checkMerge]: "cad",
   [CAD_WS_METHODS.discard]: "cad",
   [CAD_WS_METHODS.subscribeBatch]: "cad",
   [CAD_WS_METHODS.readModel]: "cad",

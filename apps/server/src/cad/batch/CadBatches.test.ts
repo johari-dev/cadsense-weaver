@@ -335,7 +335,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const settled = waitFor(({ _tag }) => !["applying", "checking", "merging"].includes(_tag));
   /** The batch once a merge has landed and main has been checked. */
   const landed = waitFor(({ _tag }) => _tag === "merged" || _tag === "merged-broken");
-  const batchId = Effect.map(read, (batch) => batch!.batchId);
+
   const click = (name: string) => void onshape.events.push(`User: clicks ${name}`);
 
   onshape.beforeWrite((call) => {
@@ -382,15 +382,37 @@ const startWorld = Effect.fn("startWorld")(function* (
       return batches().apply({ threadId, revision: draft.revision });
     }),
     applyRevision: (revision: number) => batches().apply({ threadId, revision }),
+    /** The one button the panel shows: Merge when ready, otherwise Check what happened. */
     merge: Effect.gen(function* () {
+      const batch = (yield* read)!;
+      const { batchId, checkedBranch, state } = batch;
+      const isOpen =
+        state._tag === "merged-unverified" ||
+        (state._tag === "interrupted" && state.during === "merging");
+      if (isOpen) {
+        click("Check what happened");
+        return yield* batches().checkMerge({ threadId, batchId });
+      }
       click("Merge");
       clicks.merge += 1;
-      return yield* batches().merge({ threadId, batchId: yield* batchId });
+      return yield* batches().merge({
+        threadId,
+        batchId,
+        checkedBranch: checkedBranch ?? onshape.main().microversion,
+      });
     }),
+    /** Clicks made on an old view of the batch. */
+    mergeSeen: ({ batchId, checkedBranch }: CadBatch) =>
+      batches().merge({ threadId, batchId, checkedBranch: checkedBranch! }),
+    checkSeen: ({ batchId }: CadBatch) => batches().checkMerge({ threadId, batchId }),
+    discardSeen: ({ batchId, checkedBranch, state }: CadBatch) =>
+      batches().discard({ threadId, batchId, seen: { state: state._tag, checkedBranch } }),
     discard: Effect.gen(function* () {
       click("Discard");
       clicks.discard += 1;
-      return yield* batches().discard({ threadId, batchId: yield* batchId });
+      const { batchId, checkedBranch, state } = (yield* read)!;
+      const seen = { state: state._tag, checkedBranch };
+      return yield* batches().discard({ threadId, batchId, seen });
     }),
     restart: Effect.gen(function* () {
       yield* stop;
@@ -402,7 +424,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     refreshed: Effect.gen(function* () {
       yield* Queue.take(syncs);
       const { batchId } = (yield* read)!;
-      yield* Effect.exit(batches().merge({ threadId, batchId: CadBatchId.make(`not ${batchId}`) }));
+      yield* Effect.exit(
+        batches().checkMerge({ threadId, batchId: CadBatchId.make(`not ${batchId}`) }),
+      );
     }),
     clicks: () => clicks,
     saves: () => saves,
@@ -558,7 +582,7 @@ scenario("L1 both changed the same field since the sync", (world) =>
       field: "radius",
     });
     assert.isFalse(world.onshape.calls.some((call) => isUpdate(call) || isMerge(call)));
-    assert.strictEqual(yield* reasonOf(world.merge), "batch-not-ready");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
   }),
 );
 
@@ -727,7 +751,7 @@ scenario("M1 R2 L5 a failed rebuild behind a 200 cannot be merged, and the draft
         ["Boss", null],
       ],
     );
-    assert.strictEqual(yield* reasonOf(world.merge), "batch-not-ready");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
     assert.strictEqual(yield* reasonOf(world.apply), "batch-in-progress");
     assert.strictEqual(onshape.calls.filter(isAskWhy).length, 1, "one call explains every failure");
     const { workingFeatures, revision } = world.draft();
@@ -774,7 +798,7 @@ scenario("R15 a new feature loses one of its two picks, and Apply stops there", 
     assert.include(state.failure.problems[0], { ...lostPick, name: "Two edges", status: "ERROR" });
     assert.strictEqual(onshape.calls.filter(isAdd).length, 1, "went on after the lost pick");
     assert.isFalse(onshape.calls.some(isAskWhy));
-    assert.strictEqual(yield* reasonOf(world.merge), "batch-not-ready");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
   }),
 );
 
@@ -929,7 +953,7 @@ scenario("M1 the check is refused, so nothing merges until Apply can run it", (w
       _tag: "failed",
       failure: { _tag: "onshape", error: limited, during: "checking" },
     });
-    assert.strictEqual(yield* reasonOf(world.merge), "batch-not-ready");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
     assert.strictEqual(onshape.branches().length, 1);
     const writes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call)).length;
     // Refused again, it still says that only the check is missing.
@@ -1095,6 +1119,72 @@ scenario(
     }),
   [...plate, drawnSketch],
   (onshape) => onshape.removeGeometry("JDC"),
+);
+
+const copyReference = (features: ReadonlyArray<OnshapeFeature>) =>
+  features.map((one) =>
+    one.featureId === "Drawn"
+      ? decodeFeature({
+          ...one,
+          parameters: [
+            ...(one.parameters as ReadonlyArray<object>),
+            {
+              parameterId: "copied",
+              queries: [{ nodeId: "new", queryString: "", deterministicIds: [] }],
+            },
+          ],
+        })
+      : one,
+  );
+
+scenario(
+  "L7 R15 a copied reference that names nothing is refused, not sent",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change(copyReference);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "pick-missing" },
+      });
+      assert.isFalse(onshape.calls.some(isUpdate));
+    }),
+  [...plate, drawnSketch],
+);
+
+const twoReferences = feature("Drawn", "newSketch", "On a face", [
+  {
+    parameterId: "projected",
+    queries: [
+      { queryString: "", deterministicIds: ["JDC"] },
+      { queryString: "", deterministicIds: ["JFF"] },
+    ],
+  },
+]);
+
+scenario(
+  "L7 removing one of two references keeps the other one's own id",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change((features) =>
+        features.map((one) =>
+          one.featureId === "Drawn"
+            ? withParameter(one, "projected", {
+                queries: (valueOf(one, "projected") as ReadonlyArray<Schema.Json>).slice(1),
+              })
+            : one,
+        ),
+      );
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      const inMain = JSON.stringify(onshape.main().studio.features.at(-1));
+      assert.include(inMain, "JFF");
+      assert.notInclude(inMain, "JDC");
+    }),
+  [...plate, twoReferences],
 );
 
 scenario(
@@ -1327,7 +1417,7 @@ scenario("M10 main's rollback bar is not at the end", (world) =>
       _tag: "failed",
       failure: { _tag: "stopped", reason: "rolled-back" },
     });
-    assert.strictEqual(yield* reasonOf(world.merge), "batch-not-ready");
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
   }),
 );
 
@@ -2271,6 +2361,80 @@ scenario("L9 R12 drafts that cannot be applied are refused before Onshape hears 
     assert.strictEqual(yield* reasonOf(world.applyRevision(1)), "draft-changed");
     assert.strictEqual(world.onshape.calls.length, 0);
     assert.isNull(yield* world.read);
+  }),
+);
+
+// Clicks on an old view
+
+scenario("M7 a stale click to check what happened never merges", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    const lost = yield* world.settled;
+    // Another window finds out first, so the batch is ready again.
+    yield* world.checkSeen(lost);
+    const calls = onshape.calls.length;
+    assert.strictEqual((yield* world.checkSeen(lost)).state._tag, "ready-to-merge");
+    assert.strictEqual(onshape.calls.length, calls);
+  }),
+);
+
+scenario("M7 a stale Merge does not merge a branch the user never saw", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const first = yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 6 mm", setValue("Boss", "depth", "6 mm"));
+    yield* world.merge;
+    const second = yield* world.settled;
+    assert.strictEqual(second.state._tag, "ready-to-merge");
+    assert.notStrictEqual(second.checkedBranch, first.checkedBranch);
+    assert.strictEqual(yield* reasonOf(world.mergeSeen(first)), "batch-changed");
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+scenario("L5 a stale Discard does not remove what another window has made of the batch", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    onshape.interfere({ on: isUpdate, lose: "request" });
+    yield* world.apply;
+    const cutOff = yield* world.settled;
+    yield* world.apply;
+    yield* world.settled;
+    assert.strictEqual(yield* reasonOf(world.discardSeen(cutOff)), "batch-changed");
+    assert.strictEqual(onshape.branches().length, 1);
+  }),
+);
+
+scenario("U1 a replaced branch that stayed behind is shown, and Discard removes it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const first = yield* world.settled;
+    onshape.edit(onshape.mainId, "Boss to 6 mm", setValue("Boss", "depth", "6 mm"));
+    yield* world.merge;
+    yield* world.settled;
+    onshape.edit(first.branchWorkspaceId!, "keeps working", setValue("Boss", "depth", "9 mm"));
+    yield* world.merge;
+    const merged = yield* world.landed;
+    assert.strictEqual(merged.state._tag, "merged");
+    yield* world.refreshed;
+    const left = (yield* world.read)!;
+    assert.isNull(left.branchWorkspaceId);
+    assert.deepEqual(left.replacedBranchIds, [first.branchWorkspaceId!]);
+    world.change(setValue("Fillet", "radius", "5 mm"));
+    assert.strictEqual(yield* reasonOf(world.apply), "batch-in-progress");
+    assert.deepEqual((yield* world.discard).replacedBranchIds, []);
+    assert.strictEqual(onshape.branches().length, 0);
+    assert.strictEqual((yield* world.apply).state._tag, "applying");
   }),
 );
 

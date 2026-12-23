@@ -154,6 +154,8 @@ export const CadBatchFailure = Schema.Union([
        * Applying the same draft again reads it once more.
        */
       "picks-unreadable",
+      /** An edited feature has a pick that names nothing, and Onshape has none to match it. */
+      "pick-missing",
     ]),
   }),
 ]);
@@ -213,8 +215,32 @@ export const CadBatch = Schema.Struct({
   branchWorkspaceId: Schema.NullOr(OnshapeWorkspaceId),
   /** The main microversion the branch was made from and checked against, null while there is no branch. */
   checkedAgainst: Schema.NullOr(OnshapeMicroversionId),
+  /** The branch as it passed its check, null until it has. Names what a merge would bring in. */
+  checkedBranch: Schema.NullOr(OnshapeMicroversionId),
+  /** Temporary branches replaced because main moved. Apply waits until discard has removed them. */
+  replacedBranchIds: Schema.Array(OnshapeWorkspaceId),
   /** Onshape's id for each added feature sent so far, by placeholder. */
   featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
   createdAt: IsoDateTime,
 });
 export type CadBatch = typeof CadBatch.Type;
+
+/** What the user was looking at when they clicked, so that an old view cannot act on a newer batch. */
+export const CadSeenBatch = Schema.Struct({
+  state: Schema.Literals([
+    "draft",
+    "applying",
+    "checking",
+    "conflicted",
+    "ready-to-merge",
+    "merging",
+    "merged-unverified",
+    "merged",
+    "merged-broken",
+    "failed",
+    "interrupted",
+    "discarded",
+  ] satisfies ReadonlyArray<CadBatchState["_tag"]>),
+  checkedBranch: CadBatch.fields.checkedBranch,
+});
+export type CadSeenBatch = typeof CadSeenBatch.Type;

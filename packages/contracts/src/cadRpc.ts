@@ -11,8 +11,9 @@ import {
   CadDraftVersion,
   CadDraftVersionSummary,
   CadOperation,
+  CadSeenBatch,
 } from "./cadBatch.ts";
-import { CadManifest } from "./cadDocument.ts";
+import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
 import { CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
@@ -27,6 +28,7 @@ export const CAD_WS_METHODS = {
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   apply: "cad.apply",
   merge: "cad.merge",
+  checkMerge: "cad.checkMerge",
   discard: "cad.discard",
   subscribeBatch: "cad.subscribeBatch",
   readModel: "cad.readModel",
@@ -61,6 +63,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "edited-since-merge",
     "batch-in-progress",
     "batch-not-ready",
+    "batch-changed",
   ]),
 }) {
   override get message() {
@@ -95,6 +98,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The draft was edited after its earlier changes were applied, and those are now in Onshape. Syncing brings them in, but drops the newer edits.";
       case "batch-in-progress":
         return "Merge or discard the current batch first.";
+      case "batch-changed":
+        return "These changes have moved on since you last saw them. Look at them again before you decide.";
       case "batch-not-ready":
         return "This batch cannot do that in its current state.";
     }
@@ -183,6 +188,20 @@ export type CadApplyInput = typeof CadApplyInput.Type;
 export const CadBatchInput = Schema.Struct({ ...CadThreadInput.fields, batchId: CadBatchId });
 export type CadBatchInput = typeof CadBatchInput.Type;
 
+export const CadMergeInput = Schema.Struct({
+  ...CadBatchInput.fields,
+  /** `CadBatch.checkedBranch` of what the user confirmed. Any other fails with `batch-changed`. */
+  checkedBranch: OnshapeMicroversionId,
+});
+export type CadMergeInput = typeof CadMergeInput.Type;
+
+export const CadDiscardInput = Schema.Struct({
+  ...CadBatchInput.fields,
+  /** Fails with `batch-changed` when the batch is no longer this. */
+  seen: CadSeenBatch,
+});
+export type CadDiscardInput = typeof CadDiscardInput.Type;
+
 /** Sends the current session first, then every change. */
 const CadSubscribeSessionRpc = Rpc.make(CAD_WS_METHODS.subscribeSession, {
   payload: Schema.Struct({}),
@@ -266,14 +285,21 @@ const CadApplyRpc = Rpc.make(CAD_WS_METHODS.apply, {
 
 /** Returns once `merging` is saved. Progress arrives on `subscribeBatch`. */
 const CadMergeRpc = Rpc.make(CAD_WS_METHODS.merge, {
+  payload: CadMergeInput,
+  success: CadBatch,
+  error,
+});
+
+/** Finds out what became of a merge that was cut off or not read back. Never merges. */
+const CadCheckMergeRpc = Rpc.make(CAD_WS_METHODS.checkMerge, {
   payload: CadBatchInput,
   success: CadBatch,
   error,
 });
 
-/** Drops the temporary branch. The draft keeps its edits, so a failed batch can be fixed and applied again. */
+/** Drops the temporary branch and those it replaced. The draft keeps its edits, so a failed batch can be fixed and applied again. */
 const CadDiscardRpc = Rpc.make(CAD_WS_METHODS.discard, {
-  payload: CadBatchInput,
+  payload: CadDiscardInput,
   success: CadBatch,
   error,
 });
@@ -290,6 +316,7 @@ const CadSubscribeBatchRpc = Rpc.make(CAD_WS_METHODS.subscribeBatch, {
 export const CadBatchRpcGroup = RpcGroup.make(
   CadApplyRpc,
   CadMergeRpc,
+  CadCheckMergeRpc,
   CadDiscardRpc,
   CadSubscribeBatchRpc,
 );
