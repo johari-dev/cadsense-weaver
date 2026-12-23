@@ -158,6 +158,7 @@ export function readFaces(path: string): Array<TessellatedBody> {
     return node;
   };
   const visit = (node: GltfNode) => {
+    if (node.mesh !== undefined) throw unreadable("face outside a body");
     const children = (node.children ?? []).map(nodeAt);
     const faces = children.filter((child) => child.mesh !== undefined);
     if (faces.length > 0) {
@@ -195,7 +196,7 @@ export function readFaces(path: string): Array<TessellatedBody> {
       }
       if (body.indices.length === 0) throw unreadable("body without triangles");
       bodies.push(body);
-    } else if (node.mesh !== undefined) throw unreadable("face outside a body");
+    }
     for (const child of children) if (child.mesh === undefined) visit(child);
   };
   const scene = present(gltf.scenes?.[gltf.scene ?? 0], "scene");

@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 
+import { prefetchOpenCadPanel } from "~/cad/store/cadPanelModule";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
 
@@ -9,9 +10,9 @@ const INTENT_DELAY_MS = 150;
 const RELEASE_DELAY_MS = 1_000;
 
 /**
- * Loads a thread's detail once the pointer rests on its row, or at pointerdown, so the click
- * renders the timeline in its first frame instead of an empty one. The opened thread holds its own
- * subscription, so the row lets go soon after the pointer leaves.
+ * Loads a thread's detail, and its CAD panel's if that is open, once the pointer rests on its row, or
+ * at pointerdown, so the click renders the timeline in its first frame instead of an empty one. The
+ * opened thread holds its own subscription, so the row lets go soon after the pointer leaves.
  */
 export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -24,9 +25,14 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   const start = () => {
     clearTimeout(timer.current);
     if (release.current !== null) return;
-    release.current = appAtomRegistry.mount(
+    const releaseThread = appAtomRegistry.mount(
       environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId),
     );
+    const releaseCadPanel = prefetchOpenCadPanel(threadRef);
+    release.current = () => {
+      releaseThread();
+      releaseCadPanel();
+    };
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases a held thread subscription when the row unmounts
   useEffect(
