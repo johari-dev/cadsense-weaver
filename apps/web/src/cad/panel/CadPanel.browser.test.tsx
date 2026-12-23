@@ -630,8 +630,13 @@ it("does not offer merged changes again before the local copy has caught up", as
   await using _app = await openPanel(WIDE);
   await expect.element(page.getByText(/Your local copy is from before the merge/)).toBeVisible();
   await expect.element(button("Apply")).not.toBeInTheDocument();
-  // All its changes are in Onshape, so there is nothing to ask about.
-  await button(/Sync$/).click();
+  // Someone may have restored Onshape since, and then the draft is the last copy of these changes.
+  await button("Sync").click();
+  await expect
+    .element(page.getByRole("alertdialog"))
+    .toMatchTextContent(/If someone has restored or changed it since/);
+  expect(cad.calls).toEqual([]);
+  await button("Replace draft and sync").click();
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 3 } }]),
   );
@@ -741,6 +746,13 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Could not delete the temporary branch/);
+  // Signing out and in again starts over; the old refusal must not come back with the user.
+  await act(() => cad.set({ session: { _tag: "signed-out" } }));
+  await act(() => cad.set({ session: signedIn }));
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await button("Discard").click();
+  await dialog.getByRole("button", { name: "Delete branch" }).click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
   // Another window deleted it, so there is nothing left that failed.
   await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }, cleared) }));
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
@@ -818,7 +830,7 @@ it("counts only unreadable edits as lost when everything else was merged", async
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(
-      /Your changes were merged into Onshape\. Edits to the working files that could not be read are lost\./,
+      /Your changes were merged into Onshape\..* Edits to the working files that could not be read are lost\./,
     );
 });
 

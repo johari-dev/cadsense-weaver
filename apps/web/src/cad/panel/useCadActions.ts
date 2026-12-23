@@ -56,15 +56,16 @@ export function useCadActions(
     });
   };
 
+  const { failed } = state;
+  const stillApplies =
+    failed?.situation === situation ||
+    (failed?.action === "discard" && branches !== undefined && failed.branches === branches);
+  // Forgotten for good, or it would be back when the user signs in again.
+  if (failed !== null && !stillApplies) setState({ ...state, failed: null });
+
   return {
     pending: state.pending,
-    failed:
-      state.failed?.situation === situation ||
-      (state.failed?.action === "discard" &&
-        branches !== undefined &&
-        state.failed.branches === branches)
-        ? state.failed
-        : null,
+    failed: stillApplies ? failed : null,
     importPartStudio: (url: string) =>
       run("import", importPartStudio({ environmentId, input: { threadId, url } })),
     /** `discardRevision` is the draft whose changes the user agreed to lose. */

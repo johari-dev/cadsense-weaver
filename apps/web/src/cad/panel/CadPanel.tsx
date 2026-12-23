@@ -275,13 +275,14 @@ function OpenedPartStudio(props: {
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
   const messages = useMessages();
-  const session = useOnshapeSession(threadRef).data?._tag;
-  const signedOut = session === "signed-out";
+  const session = useOnshapeSession(threadRef).data;
+  const signedOut = session?._tag === "signed-out";
+  const user = session?._tag === "signed-in" ? session.accountId : session?._tag;
   const latest = batchQuery.data;
   const actions = useCadActions(
     threadRef,
-    `${session}:${latest?.batchId}:${latest?.state._tag}`,
-    latest && hasBranches(latest) ? `${session}:${latest.batchId}` : undefined,
+    `${user}:${latest?.batchId}:${latest?.state._tag}`,
+    latest && hasBranches(latest) ? `${user}:${latest.batchId}` : undefined,
   );
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
