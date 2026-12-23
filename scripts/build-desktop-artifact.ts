@@ -30,6 +30,7 @@ import {
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
+import { verifyPackagedCadRebuild } from "./lib/packaged-cad-rebuild.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
@@ -54,6 +55,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "dev.johari.cadsense-weaver";
 export const DESKTOP_PRODUCT_NAME = desktopPackageJson.productName;
+const LINUX_EXECUTABLE_NAME = "cadsense-weaver";
 const DESKTOP_DESCRIPTION = "Work with AI agents on this computer.";
 const DESKTOP_AUTHOR = "Advait Johari";
 
@@ -2031,7 +2033,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
-      executableName: "cadsense-weaver",
+      executableName: LINUX_EXECUTABLE_NAME,
       icon: "icons",
       category: "Utility",
       synopsis: DESKTOP_DESCRIPTION,
@@ -2374,9 +2376,9 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
 });
 
 /**
- * The fff probe needs a host of the target's platform and architecture; the
- * bundle self-check needs a Windows host. A cross build defers both to
- * scripts/verify-windows-desktop-artifact.ts.
+ * The fff probe and the CAD rebuild need a host of the target's platform and
+ * architecture; the bundle self-check needs a Windows host. A cross build
+ * defers all three to scripts/verify-windows-desktop-artifact.ts.
  */
 export const verifyWindowsPackagedRuntime = Effect.fn(
   "desktopArtifact.verifyWindowsPackagedRuntime",
@@ -2397,6 +2399,13 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
     return;
   }
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
+  const hostArchitecture = yield* HostProcess.Architecture;
+  if (hostArchitecture !== input.targetArch) {
+    yield* Effect.log(`[desktop-artifact] Skipped the CAD rebuild on a ${hostArchitecture} host.`);
+    return;
+  }
+  const executable = path.join(input.packagedAppDir, input.appExecutableName);
+  yield* verifyPackagedCadRebuild({ executable, asarPath });
 });
 
 export const validateWindowsPackagedPayload = Effect.fn(
@@ -2537,25 +2546,34 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
   function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const asarPaths: string[] = [];
+    const hostArch = yield* HostProcess.Architecture;
+    const packaged: Array<{ readonly contents: string; readonly canRun: boolean }> = [];
     for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
       if (!entry.startsWith("mac")) continue;
       const outputDir = path.join(input.stageDistDir, entry);
       const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
       for (const app of apps) {
         if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
+          const contents = path.join(outputDir, app, "Contents");
+          packaged.push({ contents, canRun: entry === `mac-${hostArch}` });
         }
       }
     }
-    if (asarPaths.length === 0) {
+    if (packaged.length === 0) {
       return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
     }
-    for (const asarPath of asarPaths) {
+    for (const { contents, canRun } of packaged) {
+      const asarPath = path.join(contents, "Resources/app.asar");
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      if (!canRun) {
+        yield* Effect.log(`[desktop-artifact] Skipped the CAD rebuild on a ${hostArch} host.`);
+        continue;
+      }
+      const executable = path.join(contents, "MacOS", DESKTOP_PRODUCT_NAME);
+      yield* verifyPackagedCadRebuild({ executable, asarPath });
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Validated macOS payload (${String(packaged.length)} app bundle(s)).`,
     );
   },
 );
@@ -2685,6 +2703,8 @@ export const validateLinuxPackagedPayload = Effect.fn(
     // The probe runs the server on the host Node, which cannot load another arch's natives.
     if (targetArch === hostArch) {
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      const executable = path.join(packagedAppDir, LINUX_EXECUTABLE_NAME);
+      yield* verifyPackagedCadRebuild({ executable, asarPath });
     } else {
       yield* Effect.log(
         `[desktop-artifact] Skipped the bundle self-check for ${targetArch} on a ${hostArch} host.`,
