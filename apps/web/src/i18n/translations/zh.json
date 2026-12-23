@@ -3980,6 +3980,7 @@
     },
     "已同步"
   ],
+  "00e7a3687b3727c2": "打开 Onshape",
   "62fdf315821def87": "此链接打开的不是 Onshape Part Studio。",
   "26b505531753470b": "请先在此会话中打开一个 Part Studio。",
   "618565bc477744cc": "草稿中有更改，这样做会丢失它们。",
@@ -4000,8 +4001,8 @@
   "0ff098528b476c91": "此版本的应用尚不支持此操作。",
   "8edf81fc41a4fafd": "你已退出 Onshape。请登录后继续。",
   "b9b28f2f7853bc91": "此 Part Studio 是用另一个 Onshape 账户打开的。请用该账户登录。",
-  "f14e820daf426ffc": "Onshape 阻止了此请求。",
-  "041b87d934c17361": "Onshape 正在限制请求。请稍后再试。",
+  "63dc04bc3825c624": "Onshape 阻止了 Weaver 的请求。请打开 Onshape，然后重试。",
+  "7721b2f40e266eba": "Onshape 目前不再接受更多请求。请打开 Onshape，然后重试。",
   "4576155d41be55a0": ["Onshape 正在限制请求。请在 ", ["minutes"], " 分钟后重试。"],
   "09095266e0bbf81e": "Onshape 已有变化，此应用尚不支持。请更新应用。",
   "57888a4f9d4a1c33": "此 Part Studio 过大，Weaver 无法加载。",

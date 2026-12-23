@@ -4207,6 +4207,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Abrir o Onshape",
   "62fdf315821def87": "Este link não abre um Part Studio do Onshape.",
   "26b505531753470b": "Abra primeiro um Part Studio nesta thread.",
   "618565bc477744cc": "O rascunho tem alterações que seriam perdidas.",
@@ -4227,8 +4228,8 @@
   "0ff098528b476c91": "Esta versão do aplicativo ainda não consegue fazer isso.",
   "8edf81fc41a4fafd": "Você saiu do Onshape. Entre para continuar.",
   "b9b28f2f7853bc91": "Este Part Studio foi aberto com outra conta do Onshape. Entre com essa conta.",
-  "f14e820daf426ffc": "O Onshape bloqueou esta solicitação.",
-  "041b87d934c17361": "O Onshape está limitando as solicitações. Tente novamente mais tarde.",
+  "63dc04bc3825c624": "O Onshape bloqueou a solicitação do Weaver. Abra o Onshape e tente novamente.",
+  "7721b2f40e266eba": "O Onshape não está aceitando mais solicitações no momento. Abra o Onshape e tente novamente.",
   "4576155d41be55a0": [
     "O Onshape está limitando as solicitações. Tente novamente em ",
     ["minutes"],

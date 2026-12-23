@@ -25,6 +25,7 @@ import {
   isNewFailure,
 } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
+import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
 
@@ -662,6 +663,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           title={title}
           buttons={
             <>
+              <OpenOnshapeButton error={failure.error} />
               <ResumeButton {...props} label={gt`Try again`} />
               {back}
             </>

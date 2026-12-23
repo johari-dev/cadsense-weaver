@@ -4221,6 +4221,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Onshape öffnen",
   "62fdf315821def87": "Dieser Link öffnet kein Onshape Part Studio.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
   "618565bc477744cc": "Der Entwurf enthält Änderungen, die dabei verloren gingen.",
@@ -4241,8 +4242,8 @@
   "0ff098528b476c91": "Diese Version der App kann das noch nicht.",
   "8edf81fc41a4fafd": "Du bist bei Onshape abgemeldet. Melde dich an, um fortzufahren.",
   "b9b28f2f7853bc91": "Dieses Part Studio wurde mit einem anderen Onshape-Konto geöffnet. Melde dich mit diesem Konto an.",
-  "f14e820daf426ffc": "Onshape hat diese Anfrage blockiert.",
-  "041b87d934c17361": "Onshape begrenzt derzeit Anfragen. Versuche es später erneut.",
+  "63dc04bc3825c624": "Onshape hat die Anfrage von Weaver blockiert. Öffne Onshape und versuche es dann erneut.",
+  "7721b2f40e266eba": "Onshape nimmt im Moment keine weiteren Anfragen an. Öffne Onshape und versuche es dann erneut.",
   "4576155d41be55a0": [
     "Onshape begrenzt derzeit Anfragen. Versuche es in ",
     ["minutes"],

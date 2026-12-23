@@ -4441,6 +4441,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Otwórz Onshape",
   "62fdf315821def87": "Ten link nie otwiera Part Studio w Onshape.",
   "26b505531753470b": "Najpierw otwórz Part Studio w tym wątku.",
   "618565bc477744cc": "Wersja robocza zawiera zmiany, które zostałyby utracone.",
@@ -4461,8 +4462,8 @@
   "0ff098528b476c91": "Ta wersja aplikacji jeszcze tego nie potrafi.",
   "8edf81fc41a4fafd": "Nie jesteś zalogowany(-a) do Onshape. Zaloguj się, aby kontynuować.",
   "b9b28f2f7853bc91": "To Part Studio otwarto z innego konta Onshape. Zaloguj się na tamto konto.",
-  "f14e820daf426ffc": "Onshape zablokował to żądanie.",
-  "041b87d934c17361": "Onshape ogranicza liczbę żądań. Spróbuj ponownie później.",
+  "63dc04bc3825c624": "Onshape zablokował żądanie Weavera. Otwórz Onshape, a potem spróbuj ponownie.",
+  "7721b2f40e266eba": "Onshape nie przyjmuje teraz więcej żądań. Otwórz Onshape, a potem spróbuj ponownie.",
   "4576155d41be55a0": [
     "Onshape ogranicza liczbę żądań. Spróbuj ponownie za ",
     ["minutes"],

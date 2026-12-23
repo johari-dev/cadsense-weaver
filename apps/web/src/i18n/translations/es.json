@@ -4186,6 +4186,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Abrir Onshape",
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "618565bc477744cc": "El borrador tiene cambios que se perderían.",
@@ -4206,8 +4207,8 @@
   "0ff098528b476c91": "Esta versión de la aplicación aún no puede hacer esto.",
   "8edf81fc41a4fafd": "Has cerrado sesión en Onshape. Inicia sesión para continuar.",
   "b9b28f2f7853bc91": "Este Part Studio se abrió con otra cuenta de Onshape. Inicia sesión con esa cuenta.",
-  "f14e820daf426ffc": "Onshape bloqueó esta solicitud.",
-  "041b87d934c17361": "Onshape está limitando las solicitudes. Inténtalo más tarde.",
+  "63dc04bc3825c624": "Onshape bloqueó la solicitud de Weaver. Abre Onshape e inténtalo de nuevo.",
+  "7721b2f40e266eba": "Onshape no acepta más solicitudes en este momento. Abre Onshape e inténtalo de nuevo.",
   "4576155d41be55a0": [
     "Onshape está limitando las solicitudes. Inténtalo de nuevo en ",
     ["minutes"],

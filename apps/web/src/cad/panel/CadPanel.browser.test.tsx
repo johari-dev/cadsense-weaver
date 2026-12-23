@@ -5,6 +5,7 @@ import {
   type CadBatchState,
   CAD_WS_METHODS,
   CadRequestError,
+  OnshapeBlockedError,
   OnshapeFeatureId,
   OnshapeUnavailableError,
   OnshapeWorkspaceId,
@@ -367,6 +368,16 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       }),
       says: "The changes were not applied",
       next: "Try again",
+    },
+    {
+      name: "failed-blocked",
+      show: failed({
+        _tag: "onshape",
+        error: new OnshapeBlockedError({ reason: "blocked" }),
+        during: "applying",
+      }),
+      says: "Open Onshape, then try again.",
+      next: "Open Onshape",
     },
     {
       name: "failed-check",
@@ -819,6 +830,34 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
   );
   await button("Done").click();
   await expect.element(button("Apply")).toBeVisible();
+});
+
+it("offers to open Onshape only when that is what ends the wait", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const openOnshape = vi.fn();
+  Object.assign(cadPanelSlots, { signIn: openOnshape });
+  using cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  const alert = page.getByRole("alert");
+
+  cad.refuse(new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 120 }));
+  await button("Apply").click();
+  await expect.element(alert).toMatchTextContent(/Try again in 2 min\./);
+  await expect.element(button("Open Onshape")).not.toBeInTheDocument();
+
+  for (const refusal of [
+    new OnshapeBlockedError({ reason: "limited" }),
+    // The apply route says how long it rests after a block, which is not when the block ends.
+    new OnshapeBlockedError({ reason: "blocked", retryAfterSeconds: 60 }),
+  ]) {
+    cad.refuse(refusal);
+    await button("Apply").click();
+    await expect.element(alert).toMatchTextContent(/Open Onshape, then try again\./);
+    openOnshape.mockClear();
+    await button("Open Onshape").click();
+    expect(openOnshape).toHaveBeenCalledOnce();
+  }
 });
 
 it("counts only unreadable edits as lost when everything else was merged", async () => {

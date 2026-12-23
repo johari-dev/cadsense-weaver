@@ -4150,6 +4150,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Open Onshape",
   "62fdf315821def87": "This link does not open an Onshape Part Studio.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "618565bc477744cc": "The draft has changes that this would drop.",
@@ -4170,8 +4171,8 @@
   "0ff098528b476c91": "This version of the app cannot do this yet.",
   "8edf81fc41a4fafd": "You are signed out of Onshape. Sign in to continue.",
   "b9b28f2f7853bc91": "This Part Studio was opened with another Onshape account. Sign in with that one.",
-  "f14e820daf426ffc": "Onshape blocked this request.",
-  "041b87d934c17361": "Onshape is limiting requests. Try again later.",
+  "63dc04bc3825c624": "Onshape blocked Weaver's request. Open Onshape, then try again.",
+  "7721b2f40e266eba": "Onshape is not taking more requests right now. Open Onshape, then try again.",
   "4576155d41be55a0": ["Onshape is limiting requests. Try again in ", ["minutes"], " min."],
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
   "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",

@@ -35,6 +35,7 @@ import {
   shownBatch,
 } from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
+import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
@@ -249,9 +250,12 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
   const { failed } = props.actions;
   if (failed === null) return null;
   return (
-    <p id={props.id} role="alert" className="text-destructive-foreground">
-      {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
-    </p>
+    <>
+      <p id={props.id} role="alert" className="text-destructive-foreground">
+        {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
+      </p>
+      <OpenOnshapeButton error={failed.error} />
+    </>
   );
 }
 

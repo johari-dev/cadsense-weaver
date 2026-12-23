@@ -4208,6 +4208,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Ouvrir Onshape",
   "62fdf315821def87": "Ce lien n'ouvre pas un Part Studio Onshape.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "618565bc477744cc": "Le brouillon contient des modifications qui seraient perdues.",
@@ -4228,8 +4229,8 @@
   "0ff098528b476c91": "Cette version de l'application ne peut pas encore faire cela.",
   "8edf81fc41a4fafd": "Vous êtes déconnecté d'Onshape. Connectez-vous pour continuer.",
   "b9b28f2f7853bc91": "Ce Part Studio a été ouvert avec un autre compte Onshape. Connectez-vous avec ce compte.",
-  "f14e820daf426ffc": "Onshape a bloqué cette requête.",
-  "041b87d934c17361": "Onshape limite les requêtes. Réessayez plus tard.",
+  "63dc04bc3825c624": "Onshape a bloqué la requête de Weaver. Ouvrez Onshape, puis réessayez.",
+  "7721b2f40e266eba": "Onshape n'accepte plus de requêtes pour le moment. Ouvrez Onshape, puis réessayez.",
   "4576155d41be55a0": ["Onshape limite les requêtes. Réessayez dans ", ["minutes"], " min."],
   "09095266e0bbf81e": "Onshape a changé et cette application ne le prend pas encore en charge. Mettez l'application à jour.",
   "57888a4f9d4a1c33": "Ce Part Studio est trop volumineux pour être chargé par Weaver.",

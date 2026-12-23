@@ -69,9 +69,13 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
         msg("This Part Studio was opened with another Onshape account. Sign in with that one."),
       );
     case "OnshapeBlockedError":
-      if (error.reason === "blocked") return resolve(msg("Onshape blocked this request."));
+      if (error.reason === "blocked") {
+        return resolve(msg("Onshape blocked Weaver's request. Open Onshape, then try again."));
+      }
       return error.retryAfterSeconds === undefined
-        ? resolve(msg("Onshape is limiting requests. Try again later."))
+        ? resolve(
+            msg("Onshape is not taking more requests right now. Open Onshape, then try again."),
+          )
         : resolve(
             msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
           );
@@ -85,6 +89,15 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
       return resolve(msg("Weaver could not reach Onshape. Check your connection."));
   }
 }
+
+/**
+ * Weaver sends Onshape nothing more until the user opens it: after a block, and after a limit that does
+ * not say when it ends. A limit that does ends on its own.
+ */
+export const needsOnshapeOpened = (error: unknown): boolean =>
+  isCadError(error) &&
+  error._tag === "OnshapeBlockedError" &&
+  (error.reason === "blocked" || error.retryAfterSeconds === undefined);
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

@@ -4182,6 +4182,7 @@
       "v": "v"
     }
   ],
+  "00e7a3687b3727c2": "Öppna Onshape",
   "62fdf315821def87": "Den här länken öppnar ingen Part Studio i Onshape.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "618565bc477744cc": "Utkastet har ändringar som skulle gå förlorade.",
@@ -4202,8 +4203,8 @@
   "0ff098528b476c91": "Den här versionen av appen kan inte göra det här ännu.",
   "8edf81fc41a4fafd": "Du är utloggad från Onshape. Logga in för att fortsätta.",
   "b9b28f2f7853bc91": "Den här Part Studio öppnades med ett annat Onshape-konto. Logga in med det kontot.",
-  "f14e820daf426ffc": "Onshape blockerade den här begäran.",
-  "041b87d934c17361": "Onshape begränsar antalet begäranden. Försök igen senare.",
+  "63dc04bc3825c624": "Onshape blockerade Weavers begäran. Öppna Onshape och försök sedan igen.",
+  "7721b2f40e266eba": "Onshape tar inte emot fler förfrågningar just nu. Öppna Onshape och försök sedan igen.",
   "4576155d41be55a0": [
     "Onshape begränsar antalet begäranden. Försök igen om ",
     ["minutes"],
