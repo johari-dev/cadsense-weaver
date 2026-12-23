@@ -5142,15 +5142,20 @@ firstSend("a merge is remembered although a sync moved the draft on before it la
   }),
 );
 
-/** The part landed in the first place, and the draft does not know. Applying again must not hide it. */
+/**
+ * The part landed in the first place, and the draft does not know. Applying again must not hide that, nor
+ * call what is newer in the draft merged.
+ */
 const applyAgainAfterLanding = Effect.fn(function* (world: World) {
   assert.deepEqual(world.draft().baseFeatures, []);
-  yield* world.apply;
-  const { state } = yield* world.settled;
-  assert.strictEqual(state._tag, "merged-unverified", describeState(state));
+  world.change(addLast(extrude("Newer", "Newer plate", "Origin", "2 mm")));
+  const writes = writesOf(world).length;
+  assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  assert.strictEqual((yield* world.read)?.state._tag, "merged");
+  assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
-  yield* world.discard;
-  assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
+  assert.strictEqual(writesOf(world).length, writes);
+  assert.include(JSON.stringify(world.draft().workingFeatures), "Newer plate");
   assert.deepEqual(world.elsewhere.calls, []);
 });
 
@@ -5206,6 +5211,19 @@ firstSend(
       yield* discardBeforeTheMergeArrives(world, true);
       yield* applyAgainAfterLanding(world);
     }),
+);
+
+firstSend("a part that was merged and then deleted in Onshape can be sent again", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    yield* applyAndMerge(world);
+    const { onshape } = world;
+    onshape.edit(onshape.mainId, "deletes every feature", () => []);
+    world.sync();
+    world.change(() => plate);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(summary(onshape.main().studio.features), summary(plate));
+  }),
 );
 
 firstSend("a merge that never arrived keeps the part from nothing", (world) =>

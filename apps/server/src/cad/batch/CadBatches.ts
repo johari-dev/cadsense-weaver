@@ -1630,6 +1630,22 @@ const make = Effect.gen(function* () {
         }
         const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
+        // The draft holds nothing from main, so only main can say whether that batch is in it. Its
+        // branches are gone by now, so it cannot land any later.
+        const isUnsure = draft.baseFeatures.length === 0 && mayBeMerged(previous);
+        if (isUnsure && plan.source.elementId === source.elementId) {
+          const job = jobFor(threadId, ref, previous);
+          if (!hasLanded(state)) {
+            const { batchId } = previous.batch;
+            yield* settleFor(job, { threadId, batchId }).pipe(BatchOnshape.refusedMeansBlocked);
+            if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
+          } else {
+            const main = yield* job.onshape
+              .features(job.mainId)
+              .pipe(BatchOnshape.refusedMeansBlocked);
+            if (holdsCreatedFeature(previous, main.features)) return yield* requestError(landed);
+          }
+        }
       }
 
       const operations = yield* Effect.fromResult(
@@ -1658,12 +1674,7 @@ const make = Effect.gen(function* () {
         checked: null,
         creatingBranch: false,
         retiredBranches: [],
-        // While the draft holds nothing from main, all that a batch ever added there is this part's own.
-        createdFeatureIds:
-          draft.baseFeatures.length === 0 &&
-          previous?.batch.plan.source.elementId === source.elementId
-            ? previous.createdFeatureIds
-            : [],
+        createdFeatureIds: [],
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);
