@@ -119,9 +119,9 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               save: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
-              saveLocal: ({ draftRevision }) =>
+              saveLocal: ({ source }) =>
                 Effect.sync(() => {
-                  localRevision = draftRevision;
+                  if (source._tag === "local") localRevision = source.draftRevision;
                   return true;
                 }),
               dropLocal: () => Effect.void,
@@ -129,6 +129,7 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
                 Effect.map(onshapeShape(threadId), (onshapePath) => ({
                   onshapePath,
                   localRevision,
+                  milestoneId: null,
                 })),
             }),
           ),

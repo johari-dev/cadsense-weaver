@@ -346,6 +346,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         readHistory: () => Effect.succeed([]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
         saveMilestone: () => Effect.die("A batch saves no milestone."),
+        milestoneDraft: () => Effect.die("unused"),
         readMilestone: () => Effect.die("A batch reads no milestone."),
         restoreMilestone: () => Effect.die("A batch never changes the draft."),
         milestones: () => Stream.empty,
@@ -390,7 +391,8 @@ const startWorld = Effect.fn("startWorld")(function* (
         dropSynced: () => Effect.void,
         saveLocal: () => Effect.succeed(true),
         dropLocal: () => Effect.void,
-        shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
+        shapesOf: () =>
+          Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
         dropBatch: ({ batchId }) =>
           Effect.suspend(() => {
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));

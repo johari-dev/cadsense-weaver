@@ -143,6 +143,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       synced: true,
       local: hasChanges && rebuild !== null && rebuild.result !== null,
       batch: hasBranch,
+      // The row does not offer one yet.
+      milestone: false,
     };
     const isHeld =
       held?.threadKey === threadKey &&
@@ -512,7 +514,9 @@ function OpenedPartStudio(props: {
   const draft = draftQuery.data;
   const copy = localCopy.data?.copy;
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
-  const shows = source._tag === "local" ? props.localResult : source._tag;
+  // A milestone is not the draft, so there is nothing on it to edit.
+  const shows =
+    source._tag === "local" ? props.localResult : source._tag === "milestone" ? null : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);

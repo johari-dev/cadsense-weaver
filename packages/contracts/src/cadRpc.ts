@@ -14,7 +14,7 @@ import {
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
-import { CadLocalRebuild } from "./cadLocalRebuild.ts";
+import { CadLocalRebuild, CadLocalResult } from "./cadLocalRebuild.ts";
 import {
   CadMilestone,
   CadMilestoneDraft,
@@ -40,6 +40,7 @@ export const CAD_WS_METHODS = {
   subscribeMilestones: "cad.subscribeMilestones",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   subscribeLocalRebuild: "cad.subscribeLocalRebuild",
+  rebuildMilestone: "cad.rebuildMilestone",
   apply: "cad.apply",
   merge: "cad.merge",
   checkMerge: "cad.checkMerge",
@@ -364,7 +365,10 @@ const CadSaveMilestoneRpc = Rpc.make(CAD_WS_METHODS.saveMilestone, {
   error: localError,
 });
 
-/** To compare it with the draft, or with another one. */
+/**
+ * To compare it with the draft, or with another one. While it can be gone back to, it is the draft
+ * that this would give, on the present base. Afterwards it is as it was kept.
+ */
 const CadReadMilestoneRpc = Rpc.make(CAD_WS_METHODS.readMilestone, {
   payload: CadReadMilestoneInput,
   success: CadMilestoneDraft,
@@ -492,5 +496,17 @@ const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuil
   stream: true,
 });
 
-/** The draft rebuilt on this computer. Served by `apps/server/src/cad/local`. */
-export const CadLocalRpcGroup = RpcGroup.make(CadSubscribeLocalRebuildRpc);
+/**
+ * Rebuilds a milestone on this computer, as `readMilestone` gives it, and answers when that is done:
+ * seconds, or minutes for a large part. Its shape is then at `{ _tag: "milestone", milestoneId }`,
+ * until another milestone is rebuilt. There is none for one that cannot be gone back to, because
+ * nothing is left to compare it with. Ending the call ends the rebuild.
+ */
+const CadRebuildMilestoneRpc = Rpc.make(CAD_WS_METHODS.rebuildMilestone, {
+  payload: CadReadMilestoneInput,
+  success: CadLocalResult,
+  error: localError,
+});
+
+/** What this computer rebuilds. Served by `apps/server/src/cad/local`. */
+export const CadLocalRpcGroup = RpcGroup.make(CadSubscribeLocalRebuildRpc, CadRebuildMilestoneRpc);

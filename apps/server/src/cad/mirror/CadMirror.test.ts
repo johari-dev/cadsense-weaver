@@ -218,7 +218,7 @@ const makeModels = () => {
         ),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null }),
+      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
       dropBatch: () => Effect.void,
     }),
   };
@@ -2194,6 +2194,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         revision: draft.revision,
       });
       expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+      expect(yield* mirror.milestoneDraft({ threadId, milestoneId })).toMatchObject({
+        draft: { revision, manifest: null, operations: [{ _tag: "add-feature" }] },
+        canRestore: false,
+      });
       expect(yield* mirror.readDraft({ threadId })).toEqual(draft);
       const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
       expect(namesIn(workingFeatures)).toEqual(["First", ...namesIn(base)]);
@@ -2262,7 +2266,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* fs.writeFileString(path.join(folder, second!), '{"formatVersion":1,"mile');
       yield* fs.writeFileString(path.join(directory, "..", "local-copy.json"), "{");
       const restarted = yield* world.restart;
-      expect((yield* milestonesIn(restarted)).map(({ name }) => name)).toEqual(["One", "Three"]);
+      const readable = yield* milestonesIn(restarted);
+      expect(readable.map(({ name }) => name)).toEqual(["One", "Three"]);
+      // Still to be read, but whether it is of this part is not known, and is not claimed either.
+      const one = { threadId, milestoneId: readable[0]!.milestoneId };
+      expect((yield* restarted.readMilestone(one)).workingFeatures).toEqual(start.workingFeatures);
+      expect(yield* Effect.flip(restarted.milestoneDraft(one))).toEqual(
+        requestError("storage-failed"),
+      );
       yield* restarted.importPartStudio({ threadId, url: URL, discardRevision: 0 });
       const { revision } = yield* restarted.readDraft({ threadId });
       yield* restarted.saveMilestone({ threadId, revision, name: "Four" }, "user");
@@ -2349,8 +2360,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* importFrom(mirror, URL);
 
       const now = yield* mirror.readDraft({ threadId });
+      const shown = yield* mirror.readMilestone({ threadId, milestoneId });
+      const rebuilt = yield* mirror.milestoneDraft({ threadId, milestoneId });
       yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
-      const { operations } = yield* mirror.readDraft({ threadId });
+      const draft = yield* mirror.readDraft({ threadId });
+      const { operations, baseFeatures, workingFeatures } = draft;
+      // What the panel compares and what this computer builds is what going back gives.
+      expect(shown).toEqual({ baseFeatures, workingFeatures });
+      expect(rebuilt).toEqual({ draft: { ...draft, revision }, canRestore: true });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
     }),
   );

@@ -425,10 +425,11 @@ export function CadShapeLabel(props: {
 }) {
   const { copy, result, shown } = props;
   const gt = useGT();
-  const isLocal = shown._tag === "local";
+  const isDraft = shown._tag === "local";
+  const isLocal = isDraft || shown._tag === "milestone";
   const Icon = isLocal ? LaptopIcon : CloudIcon;
-  const count = isLocal && result !== null ? missingFeatures(result).length : 0;
-  const isOlder = isLocal && shown.draftRevision !== copy.draftRevision;
+  const count = isDraft && result !== null ? missingFeatures(result).length : 0;
+  const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut = [
     shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,
     isOlder ? gt`Without your latest changes` : null,
