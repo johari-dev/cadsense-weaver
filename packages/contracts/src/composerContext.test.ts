@@ -63,6 +63,21 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
+  cad: {
+    ...base,
+    kind: "cad",
+    label: "Bore and 2 more",
+    source: {
+      documentId: "0123456789abcdef01234567",
+      workspaceId: "0123456789abcdef01234567",
+      elementId: "0123456789abcdef01234567",
+      microversionId: "0123456789abcdef01234567",
+    },
+    features: [{ featureId: "FXEi5JvwYdi27Gf_1", name: "Bore" }],
+    faceIds: ["JUC"],
+    edgeIds: ["KWFB"],
+    leftOut: 0,
+  },
 };
 
 describe("ComposerContextRecord", () => {

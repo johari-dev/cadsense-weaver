@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { CadPartStudioRef, OnshapeFeatureId } from "./cadDocument.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -19,6 +20,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "response",
+  "cad",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -127,6 +129,34 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+const CadPickedIds = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(
+  Schema.isMaxLength(100),
+);
+
+/**
+ * What the user picked or circled on a thread's CAD model. The message is the only way an agent
+ * learns of it.
+ */
+export const CadContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("cad"),
+  /** The synced model the ids belong to. The message can outlive it, or be sent in another thread. */
+  source: CadPartStudioRef,
+  /** The features that made what is picked, in build order. */
+  features: Schema.Array(Schema.Struct({ featureId: OnshapeFeatureId, name: ContextLabel })).check(
+    Schema.isMaxLength(50),
+  ),
+  faceIds: CadPickedIds,
+  edgeIds: CadPickedIds,
+  /** How many picked features, faces and edges did not fit above. */
+  leftOut: NonNegativeInt,
+});
+export type CadContextRecord = typeof CadContextRecord.Type;
+
+/** Records a chat draft holds whole, because no attachment or message has their data. */
+export const DraftContextRecord = Schema.Union([ThreadContextRecord, CadContextRecord]);
+export type DraftContextRecord = typeof DraftContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -154,6 +184,7 @@ export const KnownComposerContextRecord = Schema.Union([
   SkillContextRecord,
   ThreadContextRecord,
   ResponseContextRecord,
+  CadContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

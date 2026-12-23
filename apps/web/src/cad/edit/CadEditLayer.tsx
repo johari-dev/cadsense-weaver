@@ -9,7 +9,9 @@ import type {
 import {
   CylinderIcon,
   DiamondIcon,
+  LassoIcon,
   ListTreeIcon,
+  MessageSquareIcon,
   MousePointer2Icon,
   SquareRoundCornerIcon,
   ArrowUpFromLineIcon,
@@ -35,6 +37,9 @@ import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useComposerHandleContext } from "~/composerHandleContext";
+import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { cn, isMacPlatform } from "~/lib/utils";
 
 import {
@@ -46,6 +51,7 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
+import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
   dependentsOf,
@@ -59,6 +65,7 @@ import {
   undefinedVariable,
   unknownVariable,
 } from "./cadFeatures";
+import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
 import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
 import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
@@ -165,6 +172,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenTool | null>(null);
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
+  /** The model version being circled, null while the circle tool is off. */
+  const [circling, setCircling] = useState<string | null>(null);
+  const composerRef = useComposerHandleContext();
+  /** In a narrow window the panel lies over the chat. */
+  const coversChat = useRightPanelSheetLayout();
   if (readOnly && deleting !== null) setDeleting(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each saved draft to the queue of edits waiting for it
@@ -180,15 +192,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
   if (open !== null && (props.measuring || readOnly || open.modelVersion !== modelVersion))
     setOpen(null);
+  const canCircle = props.toolbar && !props.showsBatch && !props.measuring;
+  if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   const tool = open?.tool ?? null;
   const latestOpen = useRef(open);
+  const wasCircling = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a finished save see which tool is open by then
   useEffect(() => {
     // The tool is closed, and its picks are still lit up unless the list has lit up a feature.
-    const wasClosed = open === null && latestOpen.current !== null && selection === null;
-    if (wasClosed) viewer?.select([]);
+    const wasClosed =
+      (open === null && latestOpen.current !== null) || (circling === null && wasCircling.current);
+    if (wasClosed && selection === null) viewer?.select([]);
     latestOpen.current = open;
-  }, [open, selection, viewer]);
+    wasCircling.current = circling !== null;
+  }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
     setOpen((last) => last && { ...last, problem: null, ...next });
   const closeTool = () => setOpen(null);
@@ -209,6 +226,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     props.onStopMeasuring();
     const picked = selection?.from === "model" ? selection.pick : null;
     select(null);
+    setCircling(null);
     if (kind === null || kind === tool?.kind) return closeTool();
     const empty = startTool(kind, draft.workingFeatures);
     // What was already picked is the first pick, when the tool can use it.
@@ -225,8 +243,41 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     });
     viewer?.select(pickedIds(started));
   };
+  const toggleCircle = () => {
+    props.onStopMeasuring();
+    select(null);
+    closeTool();
+    setCircling(circling === null ? modelVersion : null);
+  };
+  /** Puts a chip for what the user points at in the chat box, where they send it themselves. */
+  const askInChat = (selected: CadSelected, request = "") => {
+    const isAdded =
+      composerRef?.current?.addContextAtEnd(cadContextRecord(selected, draft), request) ?? false;
+    if (!isAdded) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`If the chat box asks you a question, answer that first. Otherwise try again.`,
+      });
+      return false;
+    }
+    // Otherwise the panel hides the chat box, and the request would seem to be sent.
+    const { close, setMaximized } = useRightPanelStore.getState();
+    setMaximized(props.threadRef, false);
+    if (coversChat) close(props.threadRef);
+    return true;
+  };
+  const askButton = (selected: CadSelected) =>
+    composerRef === null || (selected.found.length > 0 && props.showsBatch) ? null : (
+      <IconButton
+        icon={MessageSquareIcon}
+        label={gt`Ask about this`}
+        onClick={() => askInChat(selected)}
+      />
+    );
   const select = (next: Selection | null) => {
     setSelection(next);
+    if (next !== null) setCircling(null);
     setNotice(null);
     if (next === null) viewer?.select([]);
     else if (next.from === "model") viewer?.select([next.pick.id]);
@@ -263,6 +314,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       // The picks belong to the model that is going away.
       setSelection((last) => (last?.from === "model" ? null : last));
       setOpen(null);
+      setCircling(null);
       // An unmounted layer never renders that, and a save finishing later must not see the tool open.
       latestOpen.current = null;
     };
@@ -386,8 +438,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     });
     const isOpen = latestOpen.current?.id === adding.id;
     if (problem !== null) {
-      // The user has moved on, so the message goes where it stays visible.
-      return isOpen ? changeTool({ problem, saving: false }) : notify(problem);
+      if (isOpen) return changeTool({ problem, saving: false });
+      // The user has moved on, so the message goes where it stays visible, also in another thread.
+      return root.current === null
+        ? reportLost(gt`The new feature was not saved. ${{ reason: problem }}`)
+        : notify(problem);
     }
     if (!isOpen) return;
     // The model cannot show it yet, so the list does.
@@ -424,9 +479,10 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent, inside: boolean) => {
-    if (inside && event.key === "Escape" && tool !== null) {
+    if (inside && event.key === "Escape" && (tool !== null || circling !== null)) {
       event.preventDefault();
       closeTool();
+      setCircling(null);
       return;
     }
     const mac = isMacPlatform(navigator.platform);
@@ -554,6 +610,40 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ref={root}
       className="pointer-events-none absolute inset-0 overflow-hidden text-foreground text-xs"
     >
+      {viewer !== null && circling !== null ? (
+        <CadCircle
+          onAsk={(found, request) =>
+            askInChat(
+              {
+                label: gt`Circled area`,
+                found,
+                featureIds: found.flatMap(({ featureIds }) => featureIds),
+              },
+              request,
+            )
+          }
+          onClose={() => setCircling(null)}
+          viewer={viewer}
+        />
+      ) : null}
+      {viewer !== null &&
+      composerRef !== null &&
+      !props.showsBatch &&
+      selection?.from === "model" &&
+      selection.pick.kind === "edge" ? (
+        <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
+          <div className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl">
+            <span className="px-1.5">
+              <T>Edge</T>
+            </span>
+            {askButton({
+              label: gt`Edge`,
+              found: [{ kind: "edge", id: selection.pick.id }],
+              featureIds: [],
+            })}
+          </div>
+        </ModelAnchor>
+      ) : null}
       {viewer !== null && selection?.from === "model" && selection.pick.kind === "face" ? (
         <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
           <PickedFace
@@ -565,6 +655,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             workingFeatures={draft.workingFeatures}
           >
             {selected === undefined ? null : actions(selected)}
+            {askButton({
+              label: selected === undefined ? gt`Face` : gt`Face of ${{ name: selected.name }}`,
+              found: [{ kind: "face", id: selection.pick.id }],
+              featureIds: selection.pick.featureIds ?? [],
+            })}
           </PickedFace>
           {selected === undefined ? null : renderSizes(selected)}
         </ModelAnchor>
@@ -602,8 +697,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           readVersion={readVersion}
           renderDetails={(feature) => (
             <>
+              {/* First, because a size saved by pressing one of these adds notes below. */}
+              <div className="flex gap-0.5">
+                {actions(feature)}
+                {askButton({ label: feature.name, found: [], featureIds: [feature.featureId] })}
+              </div>
               {renderSizes(feature)}
-              <div className="flex gap-0.5">{actions(feature)}</div>
             </>
           )}
           renderSize={renderSize}
@@ -653,11 +752,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             role="toolbar"
           >
             <ToolButton
-              active={tool === null && !props.measuring}
+              active={tool === null && circling === null && !props.measuring}
               icon={MousePointer2Icon}
               label={gt`Select`}
               onClick={() => chooseTool(null)}
             />
+            {composerRef === null ? null : (
+              <ToolButton
+                active={circling !== null}
+                disabled={viewer === null || props.showsBatch}
+                icon={LassoIcon}
+                label={gt`Circle an area to ask about`}
+                onClick={toggleCircle}
+              />
+            )}
             {props.viewTools}
             <Divider />
             {TOOL_ICONS.map(([kind, icon]) => (
@@ -771,7 +879,7 @@ function PickedFace(props: {
   readonly feature: OnshapeFeature | undefined;
   readonly onChoose: (featureId: string) => void;
   readonly onShowFeatures: () => void;
-  /** Actions for the feature. */
+  /** Actions for the feature and the face. */
   readonly children: ReactNode;
 }) {
   const { feature, makers } = props;
@@ -814,12 +922,8 @@ function PickedFace(props: {
           ))}
         </fieldset>
       )}
-      {props.children === null ? null : (
-        <>
-          <span className="mx-0.75 h-4 w-px bg-border" />
-          {props.children}
-        </>
-      )}
+      <span className="mx-0.75 h-4 w-px bg-border last:hidden" />
+      {props.children}
     </div>
   );
 }

@@ -7516,5 +7516,25 @@
     "Onshape risque de ne pas comprendre ",
     ["value"],
     ". Appuyez sur Entrée pour l'enregistrer quand même."
-  ]
+  ],
+  "63613a091a55e2c2": ["Faces : ", ["faces"], ", arêtes : ", ["edges"]],
+  "86396432ecc049a1": ["Sélection CAO, ", ["label"]],
+  "57faa420cdd886d2": [["count"], " de plus non inclus"],
+  "e82fc266117d7a3c": "Tracez un contour autour d'une partie du modèle.",
+  "e255f568d4dbf20b": "Zone entourée",
+  "6062abc8cfbbfce1": "Recherche dans la zone",
+  "31b63608686316e5": "Impossible de lire cette zone. Tracez-la à nouveau.",
+  "238f1adf78fffe0b": "Rien ici. Tracez un contour autour d'une partie du modèle.",
+  "2119d95acf97a4ee": "Si la zone de chat vous pose une question, répondez-y d'abord. Sinon, réessayez.",
+  "f4cf3266f32f703b": "Poser une question à ce sujet",
+  "50379224b3ec6447": "Poser une question sur la zone entourée",
+  "44b7c08477214aeb": "Demande",
+  "5f35021e1c9329ed": "Que faut-il changer ici ?",
+  "73d3bd417103914d": "Entourer une zone pour poser une question",
+  "2c6d90db4a0cd599": "Arête",
+  "fb467e9bb0361669": ["La nouvelle fonction n'a pas été enregistrée. ", ["reason"]],
+  "fa13284ae5a66891": "Zone entourée",
+  "6bcf2e97107cda93": "Arête",
+  "41a15a3f3ace67e2": "Face",
+  "75dae04e146e622c": ["Face de ", ["name"]]
 }

@@ -4,7 +4,13 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { CircleDashedIcon, ImageIcon, MessagesSquareIcon, QuoteIcon } from "lucide-react";
+import {
+  BoxSelectIcon,
+  CircleDashedIcon,
+  ImageIcon,
+  MessagesSquareIcon,
+  QuoteIcon,
+} from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
 import { splitPromptIntoComposerSegments } from "@t3tools/client-runtime/composer-editor/mentions";
@@ -29,6 +35,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   image: () => <ImageIcon />,
   file: (label, theme) => <PierreEntryIcon pathValue={label} kind="file" theme={theme} />,
   thread: () => <MessagesSquareIcon />,
+  cad: () => <BoxSelectIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
@@ -89,7 +96,7 @@ function renderSegments(props: Parameters<typeof CollapsedComposerPromptPreview>
         return entry ? (
           <ContextChipShell
             key={key}
-            kind={entry.kind}
+            kind={entry.kind === "cad" ? "mention" : entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={segment.label}
           />

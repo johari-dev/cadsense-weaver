@@ -7516,5 +7516,25 @@
     "Onshape versteht ",
     ["value"],
     " möglicherweise nicht. Drücke die Eingabetaste, um es trotzdem zu speichern."
-  ]
+  ],
+  "63613a091a55e2c2": ["Flächen: ", ["faces"], ", Kanten: ", ["edges"]],
+  "86396432ecc049a1": ["CAD-Auswahl, ", ["label"]],
+  "57faa420cdd886d2": [["count"], " weitere ausgelassen"],
+  "e82fc266117d7a3c": "Zeichne um einen Teil des Modells.",
+  "e255f568d4dbf20b": "Umrandeter Bereich",
+  "6062abc8cfbbfce1": "Bereich wird geprüft",
+  "31b63608686316e5": "Dieser Bereich konnte nicht gelesen werden. Zeichne ihn noch einmal.",
+  "238f1adf78fffe0b": "Hier ist nichts. Zeichne um einen Teil des Modells.",
+  "2119d95acf97a4ee": "Wenn im Chatfeld eine Frage offen ist, beantworte sie zuerst. Versuche es sonst noch einmal.",
+  "f4cf3266f32f703b": "Dazu fragen",
+  "50379224b3ec6447": "Zum umrandeten Bereich fragen",
+  "44b7c08477214aeb": "Anfrage",
+  "5f35021e1c9329ed": "Was soll sich hier ändern?",
+  "73d3bd417103914d": "Bereich umranden und dazu fragen",
+  "2c6d90db4a0cd599": "Kante",
+  "fb467e9bb0361669": ["Das neue Feature wurde nicht gespeichert. ", ["reason"]],
+  "fa13284ae5a66891": "Umrandeter Bereich",
+  "6bcf2e97107cda93": "Kante",
+  "41a15a3f3ace67e2": "Fläche",
+  "75dae04e146e622c": ["Fläche von ", ["name"]]
 }

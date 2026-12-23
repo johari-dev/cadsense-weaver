@@ -6,7 +6,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type ThreadContextRecord,
+  type DraftContextRecord,
 } from "@t3tools/contracts";
 import {
   type ComposerFileAttachment,
@@ -98,7 +98,7 @@ export function useComposerStash(input: {
   readonly prompt: string;
   readonly composerMenuOpen: boolean;
   readonly isComposerCollapsedMobile: boolean;
-  readonly composerThreadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly composerThreadContexts: ReadonlyArray<DraftContextRecord>;
   readonly attachmentTargetKey: string;
   readonly hasPendingKeys?: boolean;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;

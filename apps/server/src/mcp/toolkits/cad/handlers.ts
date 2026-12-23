@@ -194,7 +194,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       );
       return {
         revision,
-        partStudio: `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}`,
+        partStudio: `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
         features: lines.slice(cursor, end).map(clip),
         ...(cursor === 0 && wanted === "" ? { variables: bounded(variableLines(draft)) } : {}),
         failedInOnshape: bounded(failed.map(nameOf)),

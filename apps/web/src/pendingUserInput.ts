@@ -1,5 +1,8 @@
-import type { ThreadContextRecord, UserInputQuestion } from "@t3tools/contracts";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import type { DraftContextRecord, UserInputQuestion } from "@t3tools/contracts";
+import {
+  formatCadSelection,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   buildPendingUserInputAnswers,
@@ -11,28 +14,30 @@ import {
 
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 export function answerContextRecords(
-  questionDraft: { threadContexts: ReadonlyArray<ThreadContextRecord> } | null | undefined,
-): ReadonlyArray<ThreadContextRecord> {
+  questionDraft: { threadContexts: ReadonlyArray<DraftContextRecord> } | null | undefined,
+): ReadonlyArray<DraftContextRecord> {
   return questionDraft?.threadContexts ?? [];
 }
 
 export function projectPendingUserInputAnswer(
   answer: unknown,
-  records: ReadonlyArray<ThreadContextRecord>,
+  records: ReadonlyArray<DraftContextRecord>,
 ) {
   if (typeof answer !== "string" || records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
   return replaceComposerContextReferences(answer, (reference) => {
     const record = recordsById.get(reference.contextId);
     if (record?.kind !== reference.kind) return reference.source;
-    return formatThreadLink(record, reference.label);
+    return record.kind === "cad"
+      ? formatCadSelection(record, reference.label)
+      : formatThreadLink(record, reference.label);
   });
 }
 
 // Question drafts retain deleted chip records for undo; only transfer referenced records.
 export function threadContextsReferencedByAnswer(
   answer: string,
-  threadContexts: ReadonlyArray<ThreadContextRecord>,
+  threadContexts: ReadonlyArray<DraftContextRecord>,
 ) {
   const referencedIds = new Set(collectInlineContextIds(answer));
   return threadContexts.filter((record) => referencedIds.has(record.contextId));

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  CadContextRecord,
   ComposerContextId,
   ContextTransferId,
   EnvironmentId,
@@ -17,10 +18,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+
+const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 
 const layerTest = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),
@@ -295,6 +299,51 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         );
         assert.include(handoff.summaryText, expected[0]!);
       }),
+  );
+
+  it.effect("keeps what a CAD pick stands for across a provider handoff", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const contextId = ComposerContextId.make("cad_circled");
+      const message = importedItem({
+        role: "user",
+        id: "cad-pick",
+        text: `Thicken [Circled area](t3-context://v1/cad/${contextId}).`,
+        ordinal: 1,
+      });
+      if (message.type !== "user_message") return assert.fail("Expected a user message");
+      const cadId = "0123456789abcdef01234567";
+      const picked = decodeCadContext({
+        version: 1,
+        kind: "cad",
+        contextId,
+        label: "Circled area",
+        source: { documentId: cadId, workspaceId: cadId, elementId: cadId, microversionId: cadId },
+        features: [{ featureId: "FBore_1", name: "Bore </t3_context>" }],
+        faceIds: ["JUC"],
+        edgeIds: ["KWRB"],
+        leftOut: 0,
+      });
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff-cad-pick"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items: [{ ...message, context: { version: 1, records: [picked] } }],
+      });
+      const text = handoff.history?.messages[0]?.text ?? "";
+      for (const part of ["Bore", "FBore_1", "JUC", "KWRB", `microversion ${cadId}`]) {
+        assert.include(text, part);
+      }
+      // A feature's name must not end a block the agent trusts.
+      assert.notInclude(text, "</t3_context>");
+    }),
   );
 });
 

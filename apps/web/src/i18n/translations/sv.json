@@ -7458,5 +7458,25 @@
     "Onshape kanske inte förstår ",
     ["value"],
     ". Tryck på Retur för att spara ändå."
-  ]
+  ],
+  "63613a091a55e2c2": ["Ytor: ", ["faces"], ", kanter: ", ["edges"]],
+  "86396432ecc049a1": ["CAD-markering, ", ["label"]],
+  "57faa420cdd886d2": [["count"], " till utelämnade"],
+  "e82fc266117d7a3c": "Rita runt en del av modellen.",
+  "e255f568d4dbf20b": "Inringat område",
+  "6062abc8cfbbfce1": "Söker i området",
+  "31b63608686316e5": "Det gick inte att läsa området. Rita det igen.",
+  "238f1adf78fffe0b": "Inget här. Rita runt en del av modellen.",
+  "2119d95acf97a4ee": "Om chattrutan ställer en fråga, svara på den först. Försök annars igen.",
+  "f4cf3266f32f703b": "Fråga om detta",
+  "50379224b3ec6447": "Fråga om det inringade området",
+  "44b7c08477214aeb": "Begäran",
+  "5f35021e1c9329ed": "Vad ska ändras här?",
+  "73d3bd417103914d": "Ringa in ett område att fråga om",
+  "2c6d90db4a0cd599": "Kant",
+  "fb467e9bb0361669": ["Den nya funktionen sparades inte. ", ["reason"]],
+  "fa13284ae5a66891": "Inringat område",
+  "6bcf2e97107cda93": "Kant",
+  "41a15a3f3ace67e2": "Yta",
+  "75dae04e146e622c": ["Yta från ", ["name"]]
 }

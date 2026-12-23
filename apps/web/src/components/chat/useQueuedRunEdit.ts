@@ -23,7 +23,7 @@ import {
   type OrchestrationMessageContext,
   type RunId,
   type ScopedThreadRef,
-  type ThreadContextRecord,
+  type DraftContextRecord,
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -108,12 +108,12 @@ interface QueuedRunEditContent {
   readonly prompt: string;
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly files: ReadonlyArray<ComposerFileAttachment>;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadContexts: ReadonlyArray<DraftContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || record.kind === "environment" || record.kind === "cad";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -348,7 +348,10 @@ export function useQueuedRunEdit(input: {
         });
       store.setThreadContexts(
         target,
-        records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+        records.filter(
+          (record): record is DraftContextRecord =>
+            record.kind === "thread" || record.kind === "cad",
+        ),
       );
       if (reply) store.setReplyTo(target, reply);
     }

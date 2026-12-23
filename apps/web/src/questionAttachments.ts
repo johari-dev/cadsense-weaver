@@ -11,7 +11,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RuntimeRequestId,
   type ScopedThreadRef,
-  type ThreadContextRecord,
+  type DraftContextRecord,
   type ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
@@ -235,7 +235,7 @@ function returnUnsentAnswersToThreadDraft(
   const target = scopeThreadRef(environmentId, threadId);
   const currentPrompt = store.getComposerDraft(target)?.prompt ?? "";
   let prompt = currentPrompt;
-  const threadContexts: ThreadContextRecord[] = [];
+  const threadContexts: DraftContextRecord[] = [];
   for (const requestId of unansweredRequestIds) {
     const drafts = answers[userInputDraftKey(environmentId, threadId, requestId)] ?? {};
     for (const [questionId, { customAnswer }] of Object.entries(drafts)) {

@@ -7900,5 +7900,25 @@
     "Onshape może nie rozumieć ",
     ["value"],
     ". Naciśnij Enter, aby mimo to zapisać."
-  ]
+  ],
+  "63613a091a55e2c2": ["Ściany: ", ["faces"], ", krawędzie: ", ["edges"]],
+  "86396432ecc049a1": ["Zaznaczenie CAD, ", ["label"]],
+  "57faa420cdd886d2": ["Pominięto jeszcze ", ["count"]],
+  "e82fc266117d7a3c": "Narysuj obrys wokół części modelu.",
+  "e255f568d4dbf20b": "Zakreślony obszar",
+  "6062abc8cfbbfce1": "Sprawdzanie obszaru",
+  "31b63608686316e5": "Nie udało się odczytać tego obszaru. Narysuj go ponownie.",
+  "238f1adf78fffe0b": "Nic tu nie ma. Narysuj obrys wokół części modelu.",
+  "2119d95acf97a4ee": "Jeśli w polu czatu jest pytanie, najpierw na nie odpowiedz. W przeciwnym razie spróbuj ponownie.",
+  "f4cf3266f32f703b": "Zapytaj o to",
+  "50379224b3ec6447": "Zapytaj o zakreślony obszar",
+  "44b7c08477214aeb": "Prośba",
+  "5f35021e1c9329ed": "Co tu zmienić?",
+  "73d3bd417103914d": "Zakreśl obszar, o który chcesz zapytać",
+  "2c6d90db4a0cd599": "Krawędź",
+  "fb467e9bb0361669": ["Nowa operacja nie została zapisana. ", ["reason"]],
+  "fa13284ae5a66891": "Zakreślony obszar",
+  "6bcf2e97107cda93": "Krawędź",
+  "41a15a3f3ace67e2": "Ściana",
+  "75dae04e146e622c": ["Ściana: ", ["name"]]
 }

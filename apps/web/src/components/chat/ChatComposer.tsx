@@ -38,7 +38,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
-  ThreadContextRecord,
+  DraftContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -360,6 +360,8 @@ export interface ChatComposerHandle {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
+  /** Adds a chip and the user's words about it, not sent yet. False when the composer is busy. */
+  addContextAtEnd: (record: DraftContextRecord, text: string) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
@@ -385,7 +387,7 @@ export interface ChatComposerHandle {
     prompt: string;
     images: ComposerImageAttachment[];
     files: ComposerFileAttachment[];
-    threadContexts: ThreadContextRecord[];
+    threadContexts: DraftContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     providerAvailable: boolean;
@@ -2744,15 +2746,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress.activeQuestion.required === true &&
     activePendingProgress.activeQuestion.minSelections !== undefined;
 
+  // Writing to customAnswer clears selected options and is ignored when selections are required.
+  const canInsertComposerText =
+    acceptsComposerText &&
+    (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
+    !requiresSelections;
+
   const canUseLocalFileFallback = () =>
     canFallbackLocalFileToPath({
       runtimeMode: compatibleRuntimeMode,
       runtimeModeLimits,
-      // Writing to customAnswer clears selected options and is ignored when selections are required.
-      canInsertComposerText:
-        acceptsComposerText &&
-        (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
-        !requiresSelections,
+      canInsertComposerText,
     });
 
   const createLocalFileFallbackPathResolver = () =>
@@ -3409,6 +3413,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
         setComposerDraftReplyTo(composerDraftTarget, response);
         focusComposer();
+        return true;
+      },
+      addContextAtEnd: (record, text) => {
+        // An answer that goes out as plain text would carry the chip's markup and lose its record.
+        if (isLiteralPendingAnswer || !canInsertComposerText) return false;
+        const reference = formatInlineContextReference(threadContextReference(record));
+        const inserted = insertComposerTextAtEndStable(`${reference} ${text}`, {
+          ensureLeadingBoundary: true,
+        });
+        if (!inserted) return false;
+        addComposerDraftThreadContexts(attachmentDraftTarget, [record], { appendReference: false });
         return true;
       },
       openModelPicker: openModelPickerStable,

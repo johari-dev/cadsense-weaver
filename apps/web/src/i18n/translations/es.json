@@ -7490,5 +7490,25 @@
     "Puede que Onshape no entienda ",
     ["value"],
     ". Pulsa Intro para guardarlo de todos modos."
-  ]
+  ],
+  "63613a091a55e2c2": ["Caras: ", ["faces"], ", aristas: ", ["edges"]],
+  "86396432ecc049a1": ["Selección de CAD, ", ["label"]],
+  "57faa420cdd886d2": [["count"], " más sin incluir"],
+  "e82fc266117d7a3c": "Dibuja alrededor de una parte del modelo.",
+  "e255f568d4dbf20b": "Zona rodeada",
+  "6062abc8cfbbfce1": "Buscando dentro",
+  "31b63608686316e5": "No se pudo leer esta zona. Dibújala de nuevo.",
+  "238f1adf78fffe0b": "Aquí no hay nada. Dibuja alrededor de una parte del modelo.",
+  "2119d95acf97a4ee": "Si el cuadro de chat te hace una pregunta, respóndela primero. Si no, inténtalo de nuevo.",
+  "f4cf3266f32f703b": "Preguntar sobre esto",
+  "50379224b3ec6447": "Preguntar sobre la zona rodeada",
+  "44b7c08477214aeb": "Petición",
+  "5f35021e1c9329ed": "¿Qué debería cambiar aquí?",
+  "73d3bd417103914d": "Rodear una zona para preguntar por ella",
+  "2c6d90db4a0cd599": "Arista",
+  "fb467e9bb0361669": ["La operación nueva no se guardó. ", ["reason"]],
+  "fa13284ae5a66891": "Zona rodeada",
+  "6bcf2e97107cda93": "Arista",
+  "41a15a3f3ace67e2": "Cara",
+  "75dae04e146e622c": ["Cara de ", ["name"]]
 }
