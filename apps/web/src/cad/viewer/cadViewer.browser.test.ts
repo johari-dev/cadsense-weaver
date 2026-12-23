@@ -441,21 +441,30 @@ it("finds every face and edge in sight inside an outline, and nothing hidden", a
 it("does not see a block's edges through the thin sheet in front of it", async () => {
   using opened = open();
   const { viewer } = opened;
-  // Half a thousandth of the distance to the eye, and far less than a pixel is wide there.
-  const depth = 0.00006;
-  const parts = [
-    { id: "sheet", at: [0, 0, 0] as const, color: RED },
-    { id: "block", at: [0.005, depth, 0] as const, color: GREEN },
-  ];
-  await viewer.load("sheet", cubes(parts, { depth }));
-  await viewer.show("sheet", { ...FRONT_CAMERA, target: [0, 0, 0] });
   const box = [
     { x: 190, y: 140 },
-    { x: 215, y: 140 },
-    { x: 215, y: 160 },
+    { x: 212, y: 140 },
+    { x: 212, y: 160 },
     { x: 190, y: 160 },
   ];
-  expect((await viewer.pickInside(box)).map(({ id }) => id)).toEqual([`sheet-face${FRONT}`]);
+  // Thinner than a pixel, which is 0.17 mm wide there.
+  for (const [depth, turn] of [
+    [0.00006, 0],
+    [0.0001, Math.PI / 4],
+  ] as const) {
+    const parts = [
+      { id: "sheet", at: [0, 0, 0] as const, color: RED },
+      { id: "block", at: [0.005, depth, 0] as const, color: GREEN },
+    ];
+    await viewer.load(`sheet ${depth}`, cubes(parts, { depth }));
+    await viewer.show(`sheet ${depth}`, {
+      ...FRONT_CAMERA,
+      target: [0, 0, 0],
+      azimuth: FRONT_CAMERA.azimuth + turn,
+    });
+    const found = await viewer.pickInside(box);
+    expect(found.map(({ id }) => id)).toEqual([`sheet-face${FRONT}`]);
+  }
 });
 
 it("copes with a scribble that crosses every row thousands of times", async () => {

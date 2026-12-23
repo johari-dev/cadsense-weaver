@@ -16,7 +16,7 @@ const CLUSTER = 64;
 /** How far apart equal directions can be stored, in the file's units of 1/32767. */
 const NORMAL_ROUNDING = 2;
 /** A share of the distance to the eye, small enough to tell the sides of a thin plate apart. */
-export const SIGHT_SLACK = 2e-4;
+const SIGHT_SLACK = 2e-4;
 
 /** A model file's arrays, viewed in place, and what picking derives from them. */
 export type CadGeometry = ReturnType<typeof readCadModel>;

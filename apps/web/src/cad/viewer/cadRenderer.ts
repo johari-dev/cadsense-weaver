@@ -7,7 +7,6 @@ import {
   entityRange,
   partCorners,
   sampleModel,
-  SIGHT_SLACK,
   type CadEntity,
   type CadGeometry,
 } from "./cadGeometry";
@@ -15,6 +14,8 @@ import { CAD_LOOK } from "./cadLook";
 import { CONTACT_SIZE, shaders, SHADOW_SIZE, type CadProgramName } from "./cadShaders";
 
 const SAMPLES = 4;
+/** How far apart two things at one depth can come out, as a share of their distance to the eye. */
+const ROUNDING = 2e-5;
 /** Three rows of the part's matrix, its explode offset, its size and its color. */
 const INSTANCE_BYTES = 68;
 
@@ -662,6 +663,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.deleteTexture(numbers);
       gl.deleteTexture(depth);
       gl.deleteFramebuffer(buffer);
+      // The viewer may be suspended, and then nothing else would send these deletions for a long time.
+      gl.flush();
     };
     checkMemory(free);
 
@@ -724,7 +727,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const faces = [...see(model.opaque, gl.TRIANGLES), ...see(model.translucent, gl.TRIANGLES)];
 
     // Edges show through those too, so only solid faces hide them. As in the picture, faces sit back
-    // by their slope, because an edge is as deep as the faces beside it. The rest is rounding.
+    // by their slope, because an edge is as deep as the faces beside it. The nudge is only for rounding.
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.colorMask(false, false, false, false);
     gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -732,13 +735,13 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     drawNumbers(model.opaque, gl.TRIANGLES);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     // Then the edges themselves, so that one hides those behind it.
-    gl.uniform1f(at("nudge"), SIGHT_SLACK);
+    gl.uniform1f(at("nudge"), ROUNDING);
     drawNumbers(model.edges, gl.LINES);
     gl.colorMask(true, true, true, true);
     gl.depthMask(false);
     // Parts that touch often share an edge exactly, and then only the last one drawn would show. A
     // second look keeps the first one at every pixel instead. Rounding must not tell them apart.
-    gl.uniform1f(at("nudge"), 2 * SIGHT_SLACK);
+    gl.uniform1f(at("nudge"), 2 * ROUNDING);
     const last = see(model.edges, gl.LINES);
     gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.EQUAL, 0, 0xff);
@@ -931,8 +934,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   };
 
   // The graphics driver finishes a program only when something is drawn with it, which takes much
-  // longer than a frame. Drawing a sample in every way a picture does now keeps that out of the first picture. It
-  // needs textures of the right kinds, not of the right sizes.
+  // longer than a frame. Drawing a sample now, in every way that a picture does, keeps that out of the
+  // first one. It needs textures of the right kinds, not of the right sizes.
   let sample: CadGpuModel | null = null;
   try {
     shadowTargets = createShadowTargets(1 / 256);
