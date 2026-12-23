@@ -2647,13 +2647,13 @@ for (const [title, interference] of [
   );
 }
 
-const refused = { answer: { status: 409, body: { message: "Already merged" } } };
-const limited = { fail: new OnshapeBlockedError({ reason: "limited" }) };
+const alreadyMerged = { answer: { status: 409, body: { message: "Already merged" } } };
+const overTheLimit = { fail: new OnshapeBlockedError({ reason: "limited" }) };
 for (const [title, second, canReadMain] of [
-  ["is refused", refused, true],
-  ["is refused, and main cannot be read right then", refused, false],
-  ["is over the limit", limited, true],
-  ["is over the limit, and main cannot be read right then", limited, false],
+  ["is refused", alreadyMerged, true],
+  ["is refused, and main cannot be read right then", alreadyMerged, false],
+  ["is over the limit", overTheLimit, true],
+  ["is over the limit, and main cannot be read right then", overTheLimit, false],
 ] as const) {
   scenario(`R6 M6 a merge arrives twice, and the second one ${title}`, (world) =>
     Effect.gen(function* () {
