@@ -220,8 +220,9 @@ describe("OnshapeExplorer", () => {
       outcomes: [waiting, waiting, waiting],
       sent: [ADD],
     });
-    expect(seen.limitedWithoutTime).toMatchObject({
-      first: waiting,
+    // Out of calls altogether, which no wait ends.
+    expect(seen.limitedWithoutTime).toEqual({
+      first: { error: "OnshapeBlockedError", reason: "limited" },
       second: waiting,
       sent: [ADD],
     });
