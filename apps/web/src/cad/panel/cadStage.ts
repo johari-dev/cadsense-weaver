@@ -1,4 +1,10 @@
-import type { CadBatch, CadDraft, CadFeatureProblem, CadModelSource } from "@t3tools/contracts";
+import type {
+  CadBatch,
+  CadDraft,
+  CadFeatureProblem,
+  CadLocalCopyStatus,
+  CadModelSource,
+} from "@t3tools/contracts";
 
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
@@ -82,6 +88,14 @@ export const openingSource = (batch: CadBatch | null): CadModelSource =>
   batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging"
     ? { _tag: "batch", batchId: batch.batchId }
     : { _tag: "synced" };
+
+/** Changes whenever `source` has another model than before. */
+export const modelRevision = (
+  source: CadModelSource,
+  copy: NonNullable<CadLocalCopyStatus["copy"]>,
+  batch: CadBatch | null,
+): string =>
+  source._tag === "batch" ? (batch?.checkedBranch ?? source.batchId) : copy.source.microversionId;
 
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>

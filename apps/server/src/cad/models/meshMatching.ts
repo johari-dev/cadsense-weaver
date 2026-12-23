@@ -266,6 +266,9 @@ function placeOver(
   const count = distances.length;
   const size = sortedDistances.at(-1) ?? 0;
   if (tolerance > MAX_TOLERANCE || tolerance * MIN_SIZE_IN_TOLERANCES > size) return null;
+  // As for the second anchor below, a distance costs far less than a point.
+  budget.points -= count / 16;
+  if (budget.points <= 0) return null;
   for (let index = 0; index < count; index += 1) {
     if (Math.abs(sortedDistances[index]! - body.sortedDistances[index]!) > tolerance) {
       return null;

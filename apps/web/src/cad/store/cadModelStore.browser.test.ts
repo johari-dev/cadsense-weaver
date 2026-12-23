@@ -1,0 +1,680 @@
+import {
+  EnvironmentId,
+  type CadModelFile,
+  type CadModelSource,
+  ThreadId,
+} from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+
+import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
+import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
+import { createCadStills } from "./cadStills";
+import { CadServerLostError } from "./downloadModel";
+
+// Failures these guard against: any frame showing another thread's model, or an old one after a sync;
+// the picture jumping when the live model replaces its still; more on the graphics card than the
+// limit, or the wrong model dropped; quick switching or a lost GPU ending on the wrong picture.
+
+const COLORS = {
+  red: [255, 0, 0],
+  green: [0, 128, 0],
+  blue: [0, 0, 255],
+  black: [0, 0, 0],
+} as const;
+type Color = keyof typeof COLORS;
+
+const synced: CadModelSource = { _tag: "synced" };
+const batch = { _tag: "batch", batchId: "b" } as CadModelSource;
+const thread = (id: string) => ({
+  environmentId: EnvironmentId.make("env"),
+  threadId: ThreadId.make(id),
+});
+// Every frame is looked at, because one frame with the wrong picture is the failure.
+// oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const view = (azimuth: number): CadCamera => ({
+  target: [0, 0, 0],
+  azimuth,
+  elevation: 0,
+  distance: 1,
+});
+
+/** Paints each model as one color. A download's bytes are the color's name. */
+function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => boolean) {
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "display:block;width:100%;height:100%";
+  [canvas.width, canvas.height] = [40, 30];
+  const context = canvas.getContext("2d")!;
+  const loaded = new Map<string, { readonly color: Color; readonly bytes: number }>();
+  const settled = new Set<() => void>();
+  const lost = new Set<() => void>();
+  let camera: CadCamera | null = null;
+  let color: Color | null = null;
+  let shown: string | null = null;
+  let blank = false;
+  let answers: Promise<void> = Promise.resolve();
+  const uploads = new Set<string>();
+  const when = async (check: () => boolean) => {
+    while (!check()) await frame();
+  };
+  const fake = {
+    uploads,
+    /** Holds back the news that a model was drawn. */
+    holdAnswers: () => {
+      let release = () => {};
+      answers = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+    drew: (name: Color) => when(() => color === name),
+    loaded,
+    mostLoaded: 0,
+    shows: [] as Array<{ readonly modelId: string; readonly camera: CadCamera | "current" | null }>,
+    orbit: (azimuth: number) => {
+      camera = view(azimuth);
+      for (const listener of settled) listener();
+    },
+    lose: () => {
+      for (const listener of lost) listener();
+    },
+  };
+  const viewer = {
+    canvas,
+    load: async (modelId, bytes) => {
+      uploads.add(modelId);
+      if (diesOnLoad()) {
+        queueMicrotask(fake.lose);
+        throw new Error("lost");
+      }
+      for (let frames = 0; frames < 4; frames += 1) await frame();
+      const color = new TextDecoder().decode(bytes).trim() as Color;
+      const gpuBytes = sizes.get(modelId) ?? bytes.byteLength;
+      loaded.set(modelId, { color, bytes: gpuBytes });
+      const total = [...loaded.values()].reduce((sum, model) => sum + model.bytes, 0);
+      fake.mostLoaded = Math.max(fake.mostLoaded, total);
+      return { gpuBytes };
+    },
+    show: async (modelId, next) => {
+      fake.shows.push({ modelId, camera: next });
+      await frame();
+      const model = loaded.get(modelId);
+      if (!model) throw new Error("not loaded");
+      camera = (next !== "current" ? next : blank ? null : camera) ?? view(0);
+      blank = false;
+      shown = modelId;
+      context.fillStyle = color = model.color;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      await answers;
+    },
+    capture: async () => camera && { image: await createImageBitmap(canvas), camera },
+    suspend: () => {},
+    resume: () => {},
+    camera: () => camera,
+    release: (modelId) => {
+      loaded.delete(modelId);
+      if (modelId !== shown) return;
+      // As in the real viewer, whose worker says a moment later that the canvas is blank. Until then
+      // "current" already fits the next model.
+      blank = true;
+      void frame().then(() => {
+        if (blank) camera = null;
+      });
+    },
+    dispose: () => loaded.clear(),
+    onCameraSettled: (listener) => {
+      settled.add(listener);
+      return () => void settled.delete(listener);
+    },
+    onLost: (listener) => {
+      lost.add(listener);
+      return () => void lost.delete(listener);
+    },
+  } satisfies Partial<CadViewer>;
+  return Object.assign(fake, { viewer: viewer as unknown as CadViewer });
+}
+
+const MODEL_BYTES = 1_000;
+
+/** What a person sees in a panel now. */
+function seenIn(host: HTMLElement): Color | null {
+  const top = [...host.children]
+    .filter((element) => getComputedStyle(element).visibility !== "hidden")
+    .at(-1) as HTMLCanvasElement | undefined;
+  if (!top) return null;
+  const pixel = document.createElement("canvas").getContext("2d")!;
+  pixel.drawImage(top, 0, 0, 1, 1);
+  const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
+  return (Object.keys(COLORS) as Array<Color>).find(
+    (name) => COLORS[name].join() === [red, green, blue].join(),
+  )!;
+}
+
+async function setUp(options: { readonly limit?: number } = {}) {
+  await new Promise((resolve) => {
+    const request = indexedDB.deleteDatabase("cadsense-weaver:cad-stills");
+    request.addEventListener("success", resolve);
+  });
+  const host = document.createElement("div");
+  host.style.cssText = "position:relative;width:200px;height:150px";
+  document.body.append(host);
+  const viewers: Array<ReturnType<typeof createFakeViewer>> = [];
+  const fakeSizes = new Map<string, number>();
+  /** What goes wrong: every viewer dies on its first model, or this many downloads lose the server. */
+  const broken = { viewer: false, downloads: 0 };
+  const models = new Map<string, Color>();
+  const downloads: Array<string> = [];
+  let holdDownloads: Promise<void> = Promise.resolve();
+  const createStore = () =>
+    createCadModelStore({
+      createViewer: async () => {
+        const fake = createFakeViewer(fakeSizes, () => broken.viewer);
+        viewers.push(fake);
+        return fake.viewer;
+      },
+      readModel: async ({ threadId }, source) => {
+        await frame();
+        const color = models.get(source._tag === "batch" ? `${threadId}:batch` : threadId);
+        if (!color) return null;
+        return { modelId: color, byteLength: MODEL_BYTES, source } as CadModelFile;
+      },
+      download: async (_thread, file, signal) => {
+        downloads.push(file.modelId);
+        if (broken.downloads > 0) {
+          broken.downloads -= 1;
+          throw new CadServerLostError();
+        }
+        await holdDownloads;
+        await frame();
+        signal.throwIfAborted();
+        return new TextEncoder().encode(file.modelId.padEnd(MODEL_BYTES)).buffer;
+      },
+      stills: createCadStills(),
+      gpuLimitBytes: options.limit ?? MODEL_BYTES * 10,
+    });
+  let store = createStore();
+
+  const seen = () => seenIn(host);
+
+  let opened: OpenCadModel | null = null;
+  const states: Array<CadModelState["phase"]> = [];
+  return {
+    host,
+    models,
+    fakeSizes,
+    broken,
+    viewers,
+    downloads,
+    uploading: async (modelId: string) => {
+      while (!viewers.at(-1)?.uploads.has(modelId)) await frame();
+    },
+    seen,
+    states,
+    get fake() {
+      return viewers.at(-1)!;
+    },
+    restart: () => {
+      opened?.close();
+      host.replaceChildren();
+      store = createStore();
+    },
+    prepare: (id: string, source = synced, revision = "1") =>
+      store.prepare(thread(id), source, revision),
+    /** Opens a thread the way the panel does, within one task. */
+    open: (id: string, source = synced, revision = "1") => {
+      // As the panel does when its thread changes.
+      opened?.close();
+      states.length = 0;
+      opened = store.open(thread(id), host, ({ phase }) => states.push(phase));
+      opened.show(source, revision);
+    },
+    /** A second panel in the page, as a popped-out thread has. */
+    openBeside: (id: string) => {
+      const beside = document.createElement("div");
+      beside.style.cssText = host.style.cssText;
+      document.body.append(beside);
+      const phases: Array<CadModelState["phase"]> = [];
+      const model = store.open(thread(id), beside, ({ phase }) => phases.push(phase));
+      model.show(synced, "1");
+      return {
+        phases,
+        seen: () => seenIn(beside),
+        close: () => {
+          model.close();
+          beside.remove();
+        },
+      };
+    },
+    show: (source: CadModelSource, revision = "1") => opened!.show(source, revision),
+    close: () => opened!.close(),
+    holdDownloads: () => {
+      let release = () => {};
+      holdDownloads = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+    /** Watches every frame until `phase`, and returns each picture seen on the way. */
+    until: async (phase: CadModelState["phase"]) => {
+      const pictures = [seen()];
+      for (let frames = 0; states.at(-1) !== phase; frames += 1) {
+        if (frames > 300) throw new Error(`Still ${states.at(-1)}, not ${phase}.`);
+        await frame();
+        pictures.push(seen());
+      }
+      return pictures.filter((picture, index) => index === 0 || picture !== pictures[index - 1]);
+    },
+    /** Long enough for a capture to reach the database. */
+    saved: async () => {
+      for (let frames = 0; frames < 12; frames += 1) await frame();
+    },
+    [Symbol.asyncDispose]: async () => {
+      opened?.close();
+      host.remove();
+    },
+  };
+}
+
+it("never shows another thread's model while switching", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  expect(await app.until("live")).toEqual([null, "red"]);
+  app.open("b");
+  expect(await app.until("live")).toEqual([null, "blue"]);
+  // Both are loaded now, and their stills cover the moment before they are drawn again.
+  await app.saved();
+  app.open("a");
+  expect(await app.until("live")).toEqual(["red"]);
+  expect(app.downloads).toEqual(["red", "blue"]);
+});
+
+it("shows a prepared still at once and then the live model at the same view", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  await app.prepare("a");
+  app.open("a");
+  expect(app.seen()).toBe("red");
+  expect(await app.until("live")).toEqual(["red"]);
+  expect(app.states).toEqual(["loading", "still", "live"]);
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(2) });
+});
+
+it("never shows the still of a model that has changed", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  app.models.set("a", "green");
+  app.open("a", synced, "2");
+  expect(await app.until("live")).toEqual([null, "green"]);
+  // The user still looks from where they were.
+  expect(app.fake.shows.at(-1)!.camera).toEqual(view(2));
+
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  // Prepared, and then replaced before the thread opens.
+  await app.prepare("a", synced, "2");
+  app.models.set("a", "black");
+  app.open("a", synced, "3");
+  expect(app.seen()).toBe(null);
+  expect(await app.until("live")).toEqual([null, "black"]);
+});
+
+it("keeps stills across a restart and lines them up after a resize", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.restart();
+  const release = app.holdDownloads();
+  app.open("a");
+  expect(await app.until("still")).toEqual([null, "red"]);
+  app.host.style.width = "420px";
+  const [still, panel] = [app.host.lastElementChild!, app.host].map((element) =>
+    element.getBoundingClientRect(),
+  );
+  expect(still!.height).toBe(panel!.height);
+  expect(still!.left + still!.width / 2).toBeCloseTo(panel!.left + panel!.width / 2, 1);
+  expect(still!.width / still!.height).toBeCloseTo(40 / 30, 2);
+  release();
+  expect(await app.until("live")).toEqual(["red"]);
+});
+
+it("switches between a thread's own model and its batch's in place", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(3);
+  app.show(batch);
+  expect(await app.until("live")).toEqual(["red", "green"]);
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: "current" });
+  app.show(synced);
+  expect(await app.until("live")).toEqual(["green", "red"]);
+  expect(app.downloads).toEqual(["red", "green"]);
+  // The batch was discarded while its model was on screen.
+  app.show(batch);
+  await app.until("live");
+  app.models.delete("a:batch");
+  app.show(batch);
+  await app.until("empty");
+  expect(app.seen()).toBe(null);
+});
+
+it("keeps the view when a thread's two models do not fit side by side", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(3);
+  app.show(batch);
+  await app.until("live");
+  expect(app.fake.viewer.camera()).toEqual(view(3));
+  expect([...app.fake.loaded.keys()]).toEqual(["green"]);
+});
+
+it("keeps the view when the switch that dropped the shown model is interrupted", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(3);
+  const release = app.holdDownloads();
+  app.show(batch);
+  await vi.waitFor(() => expect(app.fake.viewer.camera()).toBe(null));
+  app.show(batch, "2");
+  release();
+  await app.until("live");
+  expect(app.fake.viewer.camera()).toEqual(view(3));
+});
+
+it("keeps the view when the next model turns out too large only after its upload", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.fakeSizes.set("green", MODEL_BYTES * 1.1);
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(3);
+  app.show(batch);
+  await app.until("live");
+  expect([...app.fake.loaded.keys()]).toEqual(["green"]);
+  expect(app.fake.viewer.camera()).toEqual(view(3));
+});
+
+it("keeps the model on screen when its still cannot be encoded", async () => {
+  vi.stubGlobal("Worker", () => {
+    throw new Error("no workers");
+  });
+  using _worker = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  expect(app.states.at(-1)).toBe("live");
+  expect(app.seen()).toBe("red");
+});
+
+it("never shows one batch's still for another", async () => {
+  await using app = await setUp();
+  app.models.set("a:batch", "red").set("b", "blue");
+  app.open("a", batch);
+  await app.until("live");
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  await app.prepare("a", batch);
+  app.models.set("a:batch", "green");
+  app.open("a", { _tag: "batch", batchId: "c" } as CadModelSource);
+  expect(app.seen()).toBe(null);
+  expect(await app.until("live")).toEqual([null, "green"]);
+});
+
+it("remembers the view a model was last left at, wherever it came from", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.show(batch);
+  await app.until("live");
+  app.fake.orbit(4);
+  await app.saved();
+  app.show(synced);
+  await app.until("live");
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  app.open("a");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(4) });
+});
+
+it("never saves a picture under another model's name", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  // The viewer has drawn the batch's model but has not said so when a resize asks for a capture.
+  const answer = app.fake.holdAnswers();
+  app.show(batch);
+  await app.fake.drew("green");
+  app.host.style.width = "300px";
+  // Longer than a resize waits before it captures. That nothing happens has no event to wait for.
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const release = app.holdDownloads();
+  app.fake.lose();
+  answer();
+  app.restart();
+  app.open("a");
+  expect(await app.until("still")).toEqual([null, "red"]);
+  // Nor in the batch's place, which would show if its model became the red one.
+  app.models.set("a:batch", "red");
+  app.open("a", batch);
+  await app.saved();
+  expect(app.seen()).toBe(null);
+  release();
+});
+
+it("keeps the open model when an older upload turns out larger than its file", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red").set("b", "blue");
+  app.fakeSizes.set("red", MODEL_BYTES * 1.1);
+  app.open("a");
+  await app.uploading("red");
+  app.open("b");
+  expect(await app.until("live")).toContain("blue");
+  expect([...app.fake.loaded.keys()]).toEqual(["blue"]);
+});
+
+it("keeps the models shown last within the limit", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red").set("b", "blue").set("c", "green");
+  for (const id of ["a", "b", "a", "c"]) {
+    app.open(id);
+    await app.until("live");
+  }
+  expect([...app.fake.loaded.keys()].toSorted()).toEqual(["green", "red"]);
+  expect(app.fake.mostLoaded).toBe(MODEL_BYTES * 2);
+  expect(app.downloads).toEqual(["red", "blue", "green"]);
+});
+
+it("ends on the last thread opened, however fast", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  for (const id of ["a", "b", "a", "b", "a"]) {
+    app.open(id);
+    await frame();
+    await frame();
+  }
+  expect(await app.until("live")).toContain("red");
+  await app.saved();
+  expect(app.seen()).toBe("red");
+  app.close();
+  expect(app.seen()).toBe(null);
+});
+
+it("draws the open model again after the GPU is lost", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.fake.lose();
+  expect(app.states.at(-1)).not.toBe("live");
+  await app.until("live");
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red", "red"]);
+});
+
+it("gives the viewer to the panel opened last and back when that closes", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  const popout = app.openBeside("b");
+  // At once, because what is told `live` gets picked and measured.
+  expect(app.states.at(-1)).toBe("still");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  expect([app.seen(), popout.seen()]).toEqual(["red", "blue"]);
+  // A sync meanwhile: its old still is no longer current.
+  app.models.set("a", "green");
+  app.show(synced, "2");
+  expect(app.seen()).toBe(null);
+  expect(app.states).not.toContain("failed");
+  popout.close();
+  await app.until("live");
+  expect(app.seen()).toBe("green");
+});
+
+it("comes back at the last view after another panel had the viewer", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(1);
+  // A sync that finds the same model, after which the user turns it further.
+  app.show(synced, "2");
+  await app.until("live");
+  app.fake.orbit(5);
+  await app.saved();
+  const popout = app.openBeside("b");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  popout.close();
+  await app.until("live");
+  expect(app.fake.viewer.camera()).toEqual(view(5));
+});
+
+it("keeps saying a thread has no model while another panel has the viewer", async () => {
+  await using app = await setUp();
+  app.models.set("b", "blue");
+  app.open("a");
+  await app.until("empty");
+  const popout = app.openBeside("b");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  expect(app.states.at(-1)).toBe("empty");
+  popout.close();
+});
+
+it("gives up on viewers that keep dying, and tries again when asked", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.broken.viewer = true;
+  // However long each try takes, as a large download on a slow connection does.
+  let time = 0;
+  using _clock = vi.spyOn(performance, "now").mockImplementation(() => (time += 120_000));
+  app.open("a");
+  await app.until("failed");
+  expect(app.viewers.length).toBe(2);
+  app.broken.viewer = false;
+  app.open("a");
+  await app.until("live");
+  expect(app.seen()).toBe("red");
+});
+
+it("repeats a download the server dropped, but not forever", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.broken.downloads = 2;
+  app.open("a");
+  await app.until("live");
+  expect(app.states).not.toContain("failed");
+  expect(app.downloads).toEqual(["red", "red", "red"]);
+  app.broken.downloads = 100;
+  app.open("b");
+  await app.until("failed");
+  expect(app.downloads.length).toBe(6);
+});
+
+it.each(["another panel", "a lost GPU", "another thread"] as const)(
+  "comes back from %s at a view chosen while a newer model was loading",
+  async (interruption) => {
+    await using app = await setUp();
+    app.models.set("a", "red");
+    app.open("a");
+    await app.until("live");
+    app.fake.orbit(1);
+    await app.saved();
+    const release = app.holdDownloads();
+    app.models.set("a", "green");
+    app.show(synced, "2");
+    // Long enough for the download to begin, during which the red model can still be turned.
+    await app.saved();
+    app.fake.orbit(5);
+    await app.saved();
+    if (interruption === "another panel") app.openBeside("b").close();
+    if (interruption === "a lost GPU") app.fake.lose();
+    if (interruption === "another thread") {
+      app.open("b");
+      app.open("a", synced, "2");
+    }
+    release();
+    await app.until("live");
+    expect(app.seen()).toBe("green");
+    expect(app.fake.shows.at(-1)?.camera).toEqual(view(5));
+  },
+);
+
+it("gives up on a viewer that keeps dying after it has drawn", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.fake.lose();
+  await app.until("live");
+  app.fake.lose();
+  expect(app.states.at(-1)).toBe("failed");
+  expect(app.seen()).toBe(null);
+});
+
+it("keeps a view chosen while loading when the turned model is dropped after the upload", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red");
+  // It fits beside the red one by its file, but not by what it really uses.
+  app.fakeSizes.set("green", MODEL_BYTES * 1.5);
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(1);
+  await app.saved();
+  const release = app.holdDownloads();
+  app.models.set("a", "green");
+  app.show(synced, "2");
+  await app.saved();
+  app.fake.orbit(5);
+  release();
+  await app.until("live");
+  expect([...app.fake.loaded.keys()]).toEqual(["green"]);
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(5) });
+});
