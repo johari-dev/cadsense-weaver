@@ -4339,6 +4339,7 @@
   "848ee5fe869a3015": "Wszystkie operacje przebudowano, ale niektóre mają ostrzeżenia. Przejrzyj je przed scaleniem.",
   "cd6272a0bfd4b1bf": "Twoje zmiany niczego nie zepsuły na tymczasowej gałęzi.",
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
+  "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
   "c231b53364c78852": "Wszystkie operacje, które wcześniej działały, przebudowały się też po scaleniu.",
@@ -7894,5 +7895,10 @@
   "abd7e5797df77309": "Dodaj jednostkę do głębokości, na przykład 6 mm lub 0.25 in.",
   "cd57d97b9a421de8": "Głębokość otworu",
   "e2a0dc8c92ec9567": "Wyciągnij",
-  "2f92ba9f7c892152": "Ma problem"
+  "2f92ba9f7c892152": "Ma problem",
+  "374d10688171304c": [
+    "Onshape może nie rozumieć ",
+    ["value"],
+    ". Naciśnij Enter, aby mimo to zapisać."
+  ]
 }

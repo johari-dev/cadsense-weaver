@@ -22,10 +22,10 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { toastManager } from "~/components/ui/toast";
 
 import type { CadBounds, CadEditPick, CadEditViewer, UpdateDraft } from "./cadEditing";
-import { CadBatchChecks } from "./CadBatchChecks";
 import { CadEditLayer } from "./CadEditLayer";
 import { setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
+import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
 
 const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recordedBracket);
 const BORE = "FXEi5JvwYdi27Gf_1";
@@ -280,7 +280,7 @@ it("types a size on the clicked face, keeps its unit and marks the shape as old"
   await panel.viewer.clickFace([BORE]);
   const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
   await expect.element(size).toHaveFocus();
-  // The number alone is selected, so typing replaces it and keeps the unit.
+  // All of it is selected, so typing replaces it. A bare number gets the unit back.
   await userEvent.keyboard("9.5{Enter}");
   await expect.element(size).toHaveValue("9.5 mm");
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9.5 mm");
@@ -311,6 +311,166 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
   await expect.element(panel.screen.getByText(/#lip is not defined above/)).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(size).toHaveValue("#thk + 15 mm");
+});
+
+it("saves exactly the size that was typed or pasted over the old one", async () => {
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const cases = [
+    ["8 mm", "9", "9 mm"],
+    ["8 mm", "9 mm", "9 mm"],
+    ["8 mm", "0.25 in", "0.25 in"],
+    ["8mm", "9mm", "9mm"],
+    ["0.25 in", "3/8", "(3/8) in"],
+    ["45 deg", "30 deg", "30 deg"],
+    ["45 deg", "30", "30 deg"],
+    ["8 mm", "#thk", "#thk"],
+    ["8 mm", "#thk + 9 mm", "#thk + 9 mm"],
+    ["#thk + 1 mm", "9 mm", "9 mm"],
+    // Copied from a page, with a space that Onshape does not know.
+    ["8 mm", "9\u00a0mm", "9 mm"],
+  ] as const;
+  for (const by of ["model", "mouse", "paste"] as const) {
+    for (const [old, typed, expected] of cases) {
+      await act(() =>
+        panel.server.save("user", change(panel.server.features, BORE, "holeDiameterV3", old)),
+      );
+      await panel.viewer.clickFace([BORE]);
+      await expect.element(size).toHaveFocus();
+      if (by === "mouse") {
+        await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+        await size.click();
+      }
+      if (by === "paste") await act(() => document.execCommand("insertText", false, typed));
+      else await userEvent.keyboard(typed);
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => [by, old, typed, saved()]).toEqual([by, old, typed, expected]);
+      await panel.viewer.click(null);
+    }
+  }
+});
+
+it("asks before it saves something that does not read as a size", async () => {
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const doubt = (text: string) =>
+    panel.screen.getByText(`Onshape may not understand ${text}. Press Enter to save it anyway.`);
+  for (const text of ["9 mm mm", "(9 mm", "9 mm +", "9 bananas"]) {
+    const before = saved();
+    await panel.viewer.clickFace([BORE]);
+    await userEvent.keyboard(text);
+    // Leaving the field asks too, and is no answer.
+    await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+    await expect.element(doubt(text)).toBeVisible();
+    await size.click();
+    await panel.screen.getByRole("textbox", { name: "Chat" }).click();
+    expect(saved()).toBe(before);
+    await size.click();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(saved).toBe(text);
+    await panel.viewer.click(null);
+  }
+
+  // A new feature asks the same way.
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWRB" });
+  await panel.screen.getByRole("textbox", { name: "Radius" }).fill("3 mm mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(doubt("3 mm mm")).toBeVisible();
+  expect(addedNames(panel.server)).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(panel.server)).toEqual(["Fillet 1"]);
+});
+
+it("keeps its question about a doubtful size until an Enter answers it", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const doubt = panel.screen.getByText(/^Onshape may not understand/);
+  // A save from before that finishes now is no answer.
+  const letThrough = holdSaves(panel.server);
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9 mm{Enter}");
+  await userEvent.keyboard("{Control>}a{/Control}9 mm mm{Enter}");
+  await expect.element(doubt).toBeVisible();
+  letThrough();
+  await expect.poll(saved).toBe("9 mm");
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }))
+    .toBeVisible();
+  await expect.element(doubt).toBeVisible();
+  // Nor is an answer kept for the same text typed anew.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(doubt).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}a{/Control}9 mm mm{Enter}");
+  await expect.element(doubt).toBeVisible();
+  expect(saved()).toBe("9 mm");
+  // Once the field is gone, there is no Enter to press.
+  await panel.viewer.click(null);
+  await expect.element(size).not.toBeInTheDocument();
+  expect(toast.mock.calls.map(([{ title }]) => title)).toEqual([
+    "Bore Diameter was not saved. The field closed before you pressed Enter.",
+  ]);
+});
+
+it("asks about every doubtful size of a new feature, and about no ordinary one", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ normal: [0, 0, 1] });
+  await screen.getByRole("button", { name: "Blind" }).click();
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm mm");
+  await screen.getByRole("textbox", { name: "Depth" }).fill("4 in in");
+  // Holding Enter must not answer the question it just raised.
+  await userEvent.keyboard("{Enter>3/}");
+  const doubt = "Onshape may not understand 5 mm mm, 4 in in. Press Enter to save it anyway.";
+  await expect.element(screen.getByText(doubt)).toBeVisible();
+  expect(server.features).toEqual(bracket);
+  await userEvent.keyboard("{Escape}");
+
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  const radius = screen.getByRole("textbox", { name: "Radius" });
+  await radius.fill("1,500 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/without a comma/);
+  await radius.fill("1,5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+  expect(JSON.stringify(server.features.at(-1))).toContain('"1.5 mm"');
+});
+
+it("takes no click for an answer about a doubtful size, only a new Enter", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  const add = screen.getByRole("form").getByRole("button", { name: "Add fillet" });
+  const doubt = screen.getByText(/^Onshape may not understand 3 mm mm/);
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("textbox", { name: "Radius" }).fill("3 mm mm");
+  // The second click comes before anyone could read the question that the first one raised.
+  await add.dblClick();
+  await expect.element(doubt).toBeVisible();
+  await add.click();
+  await userEvent.keyboard(" ");
+  await expect.element(doubt).toBeVisible();
+  expect(server.features).toEqual(bracket);
+  // The clicks left the focus on the button, and Enter answers from there too.
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+});
+
+it("adds a feature by a click when nothing about it is in doubt", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await screen.getByRole("form").getByRole("button", { name: "Add fillet" }).dblClick();
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+  expect(server.revision).toBe(2);
 });
 
 it("replaces a size the agent changed only after Enter confirms it", async () => {
@@ -965,6 +1125,16 @@ const batchOf = (server: StandInServer, state: unknown, featureIds: Record<strin
     createdAt: savedAt,
   });
 
+function Checks(props: { batch: CadBatch; model: RebuiltModel; longestWaitMs?: number }) {
+  const { finished, warning } = useBatchChecks(props.batch, props.model, props.longestWaitMs);
+  return (
+    <>
+      <output>{finished ? "Can merge" : "Waiting"}</output>
+      {warning}
+    </>
+  );
+}
+
 it("warns about a hole that Onshape reports as fine but built somewhere else", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
@@ -985,23 +1155,45 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   const measured = vi.spyOn(viewer, "boundsOf");
   // Where a hole from the front belongs, then the sealed pocket Onshape once made and called fine.
   viewer.boxes = { FBuiltHole: { min: [0.0086, -0.025, 0.0045], max: [0.0114, -0.019, 0.0075] } };
-  await screen.rerender(<CadBatchChecks batch={ready} viewer={viewer} />);
+  await screen.rerender(<Checks batch={ready} model={viewer} />);
   await expect.poll(() => measured.mock.settledResults.length).toBe(1);
   await act(() => {});
   expect(screen.container.querySelector("[role=alert]")).toBeNull();
   viewer.boxes = { FBuiltHole: { min: [0.0086, 0, 0.0045], max: [0.0114, 0.0069, 0.0075] } };
-  await screen.rerender(<CadBatchChecks batch={{ ...ready }} viewer={viewer} />);
+  await screen.rerender(<Checks batch={{ ...ready }} model={viewer} />);
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
   // Onshape would not say what the hole made, which does not mean that it is misplaced.
   viewer.boxes = {};
   await screen.rerender(
-    <CadBatchChecks batch={{ ...ready, batchId: CadBatchId.make("batch-2") }} viewer={viewer} />,
+    <Checks batch={{ ...ready, batchId: CadBatchId.make("batch-2") }} model={viewer} />,
   );
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Weaver could not check where the new holes landed. Look before merging.");
+
+  // A model that never loads, and one that never answers, hold the merge back only for so long.
+  const waiting = screen.getByText("Waiting", { exact: true });
+  const canMerge = screen.getByText("Can merge", { exact: true });
+  const silent = { boundsOf: () => new Promise<null>(() => {}) };
+  for (const [batchId, model] of [
+    ["batch-3", null],
+    ["batch-4", silent],
+  ] as const) {
+    const batch = { ...ready, batchId: CadBatchId.make(batchId) };
+    await screen.rerender(<Checks batch={batch} model={model} longestWaitMs={2_000} />);
+    await expect.element(waiting).toBeVisible();
+    await expect.element(canMerge).toBeVisible();
+    await expect.element(screen.getByRole("alert")).toMatchTextContent(/could not check/);
+  }
+  // Without a new hole there is nothing that could not be checked.
+  const plan = { ...ready.plan, operations: [] };
+  const plain = { ...ready, batchId: CadBatchId.make("batch-5"), plan };
+  await screen.rerender(<Checks batch={plain} model={null} longestWaitMs={2_000} />);
+  await expect.element(waiting).toBeVisible();
+  await expect.element(canMerge).toBeVisible();
+  expect(screen.container.querySelector("[role=alert]")).toBeNull();
 });
 
 it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {

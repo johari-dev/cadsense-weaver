@@ -4088,6 +4088,7 @@
   "848ee5fe869a3015": "Todas las operaciones se reconstruyeron, pero algunas tienen advertencias. Revísalas antes de fusionar.",
   "cd6272a0bfd4b1bf": "Tus cambios no rompieron nada en la rama temporal.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
+  "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
   "c231b53364c78852": "Todas las operaciones que funcionaban antes se reconstruyeron también después de la fusión.",
@@ -7484,5 +7485,10 @@
   "abd7e5797df77309": "Añade una unidad a la profundidad, como 6 mm o 0.25 in.",
   "cd57d97b9a421de8": "Profundidad del agujero",
   "e2a0dc8c92ec9567": "Extruir",
-  "2f92ba9f7c892152": "Tiene un problema"
+  "2f92ba9f7c892152": "Tiene un problema",
+  "374d10688171304c": [
+    "Puede que Onshape no entienda ",
+    ["value"],
+    ". Pulsa Intro para guardarlo de todos modos."
+  ]
 }

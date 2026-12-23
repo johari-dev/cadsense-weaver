@@ -59,10 +59,11 @@ import {
   undefinedVariable,
   unknownVariable,
 } from "./cadFeatures";
-import { CadSizeField } from "./CadSizeField";
+import { CadSizeField, doubtAbout } from "./CadSizeField";
 import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
 import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
 import {
+  doubtfulSizes,
   type FeatureTool,
   type FeatureToolKind,
   finishTool,
@@ -360,9 +361,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       return [];
     });
 
-  const addFeature = async (adding: OpenTool) => {
+  const addFeature = async (adding: OpenTool, by: "enter" | "click") => {
     // Enter can repeat before the button is disabled.
     if (adding.saving || latestOpen.current?.saving) return;
+    const doubt = doubtAbout(gt, doubtfulSizes(adding.tool));
+    // Typing clears the question, so an Enter while it is still there is the answer. A second click
+    // is not, because a double-click comes before anyone could read the question.
+    const isAnswered = by === "enter" && adding.problem === doubt;
+    if (doubt !== null && !isAnswered) return changeTool({ problem: doubt });
     latestOpen.current = { ...adding, saving: true };
     changeTool({ saving: true });
     let added: OnshapeFeatureId | null = null;
@@ -567,7 +573,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       {viewer !== null && open !== null && open.click !== null && lastPick(open.tool) !== null ? (
         <ModelAnchor click={open.click} pick={lastPick(open.tool)!} viewer={viewer}>
           <CadToolForm
-            onAdd={() => void addFeature(open)}
+            onAdd={(by) => void addFeature(open, by)}
             onCancel={closeTool}
             onChange={(next) => {
               if (!open.saving) changeTool({ tool: next });

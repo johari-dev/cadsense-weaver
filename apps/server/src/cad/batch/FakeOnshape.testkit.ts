@@ -116,22 +116,40 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
   const goneGeometry = new Set<string>();
+  const storage = new Map<
+    string,
+    (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature
+  >();
   let unreadLists = 0;
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
 
-  /** What saving does to a feature: new node ids, filled-in ids, and frozen picks. */
+  /** What saving does to a feature: new node ids, filled-in ids, frozen picks, and dropped queries. */
   const stored = (feature: { readonly [key: string]: Schema.Json }): Schema.JsonObject => {
-    const visit = (value: Schema.Json): Schema.Json => {
-      if (Array.isArray(value)) return value.map((item: Schema.Json) => visit(item));
+    const visit = (value: Schema.Json, isInConstraint: boolean): Schema.Json => {
+      if (Array.isArray(value))
+        return value.map((item: Schema.Json) => visit(item, isInConstraint));
       if (typeof value !== "object" || value === null) return value;
       const object = value as Schema.JsonObject;
+      const isConstraint = isInConstraint || object.btType === "BTMSketchConstraint-2";
       const visited = Object.fromEntries(
-        Object.entries(object).map(([key, item]) => [key, visit(item)]),
+        Object.entries(object).map(([key, item]) => [key, visit(item, isConstraint)]),
       );
       const ids = object.deterministicIds;
       const sentIds = Array.isArray(ids) && ids.length > 0;
       const query = object.queryString;
+
+      if (isConstraint && typeof query === "string" && query !== "") {
+        return {
+          ...visited,
+          // At worst Onshape keeps a node id it is given.
+          nodeId: object.nodeId ?? `M${nextHex()}`,
+          queryString: "",
+          queryStatement: null,
+          // The same geometry gets the same id, and `removeGeometry` can still find it by name.
+          deterministicIds: sentIds ? ids : [`J${query.replaceAll(/\W/g, "")}`],
+        };
+      }
 
       // A pick by id alone gets a query of its own, except in a sketch.
       if (sentIds && (typeof query !== "string" || query === "")) {
@@ -155,7 +173,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         deterministicIds: sentIds ? ids : [`J${nextHex()}`],
       };
     };
-    return { ...(visit(feature) as Schema.JsonObject), nodeId: `M${nextHex()}` };
+    return { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
   };
 
   /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */
@@ -237,7 +255,19 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
       const suppressed = theirs.suppressed !== origin.suppressed ? theirs : ours;
       const { name } = theirs.name !== origin.name ? theirs : ours;
-      return [{ ...ours, name, suppressed: suppressed.suppressed ?? false, parameters }];
+      const drawing = ["entities", "constraints"].flatMap((key) => {
+        const value = text(theirs[key]) !== text(origin[key]) ? theirs[key] : ours[key];
+        return value === undefined ? [] : [[key, value] as const];
+      });
+      return [
+        {
+          ...ours,
+          ...Object.fromEntries(drawing),
+          name,
+          suppressed: suppressed.suppressed ?? false,
+          parameters,
+        },
+      ];
     });
     branch.studio.features.forEach((feature, index) => {
       if (find(branch.origin, feature.featureId) || find(main, feature.featureId)) return;
@@ -324,10 +354,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     }
     if (isAdd(call)) {
       const { feature } = decodeFeatureCall(body);
-      const added = {
+      const usual = {
         ...stored(feature),
         featureId: OnshapeFeatureId.make(`F${nextHex()}/+0`),
       } as OnshapeFeature;
+      const added = storage.get(usual.name)?.(usual, studio.features) ?? usual;
       const next = {
         features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
         rollbackIndex: studio.rollbackIndex + 1,
@@ -344,14 +375,15 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         ([, name]) => !variables.has(name),
       );
       if (unknown) return refuse(400, "A parameter does not match its feature spec");
+      const updated = stored(update) as OnshapeFeature;
       const next = {
         ...studio,
         features: studio.features.map((feature) =>
-          feature.featureId === update.featureId ? (stored(update) as OnshapeFeature) : feature,
+          feature.featureId === update.featureId ? updated : feature,
         ),
       };
       save(workspace, next);
-      return ok({ features: [update] });
+      return ok({ features: [resolved(updated)] });
     }
     if (call.path.endsWith("/features/rollback")) {
       const { rollbackIndex } = decodeRollbackCall(body);
@@ -505,6 +537,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       goneGeometry.delete(geometry);
       events.push(`Onshape: ${geometry} is back`);
     },
+    /** Onshape stores and answers this instead when a feature of that name is added. */
+    storeAs: (
+      name: string,
+      change: (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature,
+    ) => void storage.set(name, change),
     /** The next list comes back with no ids at all, as one recorded list did for an unchanged model. */
     answerNextListUnread: () => void (unreadLists += 1),
     hideState: (id: string) => void hiddenStates.add(id),

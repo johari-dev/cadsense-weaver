@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { CAD_ENABLED } from "./cad/enabled";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
@@ -131,6 +132,18 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
             ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
             : [],
         };
+      },
+      // While CAD is off, no saved CAD tab can be reopened.
+      merge: (saved, current) => {
+        const state = { ...current, ...(saved as Partial<ClosedViewStoreState> | undefined) };
+        return CAD_ENABLED
+          ? state
+          : {
+              ...state,
+              entries: state.entries.filter(
+                (entry) => entry.kind !== "panel-tab" || entry.surface.kind !== "cad",
+              ),
+            };
       },
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },

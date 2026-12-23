@@ -4052,6 +4052,7 @@
   "848ee5fe869a3015": "Every feature rebuilt, but some have warnings. Look at them before you merge.",
   "cd6272a0bfd4b1bf": "Your changes broke nothing on the temporary branch.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
+  "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "c231b53364c78852": "Every feature that worked before still rebuilt after the merge.",
@@ -7403,5 +7404,6 @@
   "abd7e5797df77309": "Add a unit to the depth, such as 6 mm or 0.25 in.",
   "cd57d97b9a421de8": "Hole depth",
   "e2a0dc8c92ec9567": "Extrude",
-  "2f92ba9f7c892152": "Has a problem"
+  "2f92ba9f7c892152": "Has a problem",
+  "374d10688171304c": ["Onshape may not understand ", ["value"], ". Press Enter to save it anyway."]
 }

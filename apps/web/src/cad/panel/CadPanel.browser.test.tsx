@@ -44,6 +44,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
+import type { CadViewer } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,
@@ -60,6 +61,9 @@ import {
 const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
 
 const renders: Array<string> = [];
+
+/** All that the panel itself asks of a live viewer. */
+const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> as CadViewer;
 
 /** Stands where the viewer will be: a plate that says which version it shows. */
 function StandInModel({ source, children }: CadModelSlotProps) {
@@ -89,7 +93,7 @@ function StandInModel({ source, children }: CadModelSlotProps) {
           />
         </svg>
       ) : null}
-      {children(phase, null)}
+      {children(phase, phase === "live" ? viewer : null)}
     </>
   );
 }
@@ -146,6 +150,14 @@ async function openPanel(width: keyof typeof threads) {
 }
 
 const button = (name: string | RegExp) => page.getByRole("button", { name });
+
+/** Cancel has the focus in every dialog. Pressed any sooner, Enter would go to the page behind it. */
+async function cancelWithEnter() {
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+}
 
 type Scene = {
   readonly show: Partial<CadWorld>;
@@ -569,10 +581,8 @@ it("merges and discards only after a second, deliberate step", async () => {
   await userEvent.keyboard("{Enter}");
   const dialog = page.getByRole("alertdialog");
   await expect.element(dialog).toMatchTextContent(/Hole 4/);
-  // Cancel has the focus, so pressing Enter again backs out.
-  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(dialog).not.toBeInTheDocument();
+  // Pressing Enter again backs out.
+  await cancelWithEnter();
   await button("Discard").click();
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
@@ -736,7 +746,7 @@ it("asks before a sync drops a version that another save may have replaced", asy
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/their version may have replaced yours/);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
   expect(cad.calls).toEqual([]);
 });
 
@@ -751,7 +761,7 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
     .element(dialog)
     .toMatchTextContent(/Onshape may not have your version of everything you merged/);
   await expect.element(dialog).not.toMatchTextContent(/Someone saved/);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
 
   await act(() => cad.set({ batch: batchOf({ _tag: "interrupted", during: "merging" }) }));
   await button("Back to draft").click();
@@ -797,13 +807,13 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await expect
     .element(dialog)
     .toMatchTextContent(/Onshape may not have your version of everything you merged/);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
   await act(() => cad.set({ draft: draftOf(CHANGES, 5) }));
   await button("Sync").click();
   await expect
     .element(dialog)
     .toMatchTextContent(/Changes made to the draft since you applied are lost too/);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
   // The local copy now shows what main holds, so there is nothing left to warn about.
   await act(() => cad.set({ draft: synced }));
   await expect
@@ -820,7 +830,7 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/Edits made on the temporary branch in Onshape are deleted with it\./);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
   expect(cad.calls).toEqual([]);
 
   // The server also keeps the branch of a merged batch when someone worked on it.
@@ -829,7 +839,7 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
   await expect
     .element(page.getByRole("alertdialog"))
     .toMatchTextContent(/Edits made on the temporary branch in Onshape are deleted with it\./);
-  await userEvent.keyboard("{Enter}");
+  await cancelWithEnter();
   expect(cad.calls).toEqual([]);
 
   // An edited draft cannot go on from where the check stopped, so nothing may suggest it.

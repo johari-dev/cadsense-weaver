@@ -4110,6 +4110,7 @@
   "848ee5fe869a3015": "Toutes les fonctions ont été reconstruites, mais certaines ont des avertissements. Examinez-les avant de fusionner.",
   "cd6272a0bfd4b1bf": "Vos modifications n'ont rien cassé sur la branche temporaire.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
+  "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "c231b53364c78852": "Toutes les fonctions qui marchaient avant se sont encore reconstruites après la fusion.",
@@ -7510,5 +7511,10 @@
   "abd7e5797df77309": "Ajoutez une unité à la profondeur, par exemple 6 mm ou 0.25 in.",
   "cd57d97b9a421de8": "Profondeur du perçage",
   "e2a0dc8c92ec9567": "Extruder",
-  "2f92ba9f7c892152": "A un problème"
+  "2f92ba9f7c892152": "A un problème",
+  "374d10688171304c": [
+    "Onshape risque de ne pas comprendre ",
+    ["value"],
+    ". Appuyez sur Entrée pour l'enregistrer quand même."
+  ]
 }

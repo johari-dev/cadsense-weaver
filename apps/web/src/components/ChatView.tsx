@@ -157,6 +157,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
+import { CAD_ENABLED } from "../cad/enabled";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
@@ -2036,6 +2037,7 @@ export default function ChatView(props: ChatViewProps) {
   const copyActiveThreadReferenceStable = useStableCallback(copyActiveThreadReference);
   const {
     activateRightPanelSurfaceStable,
+    addCadSurfaceStable,
     addFilesSurfaceStable,
     addSubagentsSurfaceStable,
     closePreviewPanelStable,
@@ -3345,6 +3347,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddCad={isServerThread && CAD_ENABLED && isElectron ? addCadSurfaceStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           filesAvailable={activeProject !== null}
           subagentsAvailable={subagentsSurfaceAvailable}

@@ -197,12 +197,21 @@ export const make = (input: {
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
       }).pipe(Effect.map((answer) => answer.feature)),
 
+    /** The feature as Onshape stored it. An answer without it counts as lost. */
     updateFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
-      send({
+      sendFor(Schema.Struct({ features: Schema.Array(OnshapeFeature) }), {
         method: "POST",
         path: `${branchStudio(branchId)}/features/updates`,
         body: { btType: "BTUpdateFeaturesCall-1748", features: [feature] },
-      }),
+      }).pipe(
+        Effect.map(({ features }) =>
+          features.find(({ featureId }) => featureId === feature.featureId),
+        ),
+        Effect.filterOrFail(
+          (stored) => stored !== undefined,
+          () => new OnshapeUnavailableError({ maybeSent: true }),
+        ),
+      ),
 
     deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
       send({

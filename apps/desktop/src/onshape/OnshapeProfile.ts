@@ -15,6 +15,7 @@ import * as Electron from "electron";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -60,6 +61,13 @@ const CONFIRM_BEFORE_SIGN_IN = "3 seconds";
 const RETRY_SECONDS = 5;
 /** A sign-in sets cookies and moves through several pages; ask who it is once that settles. */
 const SETTLE_TIME = "500 millis";
+/** Nobody uses the old session any more, so signing out goes on without it. */
+const CLEAR_SESSION_TIMEOUT = "2 seconds";
+/** The most a crash can take from the saved sign-in. */
+export const RefreshSavedEvery = Context.Reference<Duration.Input>(
+  "@t3tools/desktop/onshape/OnshapeProfile/RefreshSavedEvery",
+  { defaultValue: () => "3 minutes" },
+);
 
 export type SignedIn = Extract<OnshapeSession, { readonly _tag: "signed-in" }>;
 
@@ -136,6 +144,11 @@ export class OnshapeProfile extends Context.Service<
      * for it to close, and returns whether the user is signed in by then.
      */
     readonly openSignIn: Effect.Effect<boolean, OnshapeSignInWindowError>;
+    /**
+     * Brings the saved copy up to date with the newest value the app has received. Runs by itself every
+     * few minutes. The app also runs it before it quits.
+     */
+    readonly refreshSaved: Effect.Effect<void>;
     /** Forgets the sign-in on this computer: saved copy, cookies, storage and open pages. */
     readonly signOut: Effect.Effect<void, OnshapeSignOutError>;
   }
@@ -158,6 +171,7 @@ const make = Effect.gen(function* () {
   >();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const gate = OnshapeGate.make();
+  const refreshSavedEvery = yield* RefreshSavedEvery;
   const state = yield* SubscriptionRef.make<State>("checking");
   const signInActivity = yield* Queue.sliding<void>(1);
   /** How often the sign-in page has opened, and up to which of those Onshape has confirmed the user since. */
@@ -267,7 +281,16 @@ const make = Effect.gen(function* () {
     yield* Effect.tryPromise({
       try: () => old.session.clearStorageData(),
       catch: (cause) => new BrowserSessionError({ cause }),
-    }).pipe(Effect.ignore({ log: true }));
+    }).pipe(Effect.timeout(CLEAR_SESSION_TIMEOUT), Effect.ignore({ log: true }));
+  });
+
+  /** Both at once, so that the saved copy goes even if the session cannot be cleared. */
+  const forget = Effect.gen(function* () {
+    const { saved } = yield* profile;
+    const [, removed] = yield* Effect.all([replaceSession, Effect.exit(saved.remove)], {
+      concurrency: "unbounded",
+    });
+    yield* removed;
   });
 
   /**
@@ -277,9 +300,7 @@ const make = Effect.gen(function* () {
   const end = Effect.fn("OnshapeProfile.end")(function* (ended: State) {
     if ((yield* SubscriptionRef.get(state)) !== ended) return;
     yield* SubscriptionRef.set(state, { _tag: "signed-out", ended: true });
-    yield* replaceSession;
-    const { saved } = yield* profile;
-    yield* saved.remove.pipe(
+    yield* forget.pipe(
       Effect.catch(() => Effect.logWarning("Could not delete the saved Onshape sign-in.")),
     );
   }, Effect.uninterruptible);
@@ -323,17 +344,37 @@ const make = Effect.gen(function* () {
     }
     const signIn: SignedIn = { _tag: "signed-in", accountId: user.id, name: user.name };
     yield* SubscriptionRef.set(state, signIn);
-    // A restored sign-in is already saved, and its copy is not renewed.
-    if (!isSignedOut(asked)) return;
-    const {
-      current: { session },
-      saved,
-    } = yield* profile;
-    yield* saved.save(session, isCurrent(signIn)).pipe(
-      // The cause could quote the cookie.
-      Effect.catch(() => Effect.logWarning("Could not save the Onshape sign-in.")),
+    const { current, saved } = yield* profile;
+    if (isSignedOut(asked)) {
+      yield* saved.save(current.session, isCurrent(signIn)).pipe(
+        // The cause could quote the cookie.
+        Effect.catch(() => Effect.logWarning("Could not save the Onshape sign-in.")),
+      );
+    } else {
+      yield* refreshSaved;
+    }
+    yield* Effect.sleep(refreshSavedEvery).pipe(
+      Effect.andThen(refreshSaved),
+      Effect.forever,
+      Effect.forkIn(current.scope),
     );
   }, Effect.uninterruptible);
+
+  /** Not interruptible, so that signing out waits for it and then removes what it wrote. */
+  const refreshSaved = Effect.gen(function* () {
+    const signIn = signedInAs(yield* SubscriptionRef.get(state));
+    if (signIn === undefined) return;
+    const { current, saved } = yield* profile;
+    // While Onshape's page is open, and until the next call confirms the account after that, the session
+    // may already be another user's.
+    const isConfirmed = Effect.map(
+      isCurrent(signIn),
+      (stillCurrent) => stillCurrent && confirmedUpTo === timesOpened,
+    );
+    yield* saved
+      .refresh(current.session, isConfirmed)
+      .pipe(Effect.catch(() => Effect.logWarning("Could not update the saved Onshape sign-in.")));
+  }).pipe(Effect.uninterruptible, Effect.withSpan("OnshapeProfile.refreshSaved"));
 
   const isCurrent = (signIn: SignedIn) =>
     Effect.map(SubscriptionRef.get(state), (current) => current === signIn);
@@ -454,11 +495,10 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("OnshapeProfile.openSignIn"));
 
   const signOut = Effect.gen(function* () {
-    const { saved } = yield* profile;
+    yield* profile;
     // First, so nothing that is still running can act for this sign-in.
     yield* SubscriptionRef.set(state, { _tag: "signed-out" });
-    yield* replaceSession;
-    yield* saved.remove.pipe(Effect.mapError((cause) => new OnshapeSignOutError({ cause })));
+    yield* forget.pipe(Effect.mapError((cause) => new OnshapeSignOutError({ cause })));
   }).pipe(Effect.uninterruptible, Effect.withSpan("OnshapeProfile.signOut"));
 
   yield* Queue.take(signInActivity).pipe(
@@ -517,6 +557,7 @@ const make = Effect.gen(function* () {
     }),
     guard: gate.guard,
     openSignIn,
+    refreshSaved,
     signOut,
   });
 });

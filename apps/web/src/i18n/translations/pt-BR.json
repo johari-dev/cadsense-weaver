@@ -4109,6 +4109,7 @@
   "848ee5fe869a3015": "Todos os recursos foram reconstruídos, mas alguns têm avisos. Confira-os antes de mesclar.",
   "cd6272a0bfd4b1bf": "Suas alterações não quebraram nada na ramificação temporária.",
   "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
+  "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "a9a190b01e92c420": "A mesclagem chegou ao seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
   "c231b53364c78852": "Todos os recursos que funcionavam antes continuaram sendo reconstruídos após a mesclagem.",
@@ -7507,5 +7508,10 @@
   "abd7e5797df77309": "Adicione uma unidade à profundidade, como 6 mm ou 0.25 in.",
   "cd57d97b9a421de8": "Profundidade do furo",
   "e2a0dc8c92ec9567": "Extrudar",
-  "2f92ba9f7c892152": "Tem um problema"
+  "2f92ba9f7c892152": "Tem um problema",
+  "374d10688171304c": [
+    "O Onshape pode não entender ",
+    ["value"],
+    ". Pressione Enter para salvar mesmo assim."
+  ]
 }

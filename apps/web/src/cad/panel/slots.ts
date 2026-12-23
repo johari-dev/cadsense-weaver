@@ -11,7 +11,6 @@ import type {
 } from "@t3tools/contracts";
 import type { ComponentType, ReactNode } from "react";
 
-import { CadBatchChecks } from "../edit/CadBatchChecks";
 import { CadEditLayer } from "../edit/CadEditLayer";
 import { isElectron } from "../../env";
 import { openOnshapeSignIn } from "../../state/onshape";
@@ -73,11 +72,6 @@ export interface CadPanelSlots {
   readonly Model: ComponentType<CadModelSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */
   readonly EditLayer: ComponentType<CadEditSlotProps>;
-  /** Extra checks of the rebuilt model, shown above Merge. Null while that model is not on screen. */
-  readonly BatchChecks: ComponentType<{
-    readonly batch: CadBatch;
-    readonly viewer: Pick<CadViewer, "boundsOf"> | null;
-  }>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
   readonly signIn: (() => void) | null;
 }
@@ -85,6 +79,5 @@ export interface CadPanelSlots {
 export const cadPanelSlots: CadPanelSlots = {
   Model: CadModelView,
   EditLayer: CadEditLayer,
-  BatchChecks: CadBatchChecks,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
 };

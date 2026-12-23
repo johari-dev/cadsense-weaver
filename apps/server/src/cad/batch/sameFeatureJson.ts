@@ -17,7 +17,7 @@ const idsOf = ({ deterministicIds }: JsonObject): ReadonlyArray<Json> =>
 const compare = (
   before: Json | undefined,
   after: Json | undefined,
-  options: { readonly gainedIdsCount: boolean },
+  options: { readonly gainedIdsCount: boolean; readonly lostIdsCount?: boolean },
 ): boolean => {
   if (before === after) return true;
   if (Array.isArray(before) && Array.isArray(after)) {
@@ -33,7 +33,7 @@ const compare = (
     // Onshape fills in the ids beside a query. A query that differs is found under its own key.
     if (hasQuery(before) || hasQuery(after)) return true;
     const [idsBefore, idsAfter] = [idsOf(before), idsOf(after)];
-    if (idsAfter.length === 0) return true;
+    if (idsAfter.length === 0) return !options.lostIdsCount || idsBefore.length === 0;
     if (idsBefore.length === 0) return !options.gainedIdsCount;
     return compare(idsBefore, idsAfter, options);
   });
@@ -52,3 +52,10 @@ export const sameFeatureJson = (left: Json | undefined, right: Json | undefined)
  */
 export const isEdited = (base: Json | undefined, working: Json | undefined) =>
   !compare(base, working, { gainedIdsCount: true });
+
+/**
+ * Whether the branch still holds a feature as Onshape answered when it was written. A pick without a
+ * query says what it finds by its ids alone, so there it must have the very same ones.
+ */
+export const isAsAnswered = (answer: Json | undefined, now: Json | undefined) =>
+  compare(answer, now, { gainedIdsCount: true, lostIdsCount: true });

@@ -503,8 +503,12 @@ const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
 };
 
+/** What tests answer instead. The newest one counts. */
+const overrides: Record<string, Array<(input: never) => unknown>> = {};
+
 /** Unanswered calls stay pending, like a server that has not replied yet. */
 export const answerTo = (method: string): ((input: never) => unknown) =>
+  overrides[method]?.at(-1) ??
   handlers[method] ??
   (() => {
     const rpc = WsRpcGroup.requests.get(method);
@@ -669,12 +673,10 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 
 /** Answers one RPC method with `handler` until disposed. */
 export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
-  const previous = handlers[method];
-  handlers[method] = handler;
+  const answers = (overrides[method] ??= []);
+  answers.push(handler);
   return {
-    [Symbol.dispose]: () => {
-      if (previous) handlers[method] = previous;
-      else delete handlers[method];
-    },
+    // Only its own, because a test that was cut off can end while the next one is running.
+    [Symbol.dispose]: () => void answers.splice(answers.indexOf(handler), 1),
   };
 }

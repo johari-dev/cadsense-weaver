@@ -59,6 +59,8 @@ export const start = async (options: {
   readonly key: string;
   readonly cert: string;
   readonly sessionsFile: string;
+  /** Whether a sign-in's cookie values stop working once the app has restarted with a newer one. */
+  readonly refuseOldValues: boolean;
 }) => {
   const sessions: Record<string, User> = NodeFS.existsSync(options.sessionsFile)
     ? JSON.parse(NodeFS.readFileSync(options.sessionsFile, "utf8"))
@@ -67,7 +69,13 @@ export const start = async (options: {
   const seen: Array<SeenRequest> = [];
   /** Answers for API paths, instead of the ordinary ones. For what the page loads, only a delay. */
   const replies = new Map<string, Reply>();
-  let answers = 0;
+  /** The newest cookie value of every sign-in, which outlives the app too. */
+  const valuesFile = `${options.sessionsFile}.values`;
+  const newest: Record<string, number> = NodeFS.existsSync(valuesFile)
+    ? JSON.parse(NodeFS.readFileSync(valuesFile, "utf8"))
+    : {};
+  const oldestAccepted = options.refuseOldValues ? { ...newest } : {};
+  let answers = Math.max(0, ...Object.values(newest));
 
   const json = (
     response: NodeHttp.ServerResponse,
@@ -83,16 +91,24 @@ export const start = async (options: {
     } as NodeHttp.OutgoingHttpHeaders);
     response.end(body === undefined ? undefined : JSON.stringify(body));
   };
+  const issue = (sid: string) => {
+    newest[sid] = ++answers;
+    NodeFS.writeFileSync(valuesFile, JSON.stringify(newest));
+    return `${sid}.${answers}`;
+  };
   const cookies = (sid: string) => [
-    // The real site replaces the cookie with every answer and keeps older values valid. It does not
+    // The real site replaces the cookie with every answer and accepts older values for hours. It does not
     // give it a lifetime, but must not be able to make Chromium store it by doing so.
-    `on=${sid}.${++answers}; Domain=.onshape.com; Path=/; Secure; HttpOnly; Max-Age=86400`,
+    `on=${issue(sid)}; Domain=.onshape.com; Path=/; Secure; HttpOnly; Max-Age=86400`,
     "XSRF-TOKEN=x; Path=/; Secure",
     "_u=u; Path=/; Secure; HttpOnly",
   ];
 
-  const sidOf = (request: NodeHttp.IncomingMessage) =>
-    /(?:^|; )on=([^.;]+)/.exec(request.headers.cookie ?? "")?.[1];
+  const sidOf = (request: NodeHttp.IncomingMessage) => {
+    const [, sid = "", value] =
+      /(?:^|; )on=([^.;]+)\.(\d+)/.exec(request.headers.cookie ?? "") ?? [];
+    return value === undefined || Number(value) < (oldestAccepted[sid] ?? 0) ? undefined : sid;
+  };
 
   const userOf = (request: NodeHttp.IncomingMessage) => sessions[sidOf(request) ?? ""];
 

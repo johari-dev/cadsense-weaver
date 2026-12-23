@@ -126,6 +126,21 @@ export const CadConflict = Schema.Union([
 ]);
 export type CadConflict = typeof CadConflict.Type;
 
+/** The first place where the temporary branch is not what the batch should have made of it. */
+export const CadMismatch = Schema.Struct({
+  featureId: OnshapeFeatureId,
+  name: Schema.String,
+  /**
+   * Where in the feature, such as `parameters.depth.expression`. Null when it is no single field, as
+   * when the whole feature is missing, extra or in another place.
+   */
+  field: Schema.NullOr(Schema.String),
+  /** Both are left out for lists and objects, and where that side has nothing. */
+  expected: Schema.optionalKey(Schema.Json),
+  actual: Schema.optionalKey(Schema.Json),
+});
+export type CadMismatch = typeof CadMismatch.Type;
+
 export const CadBatchFailure = Schema.Union([
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
   /** Onshape answered, and refused. */
@@ -162,6 +177,8 @@ export const CadBatchFailure = Schema.Union([
       /** An edited feature has a pick that names nothing, and Onshape has none to match it. */
       "pick-missing",
     ]),
+    /** For `unexpected-result` and `branch-changed`, unless only the rollback bar is off. */
+    mismatch: Schema.optionalKey(CadMismatch),
   }),
 ]);
 export type CadBatchFailure = typeof CadBatchFailure.Type;
@@ -247,5 +264,8 @@ export const CadSeenBatch = Schema.Struct({
     "discarded",
   ] satisfies ReadonlyArray<CadBatchState["_tag"]>),
   checkedBranch: CadBatch.fields.checkedBranch,
+  /** Every branch a Discard would delete. */
+  branchWorkspaceId: CadBatch.fields.branchWorkspaceId,
+  replacedBranchIds: CadBatch.fields.replacedBranchIds,
 });
 export type CadSeenBatch = typeof CadSeenBatch.Type;

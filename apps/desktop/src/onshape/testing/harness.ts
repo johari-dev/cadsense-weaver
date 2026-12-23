@@ -53,16 +53,30 @@ const until = async <A>(what: string, look: () => A | Promise<A>, timeoutMs = 15
   }
 };
 
+/** Lets a scenario stop a save halfway, or make the system's key unavailable. */
+const keyring: { works: boolean; wait?: (() => Promise<void>) | undefined } = { works: true };
+
 /** Stands in for a keyring, which test machines lack. The bytes are not readable as text. */
 const layerKeyring = Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
   selectedStorageBackend: Effect.succeedNone,
-  encrypt: (secret) => Effect.succeedSome(Buffer.from(secret).map((byte) => byte ^ 0x5a)),
+  encrypt: (secret) =>
+    Effect.promise(async () => {
+      await keyring.wait?.();
+      return keyring.works
+        ? Option.some(Buffer.from(secret).map((byte) => byte ^ 0x5a))
+        : Option.none();
+    }),
   decrypt: (encrypted) =>
     Effect.succeedSome(Buffer.from(encrypted.map((byte) => byte ^ 0x5a)).toString()),
 });
 
 const layer = OnshapeHost.layer.pipe(
   Layer.provideMerge(OnshapeProfile.layer),
+  Layer.provideMerge(
+    option("refresh-saved-every") === ""
+      ? Layer.empty
+      : Layer.succeed(OnshapeProfile.RefreshSavedEvery, Number(option("refresh-saved-every"))),
+  ),
   Layer.provideMerge(BrowserSession.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   Layer.provideMerge(option("keyring") === "none" ? ElectronSafeStorage.layer : layerKeyring),
@@ -79,6 +93,7 @@ const play = async () => {
     key: NodePath.join(folder, "key.pem"),
     cert: NodePath.join(folder, "cert.pem"),
     sessionsFile: NodePath.join(folder, "sessions.json"),
+    refuseOldValues: option("old-values") === "refused",
   });
   // How Onshape answers the app's very first questions.
   const firstScenario = option("scenario").split(",")[0];
@@ -187,6 +202,32 @@ const play = async () => {
     );
   const savedFile = NodePath.join(Electron.app.getPath("userData"), "onshape-sign-in");
   const saved = () => NodeFS.existsSync(savedFile);
+  const savedCookie = () =>
+    JSON.parse(
+      Buffer.from(NodeFS.readFileSync(savedFile, "utf8"), "base64")
+        .map((byte) => byte ^ 0x5a)
+        .toString(),
+    ) as Record<string, string>;
+  const liveValue = async () => (await (await onshape()).cookies.get({ name: "on" }))[0]?.value;
+  const isSavedNewest = async () => savedCookie()["value"] === (await liveValue());
+  /** Stops the next save halfway. Returns whether one has got that far. */
+  const stopNextSave = (released: Promise<void>) => {
+    let reached = false;
+    keyring.wait = () => {
+      keyring.wait = undefined;
+      reached = true;
+      return released;
+    };
+    return () => reached;
+  };
+  /** Starts a save and stops it halfway, until `release`. */
+  const saveSlowly = async () => {
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    const reached = stopNextSave(promise);
+    const saving = run(profile.refreshSaved);
+    await until("the save", reached);
+    return { saving, release };
+  };
   /** The profile's session now. Each sign-in has its own. */
   const onshape = async () => (await run(profile.current)).session;
   const cookieNames = async () =>
@@ -247,11 +288,7 @@ const play = async () => {
         cookies: await cookieNames(),
         savedText: NodeFS.readFileSync(savedFile, "utf8"),
         savedMode: NodeFS.statSync(savedFile).mode & 0o777,
-        savedCookie: JSON.parse(
-          Buffer.from(NodeFS.readFileSync(savedFile, "utf8"), "base64")
-            .map((byte) => byte ^ 0x5a)
-            .toString(),
-        ) as Record<string, string>,
+        savedCookie: savedCookie(),
       };
       const ordinary = await requestsDuring(() =>
         read(FEATURES, { accountId: USERS.ada, query: { "a&b": "c/../d?#" } }),
@@ -909,7 +946,7 @@ const play = async () => {
         signedIn,
         online: await read(MICROVERSION),
         sessions: await sessionsSeen(2),
-        savedUnchanged: NodeFS.readFileSync(savedFile, "utf8") === before,
+        savedAgain: NodeFS.readFileSync(savedFile, "utf8") !== before,
       };
     },
 
@@ -1300,15 +1337,131 @@ const play = async () => {
       })(),
       saved: saved(),
       read: await read(MICROVERSION),
+      savedLater: await run(profile.refreshSaved).then(saved),
     }),
+
+    valueReplaced: async () => {
+      await signIn("ada");
+      // The first call after the page was open also asks who is signed in.
+      await read(MICROVERSION);
+      const { sent } = await requestsDuring(async () => {
+        for (let count = 0; count < 5; count++) await read(MICROVERSION);
+      });
+      const before = await isSavedNewest();
+      keyring.works = false;
+      await run(profile.refreshSaved);
+      keyring.works = true;
+      const keyGone = { saved: saved(), newest: await isSavedNewest() };
+      // Quitting saves the newest value.
+      return { requests: sent.length, before, keyGone };
+    },
+
+    stillSignedIn: async () => ({
+      read: await read(MICROVERSION),
+      sessions: await sessionsSeen(1),
+      cookieNames: Object.keys(savedCookie()).sort(),
+    }),
+
+    quitDuringSave: async () => {
+      await read(MICROVERSION);
+      const { release } = await saveSlowly();
+      await read(MICROVERSION);
+      setTimeout(release, 300);
+      return { newest: await isSavedNewest() };
+    },
+
+    crash: async () => {
+      await read(MICROVERSION);
+      await until("the regular save", isSavedNewest);
+      const lastSaved = savedCookie()["value"];
+      // The next save never gets to finish.
+      const reached = stopNextSave(new Promise(() => {}));
+      await read(MICROVERSION);
+      await until("the next save", reached);
+      return { intact: savedCookie()["value"] === lastSaved, newest: await isSavedNewest() };
+    },
+
+    savesThatLose: async () => {
+      // Set up before the read, since a regular save may be the one to pick up its new value.
+      const switching = Promise.withResolvers<void>();
+      const reachedSwitch = stopNextSave(switching.promise);
+      await read(MICROVERSION);
+      await until("a save before the switch", reachedSwitch);
+      const savedBefore = savedCookie()["value"];
+      // The app asks who is signed in once the page has settled. It must not find out too soon.
+      const asked = Promise.withResolvers<void>();
+      site.replies.set(SESSION_INFO, async (request, response) => {
+        await asked.promise;
+        const user = site.userOf(request);
+        site.json(response, 200, { id: user && USERS[user], name: user });
+      });
+      const { window } = await openSignIn();
+      await window.webContents.executeJavaScript(
+        `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => {})`,
+      );
+      switching.resolve();
+      await until("that save to land", () => savedCookie()["value"] !== savedBefore);
+      const savedForAda = savedCookie()["value"];
+      // Nothing has told the app yet that this is now bob's session.
+      await run(profile.refreshSaved);
+      const bobSaved = savedCookie()["value"] !== savedForAda;
+      asked.resolve();
+      await until("the sign-in to end", () => !saved() && window.isDestroyed());
+      const switched = { bobSaved, read: await read(MICROVERSION), saved: saved() };
+      site.replies.clear();
+
+      await signIn("ada");
+      await read(MICROVERSION);
+      // A regular save this time, which ends with the sign-in it belongs to.
+      const regular = Promise.withResolvers<void>();
+      const reached = stopNextSave(regular.promise);
+      await read(MICROVERSION);
+      await until("a regular save", reached);
+      const signingOut = run(profile.signOut);
+      await sleep(200);
+      regular.resolve();
+      await signingOut;
+      await run(profile.refreshSaved);
+      const savedAfterSignOut = saved();
+
+      await signIn("ada");
+      await read(MICROVERSION);
+      // Chromium stops answering.
+      const stuck = await onshape();
+      let hangs = false;
+      stuck.cookies.get = () => {
+        hangs = true;
+        return new Promise(() => {});
+      };
+      stuck.clearStorageData = () => new Promise(() => {});
+      await until("the cookie to be read", () => hangs);
+      const before = saved();
+      const signedOutAnyway = run(profile.signOut);
+      await sleep(500);
+      const soon = saved();
+      await signedOutAnyway;
+      return { switched, savedAfterSignOut, whenStuck: { before, soon, after: saved() } };
+    },
   };
 
   const observed: Record<string, unknown> = {};
   for (const name of option("scenario").split(",")) {
     site.replies.clear();
-    observed[name] = await scenarios[name as keyof typeof scenarios]();
+    try {
+      observed[name] = await scenarios[name as keyof typeof scenarios]();
+    } catch (error) {
+      await server.stop();
+      throw error;
+    }
   }
   observed["serverOutput"] = server.output();
+  if (option("crash") === "yes") {
+    // Ends without any cleanup, but does not leave the server process behind.
+    await server.stop();
+    return { observed, scenarios };
+  }
+  // What DesktopApp does when the app quits.
+  await run(profile.refreshSaved);
   await runtime.dispose();
   return { observed, scenarios };
 };
