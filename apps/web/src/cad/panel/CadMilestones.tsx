@@ -1,0 +1,216 @@
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type CadBatch,
+  type CadMilestone,
+  CadRequestError,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { T, useGT, useMessages } from "gt-react";
+import { type ReactNode, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { draftOperations } from "../edit/cadFeatures";
+import { CadChangeList } from "./CadChangeList";
+import { cadEnvironment } from "./cadEnvironment";
+import { cadFailureText } from "./cadErrorText";
+import { locksDraft } from "./cadStage";
+
+const isRequestError = Schema.is(CadRequestError);
+
+/** The most the server takes. */
+const MAX_NAME_LENGTH = 80;
+
+export function useMilestoneName() {
+  const gt = useGT();
+  // Weaver keeps the present by itself when the user goes back to an earlier milestone.
+  return ({ name }: Pick<CadMilestone, "name">) => name ?? gt`Before going back`;
+}
+
+function Failure({ error }: { readonly error: unknown }) {
+  const messages = useMessages();
+  return error === null ? null : (
+    <p role="alert" className="text-destructive-foreground">
+      {cadFailureText(error, messages)}
+    </p>
+  );
+}
+
+/** Asks for a name and keeps the draft as it is now. */
+export function SaveMilestone(props: {
+  readonly threadRef: ScopedThreadRef;
+  /** The draft on screen now. */
+  readonly revision: number;
+  readonly onClose: () => void;
+}) {
+  const { environmentId, threadId } = props.threadRef;
+  const gt = useGT();
+  const save = useAtomCommand(cadEnvironment.saveMilestone, { reportFailure: false });
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  // What the user saw when they opened this. Someone's later edit is refused once before it counts.
+  const [revision, setRevision] = useState(props.revision);
+  const [isRefused, setRefused] = useState(false);
+  // The refusal can come before the news of that edit does.
+  if (isRefused && props.revision !== revision) {
+    setRevision(props.revision);
+    setRefused(false);
+  }
+  return (
+    <form
+      className="flex flex-col gap-1.5 px-1"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving || name.trim() === "") return;
+        setSaving(true);
+        const input = { threadId, revision, name: name.trim() };
+        const result = await save({ environmentId, input });
+        setSaving(false);
+        // With a lost connection, the list of milestones says whether it was saved.
+        if (result._tag === "Success" || isAtomCommandOutcomeUnknown(result))
+          return props.onClose();
+        const failure = squashAtomCommandFailure(result);
+        // Any other failure says nothing about an edit, so a later one is still refused.
+        setRefused(isRequestError(failure) && failure.reason === "draft-changed");
+        setError(failure);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        props.onClose();
+      }}
+    >
+      <div className="flex gap-1.5">
+        <Input
+          autoFocus
+          size="sm"
+          value={name}
+          maxLength={MAX_NAME_LENGTH}
+          aria-label={gt`Milestone name`}
+          placeholder={gt`Name this milestone`}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" size="sm" disabled={name.trim() === ""} aria-disabled={saving}>
+          <T>Save</T>
+        </Button>
+        <Button size="sm" variant="ghost-muted" onClick={props.onClose}>
+          <T>Cancel</T>
+        </Button>
+      </div>
+      <Failure error={error} />
+    </form>
+  );
+}
+
+/** What has changed since a milestone, and the way back to it. */
+export function CompareMilestone(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly milestone: CadMilestone;
+  readonly batch: CadBatch | null;
+  readonly isMerging: boolean;
+  readonly onClose: () => void;
+}) {
+  const { milestone, batch } = props;
+  const { environmentId, threadId } = props.threadRef;
+  const { milestoneId } = milestone;
+  const gt = useGT();
+  const messages = useMessages();
+  const name = useMilestoneName()(milestone);
+  const saved = useRelativeTimeState(milestone.savedAt);
+  const time = saved.status === "relative" ? saved.label : null;
+  const draft = useEnvironmentQuery(
+    cadEnvironment.draft({ environmentId, input: { threadId } }),
+  ).data;
+  const content = useEnvironmentQuery(
+    cadEnvironment.milestone({ environmentId, input: { threadId, milestoneId } }),
+  );
+  const restore = useAtomCommand(cadEnvironment.restoreMilestone, { reportFailure: false });
+  const [going, setGoing] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const changes =
+    draft === null || content.data === null
+      ? null
+      : draftOperations(content.data.workingFeatures, draft.workingFeatures);
+  const isLocked = props.isMerging || (batch !== null && locksDraft(batch, draft));
+  const text = (): ReactNode => {
+    if (content.error !== null) return null;
+    if (changes === null) return <T>Loading</T>;
+    if (changes.length === 0) return <T>Your draft is the same as this milestone.</T>;
+    if (!milestone.canRestore) {
+      return (
+        <T>
+          The Part Studio has changed in Onshape since this milestone, so you can look at it but not
+          go back to it.
+        </T>
+      );
+    }
+    if (isLocked) return <T>You can go back once your changes are through in Onshape.</T>;
+    return gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
+  };
+  const goBack = async (revision: number) => {
+    if (going) return;
+    setGoing(true);
+    const result = await restore({ environmentId, input: { threadId, milestoneId, revision } });
+    setGoing(false);
+    // With a lost connection, the draft says whether it went back.
+    if (result._tag === "Success" || isAtomCommandOutcomeUnknown(result)) return props.onClose();
+    setError(squashAtomCommandFailure(result));
+  };
+
+  return (
+    <section
+      aria-label={gt`${{ name }} compared with now`}
+      className="flex min-h-32 flex-col gap-1.5 px-1 *:shrink-0"
+    >
+      <h3 className="truncate font-medium">{gt`${{ name }} compared with now`}</h3>
+      <p className="text-muted-foreground">
+        <T>The model does not show this milestone.</T>{" "}
+        {milestone.author === "agent"
+          ? gt`Saved by an agent ${{ time: time ?? "" }}.`
+          : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
+        {text()}
+      </p>
+      {content.error === null ? null : (
+        <p role="alert" className="text-destructive-foreground">
+          {cadFailureText(content.failure, messages)}
+        </p>
+      )}
+      {changes === null || changes.length === 0 || content.data === null ? null : (
+        <div className="flex min-h-0 flex-col shrink!">
+          <CadChangeList operations={changes} baseFeatures={content.data.workingFeatures} />
+        </div>
+      )}
+      <Failure error={error} />
+      {/* In reach also where the window is too low for the rest, which then scrolls. */}
+      <div className="sticky bottom-0 flex gap-1.5 bg-background">
+        {draft === null ||
+        !milestone.canRestore ||
+        changes === null ||
+        changes.length === 0 ? null : (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={isLocked}
+            // Not disabled by its own request, which would take the keyboard's focus away.
+            aria-disabled={going}
+            onClick={() => void goBack(draft.revision)}
+          >
+            <span className="max-w-50 truncate">{gt`Continue from ${{ name }}`}</span>
+          </Button>
+        )}
+        <Button size="xs" variant="ghost-muted" onClick={props.onClose}>
+          <T>Close</T>
+        </Button>
+      </div>
+    </section>
+  );
+}
