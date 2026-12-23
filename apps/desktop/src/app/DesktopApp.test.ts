@@ -44,6 +44,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
+import * as OnshapeProfile from "../onshape/OnshapeProfile.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
@@ -173,6 +174,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             },
           }),
           FileSystem.layerNoop({}),
+          Layer.mock(OnshapeProfile.OnshapeProfile, {}),
           Layer.mock(NetService.NetService, {}),
           Path.layer,
           Layer.succeed(

@@ -24,6 +24,8 @@ export const OnshapeCall = Schema.Union([
     route: Schema.Literal("read"),
     accountId: Schema.optionalKey(OnshapeUserId),
     method: Schema.Literal("GET"),
+    /** Asks for the body as `bytes`, in this format. Absent, it arrives parsed, as `body`. */
+    accept: Schema.optionalKey(Schema.Literals(["application/json", "model/gltf-binary"])),
   }),
   /** The one read that Onshape takes as a POST: evaluating FeatureScript, which cannot change the model. */
   Schema.Struct({
@@ -57,12 +59,17 @@ export const OnshapeResponse = Schema.Struct({
   }),
   /** Parsed JSON, absent when empty. Not validated here: tessellation bodies are too large to walk twice. */
   body: Schema.optionalKey(Schema.Unknown),
+  /** Set instead of `body` for a 2xx answer to a call with `accept`. */
+  bytes: Schema.optionalKey(Schema.Uint8Array),
 });
 export type OnshapeResponse = typeof OnshapeResponse.Type;
 
 /** Signed out is an ordinary state to show, not an error. */
 export const OnshapeSession = Schema.Union([
-  Schema.TaggedStruct("signed-out", {}),
+  Schema.TaggedStruct("signed-out", {
+    /** Onshape ended a sign-in that was in use or saved. Absent when the user signed out or never signed in. */
+    ended: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.TaggedStruct("signed-in", { accountId: OnshapeUserId, name: Schema.String }),
 ]);
 export type OnshapeSession = typeof OnshapeSession.Type;
@@ -85,8 +92,11 @@ export class OnshapeWrongAccountError extends Schema.TaggedError<OnshapeWrongAcc
   }
 }
 
-/** Onshape refused to serve us; `limited` is a 402 or 429. Stop calling it until the user acts:
- * `retryAfterSeconds` is there to show them, not to retry on. */
+/**
+ * Onshape refused to serve us; `limited` is a 402 or 429. Stop calling it until the user acts:
+ * `retryAfterSeconds` is there to show them, not to retry on. With it, only this endpoint is limited.
+ * Without it, the desktop app sends nothing more until the user opens Onshape.
+ */
 export class OnshapeBlockedError extends Schema.TaggedError<OnshapeBlockedError>()(
   "OnshapeBlockedError",
   {
@@ -123,11 +133,22 @@ export class OnshapeUnavailableError extends Schema.TaggedError<OnshapeUnavailab
   }
 }
 
+/** The answer is over the size this app can handle. Asking again will not help; asking for less might. */
+export class OnshapeTooLargeError extends Schema.TaggedError<OnshapeTooLargeError>()(
+  "OnshapeTooLargeError",
+  { limitBytes: Schema.Int },
+) {
+  override get message() {
+    return `Onshape sent more than ${Math.floor(this.limitBytes / 1024 ** 2)} MB for this model, which is too large to load.`;
+  }
+}
+
 export const OnshapeError = Schema.Union([
   OnshapeSignedOutError,
   OnshapeWrongAccountError,
   OnshapeBlockedError,
   OnshapeVersionMismatchError,
   OnshapeUnavailableError,
+  OnshapeTooLargeError,
 ]);
 export type OnshapeError = typeof OnshapeError.Type;

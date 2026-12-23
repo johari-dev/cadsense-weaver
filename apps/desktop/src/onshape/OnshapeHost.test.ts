@@ -1,0 +1,484 @@
+// oxlint-disable effecttsgo/node-builtin-import -- starts Electron processes and prepares their folders
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
+
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+// @ts-expect-error -- a build script without types
+import { ensureElectronRuntime } from "../../scripts/ensure-electron-runtime.mjs";
+import type { Observed } from "./testing/harness.ts";
+
+// Each run is a real Electron with the real modules, a local TLS stand-in for cad.onshape.com, and a
+// server process on the other end of the pipes. They guard against a preview tab reaching the profile,
+// anything but the listed reads leaving the app, answers passing for another user's, and a saved
+// sign-in that is readable, outlives its session, or is lost while offline.
+
+const run = NodeUtil.promisify(NodeChildProcess.execFile);
+const folders: Array<string> = [];
+const logs: Array<string> = [];
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as NodeNet.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+
+/** A user's computer: one browser profile, and one Onshape that remembers its sign-ins. */
+const makeComputer = async () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onshape-host-"));
+  folders.push(folder);
+  const [key, cert] = [NodePath.join(folder, "key.pem"), NodePath.join(folder, "cert.pem")];
+  await run("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+    "-days",
+    "2",
+    "-subj",
+    "/CN=cad.onshape.com",
+    "-keyout",
+    key,
+    "-out",
+    cert,
+  ]);
+  /** Starts the app, plays the scenarios in order, and quits it. */
+  return async <Name extends keyof Observed>(
+    scenarios: ReadonlyArray<Name>,
+    args: ReadonlyArray<string> = [],
+  ): Promise<Pick<Observed, Name>> => {
+    const port = await freePort();
+    const output = NodePath.join(folder, "observed.json");
+    const { stdout, stderr } = await run(
+      ensureElectronRuntime(),
+      [
+        // CI machines have no display and do not allow the Chromium sandbox's user namespaces.
+        "--ozone-platform=headless",
+        "--no-sandbox",
+        "--disable-gpu",
+        `--user-data-dir=${NodePath.join(folder, "profile")}`,
+        // Every host is the stand-in, so nothing can reach the network.
+        `--host-resolver-rules=MAP * 127.0.0.1:${port}`,
+        "--ignore-certificate-errors",
+        NodePath.join(import.meta.dirname, "testing/harness.ts"),
+        `--folder=${folder}`,
+        `--port=${port}`,
+        `--output=${output}`,
+        `--scenario=${scenarios.join(",")}`,
+        ...args,
+      ],
+      { maxBuffer: 64 * 1024 * 1024 },
+    );
+    const observed = JSON.parse(NodeFS.readFileSync(output, "utf8"));
+    logs.push(stdout, stderr, observed.serverOutput);
+    return observed;
+  };
+};
+
+const notSent = { error: "OnshapeUnavailableError", maybeSent: false };
+const maybeSent = { error: "OnshapeUnavailableError", maybeSent: true };
+const signedOut = { error: "OnshapeSignedOutError" };
+const ada = { _tag: "signed-in", accountId: "1".repeat(24), name: "ada" };
+const bob = { _tag: "signed-in", accountId: "2".repeat(24), name: "bob" };
+/** After its page was open, the app asks Onshape who is signed in, at a time of its own. */
+const isOtherRequest = ({ url }: { readonly url: string }) => url !== "/api/v17/users/sessioninfo";
+const answeredFor = (by: string) =>
+  expect.objectContaining({ status: 200, body: expect.objectContaining({ by }) });
+
+afterAll(() => {
+  for (const folder of folders) NodeFS.rmSync(folder, { recursive: true, force: true });
+});
+
+// oxlint-disable-next-line t3code/no-global-process-runtime -- decides what to run, outside any Effect
+const platform = NodeOS.platform();
+
+// The stand-in needs a certificate, and Windows has no openssl to make one.
+describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
+  let seen: Pick<
+    Observed,
+    "signInAndRead" | "refusedCalls" | "evaluate" | "largeBody" | "isolation" | "answers"
+  >;
+  let later: Pick<
+    Observed,
+    "restart" | "accountChanges" | "offlineStart" | "checks" | "signOut" | "startSignedOut"
+  >;
+  let withoutKeyring: Pick<Observed, "noKeyring">;
+  let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
+  let switchedAndClosed: Observed["accountSwitch"];
+
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server thirteen times
+  beforeAll(async () => {
+    const [computer, bare, family] = await Promise.all([
+      makeComputer(),
+      makeComputer(),
+      makeComputer(),
+    ]);
+    // Each call after the first on a computer is the same one after quitting and starting the app again.
+    const runShared = async () => {
+      await family(["signInAndRead"]);
+      return {
+        ...(await family(["twoChecks"])),
+        ...(await family(["otherUser"])),
+        ...(await family(["accountSwitch"])),
+        // That ended the sign-in, so this starts signed out, and signs in as ada.
+        ...(await family(["challenged"])),
+      };
+    };
+    [seen, withoutKeyring, shared] = await Promise.all([
+      computer([
+        "signInAndRead",
+        "refusedCalls",
+        "evaluate",
+        "largeBody",
+        "isolation",
+        // Last, since it makes the app stop calling.
+        "answers",
+      ]),
+      bare(["noKeyring"], ["--keyring=none", "--password-store=basic"]),
+      runShared(),
+    ]);
+    // Signed in as ada from here on, so first back to bob.
+    await family(["otherUser"]);
+    switchedAndClosed = (await family(["accountSwitch"], ["--close=yes"])).accountSwitch;
+    later = {
+      ...(await computer(["restart", "accountChanges"])),
+      ...(await computer(["offlineStart", "checks"])),
+      ...(await computer(["signOut"])),
+      ...(await computer(["startSignedOut"])),
+    };
+  }, 180_000);
+
+  describe("isolation", () => {
+    it("gives a preview tab's debugger nothing outside its own tab", () => {
+      expect(seen.isolation.secretsLearned).toEqual([]);
+      expect(seen.isolation.victim).toBe("https://cad.onshape.com/private-page");
+      // What still works acts on the tab itself, or answers from the relay without asking Chromium.
+      const own = ["Storage.getCookies", "Network.getAllCookies", "Network.getCookies"];
+      const relayed = [
+        "Target.getTargets",
+        "Target.getTargetInfo",
+        "Target.attachToBrowserTarget",
+        "Target.setDiscoverTargets",
+        "Target.getBrowserContexts",
+        "Browser.setDownloadBehavior",
+      ];
+      const allowed = (sessions: ReadonlyArray<string>, methods: ReadonlyArray<string>) =>
+        sessions.flatMap((session) =>
+          [...methods, "Target.setAutoAttach"].map((method) => `${session} ${method}`),
+        );
+      expect(seen.isolation.worked.toSorted()).toEqual(
+        [
+          ...allowed(["root", "browser"], relayed),
+          ...allowed(["page", "extraPage", "frame"], own),
+        ].toSorted(),
+      );
+    });
+
+    it("keeps the tab off Chromium's own pages, which show every profile", () => {
+      expect(seen.isolation.internalPages).toEqual([]);
+      expect(seen.isolation.visits).toBe(3);
+      // The PDF viewer cannot take a tab or popup there either, but still follows links to the web.
+      expect(seen.isolation.fromPdf).toEqual({
+        internal: Array.from({ length: 3 }, () => "chrome-error://chromewebdata/"),
+        web: ["https://other.example/linked", "https://other.example/moved"],
+      });
+    });
+
+    it("never loads such a page, however the tab is sent there", () => {
+      expect(seen.isolation.forced).toEqual({
+        asked: true,
+        ranOnPage: false,
+        inHistory: 0,
+        atOtherSite: 0,
+      });
+    });
+
+    it("still opens DevTools for a tab, but not in it", () => {
+      expect(seen.isolation.devTools).toEqual({
+        opens: true,
+        inTab: "chrome-error://chromewebdata/",
+      });
+    });
+
+    it("tells the agent about a crashed page without failing itself", () => {
+      expect(seen.isolation.crash).toEqual({ heard: true, uncaught: [] });
+    });
+
+    it("keeps webviews and preview settings out of the profile", () => {
+      expect(seen.isolation).toMatchObject({
+        partitionIsKnown: true,
+        previewPartition: false,
+        guest: { outcome: 0, sent: [] },
+        tabSentCookie: false,
+        stillSignedIn: true,
+      });
+    });
+
+    it("leaves an ordinary tab and its cross-site frames working", () => {
+      expect(seen.isolation.normalTab).toEqual({ page: 2, frame: "other.example" });
+    });
+  });
+
+  describe("reads", () => {
+    it("sends a listed read with the profile's sign-in and an encoded query", () => {
+      const { outcome, sent } = seen.signInAndRead.ordinary;
+      expect(outcome).toMatchObject({
+        status: 200,
+        headers: { "x-api-version": "v17" },
+        body: { by: "ada" },
+      });
+      expect(sent.filter(isOtherRequest)).toEqual([
+        {
+          method: "GET",
+          host: "cad.onshape.com",
+          url: expect.stringMatching(/features\?a%26b=c%2F\.\.%2Fd%3F%23$/),
+          signedIn: true,
+        },
+      ]);
+    });
+
+    it("sends nothing that is not on the list, whoever asks", () => {
+      const { raw, paths, methods, postElsewhere, apply, wrongAccount, sent } = seen.refusedCalls;
+      expect(sent.filter(isOtherRequest)).toEqual([]);
+      for (const event of raw) {
+        expect(event).toMatchObject({
+          type: "error",
+          error: { _tag: "OnshapeUnavailableError", maybeSent: false },
+        });
+      }
+      for (const answer of [...paths, ...methods, ...postElsewhere, apply]) {
+        expect(answer).toEqual(notSent);
+      }
+      expect(wrongAccount).toEqual({
+        error: "OnshapeWrongAccountError",
+        expected: bob.accountId,
+        actual: ada.accountId,
+      });
+    });
+
+    it("evaluates FeatureScript as Onshape's pages do, and survives its refusal", () => {
+      expect(seen.evaluate).toMatchObject({
+        answer: { status: 200, body: { result: 1 } },
+        received: { type: "application/json", token: "x" },
+        refused: maybeSent,
+        next: { status: 200 },
+        saved: true,
+      });
+    });
+
+    it("turns Onshape's answers into the contract's answers and errors", () => {
+      const versionError = { error: "OnshapeVersionMismatchError", expected: "v17" };
+      expect(seen.answers).toMatchObject({
+        forbidden: { status: 403, body: { message: "No access" } },
+        missing: { status: 404 },
+        badRequestPage: { status: 400 },
+        serverError: maybeSent,
+        otherVersion: { ...versionError, actual: "v18" },
+        noVersion: { ...versionError, actual: "unknown" },
+        brokenJson: maybeSent,
+        cutOff: maybeSent,
+      });
+    });
+
+    it("never follows a redirect", () => {
+      expect(seen.answers["redirectElsewhere"]).toEqual({ ...maybeSent, sent: 1 });
+      expect(seen.answers["redirectWithin"]).toEqual({ ...maybeSent, sent: 1 });
+    });
+
+    it("stops after a limit or a block", () => {
+      const limited = { error: "OnshapeBlockedError", reason: "limited" };
+      const blocked = { error: "OnshapeBlockedError", reason: "blocked" };
+      expect(seen.answers).toMatchObject({
+        lastOfEndpoint: { status: 200 },
+        afterLastOfEndpoint: { ...limited, sent: 0 },
+        otherEndpoint: { status: 200 },
+        limited: { ...limited, retryAfterSeconds: 1 },
+        whileLimited: { outcome: limited, sent: [] },
+        otherWhileLimited: { status: 200 },
+        afterLimit: { status: 200 },
+        outOfCalls: limited,
+        whileOutOfCalls: { outcome: limited, sent: [] },
+        challenged: blocked,
+        whileBlocked: { outcome: blocked, sent: [] },
+        afterUserActed: { status: 200 },
+      });
+    });
+
+    it("counts an endpoint as used up on an error answer too, and drops a huge refusal's text", () => {
+      const limited = { error: "OnshapeBlockedError", reason: "limited" };
+      expect(later.checks.usedUp).toMatchObject([maybeSent, { outcome: limited, sent: [] }]);
+      expect(later.checks.hugeRefusal).toEqual({ status: 404, headers: expect.anything() });
+    });
+
+    it("passes large and binary bodies through unchanged without holding up other calls", () => {
+      expect(seen.largeBody).toMatchObject({
+        intact: true,
+        order: ["small", "large"],
+        tooLarge: { error: "OnshapeTooLargeError", limitBytes: 64 * 1024 * 1024 },
+        unparsed: {
+          json: true,
+          longBytes: 142 * 1024 * 1024 + 2,
+          keys: ["status", "headers", "bytes"],
+          accept: "model/gltf-binary",
+          binary: true,
+          refused: { status: 404, body: { message: "No model" } },
+        },
+      });
+    });
+  });
+
+  describe("sign-in", () => {
+    it("signs in on Onshape's page, which cannot leave Onshape", () => {
+      const { before, confined, after, reopened } = seen.signInAndRead;
+      expect(before).toEqual({ sessions: [{ _tag: "signed-out" }], read: signedOut });
+      expect(confined).toMatchObject({
+        popup: true,
+        permission: "denied",
+        leaves: { outcome: "https://cad.onshape.com/signin" },
+      });
+      expect(confined.leaves.sent.filter(({ host }) => host !== "cad.onshape.com")).toEqual([]);
+      expect(after).toMatchObject({
+        signedIn: true,
+        windows: 0,
+        sessions: [{ _tag: "signed-out" }, ada],
+      });
+      expect(reopened).toBe(true);
+    });
+
+    it("saves only the sign-in cookie, once, for this user alone", () => {
+      const { after, savedOnce } = seen.signInAndRead;
+      expect(after.cookies).toEqual(["XSRF-TOKEN", "_u", "on"]);
+      expect(after.savedCookie).toEqual({
+        value: expect.stringMatching(/^secret/),
+        domain: ".onshape.com",
+      });
+      expect(after.savedMode).toBe(0o600);
+      expect(savedOnce).toBe(true);
+    });
+
+    // Only Linux can be without a system key.
+    it.skipIf(platform !== "linux")("saves nothing when the system has no real encryption", () => {
+      expect(withoutKeyring.noKeyring).toMatchObject({
+        backend: "basic_text",
+        signedIn: true,
+        saved: false,
+        read: answeredFor("ada"),
+      });
+    });
+
+    it("stays signed in after the app restarts, and after its server does", () => {
+      expect(later.restart).toMatchObject({
+        first: { outcome: answeredFor("ada") },
+        sessions: [ada],
+        newServer: { abandoned: "disconnected", sessions: [ada], read: answeredFor("ada") },
+        saved: true,
+      });
+    });
+
+    it("ends when Onshape rejects it, and keeps old answers away from the next user", () => {
+      expect(later.accountChanges).toMatchObject({
+        ended: signedOut,
+        afterEnd: {
+          sessions: [ada, { _tag: "signed-out", ended: true }],
+          saved: false,
+          cookies: false,
+          next: { outcome: signedOut, sent: [] },
+        },
+        signedIn: true,
+        late: { refusal: signedOut, answer: maybeSent },
+        bob: answeredFor("bob"),
+        ada: { error: "OnshapeWrongAccountError" },
+        sessions: [ada, { _tag: "signed-out", ended: true }, bob],
+        saved: true,
+      });
+    });
+
+    it("keeps the saved sign-in as it was while offline, and uses it once back online", () => {
+      expect(later.offlineStart).toMatchObject({
+        sessionsWhileOffline: [{ _tag: "signed-out" }],
+        offline: notSent,
+        signedIn: true,
+        online: answeredFor("bob"),
+        sessions: [{ _tag: "signed-out" }, bob],
+        savedUnchanged: true,
+      });
+    });
+
+    it("asks again who signed in when the user returns to the page after a challenge", () => {
+      expect(shared.challenged).toEqual({
+        whileStopped: signedOut,
+        openedAgain: true,
+        signedIn: true,
+      });
+    });
+
+    it("believes the check that succeeds when two run at once", () => {
+      expect(shared.twoChecks).toEqual({ read: answeredFor("ada"), sessions: [ada] });
+    });
+
+    it("saves a new user's sign-in over one that could not be confirmed", () => {
+      expect(shared.otherUser).toMatchObject({ signedIn: true, read: answeredFor("bob") });
+      // The next start.
+      expect(shared.accountSwitch.before).toEqual(answeredFor("bob"));
+    });
+
+    it("notices a change of account on Onshape's own page before answering", () => {
+      expect(shared.accountSwitch.after).toEqual(signedOut);
+      // Also when the page was closed before the read.
+      expect(switchedAndClosed).toEqual({ before: answeredFor("bob"), after: signedOut });
+    });
+
+    it("keeps the sign-in when Onshape's answer about it makes no sense", () => {
+      expect(later.checks.confused).toMatchObject({
+        read: maybeSent,
+        next: answeredFor("bob"),
+        saved: true,
+        sessions: [{ _tag: "signed-out" }, bob],
+      });
+    });
+
+    it("removes everything on sign-out, also after a restart", () => {
+      expect(later.signOut).toEqual({
+        prompt: true,
+        refused: expect.objectContaining({ error: expect.any(String) }),
+        saved: false,
+        cookies: [],
+        pageOpen: false,
+        read: signedOut,
+        sessions: [bob, { _tag: "signed-out" }],
+      });
+      expect(later.startSignedOut).toEqual({
+        sessions: [{ _tag: "signed-out" }],
+        answer: signedOut,
+        requests: 0,
+      });
+    });
+
+    it("never writes the cookie to disk itself", () => {
+      const files = folders.flatMap((folder) =>
+        NodeFS.readdirSync(NodePath.join(folder, "profile"), {
+          recursive: true,
+          withFileTypes: true,
+        })
+          .filter((entry) => entry.isFile())
+          .map((entry) => NodePath.join(entry.parentPath, entry.name)),
+      );
+      expect(files.length).toBeGreaterThan(10);
+      expect(files.filter((file) => NodeFS.readFileSync(file).includes("secret"))).toEqual([]);
+    });
+
+    it("keeps the cookie and the user's email out of the logs", () => {
+      expect(logs.join("\n")).toContain("Onshape call failed");
+      expect(logs.join("\n")).not.toMatch(/secret|private@example\.com/);
+    });
+  });
+});

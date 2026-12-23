@@ -4082,6 +4082,7 @@
   "041b87d934c17361": "Onshape is limiting requests. Try again later.",
   "4576155d41be55a0": ["Onshape is limiting requests. Try again in ", ["minutes"], " min."],
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
+  "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver could not reach Onshape. Check your connection.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "4f612bf1873cfdc6": "Retrying…",

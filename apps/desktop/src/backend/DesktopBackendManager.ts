@@ -35,6 +35,7 @@ import {
 import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as OnshapeHost from "../onshape/OnshapeHost.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
@@ -182,6 +183,7 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly desktopTelemetryStream: Stream.Stream<Uint8Array>;
   readonly desktopBrowserStream?: Stream.Stream<Uint8Array>;
   readonly onDesktopBrowserCommand?: (line: string) => Effect.Effect<void>;
+  readonly connectOnshape?: OnshapeHost.OnshapeHost["Service"]["connect"];
   readonly onDesktopTelemetryControl?: (
     message: DesktopTelemetryControlMessageValue,
   ) => Effect.Effect<void>;
@@ -412,6 +414,16 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   if (options.bootstrap.desktopBrowserControlFd !== undefined) {
     additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
   }
+  const onshapeFd = options.bootstrap.desktopOnshapeFd;
+  const onshapeControlFd = options.bootstrap.desktopOnshapeControlFd;
+  const onshape =
+    onshapeFd !== undefined && onshapeControlFd !== undefined && options.connectOnshape
+      ? { ...(yield* options.connectOnshape), fd: onshapeFd, controlFd: onshapeControlFd }
+      : undefined;
+  if (onshape !== undefined) {
+    additionalFds[`fd${onshape.fd}`] = { type: "input", stream: onshape.events };
+    additionalFds[`fd${onshape.controlFd}`] = { type: "output" };
+  }
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
     env: options.env,
@@ -496,6 +508,21 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.catchCause((cause) =>
         logBackendProcessWarning("desktop browser command stream stopped", {
           fd: browserFd,
+          cause: Cause.pretty(cause),
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+  if (onshape !== undefined) {
+    yield* handle.getOutputFd(onshape.controlFd).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.length > 0),
+      Stream.runForEach(onshape.handleCommandLine),
+      Effect.catchCause((cause) =>
+        logBackendProcessWarning("Onshape command stream stopped", {
+          fd: onshape.controlFd,
           cause: Cause.pretty(cause),
         }),
       ),
@@ -619,6 +646,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   | DesktopObservability.DesktopBackendOutputLogFactory
   | DesktopTelemetryPublisher.DesktopTelemetryPublisher
   | DesktopBrowserHost.DesktopBrowserHost
+  | OnshapeHost.OnshapeHost
   | Scope.Scope
 > {
   const parentScope = yield* Scope.Scope;
@@ -627,6 +655,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  const onshapeHost = yield* OnshapeHost.OnshapeHost;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
@@ -852,6 +881,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             desktopTelemetryStream: desktopTelemetryPublisher.encoded,
             desktopBrowserStream: desktopBrowserHost.events,
             onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
+            connectOnshape: onshapeHost.connect,
             onDesktopTelemetryControl: (message) =>
               desktopTelemetryPublisher.handleControlForSource(spec.id, message),
             onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {

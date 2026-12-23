@@ -20,6 +20,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
+import { isTabPage } from "./tabPages.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:cadsense-weaver-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -96,6 +97,19 @@ export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string):
     `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
   );
 
+/**
+ * Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a page whose
+ * workers disagree with it fails Turnstile (600010), so a session override can't do this. The app
+ * window's session follows the fallback too, so it is pinned first.
+ */
+export const presentAsChrome = (): void => {
+  const nativeUserAgent = app.userAgentFallback;
+  const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
+  if (previewUserAgent === nativeUserAgent) return;
+  session.defaultSession.setUserAgent(nativeUserAgent);
+  app.userAgentFallback = previewUserAgent;
+};
+
 const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
   try {
     const { protocol, hostname } = new URL(rawUrl);
@@ -111,6 +125,21 @@ const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
     return false;
   }
 };
+
+/** Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them. */
+export const withNavigationClientHints = (
+  {
+    url,
+    resourceType,
+    requestHeaders,
+  }: Pick<Electron.OnBeforeSendHeadersListenerDetails, "url" | "resourceType" | "requestHeaders">,
+  clientHints: Record<string, string>,
+): Record<string, string> =>
+  (resourceType === "mainFrame" || resourceType === "subFrame") &&
+  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
+  isPotentiallyTrustworthy(url)
+    ? { ...requestHeaders, ...clientHints }
+    : requestHeaders;
 
 const MAX_PROMPT_URL_LENGTH = 300;
 
@@ -706,15 +735,7 @@ ${{ url: truncateForPrompt(url) }}`),
       if (existing) return Effect.succeed([existing, sessions] as const);
       return Effect.try({
         try: () => {
-          // Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a
-          // page whose workers disagree with it fails Turnstile (600010), so a session override can't
-          // do this. The app window's session follows the fallback too, so it is pinned first.
-          const nativeUserAgent = app.userAgentFallback;
-          const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
-          if (previewUserAgent !== nativeUserAgent) {
-            session.defaultSession.setUserAgent(nativeUserAgent);
-            app.userAgentFallback = previewUserAgent;
-          }
+          presentAsChrome();
           const browserSession = session.fromPartition(partition);
           // Each session has its own dictionaries; the app window's follow the OS the same way.
           if (platform !== "darwin") {
@@ -922,20 +943,22 @@ ${{ url: truncateForPrompt(url) }}`),
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );
+          browserSession.webRequest.onBeforeRequest(
+            { urls: ["<all_urls>"], types: ["mainFrame"] },
+            ({ url, webContents }, callback) => {
+              // A tab's DevTools window opens in the tab's own session.
+              const isDevTools =
+                webContents?.getType() === "remote" && url.startsWith("devtools://");
+              callback({ cancel: !isTabPage(url) && !isDevTools });
+            },
+          );
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
           const electronUserAgent = session.defaultSession.getUserAgent();
-          // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
           browserSession.webRequest.onBeforeSendHeaders(
             { urls: ["http://*/*", "https://*/*"] },
-            ({ url, resourceType, requestHeaders }, callback) => {
-              let next = requestHeaders;
-              if (
-                (resourceType === "mainFrame" || resourceType === "subFrame") &&
-                !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-                isPotentiallyTrustworthy(url)
-              ) {
-                next = { ...next, ...clientHints };
-              }
+            (details, callback) => {
+              const { url, requestHeaders } = details;
+              let next = withNavigationClientHints(details, clientHints);
               if (isGoogleSignInUrl(url)) {
                 const name = Object.keys(next).find((key) => key.toLowerCase() === "user-agent");
                 if (name !== undefined) next = { ...next, [name]: electronUserAgent };

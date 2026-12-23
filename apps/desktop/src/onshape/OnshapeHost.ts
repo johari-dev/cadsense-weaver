@@ -1,0 +1,188 @@
+/** Answers the server's calls to Onshape. This is the one place that picks a route. */
+import {
+  DesktopOnshapeCommand,
+  DesktopOnshapeEvent,
+  type OnshapeCall,
+  type OnshapeError,
+  type OnshapeResponse,
+  OnshapeSignedOutError,
+  OnshapeWrongAccountError,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as OnshapeProfile from "./OnshapeProfile.ts";
+import {
+  endpointOf,
+  isServerRead,
+  limitBytes,
+  MAX_REFUSAL_BYTES,
+  type OnshapeAnswer,
+  unavailable,
+} from "./onshapeReads.ts";
+
+type ApplyCall = Extract<OnshapeCall, { readonly route: "apply" }>;
+
+/** Bodies travel in pieces this long, so a large answer cannot hold up a small one. */
+const PIECE_BYTES = 48 * 1024;
+/** Pieces waiting for the server. Reading from Onshape pauses while it is full. */
+const OUTBOX_SIZE = 8;
+/** Tessellating a large Part Studio can take Onshape a while. */
+const CALL_TIMEOUT = "3 minutes";
+
+const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopOnshapeCommand));
+const decodeId = Schema.decodeUnknownOption(
+  Schema.fromJsonString(DesktopOnshapeCommand.mapFields(({ id }) => ({ id }))),
+);
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(DesktopOnshapeEvent));
+
+const pieces = function* (bytes: Uint8Array) {
+  for (let start = 0; start < bytes.length; start += PIECE_BYTES) {
+    yield Buffer.from(bytes.subarray(start, start + PIECE_BYTES)).toString("base64");
+  }
+};
+
+export interface OnshapeConnection {
+  readonly events: Stream.Stream<Uint8Array>;
+  readonly handleCommandLine: (line: string) => Effect.Effect<void>;
+}
+
+export class OnshapeHost extends Context.Service<
+  OnshapeHost,
+  {
+    /** One server's connection. Closing its scope drops the calls that server was waiting for. */
+    readonly connect: Effect.Effect<OnshapeConnection, never, Scope.Scope>;
+  }
+>()("@t3tools/desktop/onshape/OnshapeHost") {}
+
+const make = Effect.gen(function* () {
+  const profile = yield* OnshapeProfile.OnshapeProfile;
+
+  /** The apply route, on the sign-in's own session. Its module replaces this. */
+  const apply = (
+    _session: Electron.Session,
+    _call: ApplyCall,
+  ): Effect.Effect<OnshapeResponse, OnshapeError> =>
+    unavailable(false, "Applying changes is not available yet.");
+
+  const send = (
+    session: Electron.Session,
+    call: OnshapeCall,
+  ): Effect.Effect<OnshapeAnswer, OnshapeError> => {
+    if (call.route === "apply") {
+      return profile.guard(endpointOf(call), apply(session, call)).pipe(
+        Effect.map(({ body, ...answer }) => ({
+          ...answer,
+          bytes:
+            body === undefined
+              ? Stream.empty
+              : Stream.encodeText(Stream.succeed(JSON.stringify(body))),
+        })),
+      );
+    }
+    return profile.read(session, call);
+  };
+
+  /** Asking who is signed in may have been sent. The call itself was not. */
+  const couldNotAsk = {
+    OnshapeUnavailableError: () => unavailable(false, "Onshape did not say who is signed in."),
+  };
+
+  const connect = Effect.gen(function* () {
+    const scope = yield* Scope.Scope;
+    const outbox = yield* Queue.bounded<DesktopOnshapeEvent>(OUTBOX_SIZE);
+    yield* profile.changes.pipe(
+      Stream.runForEach((session) => Queue.offer(outbox, { type: "session", session })),
+      Effect.forkScoped,
+    );
+
+    const answer = Effect.fn("OnshapeHost.answer")(function* (
+      { id, call, maxBytes }: DesktopOnshapeCommand,
+      onSend: () => void,
+    ) {
+      if (call.route === "read" && !isServerRead(call)) {
+        return yield* unavailable(false, "This path is not one the app reads.");
+      }
+      const signIn = yield* profile.signedIn.pipe(Effect.catchTags(couldNotAsk));
+      if (call.accountId !== undefined && call.accountId !== signIn.accountId) {
+        return yield* new OnshapeWrongAccountError({
+          expected: call.accountId,
+          actual: signIn.accountId,
+        });
+      }
+      // Checked after taking the session, so this call stays with this sign-in if another follows.
+      const { session } = yield* profile.current;
+      const isStillSignedIn = profile.confirmCurrent(signIn);
+      if (!(yield* Effect.catchTags(isStillSignedIn, couldNotAsk))) {
+        return yield* new OnshapeSignedOutError();
+      }
+      onSend();
+      const { bytes, ...response } = yield* send(session, call).pipe(
+        Effect.catchTags({
+          OnshapeSignedOutError: Effect.fnUntraced(function* (error) {
+            yield* profile.recheck(signIn);
+            if (!(yield* profile.isCurrent(signIn))) return yield* error;
+            return yield* unavailable(true, "Onshape refused the call but not the sign-in.");
+          }),
+        }),
+      );
+      const refused = response.status >= 400;
+      yield* limitBytes(bytes, refused ? MAX_REFUSAL_BYTES : maxBytes).pipe(
+        Stream.flatMap((part) => Stream.fromIterable(pieces(part))),
+        Stream.runForEach((base64) => Queue.offer(outbox, { type: "body", id, base64 })),
+        // A refusal without its whole message is still an answer.
+        Effect.catchTags({
+          OnshapeTooLargeError: (error) => (refused ? Effect.void : Effect.fail(error)),
+        }),
+      );
+      const stillSignedIn = yield* isStillSignedIn.pipe(Effect.orElseSucceed(() => false));
+      if (!stillSignedIn) {
+        return yield* unavailable(true, "The Onshape sign-in changed during this call.");
+      }
+      yield* Queue.offer(outbox, { type: "response", id, ...response });
+    });
+
+    return {
+      events: Stream.fromQueue(outbox).pipe(
+        Stream.mapEffect((event) => Effect.orDie(encodeEvent(event))),
+        Stream.map((line) => `${line}\n`),
+        Stream.encodeText,
+      ),
+      handleCommandLine: (line) => {
+        const command = decodeCommand(line);
+        const id = decodeId(line);
+        if (Option.isNone(id)) return Effect.logWarning("Ignored an unreadable Onshape command.");
+        let maybeSent = false;
+        return (
+          Option.isSome(command)
+            ? answer(command.value, () => {
+                maybeSent = true;
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: CALL_TIMEOUT,
+                  orElse: () => unavailable(maybeSent, "Onshape took too long to answer."),
+                }),
+                Effect.catchDefect((cause) =>
+                  unavailable(maybeSent, "The call failed unexpectedly.", cause),
+                ),
+              )
+            : unavailable(false, "The call is not valid.")
+        ).pipe(
+          Effect.catch((error) => Queue.offer(outbox, { type: "error", id: id.value.id, error })),
+          Effect.forkIn(scope),
+          Effect.asVoid,
+        );
+      },
+    } satisfies OnshapeConnection;
+  });
+
+  return OnshapeHost.of({ connect });
+});
+
+export const layer = Layer.effect(OnshapeHost, make);

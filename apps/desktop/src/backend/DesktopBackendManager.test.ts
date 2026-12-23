@@ -31,6 +31,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as OnshapeHost from "../onshape/OnshapeHost.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 
 const decodeDesktopBackendBootstrap = Schema.decodeEffect(
@@ -156,6 +157,7 @@ function makeTestInstance(input: MakeInstanceInput) {
       ...input.desktopTelemetryPublisher,
     }),
     DesktopBrowserHost.layer,
+    Layer.mock(OnshapeHost.OnshapeHost)({}),
   );
 
   const instance = DesktopBackendManager.makeBackendInstance({

@@ -761,9 +761,21 @@ describe("DesktopWindow", () => {
             return yield* Effect.die("will-attach-webview listener was not registered");
           }
           const webPreferences: Electron.WebPreferences = { preload: "/repo/elsewhere/other.cjs" };
-          willAttachWebview({ preventDefault: () => {} }, webPreferences, {
-            partition: "persist:cadsense-weaver-preview-test",
-          });
+          const attach = (src: string, preferences: Electron.WebPreferences = {}) => {
+            const params = { partition: "persist:cadsense-weaver-preview-test", src };
+            willAttachWebview({ preventDefault: () => {} }, preferences, params);
+            return params.src;
+          };
+          assert.equal(attach("https://example.com/a", webPreferences), "https://example.com/a");
+          assert.equal(attach("about:blank"), "about:blank");
+          for (const src of [
+            "chrome://tracing/",
+            " CHROME:tracing",
+            "view-source:http://a/",
+            "file:///a",
+          ]) {
+            assert.equal(attach(src), "about:blank");
+          }
 
           assert.deepEqual(webPreferences.additionalArguments, expected);
           assert.isTrue(webPreferences.contextIsolation);
