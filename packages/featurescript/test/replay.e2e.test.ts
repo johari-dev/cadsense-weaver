@@ -2285,6 +2285,275 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ).toMatch(/what Slot_2 split/);
   });
 
+  it("finds what std says a query does, where it's easy to find less", () => {
+    /** What the bodies left weigh in once `query`'s are deleted. */
+    const without = (features: readonly FeatureJson[], query: string) => {
+      const result = replay([
+        ...features,
+        feature("Drop_1", "deleteBodies", [written("entities", query)]),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes.map((volume) => Math.round(volume)).toSorted((a, b) => a - b);
+    };
+    const bodyOf = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
+    const join = (id: string, ...parts: string[]) =>
+      feature(id, "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written("tools", `qUnion([${parts.map(bodyOf).join(", ")}])`),
+      ]);
+
+    // The first of an intersection is the first of what it was given first.
+    const two = [
+      rectangle("A_1", TOP, [0, 0], [10, 10]),
+      extrude("A_2", regionsOf("A_1"), "10 mm", "NEW"),
+      rectangle("B_1", TOP, [20, 0], [40, 10]),
+      extrude("B_2", regionsOf("B_1"), "10 mm", "NEW"),
+    ];
+    const first = (...ids: string[]) =>
+      `qNthElement(qIntersection([qUnion([${ids.map(bodyOf).join(", ")}]), qAllSolidBodies()]), 0)`;
+    expect(without(two, first("B_2", "A_2"))).toEqual([1000]);
+    expect(without(two, first("A_2", "B_2"))).toEqual([2000]);
+
+    // One small block inside a large one leaves nothing to see of itself, but was joined into it.
+    const nested = [
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "2 mm"),
+      ]),
+      sketch("In_1", made("DUMMY", "FACE", "Up_1/planeOp"), [
+        circle("hidden", [5, 5], 2),
+        circle("out", [30, 5], 2),
+      ]),
+      extrude("In_2", regionsOf("In_1"), "20 mm", "NEW"),
+      rectangle("Out_1", TOP, [0, 0], [10, 10]),
+      extrude("Out_2", regionsOf("Out_1"), "30 mm", "NEW"),
+      rectangle("Far_1", TOP, [25, 0], [35, 10]),
+      extrude("Far_2", regionsOf("Far_1"), "10 mm", "NEW"),
+      join("Join_1", "In_2", "Out_2", "Far_2"),
+    ];
+    for (const id of ["Join_1", "In_2"]) expect(without(nested, bodyOf(id))).toEqual([]);
+    expect(without(nested, bodyOf("Out_2"))).toEqual([Math.round(1000 + Math.PI * 4 * 12)]);
+
+    // A bar across a fork's two prongs, all inside a larger block: what the three share comes in two
+    // pieces, and each is a part of all three.
+    const corners = [
+      [0, 0],
+      [30, 0],
+      [30, 30],
+      [20, 30],
+      [20, 10],
+      [10, 10],
+      [10, 30],
+      [0, 30],
+    ] as const;
+    const fork = [
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "2 mm"),
+      ]),
+      sketch(
+        "Fork_1",
+        made("DUMMY", "FACE", "Up_1/planeOp"),
+        corners.map((from, i) => line(`f${i}`, [...from], [...corners[(i + 1) % corners.length]!])),
+      ),
+      extrude("Fork_2", regionsOf("Fork_1"), "5 mm", "NEW"),
+      rectangle("Bar_1", TOP, [-5, 15], [35, 25]),
+      extrude("Bar_2", regionsOf("Bar_1"), "9 mm", "NEW"),
+      rectangle("Case_1", TOP, [-10, -10], [40, 40]),
+      extrude("Case_2", regionsOf("Case_1"), "12 mm", "NEW"),
+    ];
+    for (const order of [
+      ["Fork_2", "Bar_2", "Case_2"],
+      ["Case_2", "Fork_2", "Bar_2"],
+    ]) {
+      const met = feature("Meet_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "INTERSECTION"),
+        written("tools", `qUnion([${order.map(bodyOf).join(", ")}])`),
+      ]);
+      expect(replay([...fork, met]).volumes.map((volume) => Math.round(volume))).toEqual([
+        500, 500,
+      ]);
+      for (const id of ["Meet_1", ...order])
+        expect(without([...fork, met], bodyOf(id)), id).toEqual([]);
+    }
+
+    /** The volume once the flat faces `query` finds have moved out by a millimeter, or why not. */
+    const grown = (features: readonly FeatureJson[], query: string) => {
+      const result = replay([
+        ...features,
+        feature("Move_1", "moveFace", [
+          choice("moveFaceType", "MoveFaceType", "OFFSET"),
+          written("moveFaces", query),
+          amount("offsetDistance", "1 mm"),
+          flag("oppositeDirection", false),
+        ]),
+      ]);
+      return result.last.status === "OK" ? result.volumes[0] : why(result);
+    };
+    const facesOfFeature = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.FACE)`;
+    const top = 'qCapEntity(makeId("Block_2"), CapType.END, EntityType.FACE)';
+    const studded = [
+      ...block,
+      sketch(
+        "Stud_1",
+        made("CAP_FACE", "FACE", "Block_2/opExtrude", { ...sides("Block_1"), isStart: false }),
+        [circle("stud", [20, 10], 4)],
+      ),
+      extrude("Stud_2", regionsOf("Stud_1"), "6 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    // A round edge has no corner, so nothing meets at one: next to the top there are its four sides.
+    const cornered = `qGeometry(qAdjacent(qUnion([${top}, ${facesOfFeature("Stud_2")}]), AdjacencyType.VERTEX, EntityType.FACE), GeometryType.PLANE)`;
+    expect(grown(studded, cornered)).toBeCloseTo(42 * 22 * 10 + Math.PI * 16 * 6, 6);
+    const round = [
+      sketch("Rod_1", TOP, [circle("rod", [0, 0], 5)]),
+      extrude("Rod_2", regionsOf("Rod_1"), "10 mm", "NEW"),
+    ];
+    expect(
+      grown(round, `qAdjacent(${facesOfFeature("Rod_2")}, AdjacencyType.VERTEX, EntityType.FACE)`),
+    ).toMatch(/finds nothing/);
+
+    // The first of what comes in no particular order, unless there's only one or it's a list.
+    expect(grown(block, `qNthElement(${facesOfFeature("Block_2")}, 0)`)).toMatch(/order arbitrary/);
+    expect(grown(block, `qNthElement(${top}, 0)`)).toBeCloseTo(40 * 20 * 11, 6);
+    const bottom = top.replace("END", "START");
+    expect(grown(block, `qNthElement(qUnion([${bottom}, ${top}]), 1)`)).toBeCloseTo(
+      40 * 20 * 11,
+      6,
+    );
+
+    // The edges around a face, with a hole in it and without.
+    const around = (features: readonly FeatureJson[]) => {
+      const result = replay([...features, rounded("Round_1", "1 mm", `qLoopEdges(${top})`)]);
+      return result.last.status === "OK" ? result.volumes[0]! : why(result);
+    };
+    expect(around(block)).toBeLessThan(40 * 20 * 10);
+    expect(around(studded)).toMatch(/a face's holes/);
+    // Not hidden by a part whose faces, all of them, leave no edge around them.
+    const spare = [
+      rectangle("Spare_1", TOP, [60, 0], [70, 10]),
+      extrude("Spare_2", regionsOf("Spare_1"), "10 mm", "NEW"),
+    ];
+    const both = `qLoopEdges(qUnion([${top}, ${facesOfFeature("Spare_2")}]))`;
+    expect(why(replay([...studded, ...spare, rounded("Round_1", "1 mm", both)]))).toMatch(
+      /a face's holes/,
+    );
+    // Nor by a second face that meets the first at a corner only: two steps of a cube at one height.
+    const upward = (id: string, depth: string) =>
+      set(
+        extrude(id, regionsOf(id.replace("_2", "_1")), depth, "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Cube_2/opExtrude", sides("Cube_1")),
+        ]),
+        flag("oppositeDirection", false),
+      );
+    const lifted = (id: string, z: number) => [
+      feature(`${id}_0`, "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", `${z} mm`),
+      ]),
+    ];
+    const step = (
+      id: string,
+      z: number,
+      from: readonly [number, number],
+      to: readonly [number, number],
+    ) => [
+      ...lifted(id, z),
+      rectangle(`${id}_1`, made("DUMMY", "FACE", `${id}_0/planeOp`), from, to),
+      upward(`${id}_2`, "20 mm"),
+    ];
+    const stairs = [
+      rectangle("Cube_1", TOP, [0, 0], [20, 20]),
+      extrude("Cube_2", regionsOf("Cube_1"), "20 mm", "NEW"),
+      ...step("Right", 10, [10, 0], [20, 10]),
+      ...step("Left", 10, [0, 10], [10, 20]),
+      ...step("Low", 5, [0, 0], [10, 10]),
+    ];
+    const at = (x: number, y: number) =>
+      `qContainsPoint(qOwnedByBody(qAllSolidBodies(), EntityType.FACE), vector(${x}, ${y}, 10) * millimeter)`;
+    const outline = rounded(
+      "Round_1",
+      "0.5 mm",
+      `qLoopEdges(qUnion([${at(11, 1)}, ${at(1, 19)}]))`,
+    );
+    const pierced = [
+      ...stairs,
+      sketch("Hole_1", TOP, [circle("hole", [15, 5], 2)]),
+      upward("Hole_2", "30 mm"),
+    ];
+    expect(replay(pierced).last.status, why(replay(pierced))).toBe("OK");
+    expect(replay(pierced).volumes[0]).toBeCloseTo(8000 - 1000 - 1000 - 1500 - Math.PI * 4 * 10, 6);
+    expect(why(replay([...pierced, outline]))).toMatch(/a face's holes/);
+    expect(why(replay([...stairs, outline]))).not.toMatch(/a face's holes/);
+
+    // Nor by a round hole in a round face that touch where both circles start.
+    const disc = (x: number) => [
+      sketch("Disc_1", TOP, [circle("disc", [0, 0], 10)]),
+      extrude("Disc_2", regionsOf("Disc_1"), "10 mm", "NEW"),
+      sketch("Peg_1", TOP, [circle("peg", [x, 0], 5)]),
+      extrude("Peg_2", regionsOf("Peg_1"), "15 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Disc_2/opExtrude", from(curve("Disc_1", "disc"))),
+      ]),
+    ];
+    const discTop = 'qCapEntity(makeId("Disc_2"), CapType.END, EntityType.FACE)';
+    const walls = `qGeometry(qAdjacent(qLoopEdges(${discTop}), AdjacencyType.EDGE, EntityType.FACE), GeometryType.CYLINDER)`;
+    for (const x of [5, 4, -5]) expect(grown(disc(x), walls), `${x}`).toMatch(/a face's holes/);
+    expect(grown(disc(5).slice(0, 2), walls)).toBeCloseTo(Math.PI * 121 * 10, 6);
+
+    // Copies joined into one: a face that runs on from the first cube to the second is both's.
+    const cubes = [
+      rectangle("Cube_1", TOP, [0, 0], [10, 10]),
+      extrude("Cube_2", regionsOf("Cube_1"), "10 mm", "NEW"),
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", bodyOf("Cube_2")),
+        written("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+        amount("distance", "6 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+      ]),
+      join("Join_1", "Cube_2", "Row_1"),
+    ];
+    const copy = grown(cubes, 'qPatternInstances(makeId("Row_1"), "1", EntityType.FACE)');
+    expect(copy).toBe(grown(cubes, facesOfFeature("Row_1")));
+    // All but the first cube's own end move: 17 long, 12 wide and 12 high.
+    expect(copy).toBeCloseTo(17 * 12 * 12, 6);
+
+    // A flat tip that reaches past the block by a hundredth of a millimeter isn't inside its bottom.
+    const tip = (reach: number) =>
+      replay([
+        ...block,
+        sketch("Tip_1", TOP, [
+          line("a", [40 + reach, 10], [25, 15]),
+          line("b", [25, 15], [10, 10]),
+          line("c", [10, 10], [25, 5]),
+          line("d", [25, 5], [40 + reach, 10]),
+        ]),
+        extrude("Tip_2", regionsOf("Tip_1"), "5 mm", "ADD", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+      ]);
+    const bottoms = (result: ReturnType<typeof replay>) => {
+      expect(result.last.status, why(result)).toBe("OK");
+      return [...result.run.geometry!.entities.values()].filter(
+        ({ type, bodyType, cap, createdBy, alsoCreatedBy }) =>
+          type === "FACE" &&
+          bodyType === "SOLID" &&
+          cap === "START" &&
+          [createdBy, ...(alsoCreatedBy ?? [])].some(([feature]) => feature === "Tip_2"),
+      ).length;
+    };
+    expect(bottoms(tip(0.01))).toBe(1);
+    expect(bottoms(tip(-1))).toBe(0);
+  });
+
   it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {
     const body = (id: string, sketchId: string) =>
       made("SWEPT_BODY", "BODY", `${id}/opExtrude`, sides(sketchId));
@@ -2392,6 +2661,91 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const apart = [...block, ...pocket("Old_1", [5, 10]), ...pocket("Wide_1", [15, 25])];
     expect(facesOf(replay(apart), "Wide_1_2")).toBe(5);
     expect(why(replay([...apart, plane("Wide_1_2")]))).not.toMatch(/isn't known/);
+
+    // So it is when a Boolean feature cuts with a part that stays.
+    const bars = (id: string, [x1, x2]: readonly [number, number]) => [
+      ...pocket("Old_1", [5, 15]),
+      feature("Up_2", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "6 mm"),
+      ]),
+      rectangle(`${id}_1`, made("DUMMY", "FACE", "Up_2/planeOp"), [x1, 5], [x2, 15]),
+      extrude(`${id}_2`, regionsOf(`${id}_1`), "20 mm", "NEW"),
+      feature("Cut_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", `qCreatedBy(makeId("${id}_2"), EntityType.BODY)`),
+        written("targets", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        flag("keepTools", true),
+      ]),
+    ];
+    const kept = replay([...block, ...bars("Bar_1", [15, 25])]);
+    expect(kept.last.status, why(kept)).toBe("OK");
+    expect(kept.volumes.toSorted((a, b) => a - b)).toEqual([
+      expect.closeTo(2000, 6),
+      expect.closeTo(8000 - 800, 6),
+    ]);
+    for (const id of ["Cut_1", "Bar_1_2"])
+      expect(why(replay([...block, ...bars("Bar_1", [15, 25]), plane(id)]))).toMatch(
+        new RegExp(`what ${id} split, ran on from`),
+      );
+
+    // Two blocks joined into a third while they stay: that body may count as theirs.
+    const besides = [
+      ...block,
+      rectangle("Side_1", TOP, [30, 5], [60, 15]),
+      extrude("Side_2", regionsOf("Side_1"), "10 mm", "NEW"),
+      feature("Join_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written(
+          "tools",
+          'qUnion([qCreatedBy(makeId("Block_2"), EntityType.BODY), qCreatedBy(makeId("Side_2"), EntityType.BODY)])',
+        ),
+        flag("keepTools", true),
+      ]),
+    ];
+    expect(replay(besides).last.status, why(replay(besides))).toBe("OK");
+    const dropping = (query: string) =>
+      feature("Drop_1", "deleteBodies", [written("entities", query)]);
+    expect(
+      why(replay([...besides, dropping('qCreatedBy(makeId("Side_2"), EntityType.BODY)')])),
+    ).toMatch(/what Side_2 split/);
+
+    // A pocket up to the end of a block, where another block stands: only the first one is cut.
+    const beside = replay([
+      ...block,
+      rectangle("Next_1", TOP, [40, 0], [60, 20]),
+      extrude("Next_2", regionsOf("Next_1"), "10 mm", "NEW"),
+      rectangle("Slot_1", cap("Block_2", "Block_1"), [30, 5], [40, 15]),
+      feature("Slot_2", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "REMOVE"),
+        regionsOf("Slot_1"),
+        choice("endBound", "BoundingType", "BLIND"),
+        flag("oppositeDirection", true),
+        amount("depth", "4 mm"),
+        flag("defaultScope", true),
+      ]),
+    ]);
+    expect(facesOf(beside, "Slot_2")).toBe(4);
+    const solids = [...beside.run.geometry!.entities.values()].filter(
+      ({ bodyType }) => bodyType === "SOLID",
+    );
+    for (const [type, count] of [
+      ["FACE", 6],
+      ["EDGE", 12],
+      ["VERTEX", 8],
+    ] as const)
+      expect(
+        solids.filter((entity) => entity.type === type && entity.createdBy[0] === "Next_2"),
+      ).toHaveLength(count);
+    // The face it runs up to isn't the slot's, and neither is it a doubtful one.
+    expect(
+      solids.some(
+        ({ createdBy, maybeCreatedBy }) =>
+          createdBy[0] === "Next_2" && maybeCreatedBy !== undefined,
+      ),
+    ).toBe(false);
 
     // A bar right through a block splits its own sides and edges, which are its own either way.
     const barred = replay([

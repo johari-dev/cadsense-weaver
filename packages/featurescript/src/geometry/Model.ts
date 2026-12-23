@@ -6,8 +6,10 @@ import {
   planeFacing,
   seamEdges,
   ShapeSet,
+  runOn,
   subShapes,
   surfaceKind,
+  toList,
   type Oc,
   type Shape,
 } from "./occt.ts";
@@ -140,20 +142,22 @@ export interface GeometryState {
 }
 
 /** A flat face's normal, out of its solid; null for any other face. */
-function flatNormal(oc: Oc, face: Shape): readonly [number, number, number] | null {
+/** The direction a flat face faces, or null for any other face. */
+export function flatNormal(oc: Oc, face: Shape): readonly [number, number, number] | null {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
   if (surfaceKind(surface) !== "Plane") return null;
   const [x, y, z] = planeFacing(surface.Plane());
   return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
 }
 
-/** Whether a flat face lies in another, larger one of the same plane. */
+/** Whether a flat face lies in another, larger one of the same plane, without anything left over. */
 function liesWithin(oc: Oc, face: Shape, other: Shape): boolean {
   const [area, larger] = [areaOf(oc, face), areaOf(oc, other)];
   if (area >= larger * (1 - 1e-9)) return false;
-  const shared = subShapes(oc, commonOf(oc, face, other).Shape(), "FACE");
-  const covered = shared.reduce((sum, piece) => sum + areaOf(oc, piece), 0);
-  return covered >= area * (1 - 1e-6);
+  const rest = new oc.BRepAlgoAPI_Cut();
+  rest.SetArguments(toList(oc, [face]));
+  rest.SetTools(toList(oc, [other]));
+  return !runOn(oc, rest).HasErrors() && subShapes(oc, rest.Shape(), "FACE").length === 0;
 }
 
 const areaOf = (oc: Oc, face: Shape): number => {
@@ -526,6 +530,19 @@ export function replaceBodies(
     if (pieces[index] || bodies.some((body) => ownedElsewhere(body, index))) continue;
     for (const body of bodies) sourceBodies[index]!.add(body);
   }
+  // What bodies share is part of every one of them, whichever of their faces are left on it.
+  if (replacement.boolean === "common" && !pieces.some(Boolean))
+    for (const set of sourceBodies) for (const body of replacement.keepIds) set.add(body);
+  // A body that lies inside another leaves nothing of its own on their union, but it's in there.
+  if (replacement.boolean === "join")
+    for (const body of replacement.keepIds) {
+      const shape = state.entities.get(body)?.shape;
+      if (!shape || sourceBodies.some((set) => set.has(body))) continue;
+      const index = replacement.results.findIndex(
+        (result) => subShapes(oc, commonOf(oc, result.shape, shape).Shape(), "SOLID").length > 0,
+      );
+      if (index >= 0) sourceBodies[index]!.add(body);
+    }
   /**
    * Every source's attributes, each once: what a merged entity carries. A name several sources set
    * keeps the primary entity's value, and so does an unnamed attribute's type, one per entity
@@ -582,6 +599,7 @@ export function replaceBodies(
     const maybeCreatedBy = [
       ...[...sources, ...tools].flatMap((source) => source.maybeCreatedBy ?? []),
       ...tools.flatMap((tool) => [tool.createdBy, ...(tool.alsoCreatedBy ?? [])]),
+      ...(sources.length && tools.length ? [replacement.createdBy] : []),
       ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
         ? [replacement.createdBy]
         : []),
@@ -748,7 +766,7 @@ export function replaceBodies(
       // A split piece carries its body's attributes, kept id or not (attributes.fs).
       attributes:
         sources.length > 1
-          ? mergedAttributes(sources, keptEntity?.attributes ?? [])
+          ? mergedAttributes(byPrimary(sources).slice(1), byPrimary(sources)[0]!.attributes)
           : ((keptEntity ?? sources[0])?.attributes ?? []),
       properties: keptEntity?.properties ?? NO_PROPERTIES,
       order: keptEntity?.order ?? next,
@@ -850,6 +868,45 @@ export function replaceBodies(
       }
   });
   return { state: { entities, next, lineage, continued, origins: madeAs }, ids };
+}
+
+/**
+ * Marks what a boolean may count as made by `makers` (see `Entity.maybeCreatedBy`): the faces, edges
+ * and vertices of the bodies `into` that one of `parts` ended up on. For parts `replaceBodies`
+ * doesn't know about, because their bodies stay or never were any.
+ */
+export function mayHaveMade(
+  oc: Oc,
+  state: GeometryState,
+  into: ReadonlySet<string>,
+  parts: readonly { readonly shape: Shape; readonly makers: readonly (readonly string[])[] }[],
+  boolean: {
+    readonly kind: "join" | "cut" | "common";
+    readonly onto: (shape: Shape) => readonly Shape[];
+  },
+): GeometryState {
+  const marks = new ShapeSet<{ shape: Shape; makers: readonly (readonly string[])[] }[]>(oc);
+  for (const part of parts)
+    for (const image of boolean.onto(part.shape))
+      marks.set(image, [...(marks.get(image) ?? []), part]);
+  const marked: [string, Entity][] = [];
+  for (const entity of state.entities.values()) {
+    if (!into.has(entity.body) || entity.type === "BODY") continue;
+    const own = entity.type === "FACE" ? flatNormal(oc, entity.shape) : null;
+    // A cut's walls and floor face the other way from the tool's.
+    const fits = ({ shape }: { shape: Shape }) => {
+      const normal = own && flatNormal(oc, shape);
+      if (!own || !normal) return true;
+      const along = own[0] * normal[0] + own[1] * normal[1] + own[2] * normal[2] > 0;
+      return along === (boolean.kind !== "cut");
+    };
+    const makers = (marks.get(entity.shape) ?? []).filter(fits).flatMap((part) => part.makers);
+    if (makers.length === 0) continue;
+    const all = [...(entity.maybeCreatedBy ?? []), ...makers];
+    const unique = new Map(all.map((maker) => [maker.join("."), maker]));
+    marked.push([entity.id, { ...entity, maybeCreatedBy: [...unique.values()] }]);
+  }
+  return marked.length ? { ...state, entities: new Map([...state.entities, ...marked]) } : state;
 }
 
 /** A copy of `state` with `update` applied to the entities in `ids`, e.g. to set attributes. */

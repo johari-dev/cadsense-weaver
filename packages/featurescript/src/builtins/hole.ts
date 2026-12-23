@@ -2,6 +2,7 @@ import {
   addBodies,
   historyOf,
   nameTopology,
+  mayHaveMade,
   replaceBodies,
   type Entity,
   type TopologyName,
@@ -663,7 +664,7 @@ export const HOLE_BUILTINS = {
       shape: requireValid(call, oc, shape, "HOLE_CUT_FAIL"),
       from,
     }));
-    model.geometry = replaceBodies(oc, model.geometry, {
+    const replaced = replaceBodies(oc, model.geometry, {
       consumed: cut.cut,
       keepIds: cut.cut,
       results: pieces.map((piece) => ({ ...piece, bodyType: "SOLID" as const })),
@@ -671,7 +672,19 @@ export const HOLE_BUILTINS = {
       history,
       historyFor,
       createdBy: idOf(id),
-    }).state;
+    });
+    // Where a hole runs on from what was there, like a deeper one in an older one's place.
+    model.geometry = mayHaveMade(
+      oc,
+      replaced.state,
+      new Set([...replaced.ids, ...cut.against]),
+      tools.flatMap(({ tool }) =>
+        (["FACE", "EDGE", "VERTEX"] as const).flatMap((kind) =>
+          subShapes(oc, tool.solid, kind).map((shape) => ({ shape, makers: [idOf(id)] })),
+        ),
+      ),
+      { kind: "cut", onto: cut.onto },
+    );
     // Hole faces and profiles carry their names into the targets, except where they merged into a
     // target's own face (a cap lying on the part's top face is still the part's top face).
     const inResult = new ShapeSet<true>(oc);
