@@ -23,6 +23,7 @@ const EXPORT_WORKSPACES = [
   "apps/web",
   "packages/client-runtime",
   "packages/contracts",
+  "packages/featurescript",
   "packages/effect-acp",
   "packages/effect-codex-app-server",
   "packages/shared",

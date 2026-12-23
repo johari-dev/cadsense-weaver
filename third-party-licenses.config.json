@@ -82,6 +82,14 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["server"],
+      "license": "MIT",
+      "name": "FeatureScript Standard Library",
+      "version": "3095",
+      "sourceUrl": "https://github.com/h0witzer/Onshape-Standard-Library-Mirror-2-Electric-Boogaloo",
+      "noticeFile": "packages/featurescript/std/LICENSE.txt"
     }
   ],
   "packageOverrides": [
@@ -340,6 +348,18 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
+    },
+    {
+      "name": "replicad-opencascadejs",
+      "version": "1.1.0",
+      "sourceUrl": "https://github.com/sgenoud/replicad",
+      "generatedNotice": {
+        "licenseId": "LGPL-2.1-only",
+        "preamble": [
+          "A WebAssembly build of Open CASCADE Technology (https://github.com/Open-Cascade-SAS/OCCT), which is\nlicensed under the GNU Lesser General Public License version 2.1 with this additional exception:",
+          "Open CASCADE exception (version 1.0) to GNU LGPL version 2.1.\n\nThe object code (i.e. not a source) form of a \"work that uses the Library\"\ncan incorporate material from a header file that is part of the Library.\nAs a special exception to the GNU Lesser General Public License version 2.1,\nyou may distribute such object code incorporating material from header files\nprovided with the Open CASCADE Technology libraries (including code of CDL\ngeneric classes) under terms of your choice, provided that you give\nprominent notice in supporting documentation to this code that it makes use\nof or is based on facilities provided by the Open CASCADE Technology software."
+        ]
+      }
     }
   ]
 }

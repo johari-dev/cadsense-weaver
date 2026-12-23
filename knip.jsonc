@@ -68,6 +68,10 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/featurescript": {
+      // Command-line tools run by hand.
+      "entry": ["scripts/*.ts"],
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
