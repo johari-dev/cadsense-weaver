@@ -63,8 +63,7 @@ construction point body, one vertex) under `makeId("Origin")`, and the Front, To
 `qOrigin`, `qDefaultBodies` and `qCreatedBy(makeId("Top"), EntityType.FACE)` find them.
 
 They're construction geometry: not solids, not drawn, not counted in a preview's solids, volumes or
-created faces, and not picked by the panel (its face query filters construction out). They do count
-in `qEverything`: an empty context holds 32 entities (4 bodies, 3 faces, 12 edges, 13 vertices), and
+created faces. They do count in `qEverything`: an empty context holds 32 entities (4 bodies, 3 faces, 12 edges, 13 vertices), and
 `qBodyType(qEverything(EntityType.BODY), BodyType.SHEET)` includes the three planes, as in Onshape
 (std's `mateConnector.fs` filters them out with `qConstructionFilter`). A runtime without a geometry
 kernel creates none.
@@ -107,7 +106,8 @@ Sources: [Lexical conventions](https://cad.onshape.com/FsDoc/tokens.html),
   `document/version/element`) bring in icons, images and other documents' code. They can't be
   fetched locally, so they load as unavailable modules: annotations that use them (icons) are
   skipped, and a name or type that may have come from one fails where it's used, naming the element.
-- Any other import path is a file in the workspace, relative to the importing file:
+- Any other import path is a file, relative to the importing file, read through the `readModule`
+  callback the runtime is created with (the preview CLI passes none, so it only finds its own steps):
   `import(path : "wire-run.fs", version : "")` in `wiring/robot.fs` loads `wiring/wire-run.fs`. The
   version is ignored. Onshape has no such paths; a script pasted into Onshape imports by element id.
 - `x->f(a)` is `f(x, a)`; `f` must be an identifier. `x[]` reads a box. `x?.y`, `x?[i]` and `a ?? b`
@@ -127,7 +127,7 @@ Written before the tests. Each one names the test that guards it.
 ### Lexer and parser
 
 1. **A valid construct is rejected.** Std uses syntax we didn't anticipate. Guard: every vendored std
-   file parses with zero diagnostics (`std.parse.test.ts`).
+   file parses with zero diagnostics (`src/syntax/std.test.ts`).
 2. **Invalid code is accepted.** A missing `;`, an unbalanced brace, or a stray token parses anyway.
    Guard: `test/broken/*.fs`, each with an expected `line:column` and code.
 3. **Wrong tree, no error.** Precedence or associativity mistakes (`-x^2`, `a ~ b + c`, `x is T && y`,
@@ -472,9 +472,9 @@ To confirm against Onshape:
 - `getProperty` inside a custom feature raises an error rather than returning undefined.
 - A wire or point body (a mate connector) keeps its id through `opTransform`, carried by its edges
   or vertices since it has no faces.
-- `qClosestTo` returns every entity within `TOLERANCE.zeroLength` (1e-8 m) of the nearest. The file
-  panel uses it for picked faces, because a click lands on the tessellation, which can sit tens of
-  microns off a curved face, beyond `qContainsPoint`'s 1e-7 m.
+- `qClosestTo` returns every entity within `TOLERANCE.zeroLength` (1e-8 m) of the nearest. It
+  suits picked faces, because a click lands on the tessellation, which can sit tens of microns
+  off a curved face, beyond `qContainsPoint`'s 1e-7 m.
 - The default planes are made with `meter` (0.15 m squares). Onshape passes the document's default
   length unit, so an inch document gets 6 in squares (`PLANE_SIZE_BOUNDS[inch]`). Only the
   displayed size differs; nothing here depends on it except `evArea` of a plane.

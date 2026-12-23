@@ -2865,9 +2865,12 @@ describe("sketch points as axes", () => {
         'setVariable(context, "axis", concatenateArrays([axis.origin / millimeter, axis.direction]));',
         'hole(context, id + "hole", { "locations" : qCreatedBy(id + "sketch", EntityType.VERTEX), "scope" : qCreatedBy(id + "block", EntityType.BODY), "style" : HoleStyle.SIMPLE, "endStyle" : HoleEndStyle.THROUGH, "holeDiameter" : 6 * millimeter });',
         'setVariable(context, "volume", evVolume(context, { "entities" : qCreatedBy(id + "block", EntityType.BODY) }) / millimeter ^ 3);',
+        // The hole's wall belongs to the block's body; the block itself made only planar faces.
+        'setVariable(context, "radius", evSurfaceDefinition(context, { "face" : qGeometry(qOwnedByBody(qCreatedBy(id + "block", EntityType.BODY), EntityType.FACE), GeometryType.CYLINDER) }).radius / millimeter);',
       ].join("\n"),
     );
     expect(r.status, r.fault ?? r.exceptions).toBe("OK");
+    expect(r.number("radius")).toBeCloseTo(3, 9);
     close(r.vector("axis"), [20, 15, 10, 0, 0, 1]);
     expect(r.number("volume")).toBeCloseTo(12000 - Math.PI * 9 * 10, 6);
   });
