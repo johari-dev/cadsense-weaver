@@ -439,17 +439,25 @@ const startWorld = Effect.fn("startWorld")(function* (
       const source = { ...draft.manifest.source, microversionId: onshape.main().microversion };
       draft = { ...draft, manifest: { ...draft.manifest, source } };
     },
-    /** As if the last sync had read a list without ids. */
-    forgetIds: () => {
+    /** A sync that reads a list without ids, and so does not see what others pointed elsewhere. */
+    syncKeepingIds: () => {
+      const { baseFeatures } = draft;
+      importMain(draft.revision + 1);
+      draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
+    },
+    /** As if the last sync had read a list without ids, and could fill in all but those of `only`. */
+    forgetIds: (only?: string) => {
       const baseFeatures = draft.baseFeatures.map((one) =>
-        decodeFeature(
-          JSON.parse(
-            JSON.stringify(one).replaceAll(
-              /"deterministicIds":\[[^\]]*\]/g,
-              '"deterministicIds":[]',
+        only !== undefined && one.featureId !== only
+          ? one
+          : decodeFeature(
+              JSON.parse(
+                JSON.stringify(one).replaceAll(
+                  /"deterministicIds":\[[^\]]*\]/g,
+                  '"deterministicIds":[]',
+                ),
+              ),
             ),
-          ),
-        ),
       );
       draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
     },
@@ -1292,6 +1300,76 @@ const projecting = (ids: ReadonlyArray<string>) =>
       queries: ids.map((id) => ({ nodeId: `N${id}`, queryString: "", deterministicIds: [id] })),
     },
   ]);
+for (const act of ["adds a pick to", "deletes", "renames"] as const) {
+  scenario(
+    `L1 L2 a sync without ids did not see that someone pointed a sketch elsewhere, and the draft ${act} it`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.edit(onshape.mainId, "points the sketch elsewhere", (features) =>
+          features.map((one) =>
+            one.featureId === "Drawn" ? { ...projecting(["JTHEIRS"]), name: one.name } : one,
+          ),
+        );
+        // The sync keeps the ids it knew, and takes main's new version for its own.
+        world.syncKeepingIds();
+        world.change(
+          act === "deletes"
+            ? remove("Drawn")
+            : (features) =>
+                features.map((one) => {
+                  if (one.featureId !== "Drawn") return one;
+                  if (act === "renames") return { ...one, name: "Mine" };
+                  const added = '{"nodeId":"NNEW","queryString":"","deterministicIds":["JNEW"]}';
+                  const text = JSON.stringify(one).replace('"queries":[', `"queries":[${added},`);
+                  return decodeFeature(JSON.parse(text));
+                }),
+        );
+        if (act === "renames") {
+          // That is no conflict, and both changes stay.
+          assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+          const merged = JSON.stringify(onshape.main().studio.features);
+          assert.include(merged, "JTHEIRS");
+          return assert.include(merged, '"Mine"');
+        }
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "conflicted");
+        assert.include(JSON.stringify(onshape.main().studio.features), "JTHEIRS");
+        assert.isFalse(onshape.calls.some((call) => isUpdate(call) || isDeleteFeature(call)));
+      }),
+    [...plate, projecting(["JLIVE"])],
+  );
+}
+
+scenario(
+  "R15 L7 the synced copy lacks the ids of one feature only, and the draft adds a pick to it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds("Drawn");
+      world.change((features) =>
+        features.map((one) => {
+          if (one.featureId !== "Drawn") return one;
+          const added = '{"nodeId":"NNEW","queryString":"","deterministicIds":["JNEW"]}';
+          const text = JSON.stringify(one).replace('"queries":[', `"queries":[${added},`);
+          return decodeFeature(JSON.parse(text));
+        }),
+      );
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      const drawn = JSON.stringify(
+        onshape.main().studio.features.find(({ featureId }) => featureId === "Drawn"),
+      );
+      assert.include(drawn, "JNEW");
+      assert.include(drawn, "JLIVE", "the pick beside it is gone");
+      assert.strictEqual(onshape.calls.filter(isListRead).length, 3, "one more to read the ids");
+    }),
+  [
+    ...plate,
+    { ...projecting(["JELSE"]), name: "Else", featureId: OnshapeFeatureId.make("Else") },
+    projecting(["JLIVE"]),
+  ],
+);
+
 for (const isUnread of [false, true]) {
   scenario(
     `R15 the draft removes a dead pick and loses the live one beside it${isUnread ? ", synced without ids" : ""}`,
@@ -1313,7 +1391,11 @@ for (const isUnread of [false, true]) {
               : one,
           ),
         );
-        onshape.removeGeometry("JLIVE");
+        // Only now, or main's list would show it as lost before.
+        onshape.interfere({
+          on: isUpdate,
+          before: Effect.sync(() => onshape.removeGeometry("JLIVE")),
+        });
         yield* world.apply;
         const { state } = yield* world.settled;
         assert.strictEqual(state._tag, "failed", describeState(state));
@@ -1738,7 +1820,7 @@ const copyReference = (features: ReadonlyArray<OnshapeFeature>) =>
   );
 
 scenario(
-  "L7 a copied reference is refused without a read when the sync had ids",
+  "L7 a copied reference is refused when the sync had ids",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -1748,7 +1830,7 @@ scenario(
         _tag: "failed",
         failure: { _tag: "stopped", reason: "pick-missing" },
       });
-      assert.isFalse(onshape.calls.some(isListRead));
+      assert.isFalse(onshape.calls.some(isUpdate));
     }),
   [...plate, drawnSketch],
 );
@@ -1901,9 +1983,12 @@ scenario(
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(drawnWith("JB"));
+      const unread = Effect.sync(() => onshape.answerNextListUnread());
       // Twice, because the second read goes through recovery.
       for (let read = 0; read < 2; read += 1) {
-        onshape.answerNextListUnread();
+        // The first list of all is main's, before anything is sent.
+        if (read === 0) onshape.interfere({ on: isUpdate, after: unread });
+        else yield* unread;
         yield* world.apply;
         assert.deepEqual((yield* world.settled).state, {
           _tag: "failed",
@@ -5374,7 +5459,7 @@ for (const [where, query] of [
 }
 
 scenario(
-  "U1 a new constraint in an existing sketch costs no extra feature list",
+  "U1 a new constraint in an existing sketch costs one extra feature list",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -5388,7 +5473,7 @@ scenario(
       const before = onshape.calls.filter(isListRead).length;
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       assert.include(sketchInMain(world), '"another"');
-      assert.strictEqual(onshape.calls.filter(isListRead).length - before, 2);
+      assert.strictEqual(onshape.calls.filter(isListRead).length - before, 3);
     }),
   partBefore,
   everythingRebuilds,
