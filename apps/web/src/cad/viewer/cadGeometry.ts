@@ -1,6 +1,6 @@
 import type { CadMesh, CadModelHeader, CadPart } from "@t3tools/contracts";
 
-import { add, cross, dot, subtract } from "./cadCamera";
+import { add, cameraFrame, cross, dot, subtract } from "./cadCamera";
 import {
   CadViewerError,
   type CadCrossing,
@@ -8,6 +8,7 @@ import {
   type CadFound,
   type CadPick,
   type CadPickMode,
+  type CadSection,
   type Vec3,
 } from "./cadViewerTypes";
 
@@ -70,6 +71,15 @@ function describeModel(
 ) {
   const center = middle(header.bounds);
   const diagonal = Math.hypot(...subtract(header.bounds.max, header.bounds.min)) || 1;
+  const sizes = header.meshes.map(({ bounds }) => Math.hypot(...subtract(bounds.max, bounds.min)));
+  const level = (part: number) => (header.parts[part]!.color[3] < 255 ? 1 : 0);
+  const ranked = header.parts.map((_, part) => part);
+  ranked.sort(
+    (a, b) =>
+      level(a) - level(b) || sizes[header.parts[b]!.mesh]! - sizes[header.parts[a]!.mesh]! || a - b,
+  );
+  const cutRanks = new Uint32Array(ranked.length);
+  for (const [rank, part] of ranked.entries()) cutRanks[part] = rank;
   return {
     header,
     center,
@@ -88,6 +98,11 @@ function describeModel(
         new Set(faceColors.map(({ face }) => face)).size === header.meshes[mesh]!.faces.count;
       return (isPainted || color[3] === 0) && faceColors.every((paint) => paint.color[3] === 0);
     }),
+    /**
+     * Of parts that overlap where a section cuts them, the highest shows: a see-through one, which is
+     * drawn over the others, and otherwise the smallest.
+     */
+    cutRanks,
     // Built the first time a ray reaches a mesh.
     triangleBoxes: new Map<number, Float32Array>(),
     edgeBoxes: new Map<number, Float32Array>(),
@@ -106,6 +121,7 @@ export function sampleModel(): CadGeometry {
     mesh: 0,
     transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     color: [128, 128, 128, opacity],
+    isSolid: true,
     faceColors: [],
     faceIds: [""],
     faceFeatureIds: [[]],
@@ -161,15 +177,78 @@ const unrotate = ({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 => [
   m[8]! * x + m[9]! * y + m[10]! * z,
 ];
 
+/** The corners of a part's box. */
+function* boxCorners(geometry: CadGeometry, index: number, explode: number): Generator<Vec3> {
+  const part = geometry.header.parts[index]!;
+  const { min, max } = geometry.header.meshes[part.mesh]!.bounds;
+  for (const x of [min[0], max[0]])
+    for (const y of [min[1], max[1]])
+      for (const z of [min[2], max[2]])
+        yield add(place(part, [x, y, z]), geometry.explodeOffsets[index]!, explode);
+}
+
 /** Every corner of every part's box, for fitting the camera. */
 export function* partCorners(geometry: CadGeometry, explode: number): Generator<Vec3> {
-  for (const [index, part] of geometry.header.parts.entries()) {
-    const { min, max } = geometry.header.meshes[part.mesh]!.bounds;
-    for (const x of [min[0], max[0]])
-      for (const y of [min[1], max[1]])
-        for (const z of [min[2], max[2]])
-          yield add(place(part, [x, y, z]), geometry.explodeOffsets[index]!, explode);
+  for (const index of geometry.header.parts.keys()) yield* boxCorners(geometry, index, explode);
+}
+
+/** Whether a section shows the inside of a part as solid, in the part's own color. */
+export const hasCutFace = ({ isSolid, color }: CadPart) => isSolid === true && color[3] > 0;
+
+/** A part that a section goes through, and the rectangle on the plane around its cut face. */
+export interface CadCut {
+  readonly part: number;
+  /** Along the two axes of the plane: from, from, to, to. */
+  readonly area: readonly [number, number, number, number];
+}
+
+/**
+ * The parts that a section goes through, in layers. No rectangles overlap within a layer, and where
+ * two do overlap, the part that shows is in the later one.
+ */
+export function cutLayers(
+  geometry: CadGeometry,
+  explode: number,
+  { normal, offset }: CadSection,
+  wanted: (part: CadPart) => boolean,
+) {
+  const { right: across, up: along } = cameraFrame({
+    target: geometry.center,
+    azimuth: Math.atan2(normal[1], normal[0]),
+    elevation: Math.atan2(normal[2], Math.hypot(normal[0], normal[1])),
+    distance: 0,
+  });
+  const origin = add(geometry.center, normal, offset - dot(normal, geometry.center));
+  const cuts = geometry.header.parts.flatMap((part, index): Array<CadCut> => {
+    if (!hasCutFace(part) || !wanted(part)) return [];
+    const corners = [...boxCorners(geometry, index, explode)].map((at) => subtract(at, origin));
+    const reach = (axis: Vec3) => {
+      const values = corners.map((corner) => dot(corner, axis));
+      return [Math.min(...values), Math.max(...values)] as const;
+    };
+    const [below, above] = reach(normal);
+    if (below >= 0 || above <= 0) return [];
+    const [[left, right], [bottom, top]] = [reach(across), reach(along)];
+    return [{ part: index, area: [left, bottom, right, top] }];
+  });
+  cuts.sort((a, b) => geometry.cutRanks[a.part]! - geometry.cutRanks[b.part]!);
+  const layers: Array<Array<CadCut>> = [];
+  for (const cut of cuts) {
+    const [left, bottom, right, top] = cut.area;
+    // Rounding must not make neighbors overlap, or a stack of plates would take a layer for each.
+    const slack = (right - left + top - bottom) * 1e-4;
+    const below = layers.findLastIndex((layer) =>
+      layer.some(
+        ({ area }) =>
+          area[0] < right - slack &&
+          area[2] > left + slack &&
+          area[1] < top - slack &&
+          area[3] > bottom + slack,
+      ),
+    );
+    (layers[below + 1] ??= []).push(cut);
   }
+  return { origin, across, along, layers };
 }
 
 /** Where an entity's numbers are, from the start of the mesh's own run of indices or points. */
@@ -224,10 +303,12 @@ export function pickModel(
   view: {
     readonly mode: CadPickMode;
     readonly explode: number;
+    readonly section: CadSection | null;
     readonly edgeReach: number;
   },
 ): CadHit | null {
   const { parts, meshes } = geometry.header;
+  const { near, far } = uncut(ray, view.section);
 
   const local = (index: number, { origin, direction }: Ray): Ray => {
     const part = parts[index]!;
@@ -239,47 +320,76 @@ export function pickModel(
     };
   };
   const reach = view.mode === "geometry" ? view.edgeReach : 0;
-  /** The parts whose boxes a ray meets up to a depth, nearest first. `pad` grows them per unit of depth. */
-  const partsAlong = (along: Ray, to: number, pad: number) =>
+  /** The parts whose boxes a ray meets between two depths, nearest first. `pad` grows them per unit of depth. */
+  const partsAlong = (along: Ray, from: number, to: number, pad: number) =>
     parts
       .flatMap((part, index) => {
         const { min, max } = meshes[part.mesh]!.bounds;
         const { origin, direction } = local(index, along);
         const grown = pad * Math.hypot(...subtract(origin, middle({ min, max })));
-        const enter = enterBox([...min, ...max], 0, grown, origin, direction, to);
+        const enter = enterBox([...min, ...max], 0, grown, origin, direction, from, to);
         return enter === null ? [] : [{ index, enter, origin, direction }];
       })
       .sort((a, b) => a.enter - b.enter);
-  const firstSurface = (candidates: ReturnType<typeof partsAlong>, to: number) => {
+  const firstSurface = (candidates: ReturnType<typeof partsAlong>, from: number, to: number) => {
     let first: ({ part: number } & NonNullable<ReturnType<typeof hitMesh>>) | null = null;
     for (const { index, enter, origin, direction } of candidates) {
       if (first && enter > first.depth) break;
       if (geometry.invisible[index]) continue;
       const { mesh } = parts[index]!;
-      const hit = hitMesh(geometry, mesh, origin, direction, first?.depth ?? to);
+      const hit = hitMesh(geometry, mesh, origin, direction, from, first?.depth ?? to);
       if (hit) first = { part: index, ...hit };
     }
     return first;
   };
   // Grown by the edge reach, so an edge can be picked from just outside its part.
-  const candidates = partsAlong(ray, Infinity, reach);
-  const surface = firstSurface(candidates, Infinity);
+  const candidates = partsAlong(ray, 0, Infinity, reach);
+  const surface = firstSurface(candidates, near, far);
+  /**
+   * The part whose cut face covers a ray's spot at a depth: its first surface ahead is met from inside.
+   * Asked of each part alone, because parts can touch or overlap. Of several, the one that shows.
+   */
+  const solidAt = (along: Ray, from: number) => {
+    const { cutRanks } = geometry;
+    let solid: number | null = null;
+    for (const { index, enter, origin, direction } of partsAlong(along, from, Infinity, 0)) {
+      // From here on the ray starts outside the box, so outside the part too.
+      if (enter > from) break;
+      if (!hasCutFace(parts[index]!)) continue;
+      if (solid !== null && cutRanks[index]! < cutRanks[solid]!) continue;
+      if (hitMesh(geometry, parts[index]!.mesh, origin, direction, from, Infinity)?.back)
+        solid = index;
+    }
+    return solid;
+  };
+  // Where the ray meets the section inside a part, it meets that part's cut face.
+  const cutPart = near > 0 ? solidAt(ray, near) : null;
+
   /** Parts that hid a spot. They mostly hide the ones around it too, so they are asked first. */
   const hiding = new Set<number>();
-  /** Whether nothing hides a spot on an edge, as the top of a thin plate hides the edges below it. */
+  /** Whether a spot on an edge is in the picture, not cut away or behind something. */
   const inSight = (spot: Vec3) => {
     const offset = subtract(spot, ray.origin);
     const distance = Math.hypot(...offset);
+    // Its own faces can seem to be this far in front of an edge.
+    const slack = distance * SIGHT_SLACK;
+    const { section } = view;
     const toEdge: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
-    // Its own faces can seem to be slightly in front of an edge.
-    const end = distance * (1 - SIGHT_SLACK);
+    const start = uncut(toEdge, section).near;
+    const end = distance - slack;
     for (const index of hiding) {
       const { origin, direction } = local(index, toEdge);
-      if (hitMesh(geometry, parts[index]!.mesh, origin, direction, end)) return false;
+      if (hitMesh(geometry, parts[index]!.mesh, origin, direction, start, end)) return false;
     }
-    const hides = firstSurface(partsAlong(toEdge, end, 0), end);
-    if (hides) hiding.add(hides.part);
-    return hides === null;
+    const hides = firstSurface(partsAlong(toEdge, start, end, 0), start, end);
+    if (hides) {
+      hiding.add(hides.part);
+      return false;
+    }
+    if (start === 0 || start >= end) return true;
+    // Nothing is between the cut and the edge, unless it is the solid that the cut face covers.
+    const back = add([0, 0, 0], toEdge.direction, -1);
+    return solidAt({ origin: add(spot, back, slack), direction: back }, 0) === null;
   };
 
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
@@ -310,11 +420,19 @@ export function pickModel(
 
   if (view.mode === "geometry") {
     // An edge of the surface under the pointer can be a little behind the point under it.
-    const limit = (surface?.depth ?? Infinity) * (1 + 4 * reach);
+    const front = cutPart === null ? (surface?.depth ?? Infinity) : near;
+    const limit = front * (1 + 4 * reach);
+    const { section } = view;
     const found = candidates
       .flatMap(({ index, origin, direction }) => {
-        const { mesh } = parts[index]!;
-        return hitEdges(geometry, mesh, origin, direction, limit, reach).map((hit) => ({
+        const part = parts[index]!;
+        const from = place(part, [0, 0, 0]);
+        const at = add(from, geometry.explodeOffsets[index]!, view.explode);
+        const plane = section && {
+          normal: unrotate(part, section.normal),
+          offset: section.offset - dot(section.normal, at),
+        };
+        return hitEdges(geometry, part.mesh, origin, direction, plane, limit, reach).map((hit) => ({
           ...hit,
           part: index,
         }));
@@ -331,6 +449,8 @@ export function pickModel(
     }
   }
   if (!surface) return null;
+  // A cut face has no id.
+  if (cutPart !== null) return answer({ kind: "part", part: cutPart, index: 0 }, near);
   if (view.mode === "part")
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
@@ -338,16 +458,26 @@ export function pickModel(
   return answer({ kind: "face", part: surface.part, index }, surface.depth);
 }
 
-/** Where a ray enters a box grown by `pad`, if it does so before `far`. */
+/** The stretch of a ray that a section leaves visible, which is empty if `far` is before `near`. */
+function uncut({ origin, direction }: Ray, section: CadSection | null) {
+  if (!section) return { near: 0, far: Infinity };
+  const slope = dot(section.normal, direction);
+  const gap = section.offset - dot(section.normal, origin);
+  if (slope > 0) return { near: 0, far: gap / slope };
+  if (slope < 0) return { near: Math.max(0, gap / slope), far: Infinity };
+  return { near: 0, far: gap < 0 ? -1 : Infinity };
+}
+
+/** Where a ray enters a box grown by `pad`, if it does so between `near` and `far`. */
 function enterBox(
   boxes: ArrayLike<number>,
   at: number,
   pad: number,
   origin: Vec3,
   direction: Vec3,
+  near: number,
   far: number,
 ): number | null {
-  let near = 0;
   for (let axis = 0; axis < 3; axis++) {
     const inverse = 1 / direction[axis]!;
     const a = (boxes[at + axis]! - pad - origin[axis]!) * inverse;
@@ -380,14 +510,10 @@ function boundRuns(
   return boxes;
 }
 
-function cached(
-  cache: Map<number, Float32Array>,
-  meshIndex: number,
-  build: () => Float32Array,
-): Float32Array {
-  let boxes = cache.get(meshIndex);
-  if (!boxes) cache.set(meshIndex, (boxes = build()));
-  return boxes;
+function cached<Value>(cache: Map<number, Value>, meshIndex: number, build: () => Value): Value {
+  let value = cache.get(meshIndex);
+  if (value === undefined) cache.set(meshIndex, (value = build()));
+  return value;
 }
 
 /**
@@ -402,6 +528,7 @@ function hitMesh(
   meshIndex: number,
   origin: Vec3,
   direction: Vec3,
+  near: number,
   far: number,
   all?: Array<CadCrossing>,
 ) {
@@ -417,9 +544,9 @@ function hitMesh(
   );
   const [ox, oy, oz] = origin;
   const [dx, dy, dz] = direction;
-  let hit: { triangle: number; depth: number } | null = null;
+  let hit: { triangle: number; depth: number; back: boolean } | null = null;
   for (let cluster = 0; cluster * CLUSTER < triangles; cluster++) {
-    if (enterBox(boxes, cluster * 6, 0, origin, direction, far) === null) continue;
+    if (enterBox(boxes, cluster * 6, 0, origin, direction, near, far) === null) continue;
     const end = Math.min(triangles, (cluster + 1) * CLUSTER);
     for (let triangle = cluster * CLUSTER; triangle < end; triangle++) {
       // Moller and Trumbore's ray and triangle test.
@@ -452,13 +579,13 @@ function hitMesh(
       const v = (dx * qx + dy * qy + dz * qz) / determinant;
       if (v < -SHARED_SIDE || u + v > 1 + SHARED_SIDE) continue;
       const depth = (vx * qx + vy * qy + vz * qz) / determinant;
-      if (depth < 0 || depth > far) continue;
+      if (depth < near || depth > far) continue;
       if (all) {
         all.push({ at: depth, enters: determinant > 0 });
         continue;
       }
       far = depth;
-      hit = { triangle, depth };
+      hit = { triangle, depth, back: determinant < 0 };
     }
   }
   return hit;
@@ -473,6 +600,8 @@ function hitEdges(
   meshIndex: number,
   origin: Vec3,
   direction: Vec3,
+  /** In the mesh's own space. */
+  section: CadSection | null,
   far: number,
   reach: number,
 ) {
@@ -495,20 +624,30 @@ function hitEdges(
   const point = (at: number): Vec3 => [edgePoints[at]!, edgePoints[at + 1]!, edgePoints[at + 2]!];
   const hits: Array<{ edge: number; depth: number; off: number; point: Vec3 }> = [];
   for (let edge = 0; edge < mesh.edges.count; edge++) {
-    if (enterBox(boxes, edge * 6, pad, origin, direction, far) === null) continue;
+    if (enterBox(boxes, edge * 6, pad, origin, direction, 0, far) === null) continue;
     const [start, end] = pointsOf(edge);
     for (let at = start!; at + 3 < end!; at += 3) {
       const from = subtract(point(at), origin);
       const along = subtract(point(at + 3), point(at));
+      // What the section leaves of the segment.
+      let [low, high] = [0, 1];
+      if (section) {
+        const over = dot(section.normal, point(at)) - section.offset;
+        const change = dot(section.normal, along);
+        if (Math.max(over, over + change) > 0) {
+          if (Math.min(over, over + change) > 0) continue;
+          if (change > 0) high = -over / change;
+          else low = -over / change;
+        }
+      }
       const slope = dot(along, direction);
       const spread = dot(along, along) - slope * slope;
-      const share =
-        spread > 1e-18
-          ? Math.min(1, Math.max(0, (slope * dot(direction, from) - dot(along, from)) / spread))
-          : 0;
+      const wanted =
+        spread > 1e-18 ? (slope * dot(direction, from) - dot(along, from)) / spread : low;
+      const share = Math.min(high, Math.max(low, wanted));
       const nearest = add(from, along, share);
       const depth = dot(nearest, direction);
-      if (depth <= 0 || depth > far) continue;
+      if (depth > far || depth <= 0) continue;
       const off = Math.hypot(...add(nearest, direction, -depth)) / depth;
       if (off <= reach) hits.push({ edge, depth, off, point: add(point(at), along, share) });
     }
@@ -552,7 +691,7 @@ export function partCrossings(
   return rays.map(({ from, toward }) => {
     const crossings: Array<CadCrossing> = [];
     const origin = unrotate(part, subtract(from, position));
-    hitMesh(geometry, part.mesh, origin, unrotate(part, toward), Infinity, crossings);
+    hitMesh(geometry, part.mesh, origin, unrotate(part, toward), 0, Infinity, crossings);
     crossings.sort((a, b) => a.at - b.at);
     // A ray through a side or corner meets every triangle there.
     return crossings.filter(

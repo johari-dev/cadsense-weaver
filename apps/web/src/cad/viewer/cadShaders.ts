@@ -5,6 +5,7 @@ export const SHADOW_SIZE = 4096;
 export const CONTACT_SIZE = 1024;
 
 const HEAD = /* glsl */ `#version 300 es
+#extension GL_ANGLE_clip_cull_distance : enable
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -12,6 +13,28 @@ precision highp sampler2DShadow;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 `;
+
+/**
+ * Drops what is on the far side of a section's plane, for programs that call `clip` once per vertex.
+ * The GPU does it, or in browsers that cannot ask it to, every pixel.
+ */
+const CLIP = /* glsl */ `
+/** All zero without a section, which keeps everything. */
+uniform vec4 plane;
+#ifdef GL_ANGLE_clip_cull_distance
+out highp float gl_ClipDistance[1];
+void clip(vec3 world) { gl_ClipDistance[0] = plane.w - dot(world, plane.xyz); }
+#else
+out float inside;
+void clip(vec3 world) { inside = plane.w - dot(world, plane.xyz); }
+#endif`;
+const CLIPPED = /* glsl */ `
+#ifdef GL_ANGLE_clip_cull_distance
+void clipped() {}
+#else
+in float inside;
+void clipped() { if (inside < 0.0) discard; }
+#endif`;
 
 /** Places a mesh vertex for one part. Attribute locations are shared by every program that draws parts. */
 const PART = /* glsl */ `
@@ -25,6 +48,26 @@ uniform float explode;
 vec3 placed() {
   vec4 p = vec4(position, 1.0);
   return vec3(dot(row0, p), dot(row1, p), dot(row2, p)) + explodeAndSize.xyz * explode;
+}${CLIP}`;
+
+/** A rectangle on a section's plane for each part it cuts. Drawn only where the part is solid. */
+const CUT = /* glsl */ `${HEAD}
+layout(location = 0) in vec4 area;
+layout(location = 1) in vec4 partColor;
+layout(location = 2) in float partState;
+uniform mat4 viewProjection;
+uniform vec3 origin;
+uniform vec3 across;
+uniform vec3 along;
+out vec3 world;
+out vec4 base;
+out float state;
+void main() {
+  vec2 at = mix(area.xy, area.zw, vec2(gl_VertexID & 1, gl_VertexID >> 1));
+  world = origin + across * at.x + along * at.y;
+  base = partColor;
+  state = partState;
+  gl_Position = viewProjection * vec4(world, 1.0);
 }`;
 
 /** Hides the steps between 8-bit colors, which show in dark gradients, with noise too faint to see. */
@@ -52,6 +95,11 @@ const float = (value: number) => value.toFixed(6);
 const lighting = (look: CadLook) => /* glsl */ `
 struct Material { vec3 color; float metalness; float roughness; };
 ${look.shader}
+/** How dark a part's own color is, whatever light falls on it, and that there is a part. */
+vec2 darknessOf(Material m) {
+  vec3 own = toSrgb(m.color);
+  return vec2(1.0 - smoothstep(0.15, 0.3, max(own.r, max(own.g, own.b))), 1.0);
+}
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 
@@ -133,20 +181,20 @@ void main() {
   base = faceColor.a > 0.0 ? faceColor : partColor;
   state = max(faceState, partState);
   gl_Position = viewProjection * vec4(world, 1.0);
+  clip(world);
 }`,
-      `${HEAD}${DITHER}${lighting(look)}${highlight(look)}
+      `${HEAD}${CLIPPED}${DITHER}${lighting(look)}${highlight(look)}
 in vec3 world;
 in vec3 facing;
 in vec4 base;
 in float state;
 uniform vec3 eye;
 layout(location = 0) out vec4 result;
-/** How dark the part's own color is, whatever light falls on it, and that there is a part. */
 layout(location = 1) out vec2 darkness;
 void main() {
+  clipped();
   Material material = highlighted(surface(toLinear(base.rgb)), state);
-  vec3 own = toSrgb(material.color);
-  darkness = vec2(1.0 - smoothstep(0.15, 0.3, max(own.r, max(own.g, own.b))), 1.0);
+  darkness = darknessOf(material);
   vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
   result = dithered(lit(material, world, n, v), base.a);
@@ -156,13 +204,17 @@ void main() {
       `${HEAD}${PART}
 out float height;
 void main() {
-  gl_Position = viewProjection * vec4(placed(), 1.0);
+  vec3 world = placed();
+  gl_Position = viewProjection * vec4(world, 1.0);
+  clip(world);
   height = gl_Position.z * 0.5 + 0.5;
 }`,
-      `${HEAD}
+      `${HEAD}${CLIPPED}
 in float height;
-out vec4 result;
-void main() { result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
+layout(location = 0) out vec4 result;
+/** Nothing, but a program must have one to draw while the picture's darkness is attached. */
+layout(location = 1) out vec2 darkness;
+void main() { clipped(); darkness = vec2(0.0); result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
     ],
     edges: [
       `${HEAD}${PART}
@@ -170,13 +222,15 @@ void main() { result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
 uniform vec2 scale;
 out float strength;
 void main() {
-  gl_Position = viewProjection * vec4(placed(), 1.0);
+  vec3 world = placed();
+  gl_Position = viewProjection * vec4(world, 1.0);
+  clip(world);
   strength = clamp(explodeAndSize.w * scale.x / gl_Position.w / scale.y, ${float(look.edges.faintest)}, 1.0);
 }`,
-      `${HEAD}
+      `${HEAD}${CLIPPED}
 in float strength;
 out vec4 result;
-void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
+void main() { clipped(); result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
     ],
     /** Which part and which corner of its mesh every pixel shows, both counted from one. */
     numbers: [
@@ -190,17 +244,43 @@ uniform float nudges;
 uniform float rounding;
 flat out uvec2 number;
 void main() {
-  gl_Position = viewProjection * vec4(placed() - eye, 1.0);
+  vec3 world = placed();
+  gl_Position = viewProjection * vec4(world - eye, 1.0);
   gl_Position.z -= nudges * max(rounding, 3.0 * exp2(-23.0) * gl_Position.w);
+  clip(world);
   number = uvec2(firstPart + gl_InstanceID, gl_VertexID) + 1u;
 }`,
-      `${HEAD}
+      `${HEAD}${CLIPPED}
 flat in uvec2 number;
 out uvec2 result;
-void main() { result = number; }`,
+void main() { clipped(); result = number; }`,
+    ],
+    /** The cut faces that a section gives to parts. */
+    cut: [
+      CUT,
+      `${HEAD}${DITHER}${lighting(look)}${highlight(look)}
+in vec3 world;
+in vec4 base;
+in float state;
+uniform vec3 eye;
+uniform vec3 normal;
+layout(location = 0) out vec4 result;
+layout(location = 1) out vec2 darkness;
+void main() {
+  Material material = highlighted(surface(toLinear(base.rgb)), state);
+  material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
+  darkness = darknessOf(material);
+  result = dithered(lit(material, world, normal, normalize(eye - world)), base.a);
+}`,
+    ],
+    /** Only their depth. */
+    cutDepth: [
+      CUT,
+      `${HEAD}
+void main() {}`,
     ],
     lines: [
-      `${HEAD}
+      `${HEAD}${CLIP}
 layout(location = 0) in vec3 from;
 layout(location = 1) in vec3 to;
 /** How far along its line each end is. Only dashed lines give it. */
@@ -220,22 +300,28 @@ void main() {
   vec4 b = viewProjection * vec4(mix(to, eye, 0.002), 1.0);
   // Points behind the eye have no place on screen, so shorten the segment to end in front of it.
   float least = 1e-5;
-  if (a.w < least && b.w > least) a = mix(a, b, (least - a.w) / (b.w - a.w));
-  if (b.w < least && a.w > least) b = mix(b, a, (least - b.w) / (a.w - b.w));
+  vec2 kept = vec2(0.0, 1.0);
+  if (a.w < least && b.w > least) kept.x = (least - a.w) / (b.w - a.w);
+  if (b.w < least && a.w > least) kept.y = (a.w - least) / (a.w - b.w);
+  clip(mix(from, to, end < 0.5 ? kept.x : kept.y));
+  vec4 whole = a;
+  a = mix(whole, b, kept.x);
+  b = mix(whole, b, kept.y);
   vec2 along = (b.xy / b.w - a.xy / a.w) * viewport;
   along = length(along) > 1e-6 ? normalize(along) : vec2(1.0, 0.0);
-  travel = mix(travelled.x, travelled.y, end);
+  travel = mix(travelled.x, travelled.y, end < 0.5 ? kept.x : kept.y);
   vec4 p = mix(a, b, end);
   p.xy += (vec2(-along.y, along.x) * side + along * (end * 2.0 - 1.0)) * width / viewport * p.w;
   gl_Position = p;
 }`,
-      `${HEAD}
+      `${HEAD}${CLIPPED}
 uniform vec3 color;
 /** The length of a dash and the gap after it, or zero for a solid line. */
 uniform float dash;
 in float travel;
 out vec4 result;
 void main() {
+  clipped();
   if (dash > 0.0 && fract(travel / dash) > 0.6) discard;
   result = vec4(color, 1.0);
 }`,

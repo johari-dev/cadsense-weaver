@@ -19,7 +19,10 @@ export interface CadCamera {
 
 export type CadStandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "isometric";
 
-/** What the pointer picks: whole parts, or the edge near it and otherwise the face under it. */
+/**
+ * What the pointer picks: whole parts, or the edge near it and otherwise the face under it. The cut
+ * face that a section gives a part is no face of the model, so it always picks the part.
+ */
 export type CadPickMode = "part" | "geometry";
 
 export interface CadPick {
@@ -39,6 +42,14 @@ export interface CadPick {
 export type CadFound = Pick<CadPick, "id" | "partId" | "featureIds"> & {
   readonly kind: "face" | "edge";
 };
+
+/** Hides everything on the side of the plane that `normal` points to. */
+export interface CadSection {
+  /** Of length one. */
+  readonly normal: Vec3;
+  /** Distance from the origin to the plane, along `normal`. */
+  readonly offset: number;
+}
 
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
@@ -113,7 +124,7 @@ export type CadViewerFailure = CadViewerError["reason"];
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
- * Pick mode is a setting of the viewer. Selection, explode and measuring belong to the
+ * Pick mode is a setting of the viewer. Selection, section, explode and measuring belong to the
  * model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
@@ -127,7 +138,7 @@ export interface CadViewer {
   /**
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
    * newer call rejects it. Null fits the model. "current", for another version of the one on screen,
-   * keeps the camera and its movement, and explode.
+   * keeps the camera and its movement, the section and explode.
    */
   show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
@@ -135,7 +146,7 @@ export interface CadViewer {
   /**
    * The current view at the canvas's resolution and look, without hover, selection or measurements.
    * Null when `camera` alone would not bring the same picture back: nothing is on the canvas yet, the
-   * view is exploded, or the camera is still moving.
+   * view is sectioned or exploded, or the camera is still moving.
    */
   capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
   /** Stops drawing and frees everything but the loaded models. */
@@ -157,7 +168,7 @@ export interface CadViewer {
    * Every face and edge that is at least partly in sight inside a closed outline on the canvas, in CSS
    * pixels from its top left corner. Whatever the outline goes around counts, however often. A
    * face smaller than a pixel or an edge with only a few in sight can be missed, and an edge can be
-   * listed from behind a sheet thinner than about two.
+   * listed from behind a sheet thinner than about two, or a few far behind the camera's target.
    */
   pickInside(
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
@@ -190,6 +201,11 @@ export interface CadViewer {
    * `capture`, picking, `pickInside` or `boundsOf`.
    */
   setHint(volumes: ReadonlyArray<CadHintVolume> | null): void;
+  /**
+   * Cuts the model open. Bodies that the file calls solid look solid where they are cut. Others, such as
+   * surfaces and every part of an older file, stay open there.
+   */
+  setSection(section: CadSection | null): void;
   /** From 0, assembled, to 1. */
   setExplode(amount: number): void;
   /** While on, clicks collect up to two picks to measure instead of selecting. */

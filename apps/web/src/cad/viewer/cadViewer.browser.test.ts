@@ -30,6 +30,8 @@ interface TestPart {
   readonly turned?: boolean | readonly [Vec3, Vec3, Vec3];
   /** Half the size, from a second mesh. */
   readonly half?: boolean;
+  /** What the file says about it. Null leaves it out, as in files from before sections. */
+  readonly isSolid?: boolean | null;
   /** The features that made each side, in the order of `SIDES`. */
   readonly makers?: ReadonlyArray<ReadonlyArray<string>>;
 }
@@ -44,7 +46,7 @@ const SIDES = [
   [0, 2, 3, 1],
   [4, 5, 7, 6],
 ] as const;
-const [LEFT, RIGHT, FRONT, TOP] = [0, 1, 2, 5];
+const [LEFT, RIGHT, FRONT, BACK, BOTTOM, TOP] = [0, 1, 2, 3, 4, 5];
 /** Pairs of corners that differ along one axis, then a circle of 16 points around the top. */
 const EDGES = CORNERS.flatMap((_, a) =>
   [1, 2, 4].flatMap((bit) => (a & bit ? [] : [[a, a | bit]])),
@@ -207,12 +209,22 @@ function cubes(
       };
     }),
     parts: parts.map(
-      ({ id, at, color, paint = [], turned = false, half: small = false, makers = [] }) => ({
+      ({
+        id,
+        at,
+        color,
+        paint = [],
+        turned = false,
+        half: small = false,
+        isSolid = true,
+        makers = [],
+      }) => ({
         partId: id,
         name: id,
         mesh: meshes.indexOf(small ? half : whole),
         transform: [...axesOf(turned).flatMap((axis) => [...axis, 0]), ...at, 1],
         color,
+        ...(isSolid !== null && { isSolid }),
         faceColors: paint,
         faceIds: SIDES.map((_, side) => `${id}-face${side}`),
         faceFeatureIds: SIDES.map((_, side) =>
@@ -607,6 +619,433 @@ it("gives the outline of a flat face, the outer line first, and none of a curved
         expect(Math.hypot(x, y)).toBeCloseTo(index === 0 ? 0.005 : 0.002, 7);
         expect(z).toBeCloseTo(0.005, 7);
       }
+  }
+});
+
+it("hides what a section cuts away from the picture and from picking", async () => {
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `behind-face${FRONT}` }),
+    ),
+  );
+  expect(await viewer.capture()).toBeNull();
+
+  // Halfway through the first cube, the cut face belongs to the part and has no id of its own.
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "part", id: "near" }),
+    ),
+  );
+  expect(picks.select.mock.lastCall![0]!.point[1]).toBeCloseTo(0, 6);
+
+  viewer.setSection(null);
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
+});
+
+it("picks only what a section leaves in sight", async () => {
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
+  const pickAt = async (x: number, y: number) => {
+    picks.select.mockClear();
+    await click(viewer, x, y);
+    await until(() => expect(picks.select).toHaveBeenCalled());
+    return picks.select.mock.lastCall![0]?.id ?? null;
+  };
+  // Halfway through the first cube, whose far edges are then behind solid material.
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  const corner = viewer.project([0.005, 0.005, 0.005])!;
+  expect(await pickAt(corner.x - 2, corner.y + 2)).toBe("near");
+  // Just outside the cut face, where only that hidden edge is close.
+  expect(await pickAt(viewer.project([0.005, 0, 0])!.x + 2, 150)).toBeNull();
+  // Only 3 mm of the cube is left, so its far edge is barely behind the cut.
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.002 });
+  expect(await pickAt(viewer.project([0.005, 0.005, 0])!.x - 1, 150)).toBe("near");
+  // The top edge is cut away, right above the front face that remains.
+  viewer.setSection({ normal: [0, 0, 1], offset: 0.0046 });
+  expect(await pickAt(200, 123)).toBe(`near-face${FRONT}`);
+  // An edge that stays in sight can still be picked.
+  viewer.setSection({ normal: [0, 0, 1], offset: 0 });
+  const bottom = EDGES.findIndex(([a, b]) => a === 0 && b === 1);
+  expect(await pickAt(200, 179)).toBe(`near-edge${bottom}`);
+  // Also from just outside, where the pointer is already past the section, right below the cube.
+  viewer.setSection({ normal: [0, 0, -1], offset: 0.0051 });
+  expect(await pickAt(200, 182)).toBe(`near-edge${bottom}`);
+  // And from just past the end that the section leaves of it.
+  viewer.setSection({ normal: [1, 0, 0], offset: -0.001 });
+  const end = viewer.project([-0.001, -0.005, -0.005])!;
+  expect(await pickAt(end.x + 3, end.y + 2)).toBe(`near-edge${bottom}`);
+});
+
+it("covers a cut part with its cut face when other parts touch it", async () => {
+  const cut: TestPart = { id: "cut", at: [0, 0, 0], color: RED };
+  const removed: TestPart = { id: "removed", at: [0, -0.01, 0], color: BLUE };
+  const behind: TestPart = { id: "behind", at: [0, 0.01, 0], color: GREEN };
+  // Touching faces tie in depth, and which part comes first in the file must not decide.
+  for (const parts of [
+    [cut, removed, behind],
+    [behind, removed, cut],
+  ]) {
+    using opened = await openCubes(parts);
+    const { viewer, picks } = opened;
+    viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+    await until(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+    const hues = new Set<ReturnType<typeof hueAt>>();
+    for (let x = 180; x <= 220; x += 4)
+      for (let y = 130; y <= 170; y += 4) hues.add(hueAt(viewer, x, y));
+    expect([...hues]).toEqual(["red"]);
+
+    const outline = viewer.project([0.005, 0, 0])!.x;
+    for (const [x, id] of [
+      [200, "cut"],
+      [outline - 3, "cut"],
+      // Beside the cut face, where the far edges it hides are close.
+      [outline + 2, null],
+    ] as const) {
+      picks.select.mockClear();
+      await click(viewer, x, 150);
+      await until(() => expect(picks.select).toHaveBeenCalled());
+      expect(picks.select.mock.lastCall![0]?.id ?? null).toBe(id);
+    }
+  }
+});
+
+/** What a cut shows, as color and part, at the middle and 4 mm beside it. */
+const CUTS: ReadonlyArray<{
+  name: string;
+  parts: ReadonlyArray<TestPart>;
+  at?: number;
+  middle: readonly [string, string];
+  side: readonly [string, string];
+}> = [
+  {
+    name: "a shaft modelled through a hub",
+    // The hub has no bore for it. The smaller one shows.
+    parts: [
+      { id: "hub", at: [0, 0, 0], color: RED },
+      { id: "shaft", at: [0, 0.001, 0], color: GREEN, half: true },
+    ],
+    middle: ["green", "shaft"],
+    side: ["red", "hub"],
+  },
+  {
+    name: "a shaft buried in a hub",
+    // The section stays in front of the shaft.
+    parts: [
+      { id: "hub", at: [0, 0, 0], color: RED },
+      { id: "shaft", at: [0, 0.001, 0], color: GREEN, half: true },
+    ],
+    at: -0.003,
+    middle: ["red", "hub"],
+    side: ["red", "hub"],
+  },
+  {
+    name: "two halves that meet on the section",
+    // It removes the blue one.
+    parts: [
+      { id: "kept", at: [0, 0.005, 0], color: RED },
+      { id: "removed", at: [0, -0.005, 0], color: BLUE },
+    ],
+    middle: ["red", "kept"],
+    side: ["red", "kept"],
+  },
+  {
+    name: "two see-through parts that touch",
+    parts: [
+      { id: "cut", at: [0, 0, 0], color: [220, 30, 30, 120] },
+      { id: "behind", at: [0, 0.01, 0], color: [30, 60, 220, 120] },
+    ],
+    middle: ["red", "cut"],
+    side: ["red", "cut"],
+  },
+];
+it.each(CUTS)(
+  "shows the part that a section goes through: $name",
+  async ({ parts, at = 0, middle, side }) => {
+    using opened = open();
+    const { viewer, picks } = opened;
+    for (const id of ["in order", "reversed"]) {
+      const ordered = id === "reversed" ? parts.toReversed() : parts;
+      await viewer.load(id, cubes(ordered));
+      for (const turn of [0, 0.5]) {
+        await viewer.show(id, {
+          ...FRONT_CAMERA,
+          azimuth: FRONT_CAMERA.azimuth + turn,
+          target: [0, at, 0],
+        });
+        viewer.select([]);
+        viewer.setSection({ normal: [0, -1, 0], offset: -at });
+        await userEvent.unhover(viewer.canvas);
+        const spots = [
+          { ...viewer.project([0, at, 0])!, shows: middle },
+          { ...viewer.project([0.004, at, 0])!, shows: side },
+          { ...viewer.project([-0.004, at, 0])!, shows: side },
+        ];
+        // All of them before the first click, because what the pointer is on changes color.
+        const shows = (part: 0 | 1) => spots.map(({ shows }) => shows[part]);
+        await until(() => expect(spots.map(({ x, y }) => hueAt(viewer, x, y))).toEqual(shows(0)));
+        for (const { x, y, shows } of spots) {
+          picks.select.mockClear();
+          await click(viewer, x, y);
+          await until(() => expect(picks.select).toHaveBeenCalled());
+          expect(picks.select.mock.lastCall![0]).toMatchObject({ kind: "part", id: shows[1] });
+        }
+      }
+    }
+  },
+);
+
+it("hides the walls behind a cut face right up to where they meet it, seen at an angle", async () => {
+  // The shaft sticks out of the hub's right side, which meets the shaft's cut face in its middle.
+  using opened = await openCubes([
+    { id: "hub", at: [0, 0, 0], color: RED },
+    { id: "shaft", at: [0.005, 0.0005, 0], color: GREEN, half: true },
+  ]);
+  const { viewer } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  await viewer.show("cubes", {
+    target: [0.005, 0, 0],
+    azimuth: -Math.PI / 2 - 1.1,
+    elevation: 0.6,
+    distance: 0.05,
+  });
+  const steps = Array.from({ length: 41 }, (_, i) => (i - 20) / 20);
+  const spots = steps.flatMap((x) =>
+    steps.map((z) => viewer.project([0.005 + x * 0.002, 0, z * 0.002])!),
+  );
+  const { canvas } = viewer;
+  const greens = () => {
+    const picture = pixels(canvas, canvas.width, canvas.height);
+    const ratio = canvas.width / 400;
+    return spots.filter(({ x, y }) => {
+      const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
+      return picture[at + 1]! > picture[at]!;
+    }).length;
+  };
+  await until(() => expect(greens()).toBeGreaterThan(spots.length / 2));
+  expect(greens()).toBe(spots.length);
+});
+
+it("does not cover anything when the section is seen from the side it keeps", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  // Removes everything beyond the middle of the first cube, whose front stays as it was.
+  viewer.setSection({ normal: [0, 1, 0], offset: 0 });
+  await until(() => expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green"));
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(opened.picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `near-face${FRONT}` }),
+    ),
+  );
+});
+
+it("picks a see-through part whose cut face lies over that of a solid one, but not an invisible one", async () => {
+  for (const [opacity, hue, id] of [
+    [200, "red", "hub"],
+    [0, "green", "shaft"],
+  ] as const) {
+    using opened = await openCubes([
+      { id: "hub", at: [0, 0, 0], color: [220, 30, 30, opacity] },
+      { id: "shaft", at: [0, 0.001, 0], color: GREEN, half: true },
+    ]);
+    const { viewer, picks } = opened;
+    viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+    await until(() => expect(hueAt(viewer, 200, 150)).toBe(hue));
+    await click(viewer, 200, 150);
+    await until(() =>
+      expect(picks.select).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "part", id })),
+    );
+  }
+});
+
+it.each([
+  ["a surface", false],
+  ["a part of an older file", null],
+] as const)("leaves %s open where a section cuts it", async (_, isSolid) => {
+  using opened = await openCubes([
+    { id: "near", at: [0, 0, 0], color: RED, paint: [{ face: BACK, color: GREEN }], isSolid },
+  ]);
+  const { viewer, picks } = opened;
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  // The far side, seen from inside.
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("green"));
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "face", id: `near-face${BACK}` }),
+    ),
+  );
+  const around = [
+    { x: 190, y: 140 },
+    { x: 210, y: 140 },
+    { x: 200, y: 160 },
+  ];
+  expect((await viewer.pickInside(around)).map(({ id }) => id)).toContain(`near-face${BACK}`);
+});
+
+it("gives a cut face the part's own color, whatever its faces are painted", async () => {
+  // Without a section the front shows, which is green.
+  const paint = (alpha: number) => [
+    { face: FRONT, color: GREEN },
+    { face: BACK, color: [30, 60, 220, alpha] as const },
+  ];
+  for (const [alpha, painted] of [
+    [255, 120],
+    [120, 120],
+  ] as const) {
+    using opened = await openCubes([
+      { id: "near", at: [0, 0, 0], color: [220, 30, 30, alpha], paint: paint(painted) },
+    ]);
+    const { viewer } = opened;
+    expect(hueAt(viewer, 200, 150)).toBe("green");
+    viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+    await until(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+    expect([185, 215].map((x) => hueAt(viewer, x, 150))).toEqual(["red", "red"]);
+  }
+});
+
+it("leaves no trace of a part that a section cuts away", async () => {
+  // Inside the box around the others, so that the floor and the depth range stay the same.
+  const corner: TestPart = { id: "corner", at: [0, 0, 0], color: RED };
+  const others: ReadonlyArray<TestPart> = [
+    { id: "beside", at: [-0.03, 0, 0], color: GREEN },
+    { id: "above", at: [0, 0, 0.03], color: [30, 60, 220, 120] },
+  ];
+  using opened = await openCubes(others);
+  const { viewer } = opened;
+  const camera = { target: [0, 0, 0], azimuth: -0.9, elevation: 0.7, distance: 0.2 } as const;
+  const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  await viewer.show("cubes", camera);
+  expect(hueAt(viewer, 200, 150)).not.toBe("red");
+  const without = shot();
+  await viewer.load("with", cubes([corner, ...others]));
+  await viewer.show("with", camera);
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+  // Its edges are highlighted too, and its shadow falls on the floor.
+  viewer.select(EDGES.map((_, edge) => `corner-edge${edge}`));
+  viewer.setSection({ normal: [Math.SQRT1_2, 0, -Math.SQRT1_2], offset: -0.0105 });
+  await until(() => expect(changed(shot(), without)).toBeLessThan(SAME_PICTURE));
+  // On the empty canvas only the shadows are drawn, and only their opacity.
+  const opacities = (picture: Uint8ClampedArray) => picture.filter((_, at) => at % 4 === 3);
+  expect(changed(opacities(shot()), opacities(without))).toBeLessThan(0.001);
+});
+
+it("keeps the cut face of a see-through part when the face behind it is highlighted", async () => {
+  using opened = await openCubes([
+    { id: "near", at: [0, 0, 0], color: [220, 30, 30, 120] },
+    THREE_CUBES[1]!,
+  ]);
+  const { viewer } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  viewer.select([`near-face${BACK}`, "beside"]);
+  await until(() => expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("blue"));
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+});
+
+it("keeps the section when another version takes the model's place", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  await viewer.load("rebuilt", cubes(THREE_CUBES.map((part) => ({ ...part, color: GREEN }))));
+  await viewer.show("rebuilt", "current");
+  // The first cube is still cut away, and its place shows the one behind it.
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(opened.picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `behind-face${FRONT}` }),
+    ),
+  );
+  await viewer.show("cubes", null);
+  await until(async () => expect(await viewer.capture()).not.toBeNull());
+});
+
+it("keeps a cut part highlighted after looking inside an outline", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  viewer.select(["near"]);
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  await viewer.pickInside([
+    { x: 190, y: 140 },
+    { x: 210, y: 140 },
+    { x: 200, y: 160 },
+  ]);
+  // Another camera, so that it is drawn again.
+  await viewer.show("cubes", { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 0.9 });
+  await until(() => expect(viewer.camera()!.distance).toBeLessThan(FRONT_CAMERA.distance));
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+});
+
+it("finds only what a section leaves in sight inside an outline", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  const seen = async () => {
+    const found = (await viewer.pickInside(all)).map(({ id }) => id);
+    return { faces: found.filter((id) => id.includes("face")), found };
+  };
+  expect((await seen()).faces).toContain(`near-face${FRONT}`);
+  // Halfway through both front cubes. Their cut faces have no id, and hide the rest of them.
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  await until(async () => expect((await seen()).faces).not.toContain(`near-face${FRONT}`));
+  const { found } = await seen();
+  expect(found.filter((id) => id.startsWith("near-"))).toEqual([]);
+
+  // The cut face of a see-through part hides its other faces as well.
+  await viewer.load("glass", cubes([{ id: "glass", at: [0, 0, 0], color: [220, 30, 30, 120] }]));
+  await viewer.show("glass", FRONT_CAMERA);
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  await until(async () => expect((await seen()).faces).toEqual([]));
+  await viewer.show("cubes", FRONT_CAMERA);
+
+  // Past them, only the one behind is left, and whole.
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  await until(async () => expect((await seen()).faces).toEqual([`behind-face${FRONT}`]));
+
+  // Seen from the side it keeps, a section hides nothing in front.
+  viewer.setSection({ normal: [0, 1, 0], offset: 0 });
+  await until(async () => expect((await seen()).faces).toContain(`near-face${FRONT}`));
+  expect((await seen()).found.some((id) => id.startsWith("behind-"))).toBe(false);
+});
+
+it("finds no face behind a cut face, from any side", async () => {
+  using opened = await openCubes([{ id: "near", at: [0, 0, 0], color: RED }]);
+  const { viewer } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  for (const [index, turn] of [-1.2, -0.83, -0.41, 0.23, 0.57, 0.97, 1.31].entries()) {
+    const elevation = [0.78, 0.31, -0.52][index % 3]!;
+    await viewer.show("cubes", {
+      target: [0, 0, 0],
+      azimuth: -Math.PI / 2 + turn,
+      elevation,
+      distance: 0.08,
+    });
+    const faces = (await viewer.pickInside(all)).filter(({ kind }) => kind === "face");
+    const sides = [turn < 0 ? LEFT : RIGHT, elevation > 0 ? TOP : BOTTOM];
+    expect(faces.map(({ id }) => id).toSorted()).toEqual(
+      sides.map((side) => `near-face${side}`).toSorted(),
+    );
   }
 });
 
