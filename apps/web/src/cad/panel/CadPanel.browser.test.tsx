@@ -788,6 +788,21 @@ it("asks for the link when the discard is known, however its answer goes", async
   await expect.element(button("Apply")).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
 
+  // A wish whose answer got lost ends when the user goes back to the draft instead.
+  await act(() => cad.set(show));
+  {
+    using _lost = answerRpc(CAD_WS_METHODS.discard, () => Effect.never);
+    await button("Use another link").click();
+    await button("Delete branch").click();
+    await expect.element(button("Back to draft")).toBeDisabled();
+    await act(() => socket.drop());
+    await expect.element(button("Back to draft")).toBeEnabled();
+  }
+  await button("Back to draft").click();
+  await button("Delete branch").click();
+  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+
   await act(() => cad.set(show));
   cad.loseAnswers(true);
   await button("Use another link").click();
@@ -816,6 +831,12 @@ it("sends to the link in the field and to no other", async () => {
   const linked = { ...draftOf(CHANGES, 54), baseFeatures: [] };
   await act(() => cad.set({ draft: linked }));
   await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  // Cancelling keeps the saved link, and the way to another one stays.
+  await button("Cancel").click();
+  await expect.element(button("Apply")).toBeVisible();
+  await button("3 changes").click();
+  await button("Use another link").click();
   await expect.element(button("Apply")).not.toBeInTheDocument();
   await linkField.fill(`${LINK}5`);
 
@@ -854,6 +875,41 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   expect(cad.calls).toEqual([]);
 });
 
+it("knows the part's own batch, whatever news of it comes first", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: newPart(73) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+  const { plan } = batchOf({ _tag: "checking" });
+  const batch = batchOf({ _tag: "checking" }, { plan: { ...plan, draftRevision: 74 } });
+  const isOwn = async () => {
+    await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+    await expect.element(page.getByText(/are for another Part Studio/)).not.toBeInTheDocument();
+    await expect.element(page.getByText("Toolbar here")).not.toBeInTheDocument();
+  };
+  // Before the panel knows of the link, then while the draft is read again.
+  await act(() => cad.set({ batch }));
+  await isOwn();
+  using _slow = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.never);
+  await act(() => cad.set({ draft: { ...draftOf(CHANGES, 74), baseFeatures: [] } }));
+  await expect.element(page.getByRole("region", { name: "CAD: Gearbox plate" })).toBeVisible();
+  await isOwn();
+});
+
+it("does not doubt the draft only because it is still being read", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const problems = [problem()];
+  using _cad = installFakeCad(failed({ _tag: "rebuild-failed", problems }));
+  using _slow = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.never);
+  await using _app = await openPanel(WIDE);
+  await button("Back to draft").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toMatchTextContent(/Your draft keeps its changes/);
+  await expect.element(dialog).not.toMatchTextContent(/the only copy/);
+});
+
 it("does not take an unfinished batch of another part for this one's", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -865,7 +921,7 @@ it("does not take an unfinished batch of another part for this one's", async () 
   await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
   await expect.element(page.getByRole("group", { name: "Model to show" })).not.toBeInTheDocument();
   await expect.element(page.getByText(/your next sync/)).not.toBeInTheDocument();
-  await expect.element(page.getByText(/open their Part Studio again/)).toBeVisible();
+  await expect.element(page.getByText(/cannot be merged from here/)).toBeVisible();
   await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
   await button("Discard").click();
   const dialog = page.getByRole("alertdialog");
@@ -889,7 +945,7 @@ it("does not take an unfinished batch of another part for this one's", async () 
     }),
   );
   await expect.element(page.getByText(/are for another Part Studio/)).toBeVisible();
-  await expect.element(button("Back to draft")).toBeVisible();
+  await expect.element(button("Discard")).toBeVisible();
   // The agent of this chat cannot fix a part that is not open.
   await expect.element(button("Ask agent")).not.toBeInTheDocument();
   await expect.element(page.getByText("Toolbar here")).toBeInTheDocument();

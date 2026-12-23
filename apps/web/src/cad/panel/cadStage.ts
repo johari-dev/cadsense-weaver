@@ -10,6 +10,8 @@ import type {
   CadPartStudioRef,
 } from "@t3tools/contracts";
 
+type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
+
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
@@ -20,13 +22,15 @@ export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   source.microversionId === batch.plan.source.microversionId;
 
 /**
- * The batch is about this draft's Part Studio, at any version. Importing or starting a part can leave an
- * unfinished batch of another one behind. Every workspace of a document has the same element ids.
+ * Importing or starting a part can leave an unfinished batch of another one behind. Every workspace of a
+ * document has the same element ids. A batch newer than the copy is its own: the news that a part was
+ * linked can come after the batch that went there.
  */
-export const isBatchOf = (batch: CadBatch, source: CadPartStudioRef | null | undefined) =>
-  source?.documentId === batch.plan.source.documentId &&
-  source.workspaceId === batch.plan.source.workspaceId &&
-  source.elementId === batch.plan.source.elementId;
+export const isOfOtherPart = ({ plan }: CadBatch, { onshape, draftRevision }: LocalCopy) =>
+  plan.draftRevision <= draftRevision &&
+  (onshape?.source.documentId !== plan.source.documentId ||
+    onshape.source.workspaceId !== plan.source.workspaceId ||
+    onshape.source.elementId !== plan.source.elementId);
 
 /** The merge is in Onshape, and the local copy still starts from the version before it. */
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
@@ -81,7 +85,6 @@ export function shownBatch(
 
 /** Edits made now would be left out of what Onshape has, and the next sync would drop them. */
 export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
-  if (draft !== null && !isBatchOf(batch, draft.manifest?.source)) return false;
   switch (batch.state._tag) {
     case "draft":
     case "applying":
@@ -105,8 +108,6 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
 /** Main, this computer's rebuild of the draft, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
-type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
-
 /**
  * The shapes there are to look at, from main to the temporary branch. This computer's is one of them
  * while the draft has changes. The branch's is, once Onshape has rebuilt every change on it and until
@@ -122,8 +123,7 @@ export const shapesOf = (
   if (copy.operationCount > 0 && local?.hasModel) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision });
   }
-  const isBuilt = batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging";
-  if (batch && isBuilt && isBatchOf(batch, copy.onshape?.source)) {
+  if (batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging") {
     shapes.push({ _tag: "batch", batchId: batch.batchId });
   }
   return shapes;

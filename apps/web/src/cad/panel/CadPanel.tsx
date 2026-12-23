@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import {
   type CadBatch,
   type CadBatchId,
@@ -32,7 +33,7 @@ import {
   type CadShape,
   dismissalOf,
   hasBranches,
-  isBatchOf,
+  isOfOtherPart,
   isOfPart,
   locksDraft,
   modelRevision,
@@ -123,7 +124,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const batch = batchQuery.data;
+    const latest = batchQuery.data;
+    const batch = latest !== null && isOfOtherPart(latest, copy) ? null : latest;
     const shapes = shapesOf(copy, batch, rebuild);
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
@@ -153,8 +155,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
-    const isSending =
-      batch !== null && batch.state._tag !== "discarded" && isBatchOf(batch, copy.onshape?.source);
+    const isSending = batch !== null && batch.state._tag !== "discarded";
     // The answer to a send can be lost, and then only its batch tells that it arrived.
     if (asking?.threadKey === threadKey && isSending && batch.batchId !== asking.after) {
       setAsking(null);
@@ -216,9 +217,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
             isAskingForLink={isAsking}
-            onAskForLink={(after) =>
-              after === null ? stopAsking() : setAsking({ threadKey, after })
-            }
+            onAskForLink={(after) => setAsking({ threadKey, after: after ?? null })}
+            onStopAsking={stopAsking}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
@@ -454,7 +454,9 @@ function OpenedPartStudio(props: {
   readonly onMerging: (isMerging: boolean) => void;
   /** The user is choosing a place, so nothing may go to the one saved before. */
   readonly isAskingForLink: boolean;
-  readonly onAskForLink: (after: CadBatchId | null) => void;
+  /** At once, or when this batch is discarded. */
+  readonly onAskForLink: (after?: CadBatchId) => void;
+  readonly onStopAsking: () => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -504,19 +506,18 @@ function OpenedPartStudio(props: {
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   const shows = source._tag === "local" ? props.localResult : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
-  const isOfOtherPart =
-    batch !== null && draft !== null && !isBatchOf(batch, draft.manifest?.source);
+  const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
   // A batch of another part stays out of the way of this one.
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = (batch === null || isOfOtherPart) && !isLoading(phase);
+  const toolbar = (batch === null || isOther) && !isLoading(phase);
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
   const notices = (
     <>
-      {isOfOtherPart ? (
+      {isOther ? (
         <p className="text-warning-foreground">
           <T>These changes are for another Part Studio, not for the part you have open.</T>
         </p>
@@ -588,16 +589,28 @@ function OpenedPartStudio(props: {
   const hasNotices =
     needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
 
+  const discard = async (asked: CadBatch, asksForLink: boolean) => {
+    // An earlier wish ends here too: whoever goes back to the draft does not want another link.
+    if (asksForLink) props.onAskForLink(asked.batchId);
+    else props.onStopAsking();
+    const result = await actions.discard(asked);
+    // The branch may still be there after an answer. Without one, the batch will say so itself.
+    const isKept =
+      result._tag === "Success"
+        ? result.value.state._tag !== "discarded"
+        : !isAtomCommandOutcomeUnknown(result);
+    if (asksForLink && isKept) props.onStopAsking();
+  };
   const card =
     batch === null ? null : (
       <CadBatchCard
         key={batch.batchId}
         batch={batch}
-        draft={isOfOtherPart ? null : draft}
-        isOfOtherPart={isOfOtherPart}
+        draft={isOther ? null : draft}
+        isOfOtherPart={isOther}
         syncing={syncing}
         actions={actions}
-        onAskForLink={props.onAskForLink}
+        onDiscard={discard}
         unreadableEdits={unreadableEdits}
         notices={notices}
         rebuiltModel={rebuiltModel}
@@ -618,14 +631,14 @@ function OpenedPartStudio(props: {
           threadRef={threadRef}
           viewer={viewer}
           draft={draft}
-          batch={latest}
+          batch={isOther ? null : latest}
           shows={shows}
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
-          readOnly={batch !== null && (isMerging || locksDraft(batch, draft))}
+          readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={
             <CadViewTools viewer={viewer} measuring={measuring} onMeasure={setMeasuring} />
@@ -650,6 +663,7 @@ function OpenedPartStudio(props: {
             syncedAt={props.syncedAt}
             signedOut={signedOut}
             canApply={!props.isAskingForLink}
+            onAskForLink={() => props.onAskForLink()}
             unreadableEdits={unreadableEdits}
             actions={actions}
           />
@@ -669,7 +683,7 @@ function OpenedPartStudio(props: {
           </div>
         ) : null}
         {/* Clear of this part's toolbar at the bottom, and of its feature list. */}
-        {isOfOtherPart ? (
+        {isOther ? (
           <div className="flex min-h-0 w-full @max-2xl:mt-10 @2xl:w-auto">{card}</div>
         ) : null}
       </div>
@@ -680,7 +694,7 @@ function OpenedPartStudio(props: {
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
-        {card === null || isOfOtherPart ? null : (
+        {card === null || isOther ? null : (
           <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
             {card}
           </div>
@@ -710,6 +724,7 @@ function DraftControls(props: {
   readonly syncedAt: string | null;
   readonly signedOut: boolean;
   readonly canApply: boolean;
+  readonly onAskForLink: () => void;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
 }) {
@@ -761,7 +776,15 @@ function DraftControls(props: {
           className={cn(CAD_SURFACE_CLASS, "z-20 flex w-75 max-w-full flex-col gap-1 py-1.5")}
         >
           <CadChangeList operations={draft.operations} baseFeatures={draft.baseFeatures} />
-          <div className="flex justify-end border-t border-border/60 px-1.5 pt-1.5">{sync}</div>
+          <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
+            {/* Until its first merge, a part can still go elsewhere. */}
+            {syncedAt !== null && draft.baseFeatures.length === 0 && props.canApply ? (
+              <Button size="xs" variant="ghost-muted" onClick={props.onAskForLink}>
+                <T>Use another link</T>
+              </Button>
+            ) : null}
+            {sync}
+          </div>
         </div>
       ) : null}
     </>

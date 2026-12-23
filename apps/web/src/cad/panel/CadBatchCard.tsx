@@ -1,12 +1,10 @@
 import type {
   CadBatch,
-  CadBatchId,
   CadBatchFailure,
   CadConflict,
   CadDraft,
   CadFeatureProblem,
 } from "@t3tools/contracts";
-import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CircleDashedIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -36,13 +34,12 @@ interface BatchCardProps {
   readonly batch: CadBatch;
   /** Null while it is not known, and when the batch is of another part than the draft. */
   readonly draft: CadDraft | null;
-  /** Then its model is not to be seen here, so it cannot be merged from here. */
   readonly isOfOtherPart: boolean;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
-  /** Asks where else the part should go, once this batch is discarded. With null, no longer. */
-  readonly onAskForLink: (after: CadBatchId | null) => void;
+  /** Discards the batch as the user confirmed it, and then asks where else the part should go if wanted. */
+  readonly onDiscard: (asked: CadBatch, asksForLink: boolean) => Promise<void>;
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
@@ -338,16 +335,16 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
 }
 
 /** Writes the problem into the chat. The user still sends it. */
-function AskAgent({ draft, text }: { readonly draft: CadDraft | null; readonly text: string }) {
+function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text: string }) {
   const composerRef = useComposerHandleContext();
   // The agent of this chat can only change the part that is open.
-  if (composerRef === null || draft === null) return null;
+  if (composerRef === null || props.isOfOtherPart) return null;
   return (
     <Button
       size="xs"
       variant="outline"
       onClick={() => {
-        composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true });
+        composerRef.current?.insertTextAtEnd(props.text, { ensureLeadingBoundary: true });
         composerRef.current?.focusAtEnd();
       }}
     >
@@ -358,11 +355,12 @@ function AskAgent({ draft, text }: { readonly draft: CadDraft | null; readonly t
 
 function DiscardButton(props: {
   readonly batch: CadBatch;
-  readonly draft: CadDraft | null;
+  readonly isOfOtherPart?: boolean;
   readonly actions: CadActions;
   readonly label: string;
-  readonly variant?: "default" | "ghost-muted";
-  readonly onAskForLink?: BatchCardProps["onAskForLink"];
+  readonly onDiscard: BatchCardProps["onDiscard"];
+  /** This is the way to another link, and the button to choose. */
+  readonly asksForLink?: boolean;
 }) {
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
@@ -376,7 +374,7 @@ function DiscardButton(props: {
     <>
       <Button
         size="xs"
-        variant={props.variant ?? "ghost-muted"}
+        variant={props.asksForLink ? "default" : "ghost-muted"}
         disabled={props.actions.pending !== null}
         onClick={() => {
           setAsked(props.batch);
@@ -395,15 +393,15 @@ function DiscardButton(props: {
         }
         description={[
           mayHaveLanded
-            ? props.draft === null
+            ? props.isOfOtherPart
               ? gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted.`
               : gt`Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.`
             : landed
               ? gt`This does not undo the merge. The branch may still have your version of every change, so compare them first if something looks wrong.`
-              : props.draft === null
+              : props.isOfOtherPart
                 ? gt`This does not change your main workspace.`
                 : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
-          ...(props.draft === null && hasBranch && !landed
+          ...(props.isOfOtherPart && hasBranch && !landed
             ? [gt`The branch may have the only copy of these changes.`]
             : []),
           // The server may know that someone edited it. The panel does not, so it always says so.
@@ -413,16 +411,7 @@ function DiscardButton(props: {
         ].join(" ")}
         confirmLabel={hasBranch && !mayHaveLanded ? gt`Delete branch` : gt`Go back`}
         variant={hasBranch ? "destructive" : "default"}
-        onConfirm={async () => {
-          props.onAskForLink?.(asked.batchId);
-          const result = await props.actions.discard(asked);
-          // The branch may still be there after an answer. Without one, the batch will say so itself.
-          const isKept =
-            result._tag === "Success"
-              ? result.value.state._tag !== "discarded"
-              : !isAtomCommandOutcomeUnknown(result);
-          if (isKept) props.onAskForLink?.(null);
-        }}
+        onConfirm={() => void props.onDiscard(asked, props.asksForLink === true)}
       />
     </>
   );
@@ -500,8 +489,13 @@ function ReadyToMerge(
       batch={batch}
       buttons={
         <>
-          {props.isOfOtherPart ? null : <MergeButton {...props} canMerge={finished} />}
-          <DiscardButton batch={batch} draft={draft} actions={props.actions} label={gt`Discard`} />
+          <MergeButton {...props} canMerge={finished} />
+          <DiscardButton
+            batch={batch}
+            actions={props.actions}
+            onDiscard={props.onDiscard}
+            label={gt`Discard`}
+          />
         </>
       }
     >
@@ -516,11 +510,7 @@ function ReadyToMerge(
         <T>Merging updates your main workspace.</T>
       </p>
       <BuiltOnNewerMain batch={batch} />
-      {props.isOfOtherPart ? (
-        <p>
-          <T>To merge these changes, open their Part Studio again.</T>
-        </p>
-      ) : finished ? null : (
+      {finished ? null : (
         <p role="status">
           <T>You can merge once the rebuilt model has loaded and been checked.</T>
         </p>
@@ -642,8 +632,8 @@ function AfterMergeButtons(props: BatchCardProps) {
     return (
       <DiscardButton
         batch={batch}
-        draft={draft}
         actions={actions}
+        onDiscard={props.onDiscard}
         label={gt`Delete temporary branch`}
       />
     );
@@ -700,11 +690,16 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
 }
 
 function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure }) {
-  const { batch, draft, actions, failure } = props;
+  const { batch, actions, failure } = props;
   const gt = useGT();
   const messages = useMessages();
   const back = (
-    <DiscardButton batch={batch} draft={draft} actions={actions} label={gt`Back to draft`} />
+    <DiscardButton
+      batch={batch}
+      actions={actions}
+      onDiscard={props.onDiscard}
+      label={gt`Back to draft`}
+    />
   );
   switch (failure._tag) {
     case "rebuild-failed": {
@@ -716,7 +711,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               <AskAgent
-                draft={draft}
+                isOfOtherPart={props.isOfOtherPart}
                 text={[
                   gt`These features failed to rebuild in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
                   ...(isOnNewerMain(batch)
@@ -744,7 +739,13 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           batch={batch}
           buttons={
             failure.step === "discard" ? (
-              <DiscardButton batch={batch} draft={draft} actions={actions} label={gt`Try again`} />
+              <DiscardButton
+                batch={batch}
+                isOfOtherPart={props.isOfOtherPart}
+                actions={actions}
+                onDiscard={props.onDiscard}
+                label={gt`Try again`}
+              />
             ) : (
               back
             )
@@ -779,16 +780,13 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               {/* Its branch has to go first, so that nothing of the part stays in the old place. */}
-              {draft === null ? null : (
-                <DiscardButton
-                  batch={batch}
-                  draft={draft}
-                  actions={actions}
-                  label={gt`Use another link`}
-                  variant="default"
-                  onAskForLink={props.onAskForLink}
-                />
-              )}
+              <DiscardButton
+                batch={batch}
+                actions={actions}
+                onDiscard={props.onDiscard}
+                label={gt`Use another link`}
+                asksForLink
+              />
               {back}
             </>
           }
@@ -859,11 +857,48 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
   }
 }
 
+/** A batch of a part that is not open. Its model and its draft are not here, so it can only be put away. */
+function OtherPartCard({ batch, actions, onDiscard, notices }: BatchCardProps) {
+  const gt = useGT();
+  return (
+    <Card
+      tone="warning"
+      batch={batch}
+      buttons={
+        <DiscardButton
+          batch={batch}
+          isOfOtherPart
+          actions={actions}
+          onDiscard={onDiscard}
+          label={gt`Discard`}
+        />
+      }
+    >
+      <p>
+        <T>
+          They cannot be merged from here. The temporary branch in Onshape has them until you
+          discard it.
+        </T>
+      </p>
+      {notices}
+    </Card>
+  );
+}
+
+/** Whether the user would go back to the draft from here, which another part's batch has none of. */
+const leadsToDraft = ({ state }: CadBatch) =>
+  state._tag === "conflicted" ||
+  state._tag === "ready-to-merge" ||
+  (state._tag === "interrupted" && state.during === "applying") ||
+  (state._tag === "failed" &&
+    !(state.failure._tag === "rejected" && state.failure.step === "discard"));
+
 /** Where the applied changes stand and what the user can do about them. */
 export function CadBatchCard(props: BatchCardProps) {
   const { batch, draft, actions, notices } = props;
   const { state } = batch;
   const gt = useGT();
+  if (props.isOfOtherPart && leadsToDraft(batch)) return <OtherPartCard {...props} />;
   switch (state._tag) {
     case "draft":
     case "applying":
@@ -887,13 +922,13 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={
             <>
               <AskAgent
-                draft={draft}
+                isOfOtherPart={props.isOfOtherPart}
                 text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(({ name }) => name).join(", ") }}. Help me resolve it.`}
               />
               <DiscardButton
                 batch={batch}
-                draft={draft}
                 actions={actions}
+                onDiscard={props.onDiscard}
                 label={gt`Back to draft`}
               />
             </>
@@ -991,7 +1026,7 @@ export function CadBatchCard(props: BatchCardProps) {
               {/* A fix made in a draft from before the merge could not be applied. */}
               {isCopyBehind(batch, draft) ? null : (
                 <AskAgent
-                  draft={draft}
+                  isOfOtherPart={props.isOfOtherPart}
                   text={gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`}
                 />
               )}
@@ -1025,8 +1060,9 @@ export function CadBatchCard(props: BatchCardProps) {
               <CheckMergeButton batch={batch} actions={actions} />
               <DiscardButton
                 batch={batch}
-                draft={draft}
+                isOfOtherPart={props.isOfOtherPart}
                 actions={actions}
+                onDiscard={props.onDiscard}
                 label={gt`Back to draft`}
               />
             </>
@@ -1050,8 +1086,8 @@ export function CadBatchCard(props: BatchCardProps) {
               <ResumeButton {...props} label={gt`Check and continue`} />
               <DiscardButton
                 batch={batch}
-                draft={draft}
                 actions={actions}
+                onDiscard={props.onDiscard}
                 label={gt`Back to draft`}
               />
             </>
