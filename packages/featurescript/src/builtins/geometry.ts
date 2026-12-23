@@ -28,7 +28,8 @@ import { map } from "./args.ts";
 import { properties } from "./edges.ts";
 import { distance, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { piecesOf, tidied } from "./faceEdit.ts";
+import { cutEach } from "./cuts.ts";
+import { tidied } from "./faceEdit.ts";
 import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
 import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
@@ -436,7 +437,24 @@ export const GEOMETRY_BUILTINS = {
     if ([...tools, ...targets].some((body) => body.bodyType !== "SOLID"))
       return call.unsupported("Booleans on surface bodies are not supported locally yet.");
 
-    let algorithm: InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
+    type Algorithm = InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
+    /** Why the last build gave nothing. */
+    let failure: "invalid" | "untidy" = "invalid";
+    const built = (algorithm: Algorithm, inputs: readonly Shape[]) => {
+      algorithm.SetNonDestructive(true);
+      algorithm.Build(new oc.Message_ProgressRange());
+      if (algorithm.HasErrors()) return null;
+      // Parasolid merges the faces a boolean leaves split on one surface (a union's coplanar sides),
+      // but not splits the inputs already had.
+      const tidy = tidied(oc, algorithm, inputs);
+      if (!tidy) failure = "untidy";
+      return tidy;
+    };
+    let build: () => {
+      readonly shape: Shape;
+      readonly history: History;
+      readonly pieceOf?: (solid: Shape) => readonly string[];
+    } | null;
     let consumed: Entity[];
     let keepIds: string[];
     let keepIdBy: "most" | "earliest" = "most";
@@ -448,20 +466,8 @@ export const GEOMETRY_BUILTINS = {
       if (targets.length === 0) return regenError(call, "BOOLEAN_NEED_ONE_SOLID");
       // SUBTRACT_COMPLEMENT removes what's outside the tools' union: each target keeps only its
       // common part with them, and its id.
-      algorithm =
-        operation === "SUBTRACTION" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
-      algorithm.SetArguments(
-        toList(
-          oc,
-          targets.map((body) => body.shape),
-        ),
-      );
-      algorithm.SetTools(
-        toList(
-          oc,
-          tools.map((body) => body.shape),
-        ),
-      );
+      const by = tools.map((body) => body.shape);
+      build = () => cutEach(oc, operation === "SUBTRACTION" ? "Cut" : "Common", targets, by, built);
       consumed = keepTools ? targets : [...targets, ...tools];
       keepIds = targets.map((body) => body.id);
     } else if (operation === "UNION" || operation === "INTERSECTION") {
@@ -481,7 +487,8 @@ export const GEOMETRY_BUILTINS = {
             history: shared ? chainHistory(shared.history, history) : history,
           };
         }
-      algorithm = operation === "UNION" ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common();
+      const algorithm: Algorithm =
+        operation === "UNION" ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common();
       algorithm.SetArguments(toList(oc, [shared?.shape ?? all[0]!.shape]));
       algorithm.SetTools(
         toList(
@@ -489,23 +496,17 @@ export const GEOMETRY_BUILTINS = {
           (shared ? all.slice(-1) : all.slice(1)).map((body) => body.shape),
         ),
       );
+      const inputs = [...targets, ...tools].map((body) => body.shape);
+      build = () => built(algorithm, shared ? [...inputs, shared.shape] : inputs);
       // With keepTools the tools stay as they are and the result is a new body.
       consumed = keepTools ? [] : all;
       keepIds = keepTools ? [] : all.map((body) => body.id);
       keepIdBy = "earliest";
     } else return call.unsupported(`Boolean ${operation} is not supported locally yet.`);
 
-    algorithm.SetNonDestructive(true);
-    algorithm.Build(new oc.Message_ProgressRange());
-    if (algorithm.HasErrors()) return regenError(call, "BOOLEAN_INVALID");
-    // Parasolid merges the faces a boolean leaves split on one surface (a union's coplanar sides),
-    // but not splits the inputs already had.
-    const tidy = tidied(oc, algorithm, [
-      ...[...targets, ...tools].map((body) => body.shape),
-      ...(shared ? [shared.shape] : []),
-    ]);
+    const tidy = build();
     if (!tidy)
-      return model.exact
+      return model.exact && failure === "untidy"
         ? call.unsupported("The faces this boolean leaves can't be merged locally; Onshape may.")
         : regenError(call, "BOOLEAN_INVALID");
     const result = shared
@@ -515,7 +516,7 @@ export const GEOMETRY_BUILTINS = {
       consumed: consumed.map((body) => body.id),
       keepIds,
       keepIdBy,
-      ...(operation.startsWith("SUBTRACT") ? { pieceOf: piecesOf(oc, targets) } : {}),
+      ...(tidy.pieceOf ? { pieceOf: tidy.pieceOf } : {}),
       results: subShapes(oc, result.shape, "SOLID").map((shape) => ({
         shape,
         bodyType: "SOLID" as const,

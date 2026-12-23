@@ -367,10 +367,9 @@ interface Replacement {
   readonly keepIdBy?: "most" | "earliest";
   /**
    * For a cut: which of `keepIds` a result is a piece of. Without it that's worked out from the faces
-   * they share, which can't tell a target the cut removed from the neighbour it stood on; so it is
-   * where this can't tell and returns undefined.
+   * they share, which can't tell a target the cut removed from the neighbour it stood on.
    */
-  readonly pieceOf?: (result: Shape) => readonly string[] | undefined;
+  readonly pieceOf?: (result: Shape) => readonly string[];
   /** Result body shapes; a moved mate connector brings its moved frame. */
   readonly results: readonly {
     readonly shape: Shape;

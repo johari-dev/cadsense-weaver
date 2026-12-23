@@ -23,7 +23,7 @@ import {
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
-import { piecesOf } from "./faceEdit.ts";
+import { cutEach } from "./cuts.ts";
 import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
 import { regenError, stdType } from "./std.ts";
 import { requireValid } from "./validity.ts";
@@ -646,29 +646,27 @@ export const HOLE_BUILTINS = {
     const cutTargets = subtract ? targets.filter((target) => !excluded.has(target.id)) : [];
     if (cutTargets.length === 0) return results;
 
-    const cut = new oc.BRepAlgoAPI_Cut();
-    cut.SetArguments(
-      toList(
-        oc,
-        cutTargets.map((target) => target.shape),
-      ),
+    const cut = cutEach(
+      oc,
+      "Cut",
+      cutTargets,
+      tools.map(({ tool }) => tool.solid),
+      (algorithm) => {
+        runOn(oc, algorithm);
+        return algorithm.HasErrors()
+          ? null
+          : { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
+      },
     );
-    cut.SetTools(
-      toList(
-        oc,
-        tools.map(({ tool }) => tool.solid),
-      ),
-    );
-    runOn(oc, cut);
-    if (cut.HasErrors()) return regenError(call, "HOLE_CUT_FAIL");
-    const history = historyOf(oc, cut);
-    const solids = subShapes(oc, cut.Shape(), "SOLID").map((solid) =>
+    if (!cut) return regenError(call, "HOLE_CUT_FAIL");
+    const { history } = cut;
+    const solids = subShapes(oc, cut.shape, "SOLID").map((solid) =>
       requireValid(call, oc, solid, "HOLE_CUT_FAIL"),
     );
     model.geometry = replaceBodies(oc, model.geometry, {
       consumed: cutTargets.map((target) => target.id),
       keepIds: cutTargets.map((target) => target.id),
-      pieceOf: piecesOf(oc, cutTargets),
+      pieceOf: cut.pieceOf,
       results: solids.map((shape) => ({ shape, bodyType: "SOLID" as const })),
       history,
       createdBy: idOf(id),

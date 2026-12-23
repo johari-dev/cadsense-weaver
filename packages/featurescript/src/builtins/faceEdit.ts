@@ -9,7 +9,6 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
-  commonOf,
   planeFacing,
   curveKind,
   seamEdges,
@@ -1064,52 +1063,6 @@ export function interiorPoint(oc: Oc, face: Shape, deepest = false): Vec3 | null
   }
   return best?.point ?? null;
 }
-
-/** How far under a solid's face, and how long, the lines `piecesOf` tries are, in meters. */
-const UNDER = [1e-5, 1e-6];
-
-/**
- * Which of `targets` a solid cut from them is a piece of (see `Replacement.pieceOf`): the ones that
- * hold a short line just under one of its faces, or most of it where no face has room for a line.
- * Undefined when neither tells.
- */
-export const piecesOf =
-  (oc: Oc, targets: readonly { readonly id: string; readonly shape: Shape }[]) =>
-  (result: Shape): readonly string[] | undefined => {
-    if (targets.length === 1) return [targets[0]!.id];
-    const common = (one: Shape, other: Shape) => commonOf(oc, one, other).Shape();
-    const owners = (holds: (solid: Shape) => boolean) => {
-      const found = targets.filter(({ shape }) => holds(shape)).map(({ id }) => id);
-      return found.length ? found : undefined;
-    };
-    // The first face nearly always tells; the shallower lines are for films.
-    for (const under of UNDER)
-      for (const face of subShapes(oc, result, "FACE")) {
-        const on = interiorPoint(oc, face);
-        if (!on) continue;
-        const { normal } = normalNear(oc, face, on);
-        const at = (depth: number) => {
-          const [x, y, z] = on.map((c, i) => c - depth * normal[i]!) as [number, number, number];
-          return new oc.gp_Pnt(x, y, z);
-        };
-        const line = new oc.BRepBuilderAPI_MakeEdge(at(under), at(2 * under)).Edge();
-        // This near its faces, OpenCascade doesn't notice a point is inside a solid (`insideOther`);
-        // how much of the line a solid has does tell.
-        const holds = (solid: Shape) => {
-          const length = new oc.GProp_GProps();
-          oc.BRepGProp.LinearProperties(common(line, solid), length, false, false);
-          return length.Mass() > under * 0.99;
-        };
-        const found = holds(result) ? owners(holds) : undefined;
-        if (found) return found;
-      }
-    const sizeOf = (shape: Shape) => {
-      const volume = new oc.GProp_GProps();
-      oc.BRepGProp.VolumeProperties(shape, volume, false, false, false);
-      return Math.abs(volume.Mass());
-    };
-    return owners((solid) => sizeOf(common(result, solid)) > sizeOf(result) / 2);
-  };
 
 /**
  * Merges same-surface faces and same-curve edges of `shape` except across `keep` (edges and
