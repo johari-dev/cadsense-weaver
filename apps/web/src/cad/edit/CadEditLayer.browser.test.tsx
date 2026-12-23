@@ -228,7 +228,7 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
   expect(panel.server.features).toEqual(bracket);
 
   await userEvent.fill(size, "#thk + #lip");
-  await expect.element(panel.screen.getByText("#lip is not defined above")).toBeVisible();
+  await expect.element(panel.screen.getByText(/#lip is not defined above/)).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(size).toHaveValue("#thk + 15 mm");
 });
