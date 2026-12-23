@@ -13,7 +13,7 @@ import {
 const MAGIC = 0x4d444143;
 /** Triangles that share one bounding box when looking for what a ray hits. */
 const CLUSTER = 64;
-/** How far in front of an edge, as a share of its distance, its own faces can seem to be. */
+/** A share of the distance to the eye, small enough to tell the sides of a thin plate apart. */
 const SIGHT_SLACK = 2e-4;
 
 /** A model file's arrays, viewed in place, and what picking derives from them. */
@@ -192,6 +192,27 @@ export function pickModel(
   // Meeting the inside of a cut part means the ray came in through its cut face.
   const onCut = view.section !== null && near > 0 && surface?.back === true;
 
+  /** Whether a spot on an edge is in the picture, not cut away or behind something. */
+  const inSight = (spot: Vec3) => {
+    const offset = subtract(spot, ray.origin);
+    const distance = Math.hypot(...offset);
+    // Its own faces can seem to be this far in front of an edge.
+    const slack = distance * SIGHT_SLACK;
+    const { section } = view;
+    const behindCut = section ? section.offset - dot(section.normal, spot) : 0;
+    if (behindCut < -slack) return false;
+    const toEdge: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
+    const start = uncut(toEdge, section).near;
+    const end = distance - slack;
+    if (firstSurface(partsAlong(toEdge, start, end, 0), start, end)) return false;
+    if (start === 0 || start >= end) return true;
+    // Between the cut and the edge there is only air, or only the solid the cut face covers. Looking
+    // back at the eye from solid, the first surface is met from inside.
+    const back = add([0, 0, 0], toEdge.direction, -1);
+    const toEye: Ray = { origin: add(spot, back, slack), direction: back };
+    return firstSurface(partsAlong(toEye, 0, end, 0), 0, end)?.back !== true;
+  };
+
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
     const part = parts[entity.part]!;
     const point = onEdge
@@ -227,14 +248,8 @@ export function pickModel(
         geometry.explodeOffsets[hit.part]!,
         view.explode,
       );
-      // Something in front of the edge, such as the top of the thin plate it is the bottom of, hides it.
-      const offset = subtract(spot, ray.origin);
-      const distance = Math.hypot(...offset);
-      const sight: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
-      const start = uncut(sight, view.section).near;
-      const end = distance * (1 - SIGHT_SLACK);
-      if (firstSurface(partsAlong(sight, start, end, 0), start, end)) continue;
-      return answer({ kind: "edge", part: hit.part, index: hit.edge }, hit.depth, hit.point);
+      if (inSight(spot))
+        return answer({ kind: "edge", part: hit.part, index: hit.edge }, hit.depth, hit.point);
     }
   }
   if (!surface) return null;

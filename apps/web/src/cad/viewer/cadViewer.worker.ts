@@ -44,19 +44,25 @@ let size = { width: 0, height: 0, ratio: 1 };
 let suspended = false;
 let pickMode: CadPickMode = "geometry";
 
-type Shown = CadScene & { modelId: string; model: CadGpuModel };
+interface Shown extends CadScene {
+  readonly modelId: string;
+  readonly model: CadGpuModel;
+  readonly measuring: boolean;
+  /** Up to two picks being measured. */
+  readonly measured: ReadonlyArray<CadHit>;
+}
 /** What was asked for. The next frame draws it. */
 let shown: Shown | null = null;
+/** What `show` replaced, to go back to if what it asked for is never drawn. */
+let replaced: Shown | null = null;
 /** What the canvas holds, and the size it was drawn for. */
-let onCanvas: { scene: Shown; size: typeof size } | null = null;
+let onCanvas: { model: CadGpuModel; camera: CadCamera; size: typeof size } | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
 let ease = EASE.view;
 let dragging = false;
 let hoverAt: readonly [number, number] | null = null;
 let hoverPending = false;
-let measuring = false;
-let measured: ReadonlyArray<CadHit> = [];
 let lastWheel = 0;
 
 let frame = 0;
@@ -130,10 +136,8 @@ function onFrame(now: number) {
   }
   if (dirty) {
     dirty = false;
-    if (canvas.width !== size.width) canvas.width = size.width;
-    if (canvas.height !== size.height) canvas.height = size.height;
     try {
-      renderer.draw(shown.model, shown, size.ratio);
+      renderer.draw(shown.model, shown, size);
     } catch (cause) {
       const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
       if (!showing && !outOfMemory) throw cause;
@@ -143,9 +147,10 @@ function onFrame(now: number) {
       return;
     }
     if (showing) showing.drawn = true;
-    const { camera } = shown;
-    const news = onCanvas?.scene.camera !== camera || onCanvas.size !== size;
-    onCanvas = { scene: shown, size };
+    replaced = null;
+    const { model, camera } = shown;
+    const news = onCanvas?.camera !== camera || onCanvas.size !== size;
+    onCanvas = { model, camera, size };
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
       post({ type: "drawn", camera, width, height });
@@ -156,14 +161,17 @@ function onFrame(now: number) {
   if (moving() || nextView || showing?.drawn) requestFrame(false);
 }
 
-/** Goes back to what is on the canvas, because what `show` asked for will never be. */
+/** Goes back to what `show` replaced, because what it asked for will never be drawn. */
 function abandonShow(cause: unknown) {
   if (showing) fail(showing.call)(cause);
   showing = null;
   goal = null;
   fitFrom = null;
   nextView = null;
-  shown = onCanvas?.scene ?? null;
+  shown = replaced;
+  replaced = null;
+  hoverPending = true;
+  requestFrame();
 }
 
 function pick([x, y]: readonly [number, number]): CadHit | null {
@@ -205,15 +213,16 @@ function clearHover() {
   requestFrame();
 }
 
-function setMeasured(hits: typeof measured) {
+function setMeasured(measuring: boolean, hits: Shown["measured"]) {
   if (!shown) return;
-  measured = hits;
   const [first, second] = hits;
   const measurement = first
     ? measure(shown.model.geometry, second ? [first, second] : [first])
     : null;
   shown = {
     ...shown,
+    measuring,
+    measured: hits,
     highlights: {
       ...shown.highlights,
       selected: hits.map(({ entity }) => entity),
@@ -234,27 +243,31 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
-  // A model asked for but never drawn, and not itself carrying on, has nothing to carry on from.
-  const neverDrawn = showing && !showing.drawn && !showing.keeps;
-  const kept = asked === "current" ? (neverDrawn ? (onCanvas?.scene ?? null) : shown) : null;
+  const neverDrawn = showing !== null && !showing.drawn;
+  if (!neverDrawn) {
+    clearHover();
+    replaced = shown;
+  }
+  // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
+  const last = neverDrawn && !showing?.keeps ? replaced : shown;
+  const kept = asked === "current" ? last : null;
   const camera = asked === "current" ? null : asked;
   showing = { call, drawn: false, keeps: kept !== null };
-  if (!kept || neverDrawn) {
+  if (!kept || kept !== shown) {
     goal = null;
     nextView = null;
     fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
-    clearHover();
-    measured = [];
-    measuring = false;
     shown = {
       modelId,
       model,
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
       highlights: NO_HIGHLIGHTS,
+      measuring: false,
+      measured: [],
       // Until the next frame, which fits it.
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
@@ -294,13 +307,11 @@ function answer(message: CadViewerCall) {
       if (!shown || !hasSize() || waiting || shown.section || shown.explode > 0)
         return post({ type: "answer", call, output: null });
       const { camera, highlights } = shown;
-      canvas.width = size.width;
-      canvas.height = size.height;
-      renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size.ratio);
+      renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size);
       const captured = createImageBitmap(canvas);
       // Put the live picture back in the same task, so the one without highlights never shows.
       if (highlights.hovered || highlights.selected.length > 0)
-        renderer.draw(shown.model, shown, size.ratio);
+        renderer.draw(shown.model, shown, size);
       if (suspended) renderer.freeTargets();
       return void captured.then(
         (image) => post({ type: "answer", call, output: { image, camera } }, [image]),
@@ -358,7 +369,8 @@ function receive(message: CadViewerMessage) {
       if (!model) return;
       models.delete(message.modelId);
       renderer?.forget(model);
-      if (onCanvas?.scene.model === model) {
+      if (replaced?.model === model) replaced = null;
+      if (onCanvas?.model === model) {
         onCanvas = null;
         renderer?.clear();
         post({ type: "blank" });
@@ -389,7 +401,8 @@ function receive(message: CadViewerMessage) {
     case "view": {
       if (!hasSize() || showing) {
         goal = null;
-        nextView = message;
+        // A standard view that is waiting fits the model already.
+        if (message.view !== "fit" || !nextView) nextView = message;
         return requestFrame(false);
       }
       const direction =
@@ -417,16 +430,17 @@ function receive(message: CadViewerMessage) {
       hoverPending = true;
       return requestFrame();
     case "measuring":
-      measuring = message.on;
-      return setMeasured([]);
+      return setMeasured(message.on, []);
   }
   // And these say where the pointer is on it, which takes a picture to point at.
   if (!hasSize() || fitFrom) return;
   switch (message.type) {
     case "click": {
       const hit = pick(message.at);
-      if (measuring)
-        return setMeasured(hit ? [...(measured.length === 1 ? measured : []), hit] : []);
+      if (shown.measuring) {
+        const first = shown.measured.length === 1 ? shown.measured : [];
+        return setMeasured(true, hit ? [...first, hit] : []);
+      }
       shown = { ...shown, highlights: { ...shown.highlights, selected: hit ? [hit.entity] : [] } };
       post({ type: "select", pick: hit?.pick ?? null });
       return requestFrame();
