@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
+import * as NodePath from "node:path";
 
 export const DID = "d".repeat(24);
 export const WID = "a".repeat(24);
@@ -22,6 +23,19 @@ export type Reply = (
   request: NodeHttp.IncomingMessage,
   response: NodeHttp.ServerResponse,
 ) => void | Promise<void>;
+
+const EXPLORER_PAGE = NodePath.join(import.meta.dirname, "../explorer/testing/explorer-page.html");
+const EXPLORER_SPEC = {
+  servers: [{ url: "https://cad.onshape.com/api/v17" }],
+  paths: {
+    "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features": {
+      post: {
+        operationId: "addPartStudioFeature",
+        requestBody: { content: { "application/json;charset=UTF-8; qs=0.09": {} } },
+      },
+    },
+  },
+};
 
 /** One empty page. */
 const PDF = `%PDF-1.4
@@ -89,6 +103,11 @@ export const start = async (options: {
         return response.end(PDF);
       }
       if (host !== "cad.onshape.com") return page("another site");
+      if (url === "/glassworks/explorer/") {
+        response.writeHead(200, { "content-type": "text/html" });
+        return response.end(NodeFS.readFileSync(EXPLORER_PAGE));
+      }
+      if (url === "/api/openapi") return json(response, 200, EXPLORER_SPEC);
       if (url === "/sign-in-as" && request.method === "POST") {
         let name = "";
         for await (const chunk of request) name += String(chunk);

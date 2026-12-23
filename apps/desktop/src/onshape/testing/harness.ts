@@ -979,6 +979,52 @@ const play = async () => {
       };
     },
 
+    apply: async () => {
+      const path = `/partstudios/d/${DID}/w/${WID}/e/${EID}/features`;
+      const write = (accountId: string, more: Call = {}) =>
+        server.call({
+          route: "apply",
+          method: "POST",
+          path,
+          accountId,
+          body: { feature: 1 },
+          ...more,
+        });
+      const writes = (sent: ReadonlyArray<StandIn.SeenRequest>) =>
+        sent.filter(({ method, url }) => method !== "GET" && url !== "/sign-in-as");
+      const first = await requestsDuring(() => write(USERS.ada));
+      const refused = await requestsDuring(async () => [
+        await write(USERS.bob),
+        await write(USERS.ada, { path: `/documents/${DID}`, method: "DELETE" }),
+      ]);
+      // The user signs out while one write is on its way and another waits behind it.
+      site.replies.set(path, () => {});
+      const { outcome: cutOff, sent } = await requestsDuring(async () => {
+        const from = site.seen.length;
+        const running = write(USERS.ada);
+        await until("the write", () => writes(site.seen.slice(from)).length === 1);
+        const waiting = write(USERS.ada);
+        await sleep(300);
+        const pages = windowsIn(await onshape());
+        await run(profile.signOut);
+        return {
+          running: await running,
+          waiting: await waiting,
+          pagesBefore: pages.length,
+          pagesAfter: pages.filter((page) => !page.isDestroyed()).length,
+        };
+      });
+      site.replies.clear();
+      await signIn("bob");
+      return {
+        first: { answer: first.outcome, writes: writes(first.sent) },
+        refused: { answers: refused.outcome, writes: writes(refused.sent) },
+        cutOff,
+        writesSentWhileCutOff: writes(sent).length,
+        next: await write(USERS.bob),
+      };
+    },
+
     twoChecks: async () => {
       // The first check is still waiting. One that would fail must not make the app ignore it.
       site.replies.set(SESSION_INFO, failing);

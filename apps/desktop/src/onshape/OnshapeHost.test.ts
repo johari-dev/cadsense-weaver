@@ -111,7 +111,7 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
     Observed,
     "restart" | "accountChanges" | "offlineStart" | "checks" | "signOut" | "startSignedOut"
   >;
-  let withoutKeyring: Pick<Observed, "noKeyring">;
+  let withoutKeyring: Pick<Observed, "noKeyring" | "apply">;
   let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
   let switchedAndClosed: Observed["accountSwitch"];
 
@@ -143,7 +143,7 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
         // Last, since it makes the app stop calling.
         "answers",
       ]),
-      bare(["noKeyring"], ["--keyring=none", "--password-store=basic"]),
+      bare(["noKeyring", "apply"], ["--keyring=none", "--password-store=basic"]),
       runShared(),
     ]);
     // Signed in as ada from here on, so first back to bob.
@@ -333,6 +333,30 @@ describe.skipIf(platform === "win32")("Onshape profile and reads", () => {
           refused: { status: 404, body: { message: "No model" } },
         },
       });
+    });
+  });
+
+  describe("applying changes", () => {
+    it("sends a write as the signed-in user, and nothing that is not on the list", () => {
+      expect(withoutKeyring.apply.first).toMatchObject({
+        answer: answeredFor("ada"),
+        writes: [{ method: "POST", signedIn: true }],
+      });
+      expect(withoutKeyring.apply.refused).toEqual({
+        answers: [expect.objectContaining({ error: "OnshapeWrongAccountError" }), notSent],
+        writes: [],
+      });
+    });
+
+    it("ends with the sign-in: says which writes may have landed, and sends no more", () => {
+      expect(withoutKeyring.apply.cutOff).toEqual({
+        running: maybeSent,
+        waiting: notSent,
+        pagesBefore: 1,
+        pagesAfter: 0,
+      });
+      expect(withoutKeyring.apply.writesSentWhileCutOff).toBe(1);
+      expect(withoutKeyring.apply.next).toEqual(answeredFor("bob"));
     });
   });
 
