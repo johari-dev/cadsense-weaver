@@ -127,6 +127,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   let unreadLists = 0;
   let barMovesLeft = Number.POSITIVE_INFINITY;
   let barStaysBeforeNew = false;
+  let namesVersions = true;
+  const quietVersion = { sourceMicroversion: null };
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
 
@@ -373,9 +375,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
         rollbackIndex: studio.rollbackIndex + (barStaysBeforeNew ? 0 : 1),
       };
-      save(workspace, next);
+      const { microversion } = save(workspace, next);
       const featureStatus = statusesOf(next).get(added.featureId);
-      return ok({ feature: resolved(added), featureState: { featureStatus, inactive: false } });
+      return ok({
+        feature: resolved(added),
+        featureState: { featureStatus, inactive: false },
+        ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
+      });
     }
     if (isUpdate(call)) {
       const { features } = decodeUpdateCall(body);
@@ -395,14 +401,17 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           feature.featureId === update.featureId ? updated : feature,
         ),
       };
-      save(workspace, next);
-      return ok({ features: [resolved(updated)] });
+      const { microversion } = save(workspace, next);
+      return ok({
+        features: [resolved(updated)],
+        ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
+      });
     }
     if (call.path.endsWith("/features/rollback")) {
       const { rollbackIndex } = decodeRollbackCall(body);
-      save(workspace, { ...studio, rollbackIndex });
+      const { microversion } = save(workspace, { ...studio, rollbackIndex });
       barMovesLeft -= 1;
-      const { headers, ...answer } = ok({});
+      const { headers, ...answer } = ok(namesVersions ? { sourceMicroversion: microversion } : {});
       if (barMovesLeft === Number.POSITIVE_INFINITY) return { ...answer, headers };
       return { ...answer, headers: { ...headers, "x-rate-limit-remaining": String(barMovesLeft) } };
     }
@@ -410,11 +419,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       const featureId = decodeURIComponent(call.path.split("/featureid/")[1]!);
       const index = studio.features.findIndex((feature) => feature.featureId === featureId);
       if (index === -1) return refuse(404, "Not found.");
-      save(workspace, {
+      const { microversion } = save(workspace, {
         features: studio.features.toSpliced(index, 1),
         rollbackIndex: Math.min(studio.rollbackIndex, studio.features.length - 1),
       });
-      return ok({});
+      return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
     if (call.path.endsWith("/features")) {
       const states = [...statusesOf(studio)].filter(([key]) => !hiddenStates.has(key));
@@ -568,6 +577,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     answerNextListUnread: () => void (unreadLists += 1),
     /** How often the bar can still be moved before Onshape refuses. */
     allowBarMoves: (count: number) => void (barMovesLeft = count),
+    /** Its answers to writes no longer say which version came of them. */
+    keepVersionsQuiet: () => void (namesVersions = false),
+    /** A request that got stuck on its way arrives after all. */
+    arriveLate: (request: OnshapeCall) => {
+      perform(request);
+      events.push(`Onshape: gets a request that was thought lost (${describe(request)})`);
+    },
     /** The other way Onshape might treat a feature added at the bar. */
     leaveBarBeforeNew: () => void (barStaysBeforeNew = true),
     hideState: (id: string) => void hiddenStates.add(id),

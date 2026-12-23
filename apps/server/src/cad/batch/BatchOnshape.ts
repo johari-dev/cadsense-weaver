@@ -69,6 +69,16 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
+const decodeVersion = Schema.decodeUnknownOption(
+  Schema.Struct({ sourceMicroversion: OnshapeMicroversionId }),
+);
+/**
+ * The branch right after a write, or null when the answer does not say. Later it tells whether anything
+ * else has happened there.
+ */
+const unreadVersion = { sourceMicroversion: Schema.optionalKey(Schema.Unknown) };
+const versionIn = (body: unknown) =>
+  Option.getOrNull(decodeVersion(body))?.sourceMicroversion ?? null;
 const decodeMessage = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
 
 const sentence = (code: string) => {
@@ -192,44 +202,43 @@ export const make = (input: {
           ),
 
     addFeature: (branchId: OnshapeWorkspaceId, { featureId: _ours, ...feature }: OnshapeFeature) =>
-      sendFor(Schema.Struct({ feature: OnshapeFeature }), {
+      sendFor(Schema.Struct({ ...unreadVersion, feature: OnshapeFeature }), {
         method: "POST",
         path: `${branchStudio(branchId)}/features`,
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
-      }).pipe(Effect.map((answer) => answer.feature)),
+      }).pipe(Effect.map((body) => ({ answer: body.feature, version: versionIn(body) }))),
 
     /** The feature as Onshape stored it. An answer without it counts as lost. */
     updateFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
-      sendFor(Schema.Struct({ features: Schema.Array(OnshapeFeature) }), {
+      sendFor(Schema.Struct({ ...unreadVersion, features: Schema.Array(OnshapeFeature) }), {
         method: "POST",
         path: `${branchStudio(branchId)}/features/updates`,
         body: { btType: "BTUpdateFeaturesCall-1748", features: [feature] },
       }).pipe(
-        Effect.map(({ features }) =>
-          features.find(({ featureId }) => featureId === feature.featureId),
-        ),
-        Effect.filterOrFail(
-          (stored) => stored !== undefined,
-          () => new OnshapeUnavailableError({ maybeSent: true }),
-        ),
+        Effect.flatMap((body) => {
+          const answer = body.features.find(({ featureId }) => featureId === feature.featureId);
+          return answer === undefined
+            ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
+            : Effect.succeed({ answer, version: versionIn(body) });
+        }),
       ),
 
     deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
       send({
         method: "DELETE",
         path: `${branchStudio(branchId)}/features/featureid/${encodeURIComponent(featureId)}`,
-      }),
+      }).pipe(Effect.map((body) => ({ version: versionIn(body) }))),
 
-    /** New features go in at the rollback bar. Returns how many moves Onshape still allows, if it says. */
+    /** New features go in at the rollback bar. `left` is how many moves Onshape still allows, if it says. */
     moveRollbackBar: (branchId: OnshapeWorkspaceId, rollbackIndex: number) =>
       answerTo({
         method: "POST",
         path: `${branchStudio(branchId)}/features/rollback`,
         body: { rollbackIndex },
       }).pipe(
-        Effect.map(({ headers }) => {
+        Effect.map(({ headers, body }) => {
           const left = Number.parseInt(headers["x-rate-limit-remaining"] ?? "", 10);
-          return Number.isNaN(left) ? null : left;
+          return { left: Number.isNaN(left) ? null : left, version: versionIn(body) };
         }),
       ),
 
