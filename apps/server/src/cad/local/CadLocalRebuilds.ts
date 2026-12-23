@@ -112,6 +112,8 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   crashed: "The rebuild on this computer stopped working here.",
 };
 
+const INSTEAD = "So you see the shape from Onshape, without your changes.";
+
 /** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
 const withoutShape = (
   comparison: Base["comparison"],
@@ -122,13 +124,12 @@ const withoutShape = (
       ? {
           featureId: null,
           reason: "differs-from-onshape",
-          message: `Without your changes, this computer does not build the part as Onshape does: ${comparison.how}. So no shape is shown.`,
+          message: `This computer does not rebuild this part as Onshape does: ${comparison.how}. ${INSTEAD}`,
         }
       : {
           featureId: null,
           reason: "not-compared",
-          message:
-            "Without your changes, this computer could not build the whole part and compare it with Onshape's. So no shape is shown.",
+          message: `This computer cannot rebuild this part completely. ${INSTEAD}`,
         };
   if (draftStop === null) return stop;
   const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;

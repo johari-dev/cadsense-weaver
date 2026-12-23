@@ -296,7 +296,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       yield* world.edit(mine, [addLast(stopAt, bracket.at(-1)!.featureId)]);
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
-      assert.match(stopped.stop!.message, /does not build the part as Onshape does/);
+      assert.match(stopped.stop!.message, /does not rebuild this part as Onshape does/);
       assert.isFalse(stopped.hasModel);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
@@ -603,7 +603,7 @@ it.live.each(["early early", "loading loading"])(
 
         yield* world.edit(mine, [thickness("20 mm")]);
         const compared = yield* world.rebuild();
-        assert.match(compared.stop!.message, /does not build the part as Onshape does/);
+        assert.match(compared.stop!.message, /does not rebuild this part as Onshape does/);
         assert.isFalse(compared.hasModel);
       }),
     ),
@@ -621,7 +621,7 @@ it.live(
           yield* world.edit(mine, [thickness(size)]);
           const { stop, hasModel, leftOut } = yield* world.rebuild();
           assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
-          assert.match(stop!.message, /could not build the whole part and compare/);
+          assert.match(stop!.message, /cannot rebuild this part completely/);
           // What was built is still said, without a shape of it.
           assert.deepInclude({ hasModel, leftOut }, { hasModel: false, leftOut: [] });
         }
