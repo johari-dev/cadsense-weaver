@@ -47,6 +47,7 @@ import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
   isAskWhy,
+  isBarMove,
   isCreateBranch,
   isDeleteBranch,
   isDeleteFeature,
@@ -61,6 +62,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  RB: "The rollback bar runs out of moves, or puts a feature in the wrong place.",
   L1: "Main and the draft changed the same field, and one side wins silently.",
   L2: "One side deleted a feature the other edited, and the deletion wins silently.",
   L3: "An update overwrites a different field that someone changed in main.",
@@ -390,6 +392,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     }
     if (isDeleteBranch(call)) return;
     const saved = JSON.parse(NodeFS.readFileSync(file, "utf8")) as { readonly batch: CadBatch };
+    // A bar that was left in the middle goes back to the end before the check reads the branch.
+    if (isBarMove(call) && saved.batch.state._tag === "checking") return;
     assert.strictEqual(saved.batch.state._tag, isMerge(call) ? "merging" : "applying");
   });
 
@@ -2071,6 +2075,199 @@ scenario("M10 main's rollback bar is not at the end", (world) =>
     assert.strictEqual(yield* reasonOf(world.merge), "batch-changed");
   }),
 );
+
+// Many places at once. Onshape allows about 90 moves of the bar.
+
+const row = (count: number, name: string) =>
+  Array.from({ length: count }, (_, at) =>
+    extrude(`${name}${at}`, `${name} ${at}`, "Sketch", "1 mm"),
+  );
+/** A new feature right after each of the first `count` old ones. */
+const addBetween =
+  (count: number): Change =>
+  (features) =>
+    features.flatMap((one) => {
+      const at = one.featureId.startsWith("Old") ? Number(one.featureId.slice(3)) : count;
+      return at < count ? [one, extrude(`new${at}`, `New ${at}`, one.featureId, "2 mm")] : [one];
+    });
+const longPart = [...plate, ...row(80, "Old")];
+const barMoves = ({ onshape }: World) => onshape.calls.filter(isBarMove).length;
+
+for (const [title, change, moves] of [
+  ["20 places the way that is known to work", addBetween(20), 40],
+  ["21 places in one pass", addBetween(21), 22],
+  ["80 places in one pass, the last one at the end", addBetween(80), 80],
+  [
+    "one block of 60 with two moves",
+    (features: ReadonlyArray<OnshapeFeature>) => features.toSpliced(3, 0, ...row(60, "New")),
+    2,
+  ],
+  [
+    "edits, a block, a rename and deletes among 40 places",
+    all(
+      addBetween(40),
+      setValue("Vheight", "lengthValue", "35 mm"),
+      setValue("Old10", "depth", "3 mm"),
+      setValue("Old39", "depth", "3 mm"),
+      setValue("Old60", "depth", "3 mm"),
+      addAfter("Old20", extrude("beside", "Beside", "Old20", "2 mm")),
+      remove("Old50"),
+      remove("Old70"),
+      addLast(extrude("last", "Last", "new39", "2 mm")),
+    ),
+    41,
+  ],
+  [
+    "everything after the last old feature without a move",
+    (f: ReadonlyArray<OnshapeFeature>) => [...f, ...row(60, "New")],
+    0,
+  ],
+] as const) {
+  scenario(
+    `RB sends ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(change);
+        const wanted = summary(world.draft().workingFeatures);
+        onshape.allowBarMoves(90);
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.deepEqual(summary(onshape.main().studio.features), wanted);
+        assert.strictEqual(barMoves(world), moves);
+      }),
+    longPart,
+  );
+}
+
+for (const [left, isSent] of [
+  [60, false],
+  [61, true],
+] as const) {
+  scenario(
+    `RB 60 places need 61 moves, and ${left} are left`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        // The first step is an edit far above the first new feature.
+        world.change(all(addBetween(60), setValue("Vheight", "lengthValue", "35 mm")));
+        onshape.allowBarMoves(left);
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (isSent) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        assert.deepEqual(state, {
+          _tag: "failed",
+          failure: {
+            _tag: "onshape",
+            error: new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 3600 }),
+            during: "applying",
+          },
+        });
+        const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
+        assert.deepEqual(changes, [], "sent something for nothing");
+        assert.strictEqual(barMoves(world), 1);
+        // Later, when Onshape allows more again.
+        onshape.allowBarMoves(90);
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      }),
+    longPart,
+  );
+}
+
+for (const [title, id] of [
+  ["edited first", "Old0"],
+  ["edited in between", "Old10"],
+] as const) {
+  scenario(
+    `RB someone dragged a feature to the end of main, and it is ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(all(addBetween(30), setValue(id, "depth", "3 mm")));
+        onshape.edit(onshape.mainId, "drags it to the end", (features) => [
+          ...features.filter(({ featureId }) => featureId !== id),
+          ...features.filter(({ featureId }) => featureId === id),
+        ]);
+        yield* world.apply;
+        const { state, branchWorkspaceId } = yield* world.settled;
+        // "New" on a feature that now comes later cannot work, and that is all that may fail.
+        const { features } = onshape.workspace(branchWorkspaceId!)!.studio;
+        assert.include(
+          summary(features),
+          `${id.replace("Old", "Old ")} 3 mm`,
+          describeState(state),
+        );
+        assert.isFalse(
+          state._tag === "failed" && state.failure._tag === "rejected",
+          describeState(state),
+        );
+      }),
+    longPart,
+  );
+}
+
+scenario(
+  "RB someone dragged the feature that is edited first to the end of main, and too few moves are left",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(addBetween(30), setValue("Old0", "depth", "3 mm")));
+      onshape.edit(onshape.mainId, "drags it to the end", (features) => [
+        ...features.filter(({ featureId }) => featureId !== "Old0"),
+        ...features.filter(({ featureId }) => featureId === "Old0"),
+      ]);
+      onshape.allowBarMoves(20);
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.include(describeState(state), "limited");
+      const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
+      assert.deepEqual(changes, [], "sent something for nothing");
+      assert.strictEqual(barMoves(world), 1);
+    }),
+  longPart,
+);
+
+scenario(
+  "RB the bar stays before each new feature, so a block lands in the wrong order",
+  (world) =>
+    Effect.gen(function* () {
+      world.change((features) => features.toSpliced(3, 0, ...row(60, "New")));
+      world.onshape.leaveBarBeforeNew();
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+      assert.strictEqual(state.failure.mismatch?.field, null);
+    }),
+  longPart,
+);
+
+for (const [nth, lose] of [
+  [1, "request"],
+  [1, "answer"],
+  [20, "request"],
+  [20, "answer"],
+  [41, "request"],
+  [41, "answer"],
+] as const) {
+  scenario(
+    `RB R9 the ${lose} of move ${nth} of 41 is lost`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(addBetween(40));
+        const wanted = summary(world.draft().workingFeatures);
+        let count = 0;
+        onshape.interfere({ on: (call) => isBarMove(call) && ++count === nth, lose });
+        yield* world.apply;
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "interrupted",
+          during: "applying",
+        });
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        assert.deepEqual(summary(onshape.main().studio.features), wanted);
+      }),
+    longPart,
+  );
+}
 
 // Cut off at every single call
 
