@@ -2,7 +2,12 @@ import { expect } from "e2e";
 
 import { test } from "./app.ts";
 
-test("Find still highlights in a row with 200,000 matches", async ({ t3, app, screen, browser }) => {
+test("Find still highlights in a row with 200,000 matches", async ({
+  t3,
+  app,
+  screen,
+  browser,
+}) => {
   const project = await t3.project("find-proof");
   await t3.thread({ project, title: "Large row proof", messages: ["go"] });
   await t3.open();

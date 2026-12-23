@@ -54,7 +54,9 @@ test("Gallery navigation keeps the image open during the first drawing stroke", 
   await app.screenshot("first-stroke-during-gallery-navigation");
   // Drawing hides the caption, so it is read from the page instead of the screen.
   const caption = () =>
-    browser.evaluate(() => document.querySelector('[role="dialog"] [aria-live]')?.textContent);
+    browser.evaluate(
+      () => document.querySelector('[role="dialog"] [aria-live]')?.textContent ?? null,
+    );
   expect(await caption()).toBe("sample.gif (1/2)");
   expect(enabledAtStrokeStart).toEqual([false, false]);
   await browser.locator(`${drawing} > path[d]`).first().waitFor({ state: "attached" });

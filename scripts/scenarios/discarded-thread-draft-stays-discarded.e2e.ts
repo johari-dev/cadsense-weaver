@@ -1,11 +1,13 @@
+import { CommandId, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
 
 import {
   finishImageCompression,
   holdImageCompression,
   pasteWideScreenshot,
 } from "./image-compression-hold.ts";
-import { test } from "./app.ts";
+import { rpcClient, runPromise, test } from "./app.ts";
 
 test("A thread draft discarded while its pasted image compresses stays discarded and can be restored", async ({
   t3,
@@ -17,6 +19,20 @@ test("A thread draft discarded while its pasted image compresses stays discarded
   const project = await t3.project("demo");
   const source = await t3.thread({ project, title: "Screenshot work", messages: ["first"] });
   await t3.thread({ project, title: "Other work", messages: ["first"] });
+  // Only pinned rows offer Discard draft on hover.
+  await runPromise(
+    rpcClient(app.baseUrl ?? "").pipe(
+      Effect.flatMap((client) =>
+        client["orchestration.dispatchCommand"]({
+          type: "thread.pin",
+          commandId: CommandId.make(`scenario:pin:${source.threadId}`),
+          threadId: ThreadId.make(source.threadId),
+          orderKey: "m",
+        }),
+      ),
+      Effect.scoped,
+    ),
+  );
   await t3.open(source);
   await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
 
