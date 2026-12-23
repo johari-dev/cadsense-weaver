@@ -510,41 +510,52 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
   ),
 ];
 
-it.each([
-  ["narrow", NARROW],
-  ["wide", WIDE],
-] as const)("says what happened and what to do next in every state, %s", async (label, width) => {
-  using _environment = installFakeEnvironment([threads[width]]);
-  using _slots = fillSlots();
-  using cad = installFakeCad({ session: { _tag: "signed-out" } });
-  await using _app = await openPanel(width);
-  const panel = page.getByRole("region", { name: /^CAD/ });
-  await expect.element(panel).toBeVisible();
-  expect(panel.element().getBoundingClientRect().width).toBeCloseTo(width, -1);
+/** Two tests share the states, because one that goes through them all takes too long on CI. */
+const HALF = Math.ceil(SCENES.length / 2);
 
-  for (const { name, show, says, next, card, phase = "live" } of SCENES) {
-    await act(() => {
-      usePhase.setState({ phase });
-      return cad.set(show);
-    });
-    // The announcement for screen readers repeats the card's title, so look in the card itself.
-    const place = card && phase === "live" ? panel.getByRole("region") : panel;
-    if (says !== null) {
-      await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
+it.each([
+  ["narrow", NARROW, 0],
+  ["narrow", NARROW, HALF],
+  ["wide", WIDE, 0],
+  ["wide", WIDE, HALF],
+] as const)(
+  "says what happened and what to do next, %s, %i px, from state %i",
+  async (label, width, first) => {
+    using _environment = installFakeEnvironment([threads[width]]);
+    using _slots = fillSlots();
+    using cad = installFakeCad({ session: { _tag: "signed-out" } });
+    await using _app = await openPanel(width);
+    const panel = page.getByRole("region", { name: /^CAD/ });
+    await expect.element(panel).toBeVisible();
+    expect(panel.element().getBoundingClientRect().width).toBeCloseTo(width, -1);
+
+    // Each state only says what changes since the one before.
+    for (const { show } of SCENES.slice(0, first)) await act(() => cad.set(show));
+    for (const scene of SCENES.slice(first, first + HALF)) {
+      const { name, show, says, next, card, phase = "live" } = scene;
+      await act(() => {
+        usePhase.setState({ phase });
+        return cad.set(show);
+      });
+      // The announcement for screen readers repeats the card's title, so look in the card itself.
+      const place = card && phase === "live" ? panel.getByRole("region") : panel;
+      if (says !== null) {
+        await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
+      }
+      if (next !== undefined) {
+        await expect
+          .element(panel.getByRole("button", { name: next }).first())
+          .toBeInViewport({ ratio: 1 });
+      }
+      expect(panel.element().scrollWidth, `${name} is wider than the panel`).toBeLessThanOrEqual(
+        panel.element().clientWidth,
+      );
+      await panel.screenshot({ path: `__screenshots__/cad-panel/${name}-${label}.png` });
     }
-    if (next !== undefined) {
-      await expect
-        .element(panel.getByRole("button", { name: next }).first())
-        .toBeInViewport({ ratio: 1 });
-    }
-    expect(panel.element().scrollWidth, `${name} is wider than the panel`).toBeLessThanOrEqual(
-      panel.element().clientWidth,
-    );
-    await panel.screenshot({ path: `__screenshots__/cad-panel/${name}-${label}.png` });
-  }
-  // Every state came and went, and nobody clicked.
-  expect(cad.calls).toEqual([]);
-});
+    // Every state came and went, and nobody clicked.
+    expect(cad.calls).toEqual([]);
+  },
+);
 
 it("applies the draft on screen, with an agent's edits next to the user's", async () => {
   using _environment = installFakeEnvironment([thread]);
