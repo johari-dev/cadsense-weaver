@@ -35,7 +35,8 @@ self.addEventListener("message", ({ data }: MessageEvent<DownloadRequest>) => {
       (error: unknown) => {
         // Stops the rest of a download that went wrong.
         controller.abort();
-        reply({ id, error: String(error) });
+        // What `fetch` and its stream reject with when the connection fails.
+        reply({ id, error: String(error), lost: error instanceof TypeError });
       },
     )
     .finally(() => running.delete(id));

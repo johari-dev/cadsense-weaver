@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 export type DownloadRequest =
   | {
       readonly type: "download";
@@ -8,7 +10,17 @@ export type DownloadRequest =
   | { readonly type: "cancel"; readonly id: number };
 export type DownloadReply =
   | { readonly id: number; readonly bytes: ArrayBuffer }
-  | { readonly id: number; readonly error: string };
+  /** `lost` when the server could not be reached or stopped answering, so asking again may work. */
+  | { readonly id: number; readonly error: string; readonly lost: boolean };
+
+export class CadServerLostError extends Schema.TaggedError<CadServerLostError>()(
+  "CadServerLostError",
+  {},
+) {
+  override get message() {
+    return "The CAD server could not be reached.";
+  }
+}
 
 let worker: Worker | undefined;
 let downloads = 0;
@@ -44,7 +56,9 @@ export function downloadModel(url: string, byteLength: number, signal: AbortSign
       "message",
       ({ data }: MessageEvent<DownloadReply>) => {
         if (data.id !== id) return;
-        if ("error" in data) return fail(new Error(data.error));
+        if ("error" in data) {
+          return fail(data.lost ? new CadServerLostError() : new Error(data.error));
+        }
         finished.abort();
         resolve(data.bytes);
       },

@@ -63,7 +63,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
   const { stills } = input;
   /** The server's last answer for each still. */
   const known = new Map<string, { readonly version: string; readonly modelId: string | null }>();
-  let current: { readonly lost: () => void; readonly close: () => void } | null = null;
+  /**
+   * The panels open now, a popped-out thread's beside the main one. There is one viewer, so the last
+   * one opened has the live model, and gives it back when it closes. The others show their stills.
+   */
+  const panels: Array<{ readonly resume: () => void; readonly pause: () => void }> = [];
   let loadedViewer: Promise<{
     readonly viewer: CadViewer;
     readonly models: ReturnType<typeof createGpuModels>;
@@ -78,7 +82,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         loadedViewer = null;
         viewer.dispose();
         viewer.canvas.remove();
-        current?.lost();
+        panels.at(-1)?.resume();
       });
       return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
     });
@@ -115,8 +119,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     host: HTMLElement,
     onState: (state: CadModelState) => void,
   ): OpenCadModel => {
-    current?.close();
+    panels.at(-1)?.pause();
     let attempt = new AbortController();
+    let asked: { readonly source: CadModelSource; readonly revision: string } | null = null;
     let still: CadStill | null = null;
     /** What the canvas shows, while it is visible. */
     let live: { readonly viewer: CadViewer; readonly modelId: string } | null = null;
@@ -130,16 +135,18 @@ export function createCadModelStore(input: CadModelStoreInput) {
     } | null = null;
 
     const setStill = (next: CadStill | null) => {
-      if (next === still) return;
-      still?.picture.remove();
-      still = next;
-      if (next === null) return;
-      // The camera's vertical angle is fixed, so matching the height lines the still up with the live
-      // view even after the panel changed width.
-      next.picture.style.cssText =
-        "position:absolute;top:0;left:50%;height:100%;transform:translateX(-50%);pointer-events:none";
-      host.append(next.picture);
-      onState({ phase: "still" });
+      if (next !== still) {
+        still?.picture.remove();
+        still = next;
+        if (next !== null) {
+          // The camera's vertical angle is fixed, so matching the height lines the still up with the
+          // live view even after the panel changed width.
+          next.picture.style.cssText =
+            "position:absolute;top:0;left:50%;height:100%;transform:translateX(-50%);pointer-events:none";
+          host.append(next.picture);
+        }
+      }
+      if (next !== null) onState({ phase: "still" });
     };
     const hideLive = () => {
       if (live) live.viewer.canvas.style.visibility = "hidden";
@@ -201,27 +208,35 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (!hasStill || from !== last.camera) await capture();
     };
 
-    const run = (source: CadModelSource, revision: string) => {
+    /** Shows what the server has already said is current, and nothing else. */
+    const showKnownStill = () => {
+      onState({ phase: "loading" });
+      if (live !== null || asked === null) return;
+      const key = stillKey(thread, asked.source);
+      const answer = known.get(key);
+      const recent = stills.peek(key);
+      const isCurrent =
+        answer?.version === versionOf(asked.source, asked.revision) &&
+        answer.modelId === recent?.modelId;
+      setStill(isCurrent ? recent : null);
+    };
+    const run = () => {
       attempt.abort();
       const { signal } = (attempt = new AbortController());
-      again = () => run(source, revision);
-      onState({ phase: "loading" });
-      if (live === null) {
-        const key = stillKey(thread, source);
-        const answer = known.get(key);
-        const recent = stills.peek(key);
-        const isCurrent =
-          answer?.version === versionOf(source, revision) && answer.modelId === recent?.modelId;
-        setStill(isCurrent ? recent : null);
-      }
-      start(source, revision, signal).catch((error: unknown) => {
+      showKnownStill();
+      if (asked === null) return;
+      start(asked.source, asked.revision, signal).catch((error: unknown) => {
         if (signal.aborted) return;
         hideLive();
         setStill(null);
         onState({ phase: "failed", error });
       });
     };
-    let again = () => {};
+    const pause = () => {
+      attempt.abort();
+      hideLive();
+      showKnownStill();
+    };
 
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const stopObserving = observeResize(host, () => {
@@ -229,32 +244,40 @@ export function createCadModelStore(input: CadModelStoreInput) {
       resizeTimer = setTimeout(() => void capture(), RESIZE_SETTLE_MS);
     });
 
-    const opened = {
-      lost: () => {
-        live = null;
-        drawn = null;
-        again();
+    const panel = {
+      pause,
+      resume: () => {
+        // The viewer may be another one now.
+        hideLive();
+        run();
       },
-      show: (source: CadModelSource, revision: string) => {
-        if (current === opened) run(source, revision);
+    };
+    panels.push(panel);
+    const isCurrent = () => panels.at(-1) === panel;
+    return {
+      show: (source, revision) => {
+        if (!panels.includes(panel)) return;
+        asked = { source, revision };
+        if (isCurrent()) run();
+        else pause();
       },
       close: () => {
-        if (current !== opened) return;
-        current = null;
+        if (!panels.includes(panel)) return;
+        const wasCurrent = isCurrent();
+        panels.splice(panels.indexOf(panel), 1);
         attempt.abort();
         stopObserving();
         clearTimeout(resizeTimer);
         hideLive();
         still?.picture.remove();
         still = null;
+        if (wasCurrent) panels.at(-1)?.resume();
         // Another thread usually opens in this same tick.
         queueMicrotask(() => {
-          if (current === null) void loadedViewer?.then(({ viewer }) => viewer.suspend());
+          if (panels.length === 0) void loadedViewer?.then(({ viewer }) => viewer.suspend());
         });
       },
     };
-    current = opened;
-    return opened;
   };
 
   /** Creates the viewer before it is needed, because its first picture has to wait for its setup. */

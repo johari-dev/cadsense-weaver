@@ -16,7 +16,7 @@ import { readPreparedConnection } from "../../state/session";
 import type { CadModelSlotProps } from "../panel/slots";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
-import { downloadModel } from "./downloadModel";
+import { CadServerLostError, downloadModel } from "./downloadModel";
 
 /** Room for about four full robots, and hundreds of single parts. */
 const GPU_LIMIT_BYTES = 1024 ** 3;
@@ -30,15 +30,29 @@ const readModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 const isNotAvailable = Schema.is(CadNotAvailableError);
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const isLost = Schema.is(CadServerLostError);
 const isRequestError = Schema.is(CadRequestError);
+
+/** Repeats `ask` while the server is away. Nobody waits on it without a signal, so then it just fails. */
+async function untilConnected<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  while (true) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!signal || signal.aborted || !(isUnavailable(error) || isLost(error))) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
+    signal.throwIfAborted();
+  }
+}
 
 const stills = createCadStills();
 void stills.warmUp();
 
 const cadModels = createCadModelStore({
   createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
-  readModel: async ({ environmentId, threadId }, source, signal) => {
-    while (true) {
+  readModel: ({ environmentId, threadId }, source, signal) =>
+    untilConnected(async () => {
       const result = await runAtomCommand(
         appAtomRegistry,
         readModelCommand,
@@ -50,18 +64,15 @@ const cadModels = createCadModelStore({
       if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model")) {
         return null;
       }
-      const isDisconnected = isUnavailable(error) || isAtomCommandOutcomeUnknown(result);
-      if (!isDisconnected || !signal || signal.aborted) throw error;
-      await new Promise((resolve) => setTimeout(resolve, RECONNECT_CHECK_MS));
-      signal.throwIfAborted();
-    }
-  },
-  download: async ({ environmentId }, file, signal) => {
-    const connection = readPreparedConnection(environmentId);
-    const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
-    if (!url) throw new Error("The model's server is not connected.");
-    return downloadModel(url, file.byteLength, signal);
-  },
+      throw isAtomCommandOutcomeUnknown(result) ? new CadServerLostError() : error;
+    }, signal),
+  download: ({ environmentId }, file, signal) =>
+    untilConnected(async () => {
+      const connection = readPreparedConnection(environmentId);
+      const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
+      if (!url) throw new CadServerLostError();
+      return downloadModel(url, file.byteLength, signal);
+    }, signal),
   stills,
   gpuLimitBytes: GPU_LIMIT_BYTES,
 });
@@ -72,16 +83,17 @@ export const warmUpCadViewer = cadModels.warmUp;
 /**
  * One of a thread's models, filling its parent, with `children` over it. `revision` comes from
  * the server's live status: a new one means the model may have changed. The phase is
- * live, and `viewer` set, only while exactly this model is on screen.
+ * live, and `viewer` set, only while exactly this model is on screen. `visible` is not used: a panel
+ * sliding shut keeps its picture, and unmounts when it is gone.
  */
 export function CadModelView(props: CadModelSlotProps) {
-  const { visible, revision } = props;
+  const { revision } = props;
   const host = useRef<HTMLDivElement>(null);
   const opened = useRef<OpenCadModel>(null);
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
   const batchId = props.source._tag === "batch" ? props.source.batchId : null;
-  const request = JSON.stringify([environmentId, threadId, visible, batchId, revision]);
+  const request = JSON.stringify([environmentId, threadId, batchId, revision]);
   const requested = useRef(request);
   const [reported, setReported] = useState<{ readonly request: string; state: CadModelState }>();
   // What was reported for another request is about another model, even in the render that asks for
@@ -92,7 +104,7 @@ export function CadModelView(props: CadModelSlotProps) {
   // Layout effects, so a still is in place before the browser paints the thread's text.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
   useLayoutEffect(() => {
-    if (!visible || !host.current) return;
+    if (!host.current) return;
     const model = cadModels.open({ environmentId, threadId }, host.current, (next) =>
       setReported({ request: requested.current, state: next }),
     );
@@ -101,7 +113,7 @@ export function CadModelView(props: CadModelSlotProps) {
       opened.current = null;
       model.close();
     };
-  }, [environmentId, threadId, visible]);
+  }, [environmentId, threadId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs after the effect above, which may have opened another thread
   useLayoutEffect(() => {
     const source =
@@ -109,7 +121,7 @@ export function CadModelView(props: CadModelSlotProps) {
     requested.current = request;
     opened.current?.show(source, revision);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect above opened another thread or closed this one
-  }, [request, environmentId, threadId, visible, batchId, revision]);
+  }, [request, environmentId, threadId, batchId, revision]);
 
   return (
     <div className="relative size-full overflow-hidden">

@@ -129,6 +129,20 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>) {
 
 const MODEL_BYTES = 1_000;
 
+/** What a person sees in a panel now. */
+function seenIn(host: HTMLElement): Color | null {
+  const top = [...host.children]
+    .filter((element) => getComputedStyle(element).visibility !== "hidden")
+    .at(-1) as HTMLCanvasElement | undefined;
+  if (!top) return null;
+  const pixel = document.createElement("canvas").getContext("2d")!;
+  pixel.drawImage(top, 0, 0, 1, 1);
+  const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
+  return (Object.keys(COLORS) as Array<Color>).find(
+    (name) => COLORS[name].join() === [red, green, blue].join(),
+  )!;
+}
+
 async function setUp(options: { readonly limit?: number } = {}) {
   await new Promise((resolve) => {
     const request = indexedDB.deleteDatabase("cadsense-weaver:cad-stills");
@@ -167,19 +181,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
     });
   let store = createStore();
 
-  /** What a person sees in the panel now. */
-  const seen = (): Color | null => {
-    const top = [...host.children]
-      .filter((element) => getComputedStyle(element).visibility !== "hidden")
-      .at(-1) as HTMLCanvasElement | undefined;
-    if (!top) return null;
-    const pixel = document.createElement("canvas").getContext("2d")!;
-    pixel.drawImage(top, 0, 0, 1, 1);
-    const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
-    return (Object.keys(COLORS) as Array<Color>).find(
-      (name) => COLORS[name].join() === [red, green, blue].join(),
-    )!;
-  };
+  const seen = () => seenIn(host);
 
   let opened: OpenCadModel | null = null;
   const states: Array<CadModelState["phase"]> = [];
@@ -208,6 +210,23 @@ async function setUp(options: { readonly limit?: number } = {}) {
       states.length = 0;
       opened = store.open(thread(id), host, ({ phase }) => states.push(phase));
       opened.show(source, revision);
+    },
+    /** A second panel in the page, as a popped-out thread has. */
+    openBeside: (id: string) => {
+      const beside = document.createElement("div");
+      beside.style.cssText = host.style.cssText;
+      document.body.append(beside);
+      const phases: Array<CadModelState["phase"]> = [];
+      const model = store.open(thread(id), beside, ({ phase }) => phases.push(phase));
+      model.show(synced, "1");
+      return {
+        phases,
+        seen: () => seenIn(beside),
+        close: () => {
+          model.close();
+          beside.remove();
+        },
+      };
     },
     show: (source: CadModelSource, revision = "1") => opened!.show(source, revision),
     close: () => opened!.close(),
@@ -502,4 +521,25 @@ it("draws the open model again after the GPU is lost", async () => {
   await app.until("live");
   expect(app.seen()).toBe("red");
   expect(app.downloads).toEqual(["red", "red"]);
+});
+
+it("gives the viewer to the panel opened last and back when that closes", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  const popout = app.openBeside("b");
+  // At once, because what is told `live` gets picked and measured.
+  expect(app.states.at(-1)).toBe("still");
+  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  expect([app.seen(), popout.seen()]).toEqual(["red", "blue"]);
+  // A sync meanwhile: its old still is no longer current.
+  app.models.set("a", "green");
+  app.show(synced, "2");
+  expect(app.seen()).toBe(null);
+  expect(app.states).not.toContain("failed");
+  popout.close();
+  await app.until("live");
+  expect(app.seen()).toBe("green");
 });
