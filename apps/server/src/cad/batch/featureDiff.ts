@@ -141,66 +141,69 @@ const keyOf = (item: Json, index: number) => {
   return parameterId(item) ?? (typeof entityId === "string" ? entityId : String(index));
 };
 
+/** `missing` is a reference main does not have at all. One that is empty in main goes back empty. */
 type FilledIn = "all" | "unreadable" | "missing";
 
 /** Every pick and reference in a feature by its `nodeId`, which it keeps until it is written again. */
 const nodesOf = (feature: OnshapeFeature) => {
-  const nodes = new Map<string, JsonObject>();
-  const visit = (value: Json | undefined) => {
-    if (Array.isArray(value)) value.forEach((item: Json) => visit(item));
+  const nodes = new Map<
+    string,
+    { readonly node: JsonObject; readonly path: ReadonlyArray<string> }
+  >();
+  const visit = (value: Json | undefined, path: ReadonlyArray<string>) => {
+    if (Array.isArray(value)) {
+      value.forEach((item: Json, index) => visit(item, [...path, keyOf(item, index)]));
+    }
     if (!isJsonObject(value)) return;
     if (Array.isArray(value.deterministicIds) && typeof value.nodeId === "string") {
-      nodes.set(value.nodeId, value);
+      nodes.set(value.nodeId, { node: value, path });
     }
-    Object.values(value).forEach(visit);
+    for (const [key, item] of Object.entries(value)) visit(item, [...path, key]);
   };
-  visit(feature);
+  visit(feature, []);
   return nodes;
+};
+
+const nodeAt = (feature: OnshapeFeature, path: ReadonlyArray<string>) => {
+  const node = path.reduce<Json | undefined>((parent, key) => {
+    if (Array.isArray(parent))
+      return parent.find((one: Json, at: number) => keyOf(one, at) === key);
+    return isJsonObject(parent) ? parent[key] : undefined;
+  }, feature);
+  return isJsonObject(node) && Array.isArray(node.deterministicIds) ? node : undefined;
 };
 
 const hasIds = (value: JsonObject | undefined) =>
   Array.isArray(value?.deterministicIds) && value.deterministicIds.length > 0;
 
 /**
- * Fills in the emptied references of a feature about to be sent, because sending them back would cut
- * them. Main's own ids come first, by `nodeId` and then by place. Older copies only count while main's
- * list has no ids, and only for the very same reference. In a list that has ids, an empty reference is
- * really empty and goes back as it is, but one that main does not have at all is `missing`.
+ * Fills in emptied references before sending, because an empty one cuts what it refers to. Main's ids
+ * come first. While its whole list has none, an older copy may stand in for the very same reference.
  */
 const withReferences = (
   feature: OnshapeFeature,
   main: OnshapeFeature,
-  older: ReadonlyArray<OnshapeFeature>,
+  { base, local }: { readonly base: OnshapeFeature; readonly local: OnshapeFeature },
   isMainUnread: boolean,
 ) => {
   let result: FilledIn = "all";
   const inMain = nodesOf(main);
-  const inOlder = older.map(nodesOf);
-  const child = (parent: Json | undefined, key: string): Json | undefined => {
-    if (Array.isArray(parent)) {
-      return parent.find((one: Json, at: number) => keyOf(one, at) === key);
-    }
-    return isJsonObject(parent) ? parent[key] : undefined;
-  };
-  const visit = (value: Json, place: Json | undefined): Json => {
-    if (Array.isArray(value)) {
-      return value.map((item: Json, index) => visit(item, child(place, keyOf(item, index))));
-    }
+  const inBase = nodesOf(base);
+  const older = [inBase, nodesOf(local)];
+  const visit = (value: Json): Json => {
+    if (Array.isArray(value)) return value.map((item: Json) => visit(item));
     if (!isJsonObject(value)) return value;
     if (!isEmptyReference(value)) {
-      return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [key, visit(item, child(place, key))]),
-      );
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]));
     }
-    const { nodeId } = value;
-    const current =
-      (typeof nodeId === "string" ? inMain.get(nodeId) : undefined) ??
-      (isJsonObject(place) && Array.isArray(place.deterministicIds) ? place : undefined);
+    const nodeId = typeof value.nodeId === "string" ? value.nodeId : "";
+    const synced = inBase.get(nodeId);
+    const current = inMain.get(nodeId)?.node ?? (synced && nodeAt(main, synced.path));
     const currentId = current === undefined ? nodeId : current.nodeId;
     const known = [
       current,
       ...(isMainUnread && typeof currentId === "string"
-        ? inOlder.map((nodes) => nodes.get(currentId))
+        ? older.map((nodes) => nodes.get(currentId)?.node)
         : []),
     ].find(hasIds);
     if (known?.deterministicIds !== undefined) {
@@ -210,7 +213,7 @@ const withReferences = (
     else if (current === undefined) result = "missing";
     return value;
   };
-  return { feature: visit(feature, main) as OnshapeFeature, result: result as FilledIn };
+  return { feature: visit(feature) as OnshapeFeature, result: result as FilledIn };
 };
 
 /**
@@ -288,7 +291,7 @@ export const planSteps = (input: {
       to = write(to, field, values.local);
     }
     if (to === main) return;
-    const filled = withReferences(to, main, [base, local], isMainUnread);
+    const filled = withReferences(to, main, { base, local }, isMainUnread);
     if (filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
     steps.push({ _tag: "update", operationIndex, from: main, to: filled.feature });

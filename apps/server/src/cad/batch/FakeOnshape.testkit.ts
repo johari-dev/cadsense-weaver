@@ -442,6 +442,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         `Someone else: leaves the rollback bar at ${rollbackIndex} (${id === mainId ? "main" : "branch"})`,
       );
     },
+    /** Gives main's references new node ids, as writing the feature again does. */
+    rewriteReferences: (id: string) => {
+      const main = workspaces.get(mainId)!;
+      const features = main.studio.features.map((feature) =>
+        feature.featureId === id ? decodeFeature(stored(feature)) : feature,
+      );
+      save(main, { ...main.studio, features });
+    },
     /** Onshape reports other ids for a feature's picks, as an earlier edit can cause. */
     renumberIds: (name: string) => {
       for (const workspace of workspaces.values()) {

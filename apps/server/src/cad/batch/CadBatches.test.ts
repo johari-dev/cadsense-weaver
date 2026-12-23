@@ -1138,6 +1138,22 @@ const copyReference = (features: ReadonlyArray<OnshapeFeature>) =>
   );
 
 scenario(
+  "L7 a copied reference is refused without a read when the sync had ids",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(copyReference);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "pick-missing" },
+      });
+      assert.isFalse(onshape.calls.some(isListRead));
+    }),
+  [...plate, drawnSketch],
+);
+
+scenario(
   "L7 R15 a copied reference that names nothing is refused, not sent",
   (world) =>
     Effect.gen(function* () {
@@ -1164,28 +1180,39 @@ const twoReferences = feature("Drawn", "newSketch", "On a face", [
   },
 ]);
 
-scenario(
-  "L7 removing one of two references keeps the other one's own id",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape } = world;
-      world.forgetIds();
-      world.change((features) =>
-        features.map((one) =>
-          one.featureId === "Drawn"
-            ? withParameter(one, "projected", {
-                queries: (valueOf(one, "projected") as ReadonlyArray<Schema.Json>).slice(1),
-              })
-            : one,
-        ),
-      );
-      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-      const inMain = JSON.stringify(onshape.main().studio.features.at(-1));
-      assert.include(inMain, "JFF");
-      assert.notInclude(inMain, "JDC");
-    }),
-  [...plate, twoReferences],
-);
+for (const [title, someoneElse] of [
+  ["nobody touched", (features) => features],
+  [
+    "someone else renamed",
+    (features) =>
+      features.map((one) => (one.featureId === "Drawn" ? { ...one, name: "Theirs" } : one)),
+  ],
+] satisfies ReadonlyArray<readonly [string, Change]>) {
+  scenario(
+    `L7 removing one of two references of a sketch ${title} keeps the other one's id`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.forgetIds();
+        world.change((features) =>
+          features.map((one) =>
+            one.featureId === "Drawn"
+              ? withParameter(one, "projected", {
+                  queries: (valueOf(one, "projected") as ReadonlyArray<Schema.Json>).slice(1),
+                })
+              : one,
+          ),
+        );
+        onshape.edit(onshape.mainId, title, someoneElse);
+        onshape.rewriteReferences("Drawn");
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        const inMain = JSON.stringify(onshape.main().studio.features.at(-1));
+        assert.include(inMain, "JFF");
+        assert.notInclude(inMain, "JDC");
+      }),
+    [...plate, twoReferences],
+  );
+}
 
 scenario(
   "L3 an old reference is not put back over the one someone else picked",
@@ -2380,6 +2407,20 @@ scenario("M7 a stale click to check what happened never merges", (world) =>
     const calls = onshape.calls.length;
     assert.strictEqual((yield* world.checkSeen(lost)).state._tag, "ready-to-merge");
     assert.strictEqual(onshape.calls.length, calls);
+  }),
+);
+
+scenario("M7 clicks on a batch that another has replaced are refused as changed", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const old = yield* world.settled;
+    yield* world.discard;
+    yield* world.apply;
+    yield* world.settled;
+    assert.strictEqual(yield* reasonOf(world.mergeSeen(old)), "batch-changed");
+    assert.strictEqual(yield* reasonOf(world.discardSeen(old)), "batch-changed");
+    assert.strictEqual(yield* reasonOf(world.checkSeen(old)), "batch-changed");
   }),
 );
 

@@ -623,7 +623,10 @@ const make = Effect.gen(function* () {
     const { batch, baseFeatures } = job.saved;
     const isMainAsSynced = batch.checkedAgainst === batch.plan.source.microversionId;
     const planned = stepsOf(job.saved, baseFeatures);
-    if (isMainAsSynced && planned.unreadable.length === 0 && !planned.hasMissingPick) {
+    // A copy synced without ids cannot tell a missing pick from one it simply left out.
+    const isUnsure =
+      planned.unreadable.length > 0 || (planned.hasMissingPick && lacksIds(baseFeatures));
+    if (isMainAsSynced && !isUnsure) {
       yield* job.set({ ...job.saved, start: baseFeatures });
       return baseFeatures;
     }
@@ -733,12 +736,12 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** The batch the client means, or `batch-not-ready` if it has been replaced. */
+  /** The batch the client means, or `batch-changed` if another has taken its place. */
   const jobOf = Effect.fn("CadBatches.jobOf")(function* ({ threadId, batchId }: CadBatchInput) {
     const ref = yield* open(threadId);
     const saved = yield* SubscriptionRef.get(ref);
     if (saved === null || saved.batch.batchId !== batchId) {
-      return yield* requestError("batch-not-ready");
+      return yield* requestError("batch-changed");
     }
     return jobFor(threadId, ref, saved);
   });
