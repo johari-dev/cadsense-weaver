@@ -454,14 +454,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     mergeSeen: ({ batchId, checkedBranch }: CadBatch) =>
       batches().merge({ threadId, batchId, checkedBranch: checkedBranch! }),
     checkSeen: ({ batchId }: CadBatch) => batches().checkMerge({ threadId, batchId }),
-    discardSeen: ({ batchId, checkedBranch, state }: CadBatch) =>
-      batches().discard({ threadId, batchId, seen: { state: state._tag, checkedBranch } }),
+    discardSeen: ({ batchId, state, ...seen }: CadBatch) =>
+      batches().discard({ threadId, batchId, seen: { ...seen, state: state._tag } }),
     discard: Effect.gen(function* () {
       click("Discard");
       clicks.discard += 1;
-      const { batchId, checkedBranch, state } = (yield* read)!;
-      const seen = { state: state._tag, checkedBranch };
-      return yield* batches().discard({ threadId, batchId, seen });
+      const { batchId, state, ...seen } = (yield* read)!;
+      return yield* batches().discard({ threadId, batchId, seen: { ...seen, state: state._tag } });
     }),
     restart: Effect.gen(function* () {
       yield* stop;
@@ -1530,6 +1529,67 @@ for (const body of [{}, { features: [] }]) {
   );
 }
 
+scenario("L5 M12 an old Discard dialog does not delete a branch made since", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    onshape.interfere({ on: isCreateBranch, lose: "request" });
+    yield* world.apply;
+    const beforeAnyBranch = yield* world.settled;
+    onshape.interfere({ on: isUpdate, lose: "answer" });
+    yield* world.apply;
+    const asked = yield* world.settled;
+    assert.strictEqual(yield* reasonOf(world.discardSeen(beforeAnyBranch)), "batch-changed");
+    onshape.interfere({ on: isUpdate, lose: "answer" });
+    yield* world.apply;
+    const now = yield* world.settled;
+    assert.deepEqual(now.state, asked.state);
+    assert.strictEqual(yield* reasonOf(world.discardSeen(asked)), "batch-changed");
+    assert.strictEqual(onshape.branches().length, 2);
+    yield* world.discard;
+    assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
+scenario("M12 Discard finds an edited branch that the user was never shown", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isCreateBranch, lose: "answer" });
+    yield* world.apply;
+    const asked = yield* world.settled;
+    const [theirs] = onshape.branches();
+    onshape.edit(theirs!.id, "Fillet to 9 mm", setValue("Fillet", "radius", "9 mm"));
+    assert.strictEqual(yield* reasonOf(world.discard), "batch-changed");
+    assert.strictEqual(onshape.branches().length, 1);
+    assert.deepEqual((yield* world.read)!.replacedBranchIds, [theirs!.id], "now it is shown");
+    assert.strictEqual(yield* reasonOf(world.discardSeen(asked)), "batch-changed");
+    assert.strictEqual(onshape.branches().length, 1);
+    yield* world.discard;
+    assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
+scenario("M12 R10 a new branch is edited before Weaver learns that it exists", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isCreateBranch, lose: "answer" });
+    yield* world.apply;
+    yield* world.settled;
+    const [theirs] = onshape.branches();
+    onshape.edit(theirs!.id, "Fillet to 9 mm", setValue("Fillet", "radius", "9 mm"));
+    const edited = onshape.workspace(theirs!.id)!.microversion;
+    const merged = yield* applyAndMerge(world);
+    assert.strictEqual(merged.state._tag, "merged");
+    assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
+    assert.strictEqual(onshape.workspace(theirs!.id)?.microversion, edited, "their work is gone");
+    assert.deepEqual((yield* world.read)!.replacedBranchIds, [theirs!.id]);
+    yield* world.discard;
+    assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
 scenario("R7 a rollback bar that does not move is caught by reading the branch", (world) =>
   Effect.gen(function* () {
     world.change(addAfter("Sketch", extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
@@ -2012,6 +2072,8 @@ scenario("U1 R10 a landed merge is found while a replacement branch is unconfirm
     yield* world.settled;
     onshape.edit(onshape.mainId, "(the lost merge lands now)", () => branch.studio.features);
     assert.strictEqual((yield* world.discard).state._tag, "merged");
+    // Main has moved, so nobody can tell whether the unconfirmed branch is as it was made.
+    assert.strictEqual(yield* reasonOf(world.discard), "batch-changed");
     yield* world.discard;
     assert.strictEqual(onshape.branches().length, 0);
     world.sync();
@@ -2382,12 +2444,11 @@ for (const [what, isStep] of [
   }
 }
 
-for (const [title, fail, isSentAgain] of [
-  ["refused before it was sent", new OnshapeBlockedError({ reason: "limited" }), false],
+for (const [title, fail] of [
+  ["refused before it was sent", new OnshapeBlockedError({ reason: "limited" })],
   [
     "answered by another API version",
     new OnshapeVersionMismatchError({ expected: "v17", actual: "v18" }),
-    true,
   ],
 ] as const) {
   scenario(`R9 U1 the second step is ${title}, and the user tries again`, (world) =>
@@ -2399,8 +2460,7 @@ for (const [title, fail, isSentAgain] of [
       assert.strictEqual((yield* world.settled).state._tag, "failed");
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
-      assert.strictEqual(onshape.calls.filter(isUpdate).length, isSentAgain ? 2 : 1);
-      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, isSentAgain ? 2 : 1);
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
     }),
   );
 }
@@ -3020,7 +3080,7 @@ scenario(
     }),
 );
 
-scenario("M9 a block stops every call until the user acts, then Apply continues", (world) =>
+scenario("M9 a block stops every call until the user acts, then Apply uses a new branch", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
     world.change(everyKind);
@@ -3034,7 +3094,7 @@ scenario("M9 a block stops every call until the user acts, then Apply continues"
     assert.isTrue(isDeleteFeature(onshape.calls.at(-1)!), "called again after being told to stop");
     yield* world.apply;
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-    assert.strictEqual(onshape.calls.filter(isAdd).length, 2);
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
   }),
 );
 
@@ -3501,6 +3561,66 @@ const redirectSecond = all(
   ),
 );
 const otherSize = changeFeature("Side hole point", '"25 mm"', '"30 mm"');
+
+scenario(
+  "L1 M4 a sketch is refused before it is sent, someone edits it, and the user tries again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(agentHole);
+      yield* applyAndMerge(world);
+      world.change(all(changeFeature("#width", '"80 mm"', '"90 mm"'), otherSize));
+      onshape.interfere({
+        on: isSketchUpdate,
+        fail: new OnshapeBlockedError({ reason: "limited" }),
+      });
+      yield* world.apply;
+      const first = (yield* world.settled).branchWorkspaceId!;
+      onshape.edit(first, "points it at another vertex", redirectSecond);
+      const theirs = onshape.workspace(first)!.microversion;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.notInclude(sketchInMain(world), '"JX"');
+      assert.include(sketchInMain(world), '"30 mm"');
+      assert.strictEqual(onshape.workspace(first)?.microversion, theirs, "it was overwritten");
+    }),
+  partBefore,
+  everythingRebuilds,
+);
+
+scenario(
+  "M4 someone fills in an empty reference of an edited sketch right before the check",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Drawn", "size", "9 mm"));
+      onshape.interfere({
+        on: isUpdate,
+        after: Effect.sync(() =>
+          onshape
+            .branches()
+            .forEach(({ id }) =>
+              onshape.edit(
+                id,
+                "picks an edge",
+                changeFeature("On a face", '"deterministicIds":[]', '"deterministicIds":["JX"]'),
+              ),
+            ),
+        ),
+      });
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (state._tag !== "failed" || state.failure._tag !== "stopped") return assert.fail();
+      assert.strictEqual(state.failure.reason, "branch-changed");
+      assert.strictEqual(state.failure.mismatch?.field, "parameters.projected");
+    }),
+  [
+    ...plate,
+    feature("Drawn", "newSketch", "On a face", [
+      { parameterId: "projected", queries: [{ queryString: "", deterministicIds: [] }] },
+      quantity("size", "5 mm"),
+    ]),
+  ],
+);
 
 for (const isNew of [true, false]) {
   const what = isNew ? "a new sketch's constraint" : "a constraint pointed elsewhere";

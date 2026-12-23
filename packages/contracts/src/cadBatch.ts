@@ -264,5 +264,8 @@ export const CadSeenBatch = Schema.Struct({
     "discarded",
   ] satisfies ReadonlyArray<CadBatchState["_tag"]>),
   checkedBranch: CadBatch.fields.checkedBranch,
+  /** Every branch a Discard would delete. */
+  branchWorkspaceId: CadBatch.fields.branchWorkspaceId,
+  replacedBranchIds: CadBatch.fields.replacedBranchIds,
 });
 export type CadSeenBatch = typeof CadSeenBatch.Type;

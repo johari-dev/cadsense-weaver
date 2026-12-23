@@ -58,4 +58,4 @@ export const isEdited = (base: Json | undefined, working: Json | undefined) =>
  * query says what it finds by its ids alone, so there it must have the very same ones.
  */
 export const isAsAnswered = (answer: Json | undefined, now: Json | undefined) =>
-  compare(answer, now, { gainedIdsCount: false, lostIdsCount: true });
+  compare(answer, now, { gainedIdsCount: true, lostIdsCount: true });

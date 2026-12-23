@@ -89,12 +89,16 @@ export function useCadActions(
     checkMerge: (batchId: CadBatchId) =>
       run("check", checkMerge({ environmentId, input: { threadId, batchId } })),
     /** Refused when the batch is no longer the one the user confirmed. */
-    discard: ({ batchId, checkedBranch, state }: CadBatch) =>
+    discard: ({ batchId, state, checkedBranch, branchWorkspaceId, replacedBranchIds }: CadBatch) =>
       run(
         "discard",
         discard({
           environmentId,
-          input: { threadId, batchId, seen: { state: state._tag, checkedBranch } },
+          input: {
+            threadId,
+            batchId,
+            seen: { state: state._tag, checkedBranch, branchWorkspaceId, replacedBranchIds },
+          },
         }),
       ),
   };
