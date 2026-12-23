@@ -207,13 +207,17 @@ function setMeasured(hits: typeof measured) {
   requestFrame();
 }
 
-function show(modelId: string, camera: CadCamera | null, call: number) {
+function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
   showing = { call, drawn: false };
-  goal = null;
-  fitFrom = camera ? null : STANDARD_VIEWS.isometric;
+  const kept = asked === "current" ? shown : null;
+  const camera = asked === "current" ? null : asked;
+  if (!kept) {
+    goal = null;
+    fitFrom = camera ? null : STANDARD_VIEWS.isometric;
+  }
   if (shown?.modelId !== modelId) {
     clearHover();
     measured = [];
@@ -221,11 +225,11 @@ function show(modelId: string, camera: CadCamera | null, call: number) {
     shown = {
       modelId,
       model,
-      explode: 0,
-      section: null,
+      explode: kept?.explode ?? 0,
+      section: kept?.section ?? null,
       highlights: NO_HIGHLIGHTS,
       // Until the next frame, which fits it.
-      camera: camera ?? NO_CAMERA,
+      camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
   } else shown = { ...shown, camera: camera ?? shown.camera };
   hoverPending = true;

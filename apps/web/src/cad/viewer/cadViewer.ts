@@ -172,6 +172,7 @@ export function createCadViewer(): CadViewer {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => void (await call("show", { modelId, camera })),
+    camera: () => drawn && drawn.camera,
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
