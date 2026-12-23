@@ -23,7 +23,7 @@ const ADVICE = {
     "First look for a cause you can fix: a pick that finds nothing, a missing variable, or a size that cannot fit, such as a fillet larger than the faces beside it.",
     "If there is none, it is a limit of this computer and Onshape may build it: leave the feature as it is and tell the user.",
   ],
-  "differs-from-onshape": ["This says nothing about your changes."],
+  "differs-from-onshape": ["The draft itself was built to its end on this computer."],
   "not-compared": ["The draft itself was built to its end on this computer."],
   "out-of-time": ["Onshape may still build it."],
   "out-of-memory": ["Onshape may still build it."],

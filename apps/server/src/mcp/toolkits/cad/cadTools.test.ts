@@ -115,7 +115,7 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               save: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
-              saveLocal: () => Effect.void,
+              saveLocal: () => Effect.succeed(true),
               dropLocal: () => Effect.void,
               onshapeShape: yield* makeOnshapeShape(mirror),
             }),

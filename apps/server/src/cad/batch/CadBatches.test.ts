@@ -387,7 +387,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             } as never);
           }),
         dropSynced: () => Effect.void,
-        saveLocal: () => Effect.void,
+        saveLocal: () => Effect.succeed(true),
         dropLocal: () => Effect.void,
         onshapeShape: () => Effect.succeed(null),
         dropBatch: ({ batchId }) =>

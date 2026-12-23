@@ -54,21 +54,21 @@ const SETTLE_TIME = "400 millis";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
+/** What a draft was made from. A shape that was right for one of these says nothing about another. */
+interface Base {
+  readonly features: Features;
+  /** Onshape's own shape of it, named by its content. Null when Onshape has nothing to draw. */
+  readonly onshapePath: string | null;
+  readonly textPath: string | null;
+  /** Null while it is still to be compared. In vain when the worker ends each time. */
+  comparison: Comparison | { readonly result: "in-vain" } | null;
+}
+
 interface Rebuilding {
   /** Its own, because another thread may be building before this one's is stored. */
   readonly modelPath: string;
   readonly state: SubscriptionRef.SubscriptionRef<CadLocalRebuild>;
-  /** What the draft was made from, and what is known of its shape. */
-  base: {
-    readonly features: Features;
-    /** Null before it was tried. */
-    readonly verdict: {
-      /** Null when the worker ended before it could say. */
-      readonly comparison: Comparison | null;
-      /** Onshape's shape and the sketch text it was made with. Another sync can bring others. */
-      readonly madeWith: string;
-    } | null;
-  } | null;
+  base: Base | null;
   /** The last rebuild, which may be done. */
   running: Fiber.Fiber<void> | null;
 }
@@ -112,20 +112,27 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   crashed: "The rebuild on this computer stopped working here.",
 };
 
-const NOT_COMPARED =
-  "Without your changes, this computer could not build the whole part and compare it with Onshape's. So no shape is shown.";
-
 /** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
-const withoutShape = (comparison: Comparison | null, stop: CadLocalStop | null): CadLocalStop => {
-  if (comparison?.result === "differs")
-    return {
-      featureId: null,
-      reason: "differs-from-onshape",
-      message: `Without your changes, this computer does not build the part as Onshape does: ${comparison.how}. So no shape is shown.`,
-    };
-  if (stop === null) return { featureId: null, reason: "not-compared", message: NOT_COMPARED };
-  const message = /[.!?]$/.test(stop.message) ? stop.message : `${stop.message}.`;
-  return { ...stop, message: `${message} ${NOT_COMPARED}` };
+const withoutShape = (
+  comparison: Base["comparison"],
+  draftStop: CadLocalStop | null,
+): CadLocalStop => {
+  const stop: CadLocalStop =
+    comparison?.result === "differs"
+      ? {
+          featureId: null,
+          reason: "differs-from-onshape",
+          message: `Without your changes, this computer does not build the part as Onshape does: ${comparison.how}. So no shape is shown.`,
+        }
+      : {
+          featureId: null,
+          reason: "not-compared",
+          message:
+            "Without your changes, this computer could not build the whole part and compare it with Onshape's. So no shape is shown.",
+        };
+  if (draftStop === null) return stop;
+  const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
+  return { ...draftStop, message: `${own} ${stop.message}` };
 };
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
@@ -216,14 +223,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   /** Rebuilds what `draft` holds. The unedited part is checked against Onshape's shape first. */
   const rebuildDraft = Effect.fn("CadLocalRebuilds.rebuildDraft")(function* (
     threadId: ThreadId,
-    entry: Rebuilding,
+    { modelPath, state }: Rebuilding,
+    base: Base,
     draft: CadDraft,
   ) {
     const { baseFeatures, workingFeatures, manifest, revision } = draft;
-    const { modelPath } = entry;
+    const { onshapePath, textPath } = base;
     const inBase = wordlessReferences(baseFeatures);
     const inDraft = wordlessReferences(workingFeatures);
-    const textPath = inBase.size === 0 ? null : yield* mirror.sketchText({ threadId });
     const textFor = (keys: Iterable<string>) =>
       textPath === null ? null : { path: textPath, keys: [...keys] };
     const changed = changedIds(draft);
@@ -232,30 +239,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR");
 
     yield* fs.makeDirectory(folder, { recursive: true });
-    const onshapePath = yield* models.onshapeShape(threadId);
-    const madeWith = `${onshapePath ?? "no shape"} ${textPath ?? "no text"}`;
-    const known = entry.base?.verdict;
-    let comparison: Comparison | null;
     if (baseFeatures.length === 0) {
       // Nothing is built from no features, here as in Onshape. A part started here begins like this.
-      comparison = { result: onshapePath === null ? "same" : "not-compared" };
-    } else if (known?.madeWith === madeWith) {
-      comparison = known.comparison;
-    } else {
-      // An older shape was compared with something else.
-      yield* SubscriptionRef.update(entry.state, (state) => ({ ...state, result: null }));
-      comparison = yield* compareBase(
-        {
-          threadId,
-          modelPath,
-          features: baseFeatures,
-          mayFail: failing,
-          sketchText: textFor(inBase.keys()),
-        },
-        { path: onshapePath },
-      );
-      entry.base = { features: baseFeatures, verdict: { comparison, madeWith } };
+      base.comparison = { result: onshapePath === null ? "same" : "not-compared" };
     }
+    base.comparison ??= yield* compareBase(
+      {
+        threadId,
+        modelPath,
+        features: baseFeatures,
+        mayFail: failing,
+        sketchText: textFor(inBase.keys()),
+      },
+      { path: onshapePath },
+    );
     const built = yield* build({
       threadId,
       modelPath,
@@ -269,35 +266,37 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ),
     });
 
-    const states = new Map(built.features.map(({ featureId, status }) => [featureId, status]));
-    // The draft got past every feature of the base, so the base may be built the next time.
-    if (
-      comparison === null &&
-      baseFeatures.every(({ featureId }) => states.get(featureId) !== "NOT_BUILT")
-    )
-      entry.base = { features: baseFeatures, verdict: null };
+    // The draft stops at a feature of the base too, so it was no chance that the worker ended.
+    if (baseFeatures.some(({ featureId }) => featureId === built.stop?.featureId))
+      base.comparison ??= { result: "in-vain" };
 
     // Only a part that is known to be built here as in Onshape has a shape to show.
-    const isTrusted = comparison?.result === "same";
-    const stop = isTrusted ? built.stop : withoutShape(comparison, built.stop);
+    let isTrusted = base.comparison?.result === "same";
     const modelId = isTrusted ? built.modelId : null;
-    /** Without a feature to blame, every change is left out, unless it was built all the same. */
-    const isShapeKnown = stop === null || stop.featureId !== null || stop.reason === "not-compared";
+    if (modelId === null) yield* models.dropLocal(threadId);
+    else
+      isTrusted = yield* models.saveLocal({
+        threadId,
+        draftRevision: revision,
+        modelPath,
+        modelId,
+        comparedWith: onshapePath,
+      });
+    const stop = isTrusted ? built.stop : withoutShape(base.comparison, built.stop);
     const inShape = new Set(
       built.features.flatMap(({ featureId, status }) =>
         status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
       ),
     );
-    if (modelId === null) yield* models.dropLocal(threadId);
-    else yield* models.saveLocal({ threadId, draftRevision: revision, modelPath, modelId });
     const result: CadLocalResult = {
       draftRevision: revision,
       features: built.features,
       stop,
-      leftOut: stop === null ? [] : leftOutOf(draft, inShape, isShapeKnown),
-      hasModel: modelId !== null,
+      // Without a feature to blame, nothing that was built can be relied on.
+      leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
+      hasModel: isTrusted && modelId !== null,
     };
-    yield* SubscriptionRef.set(entry.state, { rebuilding: null, result });
+    yield* SubscriptionRef.set(state, { rebuilding: null, result });
   });
 
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
@@ -307,7 +306,18 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
   ) {
     const { revision, baseFeatures } = draft;
-    const isSameBase = entry.base !== null && sameFeatureJson(entry.base.features, baseFeatures);
+    const onshapePath = yield* models.onshapeShape(threadId);
+    const textPath =
+      wordlessReferences(baseFeatures).size === 0 ? null : yield* mirror.sketchText({ threadId });
+    const known = entry.base;
+    const isSameBase =
+      known !== null &&
+      known.onshapePath === onshapePath &&
+      known.textPath === textPath &&
+      sameFeatureJson(known.features, baseFeatures);
+    const base: Base = isSameBase
+      ? known
+      : { features: baseFeatures, onshapePath, textPath, comparison: null };
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
     // Before anything is changed for the new one, or the older could still have the last word.
@@ -315,13 +325,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const { result } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && result?.draftRevision === revision) return;
 
-    if (!isSameBase) entry.base = { features: baseFeatures, verdict: null };
+    entry.base = base;
     yield* SubscriptionRef.set(entry.state, {
       rebuilding: revision,
       // A shape made from another base would pass for this part.
       result: isSameBase ? result : null,
     });
-    const work = rebuildDraft(threadId, entry, draft).pipe(
+    const work = rebuildDraft(threadId, entry, base, draft).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

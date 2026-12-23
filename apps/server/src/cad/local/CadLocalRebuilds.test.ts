@@ -76,7 +76,7 @@ const addLast = (feature: OnshapeFeature, after: OnshapeFeatureId): CadOperation
 /**
  * Builds all it is given, and hangs at "Someone's feature" unless a size is 21 mm. Finds that Onshape's
  * shape differs. But first it crashes once for each word in Onshape's file: before anything was built
- * for "loading", after everything was for "drawn", in the last feature for any other.
+ * for "loading", after all of it for "drawn", else in the last feature. It hangs once for "late".
  */
 const PUPPET = `
 import * as fs from "node:fs";
@@ -89,6 +89,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
   if (crash !== undefined) fs.writeFileSync(onshapePath, later.join(" "));
   if (crash === "loading") process.exit(3);
+  if (crash === "late") while (true);
   const isCured = JSON.stringify(features).includes('"21 mm"');
   for (const { featureId, name } of features) {
     send({ type: "feature", id, featureId });
@@ -164,6 +165,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                   revision: draftRevision,
                   bytes: Buffer.from(bytes).toString("base64"),
                 });
+                return true;
               }),
             ),
         }),
@@ -287,7 +289,16 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       assert.deepInclude(result.stop, { featureId: null, reason: "differs-from-onshape" });
       assert.isFalse(result.hasModel);
       assert.isFalse(world.saved.has(mine));
-      assert.lengthOf(result.leftOut, 1);
+      // The change was built, and that is no less true.
+      assert.deepEqual(result.leftOut, []);
+
+      const stopAt = custom("mine-1");
+      yield* world.edit(mine, [addLast(stopAt, bracket.at(-1)!.featureId)]);
+      const stopped = yield* world.rebuild();
+      assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
+      assert.match(stopped.stop!.message, /does not build the part as Onshape does/);
+      assert.isFalse(stopped.hasModel);
+      assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
   ),
 );
@@ -556,21 +567,26 @@ it.live("W3 a crash during the comparison does not let a wrong shape through", (
   ),
 );
 
-it.live.each(["drawn early", "early drawn", "early early", "loading loading", "loading early"])(
-  "W3 a worker that crashes twice (%s) shows nothing, and it is tried again",
-  (crashes) =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* startWorld([[mine, plate]], { puppet: true });
-        yield* world.onshapeHasText(crashes);
-        const failed = yield* world.rebuild();
-        assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
-        assert.isFalse(failed.hasModel);
+it.live.each([
+  "drawn early",
+  "early drawn",
+  "early early",
+  "loading loading",
+  "loading early",
+  "late",
+])("W3 a worker that ends early (%s) shows nothing, and it is tried again", (crashes) =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, plate]], { puppet: true });
+      yield* world.onshapeHasText(crashes);
+      const failed = yield* world.rebuild();
+      assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
+      assert.isFalse(failed.hasModel);
 
-        yield* world.edit(mine, [thickness("20 mm")]);
-        assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
-      }),
-    ),
+      yield* world.edit(mine, [thickness("20 mm")]);
+      assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+    }),
+  ),
 );
 
 it.live.each(["early early", "loading loading"])(
@@ -586,7 +602,9 @@ it.live.each(["early early", "loading loading"])(
         assert.isFalse(early.hasModel);
 
         yield* world.edit(mine, [thickness("20 mm")]);
-        assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+        const compared = yield* world.rebuild();
+        assert.match(compared.stop!.message, /does not build the part as Onshape does/);
+        assert.isFalse(compared.hasModel);
       }),
     ),
 );
@@ -729,9 +747,12 @@ it.live("W3 a new model from Onshape under the same features is compared again",
       yield* world.onshapeHas(empty);
       assert.isNull((yield* world.rebuild()).stop);
 
+      // Also for a draft that is as it was, after an import that failed once it had the model.
       yield* world.onshapeHas(other);
-      yield* world.edit(mine, [thickness("20 mm")]);
-      assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+      const changed = yield* world.rebuild();
+      assert.deepInclude(changed.stop, { reason: "differs-from-onshape" });
+      assert.isFalse(changed.hasModel);
+      assert.isFalse(world.saved.has(mine));
     }),
   ),
 );

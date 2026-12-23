@@ -76,13 +76,18 @@ export class CadModels extends Context.Service<
     }) => Effect.Effect<CadModelFile | null, CadLocalError>;
     /** For a copy that Onshape has no model of. */
     readonly dropSynced: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
-    /** Takes over the file at `modelPath`, which `modelId` is the hash of, as the thread's local model. */
+    /**
+     * Takes over the file at `modelPath`, which `modelId` is the hash of, as the thread's local model.
+     * Says false, and keeps nothing, when `comparedWith` is no longer `onshapeShape`. For the same
+     * reason the local one goes when a synced one is saved or dropped.
+     */
     readonly saveLocal: (input: {
       readonly threadId: ThreadId;
       readonly draftRevision: number;
       readonly modelPath: string;
       readonly modelId: string;
-    }) => Effect.Effect<void, CadLocalError>;
+      readonly comparedWith: string | null;
+    }) => Effect.Effect<boolean, CadLocalError>;
     readonly dropLocal: (threadId: ThreadId) => Effect.Effect<void, CadLocalError>;
     /** The file of Onshape's own shape as last synced. Null when Onshape has nothing to draw. */
     readonly onshapeShape: (threadId: ThreadId) => Effect.Effect<string | null, CadLocalError>;
@@ -310,7 +315,7 @@ const make = Effect.gen(function* () {
         const described = saved && (yield* describe({ ...saved, source }));
         yield* update(threadId, (models) =>
           source._tag === "synced"
-            ? { ...models, synced: saved }
+            ? { ...models, synced: saved, local: null }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
         );
         return described;
@@ -335,7 +340,7 @@ const make = Effect.gen(function* () {
 
   const dropSynced = Effect.fn("CadModels.dropSynced")(function* ({ threadId }: CadThreadInput) {
     yield* update(threadId, (models) =>
-      models.synced === null ? models : { ...models, synced: null },
+      models.synced === null && !models.local ? models : { ...models, synced: null, local: null },
     ).pipe(files.withPermit);
     yield* cleanUp;
   }, Effect.catch(dropFailed));
@@ -358,32 +363,37 @@ const make = Effect.gen(function* () {
       Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
     );
 
+  const syncedPath = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const recordPath = yield* threadPath(threadId);
+    if (!(yield* fs.exists(recordPath))) return null;
+    const { synced } = yield* readThreadModels(recordPath);
+    return synced && modelPath(synced.modelId);
+  });
+  const onshapeShape = Effect.fn("CadModels.onshapeShape")(syncedPath, Effect.catch(localFailed));
+
   const saveLocal: CadModels["Service"]["saveLocal"] = Effect.fn("CadModels.saveLocal")(function* ({
     threadId,
     draftRevision,
     modelPath: output,
     modelId,
+    comparedWith,
   }) {
-    yield* publish(output, modelPath(modelId)).pipe(
-      Effect.andThen(
-        update(threadId, (models) => ({ ...models, local: { modelId, draftRevision } })),
-      ),
-      files.withPermit,
-    );
+    const isSaved = yield* Effect.gen(function* () {
+      if ((yield* syncedPath(threadId)) !== comparedWith) return false;
+      // Before a thread's first model there is no folder yet.
+      yield* fs.makeDirectory(modelsDir, { recursive: true });
+      yield* publish(output, modelPath(modelId));
+      yield* update(threadId, (models) => ({ ...models, local: { modelId, draftRevision } }));
+      return true;
+    }).pipe(files.withPermit);
     yield* cleanUp;
+    return isSaved;
   }, Effect.catch(localFailed));
 
   const dropLocal = Effect.fn("CadModels.dropLocal")(function* (threadId: ThreadId) {
     yield* update(threadId, (models) => (models.local ? { ...models, local: null } : models)).pipe(
       files.withPermit,
     );
-  }, Effect.catch(localFailed));
-
-  const onshapeShape = Effect.fn("CadModels.onshapeShape")(function* (threadId: ThreadId) {
-    const recordPath = yield* threadPath(threadId);
-    if (!(yield* fs.exists(recordPath))) return null;
-    const { synced } = yield* readThreadModels(recordPath);
-    return synced && modelPath(synced.modelId);
   }, Effect.catch(localFailed));
 
   const read = Effect.fn("CadModels.read")(

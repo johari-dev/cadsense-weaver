@@ -209,7 +209,7 @@ const makeModels = () => {
         Effect.sync(() => void drops.push(threadId)).pipe(
           Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
         ),
-      saveLocal: () => Effect.void,
+      saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
       onshapeShape: () => Effect.succeed(null),
       dropBatch: () => Effect.void,

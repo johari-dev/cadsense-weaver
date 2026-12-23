@@ -52,10 +52,9 @@ export const CadLocalResult = Schema.Struct({
   /** Null when all of them are in the shape. */
   stop: Schema.NullOr(CadLocalStop),
   /**
-   * The draft's changes that the shape does not show. An added or edited feature is one of them when
-   * it is not in the shape. A deleted one has no place in the draft, so its place before the edits
-   * counts: it is one of them when a feature that stood before it is still in the draft and not in
-   * the shape. With `differs-from-onshape`, it is every change. With `not-compared`, all were built.
+   * The draft's changes that were not built, so no shape can show them. A deleted feature has no place
+   * in the draft, so its place before the edits counts: it is one of them when a feature that stood
+   * before it is still in the draft and was not built.
    */
   leftOut: Schema.Array(
     Schema.Struct({

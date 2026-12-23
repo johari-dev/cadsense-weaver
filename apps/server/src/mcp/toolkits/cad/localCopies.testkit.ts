@@ -76,7 +76,7 @@ export const importParts = Effect.fn("importParts")(function* (
             }),
           dropSynced: () => Effect.void,
           dropBatch: () => Effect.void,
-          saveLocal: () => Effect.void,
+          saveLocal: () => Effect.succeed(true),
           dropLocal: () => Effect.void,
           onshapeShape: () => Effect.succeed(null),
         }),
