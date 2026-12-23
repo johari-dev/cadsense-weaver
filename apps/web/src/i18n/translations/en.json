@@ -2501,9 +2501,21 @@
   "cd33b0af2c76ed06": "Onshape's result does not match your draft",
   "9a8257288a0492f3": "Onshape left out part of its answer",
   "e9a79dddb8b1c0b2": "A pick no longer points to anything",
-  "50c9c58a16e62511": "The changes did not rebuild",
-  "774362878616028a": [["name"], " did not rebuild"],
-  "3048e6f34e67028e": [["count"], " features did not rebuild"],
+  "7683681c6a90a6d1": "The changes do not work in Onshape",
+  "1ff880aa9a0aabc3": [["name"], " does not work in Onshape"],
+  "5140c4d22efd080d": [["count"], " features do not work in Onshape"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more feature affected"],
+        "other": [["count"], " more features affected"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " does not work in Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " problems, ", ["more"]],
   "f61eb3c3e9e442a9": "The Part Studio is no longer empty",
   "3b875e4979a798c4": "The changes were not applied",
   "e611e51dc36f7a0d": "The changes could not be checked",
@@ -2530,9 +2542,21 @@
   "7cd4d149de5bcd39": "Discarded, but check Onshape",
   "3cbc97f9fabbdbea": "Discarded",
   "86915327e6ba860b": "Create a temporary branch",
+  "0234b76f8b489b51": "Changes sent",
   "e5f63f225c4e0bb1": ["Send changes, ", ["sent"], " of ", ["total"]],
   "df93f8f56248b1f3": "Rebuild every feature",
   "d988300118aca95b": "Features with problems",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more broke because of it"],
+        "other": [["count"], " more broke because of it"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Other features that broke because of them: ", ["count"], "."],
   "3fc5c982f4e884b2": "Delete the temporary branch?",
   "b7c7035b1f232b87": "Go back to your draft?",
   "c5decd09c081c4a1": "Weaver first looks whether the merge reached Onshape. If it did, it stays there. If not, or if Weaver cannot tell, the temporary branch is deleted and your draft keeps its changes.",
@@ -2555,8 +2579,8 @@
   "b1b9bdf047f19a96": "Everyone who can open this document will see these changes.",
   "351e448945b7d9a3": "Delete temporary branch",
   "01221f0f8bc33c79": "Back to draft",
-  "db319a6f2f0a5ac9": [
-    "These features failed to rebuild in Onshape after the draft's changes: ",
+  "0711163e540a8ace": [
+    "These features do not work in Onshape after the draft's changes: ",
     ["names"],
     ". Find out why and fix the draft."
   ],
@@ -2577,6 +2601,7 @@
   "f615a29453a4740b": "Check and continue",
   "2d83267f45347171": "Weaver could not confirm what became of an earlier merge. Some of these changes may already be in your main workspace.",
   "d5dd03e1977ecd1b": "This does not change your main workspace.",
+  "e41de63ca35cac79": "Only a warning.",
   "ad9dca0eaba4e32b": "Onshape already had this problem before this check.",
   "220dd709fd1254db": "Onshape gave no reason.",
   "38a0133bac4562ca": "Another change in the draft caused it.",
@@ -4042,6 +4067,7 @@
   "82f82f25845710d1": "What is on the temporary branch is not what your draft asked for. Go back to your draft and apply again.",
   "299449490d352e88": "Weaver could not read what some picks refer to. This happens now and then.",
   "9151bed6f7e799cf": "A feature you changed uses a face or edge that Onshape cannot find. Go back to your draft and pick it again.",
+  "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
     {

@@ -163,3 +163,46 @@ export const modelRevision = (
 /** The batch broke this feature. */
 export const isNewFailure = ({ status, brokenBefore }: CadFeatureProblem) =>
   !brokenBefore && (status === "ERROR" || status === "UNKNOWN");
+
+/** Onshape allows a feature without a name, and a row without one would look like nothing is there. */
+export const problemName = ({ name, featureId }: CadFeatureProblem) =>
+  name.trim() === "" ? featureId : name;
+
+/**
+ * Problems by what has to be fixed: new failures first, each with the new failures it caused, then
+ * warnings, then what was broken before. Only a first cause has others under it, so every problem is
+ * in here exactly once, whatever the server says about causes.
+ */
+export const problemCauses = (problems: ReadonlyArray<CadFeatureProblem>) => {
+  const failures = problems.filter(isNewFailure);
+  const known = new Set(failures.map(({ featureId }) => featureId));
+  const isFirst = ({ causedBy }: CadFeatureProblem) => causedBy == null || !known.has(causedBy);
+  const firstIds = new Set(failures.filter(isFirst).map(({ featureId }) => featureId));
+  const isUnder = (problem: CadFeatureProblem) =>
+    isNewFailure(problem) && problem.causedBy != null && firstIds.has(problem.causedBy);
+  const rank = (problem: CadFeatureProblem) =>
+    problem.brokenBefore ? 2 : isNewFailure(problem) ? 0 : 1;
+  // The contract does not rule out two entries for one feature. That is one thing to fix, and what
+  // it broke stands under the first entry only.
+  const seen = new Set<string>();
+  const names: string[] = [];
+  const causes = problems
+    .filter((problem) => !isUnder(problem))
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((cause) => {
+      const { featureId } = cause;
+      if (!isNewFailure(cause) || seen.has(featureId)) return { cause, affected: [] };
+      seen.add(featureId);
+      names.push(problemName(cause));
+      return {
+        cause,
+        affected: problems.filter((one) => isUnder(one) && one.causedBy === featureId),
+      };
+    });
+  return {
+    causes,
+    /** The new failures to fix, by name, and how many others broke because of them. */
+    names,
+    affected: failures.filter(isUnder).length,
+  };
+};

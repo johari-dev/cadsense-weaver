@@ -18,6 +18,8 @@ export function CadConfirm(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly title: string;
   readonly description: string;
+  /** What the user must know before answering. Read out with the description when this opens. */
+  readonly warnings?: ReadonlyArray<ReactNode>;
   readonly confirmLabel: string;
   readonly variant: "default" | "destructive";
   readonly onConfirm: () => void;
@@ -29,7 +31,15 @@ export function CadConfirm(props: {
       <AlertDialogPopup initialFocus={cancel}>
         <AlertDialogHeader>
           <AlertDialogTitle>{props.title}</AlertDialogTitle>
-          <AlertDialogDescription>{props.description}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {props.description}
+            {props.warnings?.map((warning, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- fixed places, and none has a state
+              <span key={index} className="mt-1.5 block text-warning-foreground empty:hidden">
+                {warning}
+              </span>
+            ))}
+          </AlertDialogDescription>
           {props.children}
         </AlertDialogHeader>
         <AlertDialogFooter>
