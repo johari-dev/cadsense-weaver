@@ -1177,6 +1177,41 @@ const pocket = (constraint: object, plane?: string) =>
   drawing("pocket", { a: [30, 20], b: [50, 45] }, [constraint], plane);
 const wrongWay = dimension("gap", nearBearing, "a.center", "HORIZONTAL", "ALIGNED", "20 mm");
 
+const constrain = (
+  entityId: string,
+  constraintType: string,
+  ...parameters: ReadonlyArray<object>
+) => ({
+  btType: "BTMSketchConstraint-2",
+  entityId,
+  constraintType,
+  parameters,
+});
+/** A 100 mm circle whose edge is held at the origin, so its size decides where its center is. */
+const heldByItsEdge = (size: string) => {
+  const sketch = drawing("bearing", { hole: [50, 0] }, [
+    constrain(
+      "edge",
+      "COINCIDENT",
+      text("localFirst", "hole"),
+      query("externalSecond", originPoint),
+    ),
+    constrain(
+      "level",
+      "HORIZONTAL",
+      text("localFirst", "hole.center"),
+      query("externalSecond", originPoint),
+    ),
+    constrain("size", "DIAMETER", text("localFirst", "hole"), quantity("length", size)),
+  ]);
+  return {
+    ...sketch,
+    entities: sketch.entities.map((entity) => ({
+      ...entity,
+      geometry: { ...entity.geometry, radius: 0.05 },
+    })),
+  };
+};
 /** Each is right, or cannot be known to be wrong. The edits are saved one step after the other. */
 const leftAlone: Readonly<Record<string, ReadonlyArray<ReadonlyArray<object>>>> = {
   "points the way it is drawn": [
@@ -1288,6 +1323,76 @@ const leftAlone: Readonly<Record<string, ReadonlyArray<ReadonlyArray<object>>>> 
       }),
     ],
   ],
+  "starts at a hole whose own size moved it past the pocket": [
+    [add(heldByItsEdge("20 mm")), add(pocket(wrongWay))],
+  ],
+  "starts at a hole whose size is unknown": [
+    [add(heldByItsEdge("max(20 mm, 1 mm)")), add(pocket(wrongWay))],
+  ],
+  "starts at a hole that is held elsewhere than it is drawn": [
+    [
+      add(
+        drawing("bearing", { hole: [50, 30] }, [
+          constrain(
+            "held",
+            "COINCIDENT",
+            text("localFirst", "hole.center"),
+            query("externalSecond", originPoint),
+          ),
+        ]),
+      ),
+      add(pocket(wrongWay)),
+    ],
+  ],
+  "is in a sketch with a constraint that is not known here": [
+    [
+      add(bearingAt("50 mm")),
+      add(
+        drawing("pocket", { a: [30, 20], b: [50, 45] }, [
+          constrain("tangent", "TANGENT", text("localFirst", "a"), text("localSecond", "b")),
+          wrongWay,
+        ]),
+      ),
+    ],
+  ],
+  "starts at a hole that is drawn a little beside its place": [
+    [
+      add(
+        drawing("bearing", { hole: [500, 30] }, [
+          dimension("across", originPoint, "hole.center", "HORIZONTAL", "ALIGNED", "504 mm"),
+        ]),
+      ),
+      add(
+        drawing("pocket", { a: [502, 20] }, [
+          dimension("gap", nearBearing, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "2 mm"),
+        ]),
+      ),
+    ],
+  ],
+  "is negative the other way round": [
+    [
+      add(
+        drawing("hole", { a: [20, 20] }, [
+          dimension("x", originPoint, "a.center", "HORIZONTAL", "ALIGNED", "-20 mm"),
+        ]),
+      ),
+    ],
+  ],
+  "is in a sketch on whichever mate connector is found": [
+    [
+      add({
+        ...drawing("hole", { a: [-20, 20] }, [
+          dimension("x", originPoint, "a.center", "HORIZONTAL", "ALIGNED", "20 mm"),
+        ]),
+        parameters: [
+          query(
+            "sketchPlane",
+            "query=qBodyType(qEverything(EntityType.FACE), BodyType.MATE_CONNECTOR);",
+          ),
+        ],
+      }),
+    ],
+  ],
   "ends on an ellipse": [
     [
       add({
@@ -1339,6 +1444,35 @@ live("leaves a dimension alone that was turned to move its hole to the other sid
   }),
 );
 
+live("leaves a dimension alone that Onshape solved before its hole moved past the pocket", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([
+      bearingAt("50 mm"),
+      pocket(dimension("gap", nearBearing, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "20 mm")),
+    ]);
+    const { geometry } = drawing("bearing", { hole: [10, 30] }).entities[0]!;
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        turnOrMove("bearing", "across", { parameterId: "length", expression: "10 mm" }),
+        {
+          action: "update",
+          featureId: "bearing",
+          changes: { entities: [{ entityId: "hole", geometry }] },
+        },
+        {
+          action: "update",
+          featureId: "pocket",
+          changes: {
+            constraints: [dimension("up", originPoint, "a.center", "VERTICAL", "ALIGNED", "20 mm")],
+          },
+        },
+      ],
+    });
+    expect(problems).toEqual([]);
+  }),
+);
+
 live("still answers when a saved sketch holds values it cannot read", () =>
   Effect.gen(function* () {
     const agent = yield* connect(plate);
@@ -1357,6 +1491,16 @@ live("still answers when a saved sketch holds values it cannot read", () =>
             geometry: { ...entity.geometry, xCenter: { toString: 0 } },
           })),
         }),
+        add(
+          drawing("oddName", { a: [30, 20] }, [
+            constrain(
+              "size",
+              "LENGTH",
+              { ...text("localFirst", "a"), value: { toString: 0 } },
+              quantity("length", "30 mm"),
+            ),
+          ]),
+        ),
       ],
     });
     expect(saved).toMatchObject({ revision: 2, problems: [] });

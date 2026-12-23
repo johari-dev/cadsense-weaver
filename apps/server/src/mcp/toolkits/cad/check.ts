@@ -240,7 +240,7 @@ export const checkDraft = (draft: CadDraft) => {
         problemsIn(draft.workingFeatures, draft),
         ({ featureId }) => featureId,
       ),
-      ...backwardsDimensions(draft).filter(({ featureId }) => edited.has(featureId)),
+      ...backwardsDimensions(draft, edited),
     ],
     /** Edited features whose required inputs are unknown: custom features and a few of Onshape's own. */
     withoutRules: draft.workingFeatures.filter(

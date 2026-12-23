@@ -8,53 +8,61 @@ import { inputsOf, isObject, type JsonObject } from "./feature.ts";
 type Json = Schema.Json;
 type Point = readonly [x: number, y: number];
 type Features = ReadonlyArray<OnshapeFeature>;
+type Curve =
+  | { readonly kind: "line"; readonly start: Point; readonly end: Point }
+  | { readonly kind: "circle"; readonly center: Point; readonly radius: number };
 
 const objects = (value: Json | undefined): ReadonlyArray<JsonObject> =>
   Array.isArray(value) ? value.filter(isObject) : [];
+const textOf = (parameter: JsonObject | undefined) =>
+  typeof parameter?.value === "string" ? parameter.value : undefined;
 
-/** Where a sketch draws its points, in meters from its origin, by the names dimensions use. */
-const pointsOf = (sketch: OnshapeFeature): ReadonlyMap<string, Point> => {
+/** What a sketch draws, in meters from its origin, by the names constraints use. */
+interface Drawing {
+  readonly points: ReadonlyMap<string, Point>;
+  readonly curves: ReadonlyMap<string, Curve>;
+}
+
+const drawingOf = (sketch: OnshapeFeature): Drawing => {
   const points = new Map<string, Point>();
-  const add = (name: string, x: Json | undefined, y: Json | undefined) => {
-    if (typeof x === "number" && typeof y === "number" && Number.isFinite(x + y))
-      points.set(name, [x, y]);
-  };
-  for (const { entityId, geometry, startParam, endParam, x, y } of objects(sketch.entities)) {
-    if (typeof entityId !== "string") continue;
-    add(entityId, x, y);
+  const curves = new Map<string, Curve>();
+  for (const { entityId: id, geometry, startParam, endParam, x, y } of objects(sketch.entities)) {
+    if (typeof id !== "string") continue;
+    if (typeof x === "number" && typeof y === "number") points.set(id, [x, y]);
     if (!isObject(geometry)) continue;
-    // Not a number when missing, and `add` leaves those points out.
+    // Not a number when missing. Nothing agrees with that, so the sketch is left alone.
     const field = (name: string) => {
       const value = geometry[name];
       return typeof value === "number" ? value : NaN;
     };
-    const isLine = geometry.btType === "BTCurveGeometryLine-117";
-    if (!isLine && geometry.btType !== "BTCurveGeometryCircle-115") continue;
-    const [centerX, centerY] = [field("xCenter"), field("yCenter")];
-    if (!isLine) add(`${entityId}.center`, centerX, centerY);
-    for (const [end, param] of [
-      ["start", startParam],
-      ["end", endParam],
-    ] as const) {
-      if (typeof param !== "number") continue;
-      const turn = geometry.clockwise === true ? -param : param;
-      const along = Math.cos(turn) * field("radius");
-      const across = Math.sin(turn) * field("radius");
-      if (isLine)
-        add(
-          `${entityId}.${end}`,
-          field("pntX") + param * field("dirX"),
-          field("pntY") + param * field("dirY"),
-        );
-      else
-        add(
-          `${entityId}.${end}`,
-          centerX + along * field("xDir") - across * field("yDir"),
-          centerY + along * field("yDir") + across * field("xDir"),
-        );
+    const setEnds = (pointAt: (param: number) => Point) => {
+      if (typeof startParam !== "number" || typeof endParam !== "number") return null;
+      const [start, end] = [pointAt(startParam), pointAt(endParam)];
+      points.set(`${id}.start`, start).set(`${id}.end`, end);
+      return { start, end };
+    };
+    if (geometry.btType === "BTCurveGeometryLine-117") {
+      const ends = setEnds((param) => [
+        field("pntX") + param * field("dirX"),
+        field("pntY") + param * field("dirY"),
+      ]);
+      if (ends !== null) curves.set(id, { kind: "line", ...ends });
+    } else if (geometry.btType === "BTCurveGeometryCircle-115") {
+      const center: Point = [field("xCenter"), field("yCenter")];
+      const radius = field("radius");
+      points.set(`${id}.center`, center);
+      curves.set(id, { kind: "circle", center, radius });
+      setEnds((param) => {
+        const turn = geometry.clockwise === true ? -param : param;
+        const [along, across] = [Math.cos(turn) * radius, Math.sin(turn) * radius];
+        return [
+          center[0] + along * field("xDir") - across * field("yDir"),
+          center[1] + along * field("yDir") + across * field("xDir"),
+        ];
+      });
     }
   }
-  return points;
+  return { points, curves };
 };
 
 const queryOf = (parameter: JsonObject | undefined): string => {
@@ -64,15 +72,22 @@ const queryOf = (parameter: JsonObject | undefined): string => {
 };
 
 /**
- * The readable pick of the face a sketch is on, or null. On a face, a sketch's origin is the part's
- * origin seen straight on. A mate connector brings an origin of its own.
+ * The readable pick of the face a sketch is on, or null when its origin may be elsewhere than the
+ * part's origin seen straight on: a mate connector, for one, brings an origin of its own.
  */
 const faceOf = (sketch: OnshapeFeature, earlier: Features): string | null => {
   const query = queryOf(inputsOf(sketch.parameters).get("sketchPlane"));
-  const onConnector = earlier.some(
-    ({ featureId, featureType }) => featureType === "mateConnector" && query.includes(featureId),
-  );
-  return query.includes("EntityType.FACE") && !onConnector ? query : null;
+  const makers = [...query.matchAll(/makeId\("([^"]*)"\)/g)].map(([, id]) => id);
+  return makers.length > 0 &&
+    query.includes("EntityType.FACE") &&
+    !query.includes("MATE_CONNECTOR") &&
+    makers.every(
+      (id) =>
+        ["Top", "Front", "Right"].includes(id ?? "") ||
+        earlier.some(({ featureId, featureType }) => featureId === id && featureType === "extrude"),
+    )
+    ? query
+    : null;
 };
 
 /** Lengths the variables before a feature stand for, in meters. */
@@ -101,112 +116,117 @@ const lengthsBefore = (draft: CadDraft, earlier: Features) => {
   return lengths;
 };
 
-const isOrigin = (query: string) =>
-  /^query\s*=\s*qCreatedBy\(makeId\("Origin"\), EntityType\.VERTEX\);?$/.test(query);
+/** Agents round what they draw. */
+const TOLERANCE = 1e-5;
+const agree = (a: number, b: number) => Math.abs(a - b) <= TOLERANCE;
+const distance = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-interface Offset {
+interface Backwards {
   readonly dimension: JsonObject;
   readonly direction: "HORIZONTAL" | "VERTICAL";
   readonly alignment: "ALIGNED" | "ANTI_ALIGNED";
   /** From the first point to the second, right or up, in meters. */
   readonly drawn: number;
-  readonly wanted: number;
 }
 
-const agree = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) / 100);
-
 /**
- * The sketch's horizontal and vertical dimensions, as drawn and as asked for. Null when something in
- * it cannot be worked out: then the drawing may be out of date, and it says nothing about a side.
+ * The dimensions that ask for the exact mirror image of the drawing, in a sketch where every other
+ * constraint holds as drawn. Null when one does not hold or is not known here: then Onshape may
+ * move what is drawn, and the drawing says nothing about a side.
  */
-const offsetsOf = (
+const backwardsIn = (
   sketch: OnshapeFeature,
-  earlier: Features,
-  draft: CadDraft,
+  lengths: ReadonlyMap<string, number>,
   pointElsewhere: (query: string) => Point | undefined,
-): ReadonlyArray<Offset> | null => {
-  if (faceOf(sketch, earlier) === null) return null;
-  const points = pointsOf(sketch);
-  const lengths = lengthsBefore(draft, earlier);
-  const offsets: Array<Offset> = [];
-  for (const dimension of objects(sketch.constraints)) {
-    const inputs = inputsOf(dimension.parameters);
-    const picked = [...inputs.values()].filter((input) => Array.isArray(input.queries));
-    const pickedAt = (query: string): Point | undefined =>
-      isOrigin(query) ? [0, 0] : pointElsewhere(query);
-    if (picked.some((input) => pickedAt(queryOf(input)) === undefined)) return null;
-    const type = dimension.constraintType;
-    // Neither moves a point.
-    if (type === "DIAMETER" || type === "RADIUS") continue;
-    if (inputs.has("angle")) return null;
-    const size = inputs.get("length");
-    if (size === undefined) continue;
-    const length = typeof size.expression === "string" ? lengthOf(size.expression, lengths) : null;
-    if (length === null) return null;
+): ReadonlyArray<Backwards> | null => {
+  const { points, curves } = drawingOf(sketch);
+  const found: Array<Backwards> = [];
 
+  /** Whether the constraint holds as drawn. A backwards dimension is noted and counts as held. */
+  const holds = (constraint: JsonObject): boolean => {
+    const inputs = inputsOf(constraint.parameters);
+    const names = [textOf(inputs.get("localFirst")), textOf(inputs.get("localSecond"))] as const;
     const pointAt = (end: "First" | "Second") => {
-      const name = inputs.get(`local${end}`)?.value;
-      return typeof name === "string"
-        ? points.get(name)
-        : pickedAt(queryOf(inputs.get(`external${end}`)));
+      const name = names[end === "First" ? 0 : 1];
+      if (name !== undefined) return points.get(name);
+      const query = queryOf(inputs.get(`external${end}`));
+      return /^query\s*=\s*qCreatedBy\(makeId\("Origin"\), EntityType\.VERTEX\);?$/.test(query)
+        ? ([0, 0] as const)
+        : pointElsewhere(query);
     };
-    if (type === "LENGTH") {
-      const line = String(inputs.get("localFirst")?.value);
-      const [start, end] = [points.get(`${line}.start`), points.get(`${line}.end`)];
-      if (start === undefined || end === undefined) return null;
-      if (!agree(Math.hypot(end[0] - start[0], end[1] - start[1]), length)) return null;
-      continue;
-    }
-    const direction = inputs.get("direction")?.value;
-    const alignment = inputs.get("alignment")?.value;
     const [first, second] = [pointAt("First"), pointAt("Second")];
-    if (
-      type !== "DISTANCE" ||
-      first === undefined ||
-      second === undefined ||
-      (direction !== "HORIZONTAL" && direction !== "VERTICAL") ||
-      (alignment !== "ALIGNED" && alignment !== "ANTI_ALIGNED")
-    )
-      return null;
-    const axis = direction === "HORIZONTAL" ? 0 : 1;
-    const drawn = second[axis] - first[axis];
-    const wanted = alignment === "ALIGNED" ? length : -length;
-    if (!agree(drawn, wanted) && !agree(-drawn, wanted)) return null;
-    offsets.push({ dimension, direction, alignment, drawn, wanted });
-  }
-  return offsets;
+    const [curve, other] = names.map((name) => curves.get(name ?? ""));
+    const isAlone = !["localSecond", "externalFirst", "externalSecond"].some((id) =>
+      inputs.has(id),
+    );
+    const expression = inputs.get("length")?.expression;
+    const length = typeof expression === "string" ? lengthOf(expression, lengths) : null;
+
+    switch (constraint.constraintType) {
+      case "COINCIDENT": {
+        if (first !== undefined && second !== undefined)
+          return distance(first, second) <= TOLERANCE;
+        const point = first ?? second;
+        const on = first === undefined ? curve : other;
+        if (point === undefined || on === undefined) return false;
+        if (on.kind === "circle") return agree(distance(on.center, point), on.radius);
+        const [dx, dy] = [on.end[0] - on.start[0], on.end[1] - on.start[1]];
+        const area = dx * (point[1] - on.start[1]) - dy * (point[0] - on.start[0]);
+        return agree(area / Math.hypot(dx, dy), 0);
+      }
+      case "HORIZONTAL":
+      case "VERTICAL": {
+        const [a, b] =
+          isAlone && curve?.kind === "line" ? [curve.start, curve.end] : [first, second];
+        const axis = constraint.constraintType === "HORIZONTAL" ? 1 : 0;
+        return a !== undefined && b !== undefined && agree(a[axis], b[axis]);
+      }
+      case "EQUAL":
+        return curve?.kind === "circle"
+          ? other?.kind === "circle" && agree(curve.radius, other.radius)
+          : curve?.kind === "line" &&
+              other?.kind === "line" &&
+              agree(distance(curve.start, curve.end), distance(other.start, other.end));
+      case "LENGTH":
+        return (
+          isAlone &&
+          curve?.kind === "line" &&
+          length !== null &&
+          agree(distance(curve.start, curve.end), length)
+        );
+      case "DIAMETER":
+      case "RADIUS": {
+        const radius = constraint.constraintType === "RADIUS" ? 1 : 2;
+        return curve?.kind === "circle" && length !== null && agree(curve.radius * radius, length);
+      }
+      case "DISTANCE": {
+        const direction = inputs.get("direction")?.value;
+        const alignment = inputs.get("alignment")?.value;
+        if (
+          first === undefined ||
+          second === undefined ||
+          // No recording shows what Onshape makes of a negative size.
+          length === null ||
+          length < 0 ||
+          (direction !== "HORIZONTAL" && direction !== "VERTICAL") ||
+          (alignment !== "ALIGNED" && alignment !== "ANTI_ALIGNED")
+        )
+          return false;
+        const axis = direction === "HORIZONTAL" ? 0 : 1;
+        const drawn = second[axis] - first[axis];
+        const wanted = alignment === "ALIGNED" ? length : -length;
+        if (agree(drawn, wanted)) return true;
+        found.push({ dimension: constraint, direction, alignment, drawn });
+        return agree(-drawn, wanted);
+      }
+      default:
+        return false;
+    }
+  };
+  return objects(sketch.constraints).every(holds) ? found : null;
 };
 
-/** A named point of an earlier sketch on the same face, or the only point of one, if it is where it is drawn. */
-const pointIn = (
-  query: string,
-  sketch: OnshapeFeature,
-  earlier: Features,
-  draft: CadDraft,
-): Point | undefined => {
-  const [, id, named] =
-    /^query\s*=\s*sketchEntityQuery\(makeId\("([^"]+)"\), EntityType\.VERTEX, "([^"]+)"\);?$/.exec(
-      query,
-    ) ??
-    /^query\s*=\s*(?:qBodyType\()?qCreatedBy\(makeId\("([^"]+)"\), EntityType\.VERTEX\)(?:, BodyType\.POINT\))?;?$/.exec(
-      query,
-    ) ??
-    [];
-  const index = earlier.findIndex(({ featureId }) => featureId === id);
-  const other = earlier[index];
-  if (other?.featureType !== "newSketch" || other.suppressed === true) return;
-  const before = earlier.slice(0, index);
-  if (faceOf(other, before) !== faceOf(sketch, earlier)) return;
-  const offsets = offsetsOf(other, before, draft, () => undefined);
-  if (offsets === null || offsets.some(({ drawn, wanted }) => !agree(drawn, wanted))) return;
-  const points = pointsOf(other);
-  if (named !== undefined) return points.get(named);
-  return points.size === 1 && objects(other.entities).length === 1
-    ? points.values().next().value
-    : undefined;
-};
-
-const describe = (direction: Offset["direction"], meters: number) =>
+const describe = (direction: Backwards["direction"], meters: number) =>
   `${Number((Math.abs(meters) * 1000).toFixed(3))} mm ${
     direction === "HORIZONTAL"
       ? meters > 0
@@ -218,36 +238,70 @@ const describe = (direction: Offset["direction"], meters: number) =>
   }`;
 
 /**
- * Horizontal and vertical dimensions that would put a point on the opposite side of where it is drawn.
- * Onshape follows the dimension, so the shape ends up mirrored, and still rebuilds without an error.
- *
- * Reports only an exact mirror image, in a sketch where everything else agrees with the drawing.
+ * Horizontal and vertical dimensions new in the `edited` sketches that would put a point on the
+ * opposite side of where it is drawn. Onshape follows the dimension, so the shape ends up mirrored,
+ * and still rebuilds without an error.
  */
-export const backwardsDimensions = (draft: CadDraft): ReadonlyArray<CadProblem> =>
-  draft.workingFeatures.flatMap((sketch, index): ReadonlyArray<CadProblem> => {
+export const backwardsDimensions = (
+  draft: CadDraft,
+  edited: ReadonlySet<string>,
+): ReadonlyArray<CadProblem> => {
+  const features = draft.workingFeatures;
+  const position = new Map<string, number>(
+    features.map(({ featureId }, index) => [featureId, index]),
+  );
+  /** Drawings of earlier sketches where every constraint holds, and null for the others. */
+  const trusted = new Map<number, Drawing | null>();
+  const trustedAt = (index: number) => {
+    const sketch = features[index];
+    const known = trusted.get(index);
+    if (known !== undefined || sketch === undefined) return known;
+    const lengths = lengthsBefore(draft, features.slice(0, index));
+    const drawing =
+      backwardsIn(sketch, lengths, () => undefined)?.length === 0 ? drawingOf(sketch) : null;
+    trusted.set(index, drawing);
+    return drawing;
+  };
+
+  return features.flatMap((sketch, index): ReadonlyArray<CadProblem> => {
+    if (!edited.has(sketch.featureId)) return [];
     if (sketch.featureType !== "newSketch" || sketch.suppressed === true) return [];
-    const earlier = draft.workingFeatures.slice(0, index);
+    const earlier = features.slice(0, index);
+    const face = faceOf(sketch, earlier);
+    if (face === null) return [];
+
+    /** A named point of an earlier sketch on the same face, or the only point of one. */
+    const pointElsewhere = (query: string): Point | undefined => {
+      const [, id, named] =
+        /^query\s*=\s*sketchEntityQuery\(makeId\("([^"]+)"\), EntityType\.VERTEX, "([^"]+)"\);?$/.exec(
+          query,
+        ) ??
+        /^query\s*=\s*(?:qBodyType\()?qCreatedBy\(makeId\("([^"]+)"\), EntityType\.VERTEX\)(?:, BodyType\.POINT\))?;?$/.exec(
+          query,
+        ) ??
+        [];
+      const at = position.get(id ?? "");
+      const other = at === undefined ? undefined : features[at];
+      if (at === undefined || at >= index || other?.featureType !== "newSketch") return;
+      if (other.suppressed === true || faceOf(other, features.slice(0, at)) !== face) return;
+      const points = trustedAt(at)?.points;
+      if (named !== undefined) return points?.get(named);
+      return points?.size === 1 && objects(other.entities).length === 1
+        ? points.values().next().value
+        : undefined;
+    };
+
+    const found = backwardsIn(sketch, lengthsBefore(draft, earlier), pointElsewhere) ?? [];
     const base = draft.baseFeatures.find(({ featureId }) => featureId === sketch.featureId);
-    const offsets = offsetsOf(sketch, earlier, draft, (query) =>
-      pointIn(query, sketch, earlier, draft),
-    );
-    return (offsets ?? []).flatMap(({ dimension, direction, alignment, drawn, wanted }) => {
-      const before = objects(base?.constraints).find(
-        ({ entityId }) => entityId === dimension.entityId,
-      );
-      // Turning a dimension around is how to move something to the other side.
-      const isTurned =
-        before !== undefined && inputsOf(before.parameters).get("alignment")?.value !== alignment;
-      return isTurned || agree(drawn, wanted)
-        ? []
-        : [
-            {
-              featureId: sketch.featureId,
-              feature: sketch.name,
-              input: `${String(dimension.entityId)}.alignment`,
-              problem: `This dimension points the wrong way. Its second point is drawn ${describe(direction, drawn)} the first, but ${alignment} puts it ${describe(direction, wanted)} it, and Onshape follows the dimension.`,
-              fix: `Set alignment to ${alignment === "ALIGNED" ? "ANTI_ALIGNED" : "ALIGNED"}. If the dimension is right, move the drawn point.`,
-            },
-          ];
-    });
+    const old = new Set(objects(base?.constraints).map(({ entityId }) => entityId));
+    // Onshape solved the old ones, so the drawing is out of date, or one was turned on purpose.
+    if (found.some(({ dimension }) => old.has(dimension.entityId))) return [];
+    return found.map(({ dimension, direction, alignment, drawn }) => ({
+      featureId: sketch.featureId,
+      feature: sketch.name,
+      input: `${typeof dimension.entityId === "string" ? dimension.entityId : "dimension"}.alignment`,
+      problem: `This dimension points the wrong way. Its second point is drawn ${describe(direction, drawn)} the first, but ${alignment} puts it ${describe(direction, -drawn)} it, and Onshape follows the dimension.`,
+      fix: `Set alignment to ${alignment === "ALIGNED" ? "ANTI_ALIGNED" : "ALIGNED"}. If the dimension is right, move the drawn point.`,
+    }));
   });
+};
