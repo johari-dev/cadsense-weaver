@@ -58,6 +58,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(
         msg("These changes have moved on since you last saw them. Look again before you decide."),
       );
+    case "synced-by-older-app":
+      return resolve(
+        msg("An earlier version of Weaver read this Part Studio. Sync, then apply again."),
+      );
     case "already-merged":
       return resolve(msg("These changes were already merged. Sync before you apply again."));
     case "edited-since-merge":

@@ -27,6 +27,7 @@ import {
   OnshapeUserId,
   OnshapeWorkspaceId,
   type ThreadId,
+  OnshapeApiVersion,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -135,6 +136,7 @@ const SavedBatch = Schema.Struct({
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds"])),
   accountId: OnshapeUserId,
+  /** Of the lists. A version of Weaver that speaks another one starts over instead of going on. */
   apiVersion: Schema.String,
   /** The draft's two lists when the user clicked Apply. */
   baseFeatures: Features,
@@ -706,7 +708,6 @@ const make = Effect.gen(function* () {
       bridge,
       source: first.batch.plan.source,
       accountId: first.accountId,
-      apiVersion: first.apiVersion,
     });
     let current = first;
     let shownAt = Number.NEGATIVE_INFINITY;
@@ -1568,8 +1569,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     ref: Ref,
     previous: SavedBatch,
-    { accountId, apiVersion }: CadManifest,
-  ) => jobFor(threadId, ref, { ...previous, accountId, apiVersion });
+    { accountId }: CadManifest,
+  ) => jobFor(threadId, ref, { ...previous, accountId });
 
   /** Whether main holds the part, or some of it, from any batch. False when main's Part Studio is gone. */
   const isPartInMain = (job: Job) => {
@@ -1651,6 +1652,9 @@ const make = Effect.gen(function* () {
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source, accountId, apiVersion } = manifest;
+      // What a draft holds is as that version of the API writes it, and may mean nothing to this one.
+      if (apiVersion !== OnshapeApiVersion.literal)
+        return yield* requestError("synced-by-older-app");
 
       let earlierFeatureIds: SavedBatch["createdFeatureIds"] = [];
       const previous = yield* SubscriptionRef.get(ref);
@@ -1662,7 +1666,8 @@ const make = Effect.gen(function* () {
           (state._tag === "failed" &&
             (state.failure._tag === "onshape" ||
               (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
-        if (cutOff && sameSource && plan.draftRevision === revision) {
+        const isOfThisApp = previous.apiVersion === apiVersion;
+        if (cutOff && sameSource && isOfThisApp && plan.draftRevision === revision) {
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           const now = yield* Clock.currentTimeMillis;

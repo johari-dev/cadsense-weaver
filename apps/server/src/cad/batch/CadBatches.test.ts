@@ -286,7 +286,6 @@ const startWorld = Effect.fn("startWorld")(function* (
     here: { onshape, documentId: "d".repeat(24), elementId: "e".repeat(24) },
     elsewhere: { onshape: elsewhere, documentId: "9".repeat(24), elementId: "8".repeat(24) },
   };
-  let apiVersion = "v17";
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
   const importMain = (revision: number) => {
@@ -303,7 +302,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         microversionId: main.microversion,
       },
       accountId,
-      apiVersion,
+      apiVersion: "v17",
       serializationVersion: "1.2.26",
       libraryVersion: 3149,
       featureStatuses: target.reportedStatuses(),
@@ -413,12 +412,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (isDead()) return Effect.never;
             const isElsewhere = call.path.includes(places.elsewhere.documentId);
             const answered = (isElsewhere ? elsewhere : onshape).call(call);
-            return apiVersion === "v17"
-              ? answered
-              : Effect.map(answered, (answer) => ({
-                  ...answer,
-                  headers: { "x-api-version": apiVersion },
-                }));
+            return answered;
           }),
         session: Stream.empty,
       }),
@@ -506,10 +500,16 @@ const startWorld = Effect.fn("startWorld")(function* (
       importMain(draft.revision + 1);
       draft = { ...draft, workingFeatures };
     },
-    /** Onshape and the app move on to another version of the API. */
-    moveToApi: (version: string) => {
-      apiVersion = version;
-    },
+    /** The app is updated to another version of the API: all that is saved is from the one before. */
+    updateApp: Effect.gen(function* () {
+      yield* stop;
+      onshape.events.push("Weaver: is updated");
+      const older = (text: string) => text.replaceAll('"apiVersion":"v17"', '"apiVersion":"v16"');
+      if (NodeFS.existsSync(file))
+        NodeFS.writeFileSync(file, older(NodeFS.readFileSync(file, "utf8")));
+      draft = { ...draft, manifest: draft.manifest && { ...draft.manifest, apiVersion: "v16" } };
+      yield* start;
+    }),
     /** The user pastes the link of one of the two Part Studios. */
     setTarget: (url: keyof typeof places, revision = draft.revision) =>
       Effect.suspend(() => {
@@ -4634,6 +4634,32 @@ for (const [title, fail] of [
   );
 }
 
+for (const act of ["merge", "discard"] as const)
+  scenario(`V4 changes sent before the app was updated can still be ${act}d`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      yield* act === "merge" ? world.merge : world.discard;
+      if (act === "merge") assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* act === "merge" ? world.refreshed : Effect.void;
+      assert.deepEqual(world.onshape.branches(), []);
+    }),
+  );
+
+scenario("V1 V3 after an update nothing is sent before a sync, and the user is told so", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.updateApp;
+    const { length } = world.onshape.calls;
+    assert.strictEqual(yield* reasonOf(world.apply), "synced-by-older-app");
+    assert.strictEqual(world.onshape.calls.length, length);
+    world.syncOtherTab();
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
 for (const when of ["during Apply", "before Merge"] as const) {
   scenario(`R8 someone deletes the branch ${when}`, (world) =>
     Effect.gen(function* () {
@@ -5285,12 +5311,12 @@ firstSend("a part that was merged and then deleted in Onshape can be sent again"
 firstSend("a discarded send of an older API version holds nothing up", (world) =>
   Effect.gen(function* () {
     yield* linkPart(world);
-    for (const version of ["v18", "v19"]) {
+    for (const _ of ["one update", "another"]) {
       yield* world.apply;
       const { state } = yield* world.settled;
       assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
       yield* world.discard;
-      world.moveToApi(version);
+      yield* world.updateApp;
       world.syncOtherTab();
     }
     yield* world.setTarget("elsewhere");

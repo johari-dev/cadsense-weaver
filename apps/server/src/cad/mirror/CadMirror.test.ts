@@ -1122,6 +1122,31 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
   });
 
+  it.effect(
+    "V2 V5 a sync reads a copy of an older app again, and keeps its edits and milestones",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { fs, path, directory, mirror } = world;
+        yield* world.import();
+        const { revision } = yield* world.update(1, update(renamed(extrude, "Mine")));
+        yield* mirror.saveMilestone({ threadId, revision, name: "Kept" }, "user");
+        const before = yield* world.draft;
+        const stored = path.join(directory, "..", "local-copy.json");
+        const text = yield* fs.readFileString(stored);
+        yield* fs.writeFileString(stored, text.replace('"apiVersion":"v17"', '"apiVersion":"v16"'));
+        const updated = yield* world.restart;
+        expect((yield* updated.readDraft({ threadId })).manifest?.apiVersion).toBe("v16");
+
+        yield* updated.sync({ threadId });
+        const after = yield* updated.readDraft({ threadId });
+        expect(after.manifest?.apiVersion).toBe("v17");
+        expect(after.operations).toEqual(before.operations);
+        const kept = yield* updated.milestones({ threadId }).pipe(Stream.runHead);
+        expect(Option.getOrThrow(kept)).toMatchObject([{ name: "Kept", canRestore: true }]);
+      }),
+  );
+
   describe("picks whose ids Onshape left out", () => {
     // N1 to N5 in the lane's list: what someone else changed there must not look as if it was always so.
     describe("may be someone else's by the time they are known", () => {

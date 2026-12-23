@@ -8,6 +8,7 @@ import {
   OnshapeMicroversionId,
   OnshapeUnavailableError,
   type OnshapeUserId,
+  OnshapeApiVersion,
   OnshapeVersionMismatchError,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
@@ -101,7 +102,6 @@ export const make = (input: {
   readonly bridge: OnshapeBridge.OnshapeBridge["Service"];
   readonly source: CadPartStudioRef;
   readonly accountId: OnshapeUserId;
-  readonly apiVersion: string;
 }) => {
   const { documentId, elementId, workspaceId: mainId } = input.source;
   const workspaces = `/documents/d/${documentId}/workspaces`;
@@ -123,9 +123,9 @@ export const make = (input: {
       });
     }
     const actual = headers["x-api-version"];
-    if (actual !== undefined && actual !== input.apiVersion) {
-      return yield* new OnshapeVersionMismatchError({ expected: input.apiVersion, actual });
-    }
+    const expected = OnshapeApiVersion.literal;
+    if (actual !== undefined && actual !== expected)
+      return yield* new OnshapeVersionMismatchError({ expected, actual });
     return { headers, body };
   });
   const send = (call: ApplyCall) => answerTo(call).pipe(Effect.map(({ body }) => body));

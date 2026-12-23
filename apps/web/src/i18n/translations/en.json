@@ -4349,6 +4349,7 @@
   "a8af0705025a888f": "Merge or discard the changes you already applied first.",
   "638fd31ce6e2755e": "These changes have moved on, so this can no longer be done.",
   "08482aed8a52f62c": "These changes have moved on since you last saw them. Look again before you decide.",
+  "8bf44645ab860934": "An earlier version of Weaver read this Part Studio. Sync, then apply again.",
   "5b2a10b3ed33e2fb": "These changes were already merged. Sync before you apply again.",
   "c3f79d31f6fd36ea": "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
   "3169b7dff23bd2fe": [
