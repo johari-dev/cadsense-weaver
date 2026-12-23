@@ -35,6 +35,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
+  Box,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -550,6 +551,8 @@ function surfaceTitle(
       );
     case "subagents":
       return resolve(msg("Subagents"));
+    case "cad":
+      return "CAD";
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -642,6 +645,8 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "cad":
+      return <Box className="size-3 shrink-0" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
   }

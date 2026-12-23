@@ -1,0 +1,94 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { OnshapeMicroversionId } from "./cadDocument.ts";
+
+const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+const Bounds = Schema.Struct({ min: Vector3, max: Vector3 });
+
+const Channel = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
+/** sRGB red, green, blue, then opacity. */
+export const CadColor = Schema.Tuple([Channel, Channel, Channel, Channel]);
+export type CadColor = typeof CadColor.Type;
+
+/** A run of elements in one of the file's arrays, counted in that array's numbers. */
+const Range = Schema.Struct({ start: NonNegativeInt, count: NonNegativeInt });
+
+/** Geometry that one or more parts draw. */
+export const CadMesh = Schema.Struct({
+  /** Into `positions`. The matching normals start at `start / 3 * 4`. */
+  positions: Range,
+  /** Into `indices`. Index 0 is this mesh's first vertex. */
+  indices: Range,
+  /** Into `faceEnds`, one per face: where its indices end, counted from the mesh's first index. */
+  faces: Range,
+  /** Into `edgePoints`. */
+  edgePoints: Range,
+  /** Into `edgeEnds`, one per edge: where its polyline ends, counted in points from the mesh's first. */
+  edges: Range,
+  bounds: Bounds,
+});
+export type CadMesh = typeof CadMesh.Type;
+
+/** One body of the Part Studio, drawn as an instance of a mesh. */
+export const CadPart = Schema.Struct({
+  partId: Schema.String,
+  name: Schema.String,
+  /** Into the header's `meshes`. */
+  mesh: NonNegativeInt,
+  /** Column-major 4x4. Rotation and translation only, so mirrored parts need a mesh of their own. */
+  transform: Schema.Array(Schema.Finite).check(Schema.isLengthBetween(16, 16)),
+  color: CadColor,
+  /** Faces painted differently from the part, by position in `faceIds`. */
+  faceColors: Schema.Array(Schema.Struct({ face: NonNegativeInt, color: CadColor })),
+  /**
+   * Onshape's ids in the mesh's face and edge order. They differ between parts that share a mesh.
+   * A feature can name ids that are in no part, because a later feature consumed them.
+   */
+  faceIds: Schema.Array(Schema.String),
+  edgeIds: Schema.Array(Schema.String),
+});
+export type CadPart = typeof CadPart.Type;
+
+/** A typed array in the file: `byteOffset` counts from the end of the header, `length` in numbers. */
+const Section = Schema.Struct({ byteOffset: NonNegativeInt, length: NonNegativeInt });
+
+/**
+ * The JSON header of a model file. A worker can fetch the file, or be sent its ArrayBuffer as a
+ * transferable, and point typed arrays straight at the sections.
+ *
+ * Layout, little-endian: the ASCII bytes `CADM`, a uint32 header length in bytes, the header as
+ * UTF-8 padded with spaces to a multiple of 4, then the sections, each starting on a multiple of 4.
+ * Lengths are meters.
+ */
+export const CadModelHeader = Schema.Struct({
+  formatVersion: Schema.Literal(1),
+  bounds: Bounds,
+  meshes: Schema.Array(CadMesh),
+  parts: Schema.Array(CadPart),
+  sections: Schema.Struct({
+    /** Float32 x, y, z in the mesh's own space. */
+    positions: Section,
+    /** Int16 x, y, z and an unused fourth, normalized. Four keep every vertex 4-byte aligned. */
+    normals: Section,
+    /** Uint32, three per triangle, with each face's triangles together. */
+    indices: Section,
+    /** Uint32. */
+    faceEnds: Section,
+    /** Float32 x, y, z. */
+    edgePoints: Section,
+    /** Uint32. */
+    edgeEnds: Section,
+  }),
+});
+export type CadModelHeader = typeof CadModelHeader.Type;
+
+/** Where to download a model file. The bytes never pass through the RPC socket. */
+export const CadModelFile = Schema.Struct({
+  /** Names the content: the same id always means the same bytes. */
+  modelId: TrimmedNonEmptyString,
+  microversionId: OnshapeMicroversionId,
+  relativeUrl: TrimmedNonEmptyString,
+  byteLength: NonNegativeInt,
+});
+export type CadModelFile = typeof CadModelFile.Type;

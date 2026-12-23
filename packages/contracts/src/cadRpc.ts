@@ -1,0 +1,233 @@
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+
+import { EnvironmentAuthorizationError } from "./auth.ts";
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CadBatch, CadBatchId, CadDraft, CadOperation } from "./cadBatch.ts";
+import { CadManifest } from "./cadDocument.ts";
+import { CadModelFile } from "./cadModel.ts";
+import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
+
+export const CAD_WS_METHODS = {
+  subscribeSession: "cad.subscribeSession",
+  importPartStudio: "cad.importPartStudio",
+  sync: "cad.sync",
+  readDraft: "cad.readDraft",
+  updateDraft: "cad.updateDraft",
+  subscribeLocalCopy: "cad.subscribeLocalCopy",
+  apply: "cad.apply",
+  merge: "cad.merge",
+  discard: "cad.discard",
+  subscribeBatch: "cad.subscribeBatch",
+  readModel: "cad.readModel",
+} as const;
+
+/** This build has the method but not the feature behind it. */
+export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableError>()(
+  "CadNotAvailableError",
+  {},
+) {
+  override get message() {
+    return "This CAD action is not available yet.";
+  }
+}
+
+/** The request does not fit the thread's current local copy or batch. Nothing was changed. */
+export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
+  reason: Schema.Literals([
+    "not-a-part-studio",
+    "no-local-copy",
+    "draft-has-edits",
+    "draft-changed",
+    "unknown-feature",
+    "nothing-to-apply",
+    "batch-in-progress",
+    "batch-not-ready",
+  ]),
+}) {
+  override get message() {
+    switch (this.reason) {
+      case "not-a-part-studio":
+        return "This link does not open an Onshape Part Studio.";
+      case "no-local-copy":
+        return "Import a Part Studio into this thread first.";
+      case "draft-has-edits":
+        return "The draft has edits that this would discard.";
+      case "draft-changed":
+        return "The draft changed since you last read it. Read it again and retry.";
+      case "unknown-feature":
+        return "The edit names a feature the draft does not have.";
+      case "nothing-to-apply":
+        return "The draft has no changes to apply.";
+      case "batch-in-progress":
+        return "Merge or discard the current batch first.";
+      case "batch-not-ready":
+        return "This batch cannot do that in its current state.";
+    }
+  }
+}
+
+/** For calls that only touch this machine. */
+export const CadLocalError = Schema.Union([CadNotAvailableError, CadRequestError]);
+export type CadLocalError = typeof CadLocalError.Type;
+
+/** For calls that may contact Onshape. */
+export const CadError = Schema.Union([CadNotAvailableError, CadRequestError, OnshapeError]);
+export type CadError = typeof CadError.Type;
+
+const localError = Schema.Union([CadLocalError, EnvironmentAuthorizationError]);
+const error = Schema.Union([CadError, EnvironmentAuthorizationError]);
+
+/** Every CAD call is about one thread, which has at most one local copy. */
+export const CadThreadInput = Schema.Struct({ threadId: ThreadId });
+export type CadThreadInput = typeof CadThreadInput.Type;
+
+export const CadImportInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The Part Studio's address in Onshape. */
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  /** Without it, replacing a local copy whose draft has edits fails with `draft-has-edits`. */
+  discardEdits: Schema.Boolean,
+});
+export type CadImportInput = typeof CadImportInput.Type;
+
+export const CadSyncInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** Without it, syncing over a draft that has edits fails with `draft-has-edits`. */
+  discardEdits: Schema.Boolean,
+});
+export type CadSyncInput = typeof CadSyncInput.Type;
+
+/** Applies the operations in order, all or none. */
+export const CadUpdateDraftInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  revision: NonNegativeInt,
+  operations: Schema.Array(CadOperation),
+});
+export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
+
+export const CadUpdateDraftResult = Schema.Struct({ revision: NonNegativeInt });
+export type CadUpdateDraftResult = typeof CadUpdateDraftResult.Type;
+
+/** What changed in the local copy, small enough to send on every edit. The draft itself comes from `readDraft`. */
+export const CadLocalCopyStatus = Schema.Struct({
+  /** Null before the first import. */
+  copy: Schema.NullOr(
+    Schema.Struct({
+      name: CadManifest.fields.name,
+      source: CadManifest.fields.source,
+      syncedAt: CadManifest.fields.syncedAt,
+      draftRevision: NonNegativeInt,
+      operationCount: NonNegativeInt,
+    }),
+  ),
+  /** An import or sync is running. */
+  syncing: Schema.Boolean,
+});
+export type CadLocalCopyStatus = typeof CadLocalCopyStatus.Type;
+
+export const CadApplyInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The draft the user reviewed. */
+  revision: NonNegativeInt,
+});
+export type CadApplyInput = typeof CadApplyInput.Type;
+
+export const CadBatchInput = Schema.Struct({ ...CadThreadInput.fields, batchId: CadBatchId });
+export type CadBatchInput = typeof CadBatchInput.Type;
+
+/** Sends the current session first, then every change. */
+const CadSubscribeSessionRpc = Rpc.make(CAD_WS_METHODS.subscribeSession, {
+  payload: Schema.Struct({}),
+  success: OnshapeSession,
+  error: localError,
+  stream: true,
+});
+
+/** Who is signed in to Onshape. Served by `apps/server/src/cad/OnshapeBridge.ts`. */
+export const CadSessionRpcGroup = RpcGroup.make(CadSubscribeSessionRpc);
+
+/** Returns once the local copy is saved. */
+const CadImportPartStudioRpc = Rpc.make(CAD_WS_METHODS.importPartStudio, {
+  payload: CadImportInput,
+  error,
+});
+
+/** Returns once the local copy is saved. */
+const CadSyncRpc = Rpc.make(CAD_WS_METHODS.sync, { payload: CadSyncInput, error });
+
+const CadReadDraftRpc = Rpc.make(CAD_WS_METHODS.readDraft, {
+  payload: CadThreadInput,
+  success: CadDraft,
+  error: localError,
+});
+
+const CadUpdateDraftRpc = Rpc.make(CAD_WS_METHODS.updateDraft, {
+  payload: CadUpdateDraftInput,
+  success: CadUpdateDraftResult,
+  error: localError,
+});
+
+/** Sends the current status first, then every change. */
+const CadSubscribeLocalCopyRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalCopy, {
+  payload: CadThreadInput,
+  success: CadLocalCopyStatus,
+  error: localError,
+  stream: true,
+});
+
+/** Import, sync and the draft. Served by `apps/server/src/cad/mirror`. */
+export const CadMirrorRpcGroup = RpcGroup.make(
+  CadImportPartStudioRpc,
+  CadSyncRpc,
+  CadReadDraftRpc,
+  CadUpdateDraftRpc,
+  CadSubscribeLocalCopyRpc,
+);
+
+/** Returns once the batch is saved. Progress arrives on `subscribeBatch`. */
+const CadApplyRpc = Rpc.make(CAD_WS_METHODS.apply, {
+  payload: CadApplyInput,
+  success: CadBatch,
+  error,
+});
+
+/** Returns once `merging` is saved. Progress arrives on `subscribeBatch`. */
+const CadMergeRpc = Rpc.make(CAD_WS_METHODS.merge, {
+  payload: CadBatchInput,
+  success: CadBatch,
+  error,
+});
+
+/** Drops the temporary branch. The draft keeps its edits, so a failed batch can be fixed and applied again. */
+const CadDiscardRpc = Rpc.make(CAD_WS_METHODS.discard, {
+  payload: CadBatchInput,
+  success: CadBatch,
+  error,
+});
+
+/** Sends the thread's latest batch first, null when it has none, then every change. */
+const CadSubscribeBatchRpc = Rpc.make(CAD_WS_METHODS.subscribeBatch, {
+  payload: CadThreadInput,
+  success: Schema.NullOr(CadBatch),
+  error: localError,
+  stream: true,
+});
+
+/** Apply, merge and discard. Served by `apps/server/src/cad/batch`. */
+export const CadBatchRpcGroup = RpcGroup.make(
+  CadApplyRpc,
+  CadMergeRpc,
+  CadDiscardRpc,
+  CadSubscribeBatchRpc,
+);
+
+const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
+  payload: CadThreadInput,
+  success: CadModelFile,
+  error: localError,
+});
+
+/** Ready-to-draw models. Served by `apps/server/src/cad/models`. */
+export const CadModelRpcGroup = RpcGroup.make(CadReadModelRpc);
