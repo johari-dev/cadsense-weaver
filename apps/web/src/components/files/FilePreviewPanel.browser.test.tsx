@@ -835,12 +835,19 @@ describe("rendered Markdown keyboard scrolling", () => {
       return first!;
     });
     await userEvent.click(heading);
-    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
-    const scrollEnd = () =>
-      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
-    const settled = scrollEnd();
+    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge. An
+    // earlier scroll can still end after the key press, so wait for the end of one that moved a page.
+    const paging = new Promise<void>((resolve) => {
+      const list = scroller();
+      const onEnd = () => {
+        if (list.scrollTop < list.clientHeight / 2) return;
+        list.removeEventListener("scrollend", onEnd);
+        resolve();
+      };
+      list.addEventListener("scrollend", onEnd);
+    });
     await userEvent.keyboard(" ");
-    await settled;
+    await paging;
     expect(typed).toEqual([]);
     const paged = scroller().scrollTop;
     expect(paged).toBeGreaterThan(0);
