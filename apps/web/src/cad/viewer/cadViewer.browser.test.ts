@@ -1650,3 +1650,53 @@ it("says why a call failed instead of leaving it open", async () => {
   await expect(pending).rejects.toMatchObject({ reason: "disposed" });
   await expect(viewer.capture()).rejects.toMatchObject({ reason: "disposed" });
 });
+
+it("draws at its size in a popped-out window while the main window draws nothing", async () => {
+  using stack = new DisposableStack();
+  // How an observer behaves whose window has nothing to draw.
+  vi.stubGlobal("ResizeObserver", IdleObserver);
+  stack.defer(() => vi.unstubAllGlobals());
+  const { viewer } = stack.use(open());
+  const child = window.open("about:blank", "", "popup")!;
+  stack.defer(() => child.close());
+  const host = child.document.createElement("div");
+  host.style.cssText = "width:240px;height:120px";
+  child.document.body.append(host);
+  host.append(viewer.canvas);
+  await viewer.load("cubes", cubes(THREE_CUBES));
+  await viewer.show("cubes", FRONT_CAMERA);
+  const drawnAt = async () => {
+    const { image } = (await viewer.capture())!;
+    return [image.width / child.devicePixelRatio, image.height / child.devicePixelRatio];
+  };
+  expect(await drawnAt()).toEqual([240, 120]);
+  host.style.width = "180px";
+  await until(async () => expect(await drawnAt()).toEqual([180, 120]));
+});
+
+it("fits a model to the window it moves to, not the one it came from", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const child = window.open("about:blank", "", "popup")!;
+  using stack = new DisposableStack();
+  stack.defer(() => child.close());
+  const host = child.document.createElement("div");
+  host.style.cssText = "width:120px;height:240px";
+  child.document.body.append(host);
+  host.append(viewer.canvas);
+  await viewer.show("cubes", null);
+  const first = viewer.camera();
+  // Until the window has reported its size for certain, or both could be fitted to the old one.
+  await until(async () => {
+    const picture = await viewer.capture();
+    expect(picture && picture.image.width / child.devicePixelRatio).toBe(120);
+  });
+  await viewer.show("cubes", null);
+  expect(first).toEqual(viewer.camera());
+});
+
+class IdleObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
