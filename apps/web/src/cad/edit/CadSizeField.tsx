@@ -7,7 +7,7 @@ import type { EditProblem } from "./cadEditing";
 import { type FeatureSize, numberLength, SIZE_LABELS, typedExpression } from "./cadFeatures";
 
 /** Short marks for sizes that drawings mark the same way everywhere. */
-const SYMBOLS: Readonly<Record<string, string>> = { diameter: "⌀", radius: "R" };
+export const SIZE_SYMBOLS: Readonly<Record<string, string>> = { diameter: "⌀", radius: "R" };
 
 /**
  * One size, ready to type. Enter or leaving the field saves, Escape puts the old value back. What the
@@ -19,9 +19,9 @@ export function CadSizeField(props: {
   /** The size as last synced, when the draft changes it. */
   readonly was: string | null;
   readonly readOnly: boolean;
-  readonly autoFocus?: boolean;
   readonly unknownVariable: (expression: string) => string | null;
-  readonly onSave: (expression: string) => Promise<EditProblem>;
+  /** `expected` is the value the user was replacing, so a change by anyone else is not overwritten. */
+  readonly onSave: (expression: string, expected: string) => Promise<EditProblem>;
   /** The field closed with text that was not saved, so its own message is gone. */
   readonly onLost: (problem: string) => void;
 }) {
@@ -30,7 +30,8 @@ export function CadSizeField(props: {
   const m = useMessages();
   const messageId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const saving = useRef(false);
+  /** The newest value on its way to the draft. A later one can follow before it arrives. */
+  const queued = useRef<string | null>(null);
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,13 +46,16 @@ export function CadSizeField(props: {
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
   const close = useEffectEvent(() => {
     if (problem !== null) lose(problem);
+    else if (typed !== null && typed.text.trim() !== typed.seen.trim() && queued.current === null) {
+      lose(gt`The field closed before you pressed Enter.`);
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
   useEffect(() => () => close(), []);
 
   const save = async () => {
-    if (typed === null || saving.current) return;
-    if (typed.text.trim() === typed.seen.trim()) {
+    if (typed === null) return;
+    if (queued.current === null && typed.text.trim() === typed.seen.trim()) {
       setTyped(null);
       setProblem(null);
       return;
@@ -65,22 +69,28 @@ export function CadSizeField(props: {
       );
       return;
     }
-    if (typed.seen !== size.expression) {
+    const { expression } = next;
+    // Enter and leaving the field both save.
+    if (queued.current === expression) return;
+    if (queued.current === null && typed.seen !== size.expression) {
       setTyped({ ...typed, seen: size.expression });
       setProblem(
         gt`This changed to ${{ value: size.expression }} while you were typing. Press Enter to replace it.`,
       );
       return;
     }
-    saving.current = true;
-    const failure = await props.onSave(next.expression);
-    saving.current = false;
+    const expected = queued.current ?? size.expression;
+    queued.current = expression;
+    const failure = await props.onSave(expression, expected);
+    // A newer value is on its way, and reports for both.
+    if (queued.current !== expression) return;
+    queued.current = null;
     if (failure !== null && input.current === null) return lose(failure);
     setProblem(failure);
-    // Anything typed during the save is newer, and starts from the value just saved.
+    // Anything typed since is newer, and starts from the value just saved.
     if (failure === null) {
       setTyped((now) =>
-        now === null || now.text === typed.text ? null : { ...now, seen: next.expression },
+        now === null || now.text === typed.text ? null : { ...now, seen: expression },
       );
     }
   };
@@ -97,7 +107,7 @@ export function CadSizeField(props: {
         {/* A variable's name is already beside its value. */}
         {size.label === "value" ? null : (
           <span className="text-muted-foreground">
-            {(size.label !== null && SYMBOLS[size.label]) || label}
+            {(size.label !== null && SIZE_SYMBOLS[size.label]) || label}
           </span>
         )}
         {was === null || was === size.expression ? null : (
@@ -114,7 +124,6 @@ export function CadSizeField(props: {
             aria-invalid={problem !== null}
             aria-label={`${props.featureName} ${label}`}
             autoComplete="off"
-            autoFocus={props.autoFocus ?? false}
             data-saved={typed === null ? "" : undefined}
             className="field-sizing-content min-w-6 max-w-56 bg-transparent outline-none selection:bg-primary selection:text-primary-foreground"
             onBlur={() => void save()}

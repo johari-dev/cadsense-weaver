@@ -20,6 +20,7 @@ import {
 } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn, isMacPlatform } from "~/lib/utils";
 
@@ -35,6 +36,7 @@ import {
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
   dependentsOf,
+  type DraftStep,
   draftOperations,
   type FeatureSize,
   repeatedFeatureIds,
@@ -44,7 +46,7 @@ import {
   unknownVariable,
 } from "./cadFeatures";
 import { CadSizeField } from "./CadSizeField";
-import { useStepName } from "./CadStepName";
+import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
 
 export interface CadEditLayerProps {
@@ -79,8 +81,6 @@ interface Deleting {
   readonly feature: OnshapeFeature;
   readonly dependents: ReadonlyArray<OnshapeFeature>;
   readonly unreadable: ReadonlyArray<OnshapeFeature>;
-  /** The draft that was checked for dependents. */
-  readonly revision: number;
 }
 
 /** Everything editing draws over the model. It fills the viewer's box and lets clicks through. */
@@ -125,9 +125,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
-    options?: { readonly needsHistory: boolean },
+    options?: { readonly historyProblem: string },
   ) => {
-    setNotice(null);
     return writer.run(
       {
         threadId: props.threadRef.threadId,
@@ -146,12 +145,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const findIn = (features: ReadonlyArray<OnshapeFeature>, featureId: string | null) =>
     features.find((feature) => feature.featureId === featureId);
 
-  const saveSize = (feature: OnshapeFeature, size: FeatureSize, expression: string) =>
+  const saveSize = (
+    feature: OnshapeFeature,
+    size: FeatureSize,
+    expression: string,
+    expected: string,
+  ) =>
     edit(({ draft: latest }) => {
       const current = findIn(latest.workingFeatures, feature.featureId);
       const now = current && sizesOf(current).sizes.find(({ key }) => key === size.key);
       if (current === undefined || now === undefined) return gone();
-      if (now.expression !== size.expression) {
+      if (now.expression !== expected) {
         return {
           problem: gt`This changed to ${{ value: now.expression }} while you were typing. Press Enter to replace it.`,
         };
@@ -171,33 +175,36 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ];
     });
 
-  const deleteFeature = (feature: OnshapeFeature, checkedRevision: number) =>
-    void editOrNotify(({ draft: latest }) =>
-      latest.revision === checkedRevision
-        ? [{ _tag: "delete-feature", featureId: feature.featureId }]
-        : {
-            problem: gt`The draft just changed somewhere else. Check it, then try again.`,
-          },
-    );
-  const askToDelete = async (feature: OnshapeFeature) => {
-    const { dependents, unreadable } = await dependentsOf(draft.workingFeatures, feature.featureId);
-    if (dependents.length === 0 && unreadable.length === 0) {
-      deleteFeature(feature, draft.revision);
-    } else setDeleting({ feature, dependents, unreadable, revision: draft.revision });
-  };
+  /** Deletes the feature, or asks first when that would affect others that the user has not accepted. */
+  const deleteFeature = (feature: OnshapeFeature, accepted: Deleting | null) =>
+    void editOrNotify(async ({ draft: latest }) => {
+      const { featureId } = feature;
+      if (findIn(latest.workingFeatures, featureId) === undefined) return gone();
+      const found = await dependentsOf(latest.workingFeatures, featureId);
+      const affected = [...found.dependents, ...found.unreadable];
+      const known = new Set(
+        accepted && [...accepted.dependents, ...accepted.unreadable].map((each) => each.featureId),
+      );
+      if (affected.every((each) => known.has(each.featureId))) {
+        return [{ _tag: "delete-feature", featureId }];
+      }
+      setDeleting({ feature, ...found });
+      return [];
+    });
 
   const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) =>
     void editOrNotify(
       async (shown) => {
         const revision = choose(shown.history);
         if (revision === null) return [];
-        const features = await versions.load(revision, readVersion, { retry: true });
+        const features = await versions.load(revision, readVersion);
         if (features === null) return { problem: gt`That version could not be loaded. Try again.` };
         return draftOperations(shown.draft.workingFeatures, features);
       },
-      { needsHistory: true },
+      { historyProblem: gt`The version list did not load. Try again.` },
     );
   const steps = undoRedo(history);
+  const current = history[0]?.revision;
   const undo = () => goTo((shown) => undoRedo(shown).undo);
   const redo = () => goTo((shown) => undoRedo(shown).redo);
 
@@ -239,15 +246,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     };
   }, []);
 
-  const renderSize = (feature: OnshapeFeature, size: FeatureSize, autoFocus = false) => {
+  const renderSize = (feature: OnshapeFeature, size: FeatureSize) => {
     const before = findIn(draft.baseFeatures, feature.featureId);
     return (
       <CadSizeField
         key={`${feature.featureId} ${size.key}`}
-        autoFocus={autoFocus}
         featureName={feature.name}
-        onLost={setNotice}
-        onSave={(expression) => saveSize(feature, size, expression)}
+        onLost={reportLost}
+        onSave={(expression, expected) => saveSize(feature, size, expression, expected)}
         readOnly={readOnly}
         size={size}
         unknownVariable={(expression) => unknownVariable(draft, feature.featureId, expression)}
@@ -258,7 +264,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
   };
 
-  const renderSizes = (feature: OnshapeFeature, autoFocus: boolean) => {
+  const renderSizes = (feature: OnshapeFeature) => {
     const { sizes, typeKnown } = sizesOf(feature);
     const before = findIn(draft.baseFeatures, feature.featureId);
     const repeated = repeatedFeatureIds(feature).flatMap(
@@ -266,7 +272,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
     return (
       <>
-        {sizes.map((size, index) => renderSize(feature, size, autoFocus && index === 0))}
+        {sizes.map((size) => renderSize(feature, size))}
         {sizes.length === 0 ? (
           <Note>
             <T>This feature has no sizes to type.</T>
@@ -299,7 +305,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const actions = (feature: OnshapeFeature) => (
     <FeatureActions
       feature={feature}
-      onDelete={(target) => void askToDelete(target)}
+      onDelete={(target) => deleteFeature(target, null)}
       onSuppress={suppress}
       readOnly={readOnly}
     />
@@ -314,7 +320,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       className="pointer-events-none absolute inset-0 overflow-hidden text-foreground text-xs"
     >
       {viewer !== null && selection?.from === "model" && selection.pick.kind === "face" ? (
-        <ModelAnchor key={selection.pick.id} point={selection.pick.point} viewer={viewer}>
+        <ModelAnchor pick={selection.pick} viewer={viewer}>
           <PickedFace
             baseFeatures={draft.baseFeatures}
             feature={selected}
@@ -325,7 +331,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           >
             {selected === undefined ? null : actions(selected)}
           </PickedFace>
-          {selected === undefined ? null : renderSizes(selected, true)}
+          {selected === undefined ? null : renderSizes(selected)}
         </ModelAnchor>
       ) : null}
 
@@ -343,7 +349,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           readVersion={readVersion}
           renderDetails={(feature) => (
             <>
-              {renderSizes(feature, false)}
+              {renderSizes(feature)}
               <div className="flex gap-0.5">{actions(feature)}</div>
             </>
           )}
@@ -392,34 +398,34 @@ function ThreadEditLayer(props: CadEditLayerProps) {
                 <span className="mx-0.75 h-4 w-px bg-border" />
               </>
             )}
-            <Suspense fallback={<StepButton kind="undo" name={null} onClick={null} />}>
-              <NamedStepButton
-                after={versions.current(draft)}
-                before={
-                  readOnly || steps.undo === null ? null : versions.load(steps.undo, readVersion)
-                }
-                kind="undo"
-                onClick={undo}
-              />
-            </Suspense>
-            <Suspense fallback={<StepButton kind="redo" name={null} onClick={null} />}>
-              <NamedStepButton
-                after={
-                  readOnly || steps.redo === null ? null : versions.load(steps.redo, readVersion)
-                }
-                before={versions.current(draft)}
-                kind="redo"
-                onClick={redo}
-              />
-            </Suspense>
+            <StepButton
+              disabled={readOnly || steps.undo === null}
+              kind="undo"
+              onClick={undo}
+              step={
+                current === undefined || steps.undo === null
+                  ? null
+                  : versions.step(steps.undo, current, readVersion)
+              }
+            />
+            <StepButton
+              disabled={readOnly || steps.redo === null}
+              kind="redo"
+              onClick={redo}
+              step={
+                current === undefined || steps.redo === null
+                  ? null
+                  : versions.step(current, steps.redo, readVersion)
+              }
+            />
           </div>
         ) : null}
       </div>
 
       <DeleteDialog
-        deleting={deleting}
+        deleting={readOnly ? null : deleting}
         onClose={() => setDeleting(null)}
-        onConfirm={({ feature, revision }) => deleteFeature(feature, revision)}
+        onConfirm={(accepted) => deleteFeature(accepted.feature, accepted)}
       />
     </div>
   );
@@ -496,62 +502,44 @@ function PickedFace(props: {
 
 type StepKind = "undo" | "redo";
 
-function NamedStepButton(props: {
-  readonly kind: StepKind;
-  readonly before: Parameters<typeof useStepName>[0] | null;
-  readonly after: Parameters<typeof useStepName>[1] | null;
-  readonly onClick: () => void;
-}) {
-  const { before, after } = props;
-  return before === null || after === null ? (
-    <StepButton kind={props.kind} name={null} onClick={null} />
-  ) : (
-    <LoadedStepButton {...props} after={after} before={before} />
-  );
-}
-
-function LoadedStepButton(props: {
-  readonly kind: StepKind;
-  readonly before: Parameters<typeof useStepName>[0];
-  readonly after: Parameters<typeof useStepName>[1];
-  readonly onClick: () => void;
-}) {
-  const name = useStepName(props.before, props.after);
-  return <StepButton kind={props.kind} name={name} onClick={props.onClick} />;
-}
-
-/** `onClick` is null when there is nothing to go to. */
+/** Stays in place and focusable while its step loads and when there is none, so Enter can be repeated. */
 function StepButton(props: {
   readonly kind: StepKind;
-  readonly name: string | null;
-  readonly onClick: (() => void) | null;
+  /** Null when there is nothing to go to. */
+  readonly step: Promise<DraftStep | null> | null;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
 }) {
-  const { kind, name, onClick } = props;
-  const gt = useGT();
+  const { kind, step, disabled } = props;
   const mac = isMacPlatform(navigator.platform);
-  const label =
-    kind === "undo"
-      ? name === null
-        ? gt`Undo`
-        : gt`Undo: ${{ step: name }}`
-      : name === null
-        ? gt`Redo`
-        : gt`Redo: ${{ step: name }}`;
+  const action = kind === "undo" ? <T>Undo</T> : <T>Redo</T>;
+  const label = (
+    <>
+      {action}
+      {step === null ? null : (
+        <Suspense>
+          <CadStepName fallback={null} step={step} />
+        </Suspense>
+      )}
+    </>
+  );
   const Icon = kind === "undo" ? Undo2Icon : Redo2Icon;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <Button
-            aria-label={label}
-            disabled={onClick === null}
-            onClick={() => onClick?.()}
+            aria-disabled={disabled}
+            onClick={() => {
+              if (!disabled) props.onClick();
+            }}
             size="icon-xs"
             variant="ghost"
           />
         }
       >
         <Icon />
+        <span className="sr-only">{label}</span>
       </TooltipTrigger>
       <TooltipPopup>
         <span className="flex items-center gap-1.5">

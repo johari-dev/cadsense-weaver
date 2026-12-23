@@ -17,8 +17,11 @@ import {
 import * as Schema from "effect/Schema";
 import type { useGT } from "gt-react";
 
+import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
+
 type Vec3 = readonly [number, number, number];
 type Unsubscribe = () => void;
+type Features = ReadonlyArray<OnshapeFeature>;
 
 export interface CadEditPick {
   readonly kind: "part" | "face" | "edge";
@@ -80,98 +83,130 @@ export const saveProblem = (gt: ReturnType<typeof useGT>, failure: SaveFailure):
     : gt`Not saved. ${{ reason: atomCommandFailureMessage(failure) }}`;
 };
 
+/** How long an edit waits for the draft or version list on screen to catch up with the last save. */
+const CATCH_UP_MS = 5_000;
+
 /**
- * Saves edits one at a time. Each waits until the draft on screen includes the one before it, so two
- * quick edits both land, and is refused if anyone else changed the draft since.
+ * Saves edits one at a time. The server accepts a save only on top of the revision it was made from,
+ * so after a save the next draft is known without waiting for it, and two quick edits both land. An
+ * edit is refused when anyone else changed the draft since.
  */
 export class DraftWriter {
+  /** The newest draft known here, which may be ahead of the one on screen. */
+  #latest: CadDraft;
   #shown: Shown;
-  #savedRevision = 0;
   #queue: Promise<unknown> = Promise.resolve();
   readonly #waiting = new Set<() => void>();
 
   constructor(shown: Shown) {
     this.#shown = shown;
+    this.#latest = shown.draft;
   }
 
   show(shown: Shown) {
     this.#shown = shown;
+    if (shown.draft.revision >= this.#latest.revision) this.#latest = shown.draft;
     for (const check of this.#waiting) check();
   }
 
-  run(
+  async run(
     input: {
       readonly threadId: ThreadId;
       readonly updateDraft: UpdateDraft;
       readonly explain: (failure: SaveFailure) => string;
-      /** Also wait for the version list to catch up with the draft. */
-      readonly needsHistory?: boolean;
+      /** Set for an edit that reads the version list. Says that the list did not arrive in time. */
+      readonly historyProblem?: string;
     },
     build: BuildEdit,
   ): Promise<EditProblem> {
-    const result = this.#queue.then(async () => {
-      await this.#caughtUp(input.needsHistory ?? false);
-      const shown = this.#shown;
-      const edit = await build(shown);
+    const saving = this.#queue.then(async (): Promise<EditProblem> => {
+      if (input.historyProblem !== undefined) {
+        const arrived = await this.#until(
+          () => this.#shown.history[0]?.revision === this.#latest.revision,
+        );
+        if (!arrived) return input.historyProblem;
+      }
+      const draft = this.#latest;
+      const edit = await build({ draft, history: this.#shown.history });
       if ("problem" in edit) return edit.problem;
       if (edit.length === 0) return null;
+      const { revision } = draft;
       const saved = await input.updateDraft({
         threadId: input.threadId,
-        revision: shown.draft.revision,
+        revision,
         operations: edit,
       });
-      if (saved._tag === "Success") {
-        this.#savedRevision = saved.value.revision;
-        await this.#caughtUp(false);
-        return null;
+      if (saved._tag === "Failure") return input.explain(saved);
+      if (saved.value.revision > this.#latest.revision) {
+        this.#latest = {
+          ...draft,
+          revision: saved.value.revision,
+          workingFeatures: applyOperations(draft.workingFeatures, edit),
+        };
       }
-      return input.explain(saved);
+      return null;
     });
-    this.#queue = result.catch(() => {});
-    return result;
+    this.#queue = saving.catch(() => {});
+    const problem = await saving;
+    // Until then the screen still has the old values. The edit is saved whether or not this is late.
+    if (problem === null) {
+      const { revision } = this.#latest;
+      await this.#until(() => this.#shown.draft.revision >= revision);
+    }
+    return problem;
   }
 
-  #caughtUp(withHistory: boolean): Promise<void> {
-    const isCaughtUp = () =>
-      this.#shown.draft.revision >= this.#savedRevision &&
-      (!withHistory || this.#shown.history[0]?.revision === this.#shown.draft.revision);
+  #until(isReady: () => boolean): Promise<boolean> {
     return new Promise((resolve) => {
-      const check = () => {
-        if (!isCaughtUp()) return;
+      const settle = (ready: boolean) => {
+        clearTimeout(timer);
         this.#waiting.delete(check);
-        resolve();
+        resolve(ready);
       };
+      const check = () => {
+        if (isReady()) settle(true);
+      };
+      const timer = setTimeout(() => settle(false), CATCH_UP_MS);
       this.#waiting.add(check);
       check();
     });
   }
 }
 
-/** Loads each saved version once. A saved version never changes. */
-export class VersionCache {
-  readonly #versions = new Map<number, Promise<ReadonlyArray<OnshapeFeature> | null>>();
+/** How many loaded versions to keep. One can be most of a megabyte. */
+const KEPT_VERSIONS = 4;
 
-  /** `use` needs the same promise on every render, so the draft on screen is kept here too. */
-  current(draft: CadDraft) {
-    const known = this.#versions.get(draft.revision) ?? Promise.resolve(draft.workingFeatures);
-    this.#versions.set(draft.revision, known);
-    return known;
+/** Loads saved versions and names the steps between them. A saved version never changes. */
+export class VersionCache {
+  readonly #versions = new Map<number, Promise<Features | null>>();
+  readonly #steps = new Map<string, Promise<DraftStep | null>>();
+
+  async load(revision: number, read: ReadVersion): Promise<Features | null> {
+    const loading = this.#versions.get(revision) ?? read(revision).catch(() => null);
+    this.#remember(revision, loading);
+    const features = await loading;
+    if (features === null) this.#versions.delete(revision);
+    return features;
   }
 
-  load(revision: number, read: ReadVersion, options?: { readonly retry: boolean }) {
-    const cached = this.#versions.get(revision);
-    const loading =
-      cached === undefined
-        ? read(revision)
-        : options?.retry
-          ? cached.then((features) => features ?? read(revision))
-          : cached;
-    // A failed load is remembered too, or showing its name would ask again on every render.
-    if (loading !== cached)
-      this.#versions.set(
-        revision,
-        loading.catch(() => null),
-      );
-    return this.#versions.get(revision)!;
+  /** The same promise for the same step, which `use` needs. Null when a version cannot be loaded. */
+  step(from: number, to: number, read: ReadVersion): Promise<DraftStep | null> {
+    const key = `${from} ${to}`;
+    const known = this.#steps.get(key);
+    if (known) return known;
+    const naming = Promise.all([this.load(from, read), this.load(to, read)]).then(
+      ([before, after]) => (before && after ? draftStep(before, after) : null),
+    );
+    this.#steps.set(key, naming);
+    return naming;
+  }
+
+  #remember(revision: number, loading: Promise<Features | null>) {
+    this.#versions.delete(revision);
+    this.#versions.set(revision, loading);
+    for (const old of this.#versions.keys()) {
+      if (this.#versions.size <= KEPT_VERSIONS) return;
+      this.#versions.delete(old);
+    }
   }
 }

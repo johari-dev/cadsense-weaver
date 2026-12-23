@@ -1,8 +1,7 @@
-import type { OnshapeFeature } from "@t3tools/contracts";
 import { type M, part, plural, useGT, useMessages } from "gt-react";
-import { use } from "react";
+import { type ReactNode, use } from "react";
 
-import { type DraftStep, draftStep, SIZE_LABELS } from "./cadFeatures";
+import { type DraftStep, SIZE_LABELS } from "./cadFeatures";
 
 const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string => {
   switch (step.kind) {
@@ -38,13 +37,14 @@ const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string =
   }
 };
 
-type Version = Promise<ReadonlyArray<OnshapeFeature> | null>;
-
-/** Names what changed between two saved versions. Null when either could not be loaded. */
-export function useStepName(before: Version, after: Version): string | null {
+/** Names one saved step. Suspends while it loads. */
+export function CadStepName(props: {
+  readonly step: Promise<DraftStep | null>;
+  /** Shown when the step cannot be loaded. */
+  readonly fallback: ReactNode;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const from = use(before);
-  const to = use(after);
-  return from === null || to === null ? null : stepText(gt, m, draftStep(from, to));
+  const step = use(props.step);
+  return step === null ? props.fallback : stepText(gt, m, step);
 }

@@ -30,7 +30,8 @@ import { cn } from "~/lib/utils";
 
 import type { ReadVersion, VersionCache } from "./cadEditing";
 import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
-import { useStepName } from "./CadStepName";
+import { CadStepName } from "./CadStepName";
+import { SIZE_SYMBOLS } from "./CadSizeField";
 
 const TABS = [
   { id: "features", label: msg("Features") },
@@ -185,7 +186,10 @@ function Features(props: CardProps) {
               type="button"
             >
               <Icon
-                className={cn("size-3.5 shrink-0", added ? "text-info" : "text-muted-foreground")}
+                className={cn(
+                  "size-3.5 shrink-0",
+                  added || resized ? "text-info" : "text-muted-foreground",
+                )}
               />
               <span className="min-w-0 flex-1 truncate">{feature.name}</span>
               {suppressed ? <EyeOffIcon className="size-3 shrink-0" /> : null}
@@ -196,7 +200,7 @@ function Features(props: CardProps) {
                     added || resized ? "text-info" : "text-muted-foreground",
                   )}
                 >
-                  {size.expression}
+                  {size.label !== null && SIZE_SYMBOLS[size.label]} {size.expression}
                 </span>
               )}
             </button>
@@ -217,6 +221,15 @@ function Variables(props: CardProps) {
   const features = new Map(
     props.draft.workingFeatures.map((feature) => [feature.featureId, feature]),
   );
+  const synced = new Map(
+    variablesOf({ ...props.draft, workingFeatures: props.draft.baseFeatures }).map((variable) => [
+      variable.featureId,
+      variable.expression,
+    ]),
+  );
+  const isChanged = variables.some(
+    ({ featureId, expression }) => featureId !== null && synced.get(featureId) !== expression,
+  );
   if (variables.length === 0) {
     return (
       <p className="px-2.5 py-3 text-muted-foreground text-xs">
@@ -225,27 +238,35 @@ function Variables(props: CardProps) {
     );
   }
   return (
-    <ul className="py-1">
-      {variables.map((variable) => {
-        const feature = variable.featureId === null ? undefined : features.get(variable.featureId);
-        return (
-          <li
-            key={variable.featureId ?? variable.name}
-            className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs"
-          >
-            <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-mono text-2xs">#{variable.name}</span>
-            {feature === undefined || variable.size === null ? (
-              <span className="max-w-32 truncate text-muted-foreground tabular-nums">
-                {variable.expression}
-              </span>
-            ) : (
-              props.renderSize(feature, variable.size)
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className="py-1">
+        {variables.map((variable) => {
+          const feature =
+            variable.featureId === null ? undefined : features.get(variable.featureId);
+          return (
+            <li
+              key={variable.featureId ?? variable.name}
+              className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs"
+            >
+              <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-mono text-2xs">#{variable.name}</span>
+              {feature === undefined || variable.size === null ? (
+                <span className="max-w-32 truncate text-muted-foreground tabular-nums">
+                  {variable.expression}
+                </span>
+              ) : (
+                props.renderSize(feature, variable.size)
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {isChanged ? (
+        <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
+          <T>The model still shows the old shape. It updates after Apply.</T>
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -278,9 +299,9 @@ function Versions(props: CardProps) {
                   <T>Synced from Onshape</T>
                 ) : (
                   <Suspense fallback={<T>Loading</T>}>
-                    <VersionName
-                      after={versions.load(version.revision, readVersion)}
-                      before={versions.load(before.revision, readVersion)}
+                    <CadStepName
+                      fallback={<T>Change could not be loaded</T>}
+                      step={versions.step(before.revision, version.revision, readVersion)}
                     />
                   </Suspense>
                 )}
@@ -309,12 +330,4 @@ function Versions(props: CardProps) {
       })}
     </ol>
   );
-}
-
-function VersionName(props: {
-  readonly before: Parameters<typeof useStepName>[0];
-  readonly after: Parameters<typeof useStepName>[1];
-}) {
-  const name = useStepName(props.before, props.after);
-  return name ?? <T>Change could not be loaded</T>;
 }

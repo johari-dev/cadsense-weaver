@@ -28,16 +28,22 @@ export const SIZE_LABELS = {
   distance: msg("Distance"),
   draft: msg("Draft angle"),
   length: msg("Length"),
+  magnitude: msg("Magnitude"),
   offset: msg("Offset"),
   radius: msg("Radius"),
+  rho: msg("Rho"),
   second: msg("Second distance"),
+  secondAngle: msg("Second angle"),
   secondCount: msg("Second count"),
   secondDepth: msg("Second depth"),
   secondDraft: msg("Second draft angle"),
+  secondRadius: msg("Second radius"),
   sinkAngle: msg("Countersink angle"),
   sinkDiameter: msg("Countersink diameter"),
   tapDepth: msg("Tapped depth"),
+  tapDiameter: msg("Tap drill diameter"),
   thickness: msg("Thickness"),
+  tipAngle: msg("Tip angle"),
   value: msg("Value"),
   width: msg("Width"),
 };
@@ -62,6 +68,9 @@ const inputsOf = (feature: OnshapeFeature): Inputs =>
     ),
   );
 
+/** Extrude ends that stop at something, which is when they take an offset from it. */
+const isUpTo = (end: Json) => typeof end === "string" && end.startsWith("UP_TO_");
+
 /** Wall thicknesses that extrude, revolve and thicken share. */
 const wallSizes = (inputs: Inputs, used: boolean): ReadonlyArray<SizeRule> => [
   ["thickness", "thickness", used && inputs.get("midplane") === true],
@@ -77,18 +86,29 @@ const wallSizes = (inputs: Inputs, used: boolean): ReadonlyArray<SizeRule> => [
 const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<SizeRule>>> = {
   extrude: (inputs) => {
     const is = (id: string) => inputs.get(id) === true;
-    const second = is("hasSecondDirection") && !is("symmetric");
+    const end = inputs.get("endBound") ?? "BLIND";
+    const secondEnd = inputs.get("secondDirectionBound") ?? "BLIND";
+    const symmetric = is("symmetric") && (end === "BLIND" || end === "THROUGH_ALL");
+    const second = is("hasSecondDirection") && !symmetric;
+    const solid = inputs.get("bodyType") !== "SURFACE";
     return [
-      ["depth", "depth", (inputs.get("endBound") ?? "BLIND") === "BLIND"],
-      ["offsetDistance", "offset", is("hasOffset")],
-      ["draftAngle", "draft", is("hasDraft")],
+      ["depth", "depth", end === "BLIND"],
+      ["offsetDistance", "offset", isUpTo(end) && is("hasOffset")],
+      ["draftAngle", "draft", solid && is("hasDraft")],
+      ["secondDirectionDepth", "secondDepth", second && secondEnd === "BLIND"],
       [
-        "secondDirectionDepth",
-        "secondDepth",
-        second && (inputs.get("secondDirectionBound") ?? "BLIND") === "BLIND",
+        "secondDirectionOffsetDistance",
+        "offset",
+        second && isUpTo(secondEnd) && is("hasSecondDirectionOffset"),
       ],
-      ["secondDirectionOffsetDistance", "offset", second && is("hasSecondDirectionOffset")],
-      ["secondDirectionDraftAngle", "secondDraft", second && is("hasSecondDirectionDraft")],
+      [
+        "secondDirectionDraftAngle",
+        "secondDraft",
+        solid &&
+          second &&
+          is("hasSecondDirectionDraft") &&
+          is("secondDirectionOppositeDirection") !== is("oppositeDirection"),
+      ],
       [
         "startOffsetDistance",
         "offset",
@@ -98,27 +118,30 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
     ];
   },
   revolve: (inputs) => {
+    const is = (id: string) => inputs.get(id) === true;
     const partial = inputs.get("fullRevolve") === false;
+    const blind = (inputs.get("endBound") ?? "BLIND") === "BLIND";
+    const start = partial && is("hasStartBound") && !(blind && is("symmetric"));
+    const blindStart = (inputs.get("startBound") ?? "BLIND") === "BLIND";
     return [
-      ["angle", "angle", partial && (inputs.get("endBound") ?? "BLIND") === "BLIND"],
-      [
-        "angleBack",
-        "angle",
-        partial &&
-          inputs.get("hasStartBound") === true &&
-          (inputs.get("startBound") ?? "BLIND") === "BLIND",
-      ],
+      ["angle", "angle", partial && blind],
+      ["endBoundOffset", "offset", partial && !blind && is("endBoundHasOffset")],
+      ["angleBack", "secondAngle", start && blindStart],
+      ["startBoundOffset", "offset", start && !blindStart && is("startBoundHasOffset")],
       ...wallSizes(inputs, inputs.get("bodyType") === "THIN"),
     ];
   },
   fillet: (inputs) => {
     const edge = (inputs.get("filletType") ?? "EDGE") === "EDGE";
     const byRadius = (inputs.get("blendControlType") ?? "RADIUS") === "RADIUS";
-    const circular = (inputs.get("crossSection") ?? "CIRCULAR") === "CIRCULAR";
+    const section = inputs.get("crossSection") ?? "CIRCULAR";
     return [
-      ["radius", "radius", edge && byRadius && circular],
-      ["nonCircularRadius", "radius", edge && byRadius && !circular],
+      ["radius", "radius", edge && byRadius && section === "CIRCULAR"],
+      ["nonCircularRadius", "radius", edge && byRadius && section !== "CIRCULAR"],
       ["width", "width", edge && !byRadius],
+      ["otherRadius", "secondRadius", edge && byRadius && inputs.get("isAsymmetric") === true],
+      ["rho", "rho", edge && section === "CONIC"],
+      ["magnitude", "magnitude", edge && section === "CURVATURE"],
     ];
   },
   chamfer: (inputs) => {
@@ -131,24 +154,41 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
     ];
   },
   hole: (inputs) => {
-    const v2 = inputs.get("isV2") !== false;
-    const v3 = v2 && (inputs.get("holeVersion") ?? "V3") === "V3";
+    // Holes from before these versions leave them out.
+    const v2 = inputs.get("isV2") === true;
+    const v3 = v2 && inputs.get("holeVersion") === "V3";
     const style = inputs.get(v2 ? "styleV2" : "style");
     const end = inputs.get(v2 ? "endStyleV2" : "endStyle");
     const blind = end === "BLIND" || end === "BLIND_IN_LAST";
     const suffix = v3 ? "V3" : "";
+    const diameterSuffix = v3 ? "V3" : v2 ? "V2" : "";
     return [
-      [v3 ? "holeDiameterV3" : v2 ? "holeDiameterV2" : "holeDiameter", "diameter"],
+      [`holeDiameter${diameterSuffix}`, "diameter"],
       [`holeDepth${suffix}`, "depth", blind],
       [`cBoreDiameter${suffix}`, "boreDiameter", style === "C_BORE"],
       [`cBoreDepth${suffix}`, "boreDepth", style === "C_BORE"],
       [`cSinkDiameter${suffix}`, "sinkDiameter", style === "C_SINK"],
       [`cSinkAngle${suffix}`, "sinkAngle", style === "C_SINK"],
       [
+        `tapDrillDiameter${diameterSuffix}`,
+        "tapDiameter",
+        v2 ? inputs.get("hasClearance") === true : end === "BLIND_IN_LAST",
+      ],
+      [
         `tappedDepth${suffix}`,
         "tapDepth",
         inputs.get("showTappedDepth") === true &&
           (end !== "THROUGH" || inputs.get("isTappedThrough") === false),
+      ],
+      [
+        `tipAngle${suffix}`,
+        "tipAngle",
+        end !== "THROUGH" && inputs.get("tipAngleStyle") === "CUSTOM",
+      ],
+      [
+        "offsetDistance",
+        "offset",
+        (end === "UP_TO_ENTITY" || end === "UP_TO_NEXT") && inputs.get("offset") === true,
       ],
     ];
   },
@@ -289,7 +329,14 @@ export const numberLength = (expression: string): number =>
     : expression.length;
 
 /** Known inputs that take a plain number. Every other known size needs a unit. */
-const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "anyValue"]);
+const UNITLESS = new Set([
+  "instanceCount",
+  "instanceCountTwo",
+  "numberValue",
+  "anyValue",
+  "rho",
+  "magnitude",
+]);
 
 /**
  * What to save for the text typed over `size`. A bare number takes the unit it replaces. Anything
@@ -301,8 +348,17 @@ export const typedExpression = (
 ): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" } => {
   const expression = typed.trim();
   if (expression === "") return { problem: "empty" };
-  if (!BARE_NUMBER.test(expression) || BARE_NUMBER.test(size.expression.trim())) {
+  if (
+    !BARE_NUMBER.test(expression) ||
+    BARE_NUMBER.test(size.expression.trim()) ||
+    UNITLESS.has(size.parameterId)
+  ) {
     return { expression };
+  }
+  const unit = NUMBER_WITH_UNIT.exec(size.expression.trim())?.[1];
+  if (unit !== undefined) return { expression: `${expression} ${unit}` };
+  return size.label === null ? { expression } : { problem: "needs-unit" };
+};
   }
   const unit = NUMBER_WITH_UNIT.exec(size.expression.trim())?.[1];
   if (unit !== undefined) return { expression: `${expression} ${unit}` };
@@ -364,7 +420,7 @@ export const unknownVariable = (
   const above = new Set<string | null>();
   for (const feature of draft.workingFeatures) {
     if (feature.featureId === featureId) break;
-    above.add(variableName(feature));
+    if (feature.suppressed !== true) above.add(variableName(feature));
   }
   for (const variable of variablesOf(draft)) {
     if (variable.featureId === null) above.add(variable.name);
@@ -395,6 +451,9 @@ const readCompressedPick = async (pick: string): Promise<string | null> => {
   }
 };
 
+/** Every Part Studio's own origin, which nobody can delete and most sketches refer to. */
+const ORIGIN_ID = "IB";
+
 interface FeatureReferences {
   readonly text: ReadonlyArray<string>;
   readonly variables: ReadonlySet<string>;
@@ -423,7 +482,7 @@ const referencesOf = async (feature: OnshapeFeature): Promise<FeatureReferences>
     const { deterministicIds, queryString } = value;
     if (
       Array.isArray(deterministicIds) &&
-      deterministicIds.length > 0 &&
+      deterministicIds.some((id) => id !== ORIGIN_ID) &&
       (typeof queryString !== "string" || queryString.trim() === "")
     ) {
       unreadable = true;
@@ -502,6 +561,22 @@ export const draftOperations = (from: Features, to: Features): ReadonlyArray<Cad
   ];
 };
 
+/** What the server does with an update. */
+export const applyOperations = (
+  features: Features,
+  operations: ReadonlyArray<CadOperation>,
+): Features => {
+  const next = [...features];
+  const at = (id: OnshapeFeatureId | null) => next.findIndex(({ featureId }) => featureId === id);
+  for (const operation of operations) {
+    if (operation._tag === "delete-feature") next.splice(at(operation.featureId), 1);
+    else if (operation._tag === "update-feature") {
+      next[at(operation.feature.featureId)] = operation.feature;
+    } else next.splice(at(operation.afterFeatureId) + 1, 0, operation.feature);
+  }
+  return next;
+};
+
 /** What one saved step did, for naming it. */
 export type DraftStep =
   | { readonly kind: "none" }
@@ -563,13 +638,19 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
  * Where undo and redo lead, worked out from the saved versions alone so that a reload or another
  * window agrees. A version equal to the one before the current step was an undo, and one equal to
  * the last undone step was a redo. `history` is newest first.
+ *
+ * The server drops old versions but keeps the synced one, which leaves a gap in the revisions. Undo
+ * stops there, because crossing it would drop every edit in between at once.
  */
 export const undoRedo = (
   history: ReadonlyArray<CadDraftVersionSummary>,
 ): { readonly undo: number | null; readonly redo: number | null } => {
   const past: Array<CadDraftVersionSummary> = [];
   const undone: Array<CadDraftVersionSummary> = [];
-  for (const version of history.toReversed()) {
+  const synced = history.at(-1);
+  const next = history.at(-2);
+  const isTrimmed = synced && next && next.revision - synced.revision > 1;
+  for (const version of (isTrimmed ? history.slice(0, -1) : history).toReversed()) {
     const { contentId } = version;
     if (contentId === past.at(-1)?.contentId) continue;
     if (contentId === past.at(-2)?.contentId) undone.push(past.pop()!);

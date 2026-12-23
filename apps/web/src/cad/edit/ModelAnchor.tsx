@@ -12,7 +12,7 @@ const MARGIN = 8;
  */
 export function ModelAnchor(props: {
   readonly viewer: CadEditViewer;
-  readonly point: CadEditPick["point"];
+  readonly pick: CadEditPick;
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -22,7 +22,7 @@ export function ModelAnchor(props: {
     const element = box.current;
     const area = element?.offsetParent;
     if (!element || !area || !line.current) return;
-    const at = props.viewer.project(props.point);
+    const at = props.viewer.project(props.pick.point);
     const hidden =
       at === null || at.x < 0 || at.y < 0 || at.x > area.clientWidth || at.y > area.clientHeight;
     // Kept in the page while hidden, so a half-typed size survives a turn of the camera.
@@ -47,6 +47,10 @@ export function ModelAnchor(props: {
   useLayoutEffect(() => place());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the viewer's camera, which lives outside React
   useEffect(() => props.viewer.onViewChange(() => place()), [props.viewer]);
+  // Only a click on the model may take focus. A size that appears later, when a batch ends or the
+  // agent edits the feature, must not catch what the user is typing somewhere else.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus from the model, outside React, to the size to type
+  useEffect(() => box.current?.querySelector("input")?.focus(), [props.pick]);
 
   return (
     <>
