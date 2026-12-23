@@ -641,14 +641,16 @@ const make = Effect.gen(function* () {
     name: string | null,
     author: CadDraftAuthor,
   ) {
+    // Until its first merge a part can still go to another Part Studio, and its milestones go along.
+    const home = baseFeatures.length === 0 ? null : manifest;
     const milestone = {
       milestoneId: CadMilestoneId.make(yield* random.uuidV4().pipe(Effect.orDie)),
       name,
       author,
       savedAt: DateTime.formatIso(yield* DateTime.now),
       draftRevision: revision,
-      source: manifest?.source ?? null,
-      partStudio: manifest?.name ?? null,
+      source: home?.source ?? null,
+      partStudio: home?.name ?? null,
       featureCount: workingFeatures.length,
     };
     yield* kept

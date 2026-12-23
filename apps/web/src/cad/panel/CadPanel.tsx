@@ -213,7 +213,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
-    const isSending = batch !== null && batch.state._tag !== "discarded";
+    const isSending =
+      batch !== null && batch.state._tag !== "discarded" && !("mergedInto" in batch.state);
     // The answer to a send can be lost, and then only its batch tells that it arrived.
     if (asking?.threadKey === threadKey && isSending && batch.batchId !== asking.after) {
       setAsking(null);

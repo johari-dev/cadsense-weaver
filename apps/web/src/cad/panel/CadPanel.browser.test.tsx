@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  CadBatchId,
   type CadBatchFailure,
   type CadBatchState,
   CAD_WS_METHODS,
@@ -930,6 +931,33 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
   await act(() => cad.set({ draft: { ...draftOf(CHANGES, 74), baseFeatures: [] } }));
   await expect.element(page.getByRole("region", { name: "CAD: Gearbox plate" })).toBeVisible();
   await isOwn();
+});
+
+it("says that a new part is merged when its copy moved on under the send", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  // Another tab was synced after Apply. The draft knows nothing of the merge, and must not look unsent.
+  using cad = installFakeCad({
+    draft: { ...draftOf(CHANGES, 103, MOVED), baseFeatures: [] },
+    // An id of its own, because the panel remembers which batch the user has put away.
+    batch: batchOf(
+      { _tag: "merged", ...merge },
+      { ...cleared, batchId: CadBatchId.make("batch-past-a-sync") },
+    ),
+  });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await button("Done").click();
+  // Put away, it can still be asked for another place, and the server says why there is none.
+  await button("3 changes").click();
+  await button("Use another link").click();
+  await linkField.fill(LINK);
+  cad.refuse(new CadRequestError({ reason: "already-in-onshape" }));
+  await button("Send").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/already belongs to a Part Studio/);
 });
 
 it("keeps the typed link while a batch of another part is discarded", async () => {
