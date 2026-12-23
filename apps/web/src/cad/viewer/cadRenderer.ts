@@ -1,3 +1,5 @@
+import type { CadColor } from "@t3tools/contracts";
+
 import { CadViewerError, type CadCamera, type CadSection, type Vec3 } from "./cadViewerTypes";
 import { add, cameraFrame, dot, subtract, TAN_HALF_FOV, viewProjection } from "./cadCamera";
 import {
@@ -138,8 +140,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     return created;
   }
   /** WebGL carries on without the memory it could not get, and the picture would be blank. */
-  function checkMemory() {
-    if (gl.getError() === gl.OUT_OF_MEMORY) throw new CadViewerError({ reason: "out-of-memory" });
+  function checkMemory(free: () => void) {
+    for (let error = gl.getError(); error !== gl.NO_ERROR; error = gl.getError())
+      if (error === gl.OUT_OF_MEMORY) {
+        free();
+        throw new CadViewerError({ reason: "out-of-memory" });
+      } else if (error === gl.CONTEXT_LOST_WEBGL) return;
   }
   function framebuffer(
     color: WebGLTexture | null,
@@ -166,16 +172,17 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const shadowBuffer = framebuffer(null, shadowMap);
     const contacts = [0, 1].map(() => texture(CONTACT_SIZE, CONTACT_SIZE, gl.R8, gl.LINEAR));
     const contactBuffers = contacts.map((each) => framebuffer(each, null));
-    checkMemory();
+    const free = () => {
+      for (const each of [shadowMap, ...contacts]) gl.deleteTexture(each);
+      for (const each of [shadowBuffer, ...contactBuffers]) gl.deleteFramebuffer(each);
+    };
+    checkMemory(free);
     return {
       shadowMap,
       shadowBuffer,
       contacts,
       contactBuffers,
-      free: () => {
-        for (const each of [shadowMap, ...contacts]) gl.deleteTexture(each);
-        for (const each of [shadowBuffer, ...contactBuffers]) gl.deleteFramebuffer(each);
-      },
+      free,
     };
   }
 
@@ -202,7 +209,12 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const occlusion = [0, 1].map(() => texture(halfWidth, halfHeight, gl.RG16F));
     const flat = framebuffer(picture, depth, gl.DEPTH_STENCIL_ATTACHMENT);
     const occlusionBuffers = occlusion.map((each) => framebuffer(each, null));
-    checkMemory();
+    const free = () => {
+      for (const each of buffers) gl.deleteRenderbuffer(each);
+      for (const each of [picture, depth, ...occlusion]) gl.deleteTexture(each);
+      for (const each of [multisampled, flat, ...occlusionBuffers]) gl.deleteFramebuffer(each);
+    };
+    checkMemory(free);
     return {
       width,
       height,
@@ -214,11 +226,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       depth,
       occlusion,
       occlusionBuffers,
-      free: () => {
-        for (const each of buffers) gl.deleteRenderbuffer(each);
-        for (const each of [picture, depth, ...occlusion]) gl.deleteTexture(each);
-        for (const each of [multisampled, flat, ...occlusionBuffers]) gl.deleteFramebuffer(each);
-      },
+      free,
     };
   }
 
@@ -381,17 +389,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const partArray = gl.createVertexArray();
     vertexArrays.push(partArray);
     gl.bindVertexArray(null);
+    // A buffer left bound here would outlive its model.
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     const free = () => {
       for (const each of vertexArrays) gl.deleteVertexArray(each);
       for (const each of [positions, normals, edgePoints, instances, states, indices, stripIndices])
         gl.deleteBuffer(each);
     };
-    try {
-      checkMemory();
-    } catch (cause) {
-      free();
-      throw cause;
-    }
+    checkMemory(free);
     return {
       geometry,
       gpuBytes,
@@ -545,7 +550,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { geometry } = model;
     const { hovered, selected, measured } = highlights;
     const states = new Float32Array(geometry.header.parts.length);
-    const faces: Array<{ entity: CadEntity; state: number }> = [];
+    const faces: Array<{ entity: CadEntity; state: number; paint: CadColor | null }> = [];
     const segments: Array<number> = [];
     const lines: Array<{ start: number; count: number; color: string; width: number }> = [];
     const moved = (point: Vec3, part: number) =>
@@ -560,8 +565,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       ...selected.map((each) => [each, 2, CAD_LOOK.selection] as const),
     ]) {
       if (entity.kind === "part") states[model.instanceOf[entity.part]!] = state;
-      else if (entity.kind === "face") faces.push({ entity, state });
-      else {
+      else if (entity.kind === "face") {
+        const { faceColors } = geometry.header.parts[entity.part]!;
+        const paint = faceColors.find(({ face }) => face === entity.index)?.color ?? null;
+        faces.push({ entity, state, paint });
+      } else {
         const flat = entityPoints(geometry, entity);
         const points = Array.from({ length: flat.length / 3 }, (_, i) =>
           moved([flat[i * 3]!, flat[i * 3 + 1]!, flat[i * 3 + 2]!], entity.part),
@@ -590,6 +598,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     const { width, height } = canvas;
     if (targets?.width !== width || targets.height !== height) {
       targets?.free();
+      targets = null;
       targets = createTargets(width, height);
     }
     if (shadows?.model !== model || shadows.explode !== explode || shadows.section !== section)
@@ -647,12 +656,14 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     bindTexture(0, shadows.shadowMap, surface("shadowMap"));
     gl.uniform1f(surface("faceState"), 0);
     drawBatches(model.opaque, gl.TRIANGLES, surface("faceColor"));
-    const drawFaces = () => {
+    const { faces } = highlighted;
+    const drawFaces = (seeThrough: boolean) => {
       gl.bindVertexArray(model.partArray);
-      gl.uniform4f(surface("faceColor"), 0, 0, 0, 0);
-      for (const { entity, state } of highlighted!.faces) {
+      for (const { entity, state, paint } of faces) {
+        const { mesh, color } = model.geometry.header.parts[entity.part]!;
+        if ((paint ?? color)[3] < 255 !== seeThrough) continue;
         const { start, end } = entityRange(model.geometry, entity);
-        const mesh = model.geometry.header.parts[entity.part]!.mesh;
+        gl.uniform4fv(surface("faceColor"), paint?.map((channel) => channel / 255) ?? [0, 0, 0, 0]);
         model.pointAt(mesh, model.instanceOf[entity.part]!, false);
         gl.uniform1f(surface("faceState"), state);
         const first = model.geometry.header.meshes[mesh]!.indices.start + start;
@@ -660,7 +671,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       }
       gl.uniform1f(surface("faceState"), 0);
     };
-    if (model.translucent.length === 0) drawFaces();
+    drawFaces(false);
     if (section) drawCutDepth(section, shadows, matrix);
 
     if (CAD_LOOK.floor && eye[2] > shadows.floor) {
@@ -691,7 +702,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       drawBatches(model.translucent, gl.TRIANGLES, surface("faceColor"));
       gl.colorMask(true, true, true, true);
       drawBatches(model.translucent, gl.TRIANGLES, surface("faceColor"));
-      drawFaces();
+      drawFaces(true);
     }
     gl.disable(gl.BLEND);
     gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -771,7 +782,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       model.free();
       gl.flush();
     },
-    dispose: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),
   };
 }
 

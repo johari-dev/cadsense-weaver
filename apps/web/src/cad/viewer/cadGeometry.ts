@@ -13,6 +13,8 @@ import {
 const MAGIC = 0x4d444143;
 /** Triangles that share one bounding box when looking for what a ray hits. */
 const CLUSTER = 64;
+/** How far in front of an edge, as a share of its distance, its own faces can seem to be. */
+const SIGHT_SLACK = 2e-4;
 
 /** A model file's arrays, viewed in place, and what picking derives from them. */
 export type CadGeometry = ReturnType<typeof readCadModel>;
@@ -151,50 +153,44 @@ export function pickModel(
   },
 ): CadHit | null {
   const { parts, meshes } = geometry.header;
-  // The stretch of the ray that a section leaves visible.
-  let [near, far] = [0, Infinity];
-  if (view.section) {
-    const slope = dot(view.section.normal, ray.direction);
-    const gap = view.section.offset - dot(view.section.normal, ray.origin);
-    if (slope > 0) far = gap / slope;
-    else if (slope < 0) near = Math.max(0, gap / slope);
-    else if (gap < 0) return null;
-  }
+  const { near, far } = uncut(ray, view.section);
 
-  const local = (index: number): Ray => {
+  const local = (index: number, { origin, direction }: Ray): Ray => {
     const part = parts[index]!;
-    const moved = add(ray.origin, geometry.explodeOffsets[index]!, -view.explode);
+    const moved = add(origin, geometry.explodeOffsets[index]!, -view.explode);
     const [x, y, z] = [part.transform[12]!, part.transform[13]!, part.transform[14]!];
     return {
       origin: unrotate(part, subtract(moved, [x, y, z])),
-      direction: unrotate(part, ray.direction),
+      direction: unrotate(part, direction),
     };
   };
   const reach = view.mode === "geometry" ? view.edgeReach : 0;
+  /** The parts whose boxes a ray meets between two depths, nearest first. `pad` grows them per unit of depth. */
+  const partsAlong = (along: Ray, from: number, to: number, pad: number) =>
+    parts
+      .flatMap((part, index) => {
+        const { min, max } = meshes[part.mesh]!.bounds;
+        const { origin, direction } = local(index, along);
+        const grown = pad * Math.hypot(...subtract(origin, middle({ min, max })));
+        const enter = enterBox([...min, ...max], 0, grown, origin, direction, from, to);
+        return enter === null ? [] : [{ index, enter, origin, direction }];
+      })
+      .sort((a, b) => a.enter - b.enter);
+  const firstSurface = (candidates: ReturnType<typeof partsAlong>, from: number, to: number) => {
+    let first: ({ part: number } & NonNullable<ReturnType<typeof hitMesh>>) | null = null;
+    for (const { index, enter, origin, direction } of candidates) {
+      if (first && enter > first.depth) break;
+      const { mesh } = parts[index]!;
+      const hit = hitMesh(geometry, mesh, origin, direction, from, first?.depth ?? to);
+      if (hit) first = { part: index, ...hit };
+    }
+    return first;
+  };
   // Grown by the edge reach, so an edge can be picked from just outside its part.
-  const candidates = parts
-    .flatMap((part, index) => {
-      const { min, max } = meshes[part.mesh]!.bounds;
-      const { origin, direction } = local(index);
-      const pad = reach * Math.hypot(...subtract(origin, middle({ min, max })));
-      const enter = enterBox([...min, ...max], 0, pad, origin, direction, near, far);
-      return enter === null ? [] : [{ index, enter, origin, direction }];
-    })
-    .sort((a, b) => a.enter - b.enter);
-
-  let surface: { part: number; triangle: number; depth: number; back: boolean } | null = null;
-  for (const { index, enter, origin, direction } of candidates) {
-    if (surface && enter > surface.depth) break;
-    const hit = hitMesh(
-      geometry,
-      parts[index]!.mesh,
-      origin,
-      direction,
-      near,
-      surface?.depth ?? far,
-    );
-    if (hit) surface = { part: index, ...hit };
-  }
+  const candidates = partsAlong(ray, near, far, reach);
+  const surface = firstSurface(candidates, near, far);
+  // Meeting the inside of a cut part means the ray came in through its cut face.
+  const onCut = view.section !== null && near > 0 && surface?.back === true;
 
   const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
     const part = parts[entity.part]!;
@@ -213,20 +209,37 @@ export function pickModel(
   };
 
   if (view.mode === "geometry") {
-    let best: ({ part: number } & NonNullable<ReturnType<typeof hitEdges>>) | null = null;
-    for (const { index, origin, direction } of candidates) {
-      // An edge of the surface under the pointer can be a little behind the point under it.
-      const limit = surface ? Math.min(far, surface.depth * (1 + 4 * reach)) : far;
-      const hit = hitEdges(geometry, parts[index]!.mesh, origin, direction, near, limit, reach);
-      if (hit && (!best || hit.off < best.off)) best = { part: index, ...hit };
+    // An edge of the surface under the pointer can be a little behind the point under it.
+    const front = onCut ? near : (surface?.depth ?? far);
+    const limit = Math.min(far, front * (1 + 4 * reach));
+    const found = candidates
+      .flatMap(({ index, origin, direction }) => {
+        const { mesh } = parts[index]!;
+        return hitEdges(geometry, mesh, origin, direction, near, limit, reach).map((hit) => ({
+          ...hit,
+          part: index,
+        }));
+      })
+      .sort((a, b) => a.off - b.off);
+    for (const hit of found) {
+      const spot = add(
+        place(parts[hit.part]!, hit.point),
+        geometry.explodeOffsets[hit.part]!,
+        view.explode,
+      );
+      // Something in front of the edge, such as the top of the thin plate it is the bottom of, hides it.
+      const offset = subtract(spot, ray.origin);
+      const distance = Math.hypot(...offset);
+      const sight: Ray = { origin: ray.origin, direction: add([0, 0, 0], offset, 1 / distance) };
+      const start = uncut(sight, view.section).near;
+      const end = distance * (1 - SIGHT_SLACK);
+      if (firstSurface(partsAlong(sight, start, end, 0), start, end)) continue;
+      return answer({ kind: "edge", part: hit.part, index: hit.edge }, hit.depth, hit.point);
     }
-    if (best)
-      return answer({ kind: "edge", part: best.part, index: best.edge }, best.depth, best.point);
   }
   if (!surface) return null;
-  // Meeting the inside of a cut part means the ray came in through its cut face, which has no id.
-  if (view.section && near > 0 && surface.back)
-    return answer({ kind: "part", part: surface.part, index: 0 }, near);
+  // A cut face has no id.
+  if (onCut) return answer({ kind: "part", part: surface.part, index: 0 }, near);
   if (view.mode === "part")
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
@@ -237,6 +250,16 @@ export function pickModel(
     else low = half + 1;
   }
   return answer({ kind: "face", part: surface.part, index: low }, surface.depth);
+}
+
+/** The stretch of a ray that a section leaves visible, which is empty if `far` is before `near`. */
+function uncut({ origin, direction }: Ray, section: CadSection | null) {
+  if (!section) return { near: 0, far: Infinity };
+  const slope = dot(section.normal, direction);
+  const gap = section.offset - dot(section.normal, origin);
+  if (slope > 0) return { near: 0, far: gap / slope };
+  if (slope < 0) return { near: Math.max(0, gap / slope), far: Infinity };
+  return { near: 0, far: gap < 0 ? -1 : Infinity };
 }
 
 /** Where a ray enters a box grown by `pad`, if it does so between `near` and `far`. */
@@ -354,7 +377,7 @@ function hitMesh(
   return hit;
 }
 
-/** The edge that passes closest to the ray on screen, within `reach` per unit of depth, and where. */
+/** Edges that pass within `reach` per unit of depth of the ray on screen, and where each is closest. */
 function hitEdges(
   { header, edgePoints, edgeEnds, edgeBoxes }: CadGeometry,
   meshIndex: number,
@@ -381,10 +404,11 @@ function hitEdges(
     (Math.hypot(...subtract(origin, middle(mesh.bounds))) +
       Math.hypot(...subtract(mesh.bounds.max, mesh.bounds.min)) / 2);
   const point = (at: number): Vec3 => [edgePoints[at]!, edgePoints[at + 1]!, edgePoints[at + 2]!];
-  let best: { edge: number; depth: number; off: number; point: Vec3 } | null = null;
+  const hits: Array<{ edge: number; depth: number; off: number; point: Vec3 }> = [];
   for (let edge = 0; edge < mesh.edges.count; edge++) {
     if (enterBox(boxes, edge * 6, pad, origin, direction, near, far) === null) continue;
     const [start, end] = pointsOf(edge);
+    let best: (typeof hits)[number] | null = null;
     for (let at = start!; at + 3 < end!; at += 3) {
       const from = subtract(point(at), origin);
       const along = subtract(point(at + 3), point(at));
@@ -401,8 +425,9 @@ function hitEdges(
       if (off <= reach && (!best || off < best.off))
         best = { edge, depth, off, point: add(point(at), along, share) };
     }
+    if (best) hits.push(best);
   }
-  return best;
+  return hits;
 }
 
 /** Coordinates of every point an entity draws, assembled: three points per triangle or an edge's polyline. */

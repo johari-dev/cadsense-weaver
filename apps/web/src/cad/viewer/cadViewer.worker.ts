@@ -44,8 +44,11 @@ let size = { width: 0, height: 0, ratio: 1 };
 let suspended = false;
 let pickMode: CadPickMode = "geometry";
 
-/** The model on screen. */
-let shown: (CadScene & { modelId: string; model: CadGpuModel }) | null = null;
+type Shown = CadScene & { modelId: string; model: CadGpuModel };
+/** What was asked for. The next frame draws it. */
+let shown: Shown | null = null;
+/** What the canvas holds, and the size it was drawn for. */
+let onCanvas: { scene: Shown; size: typeof size } | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
 let ease = EASE.view;
@@ -56,16 +59,16 @@ let measuring = false;
 let measured: ReadonlyArray<CadHit> = [];
 let lastWheel = 0;
 
-/** What the main thread was last told is on the canvas. */
-let reported: { camera: CadCamera; size: typeof size } | null = null;
 let frame = 0;
-/** When the camera last moved, or when it started to. */
-let movedAt = 0;
+/** The frame that last moved the camera. Null when it is about to start. */
+let movedAt: number | null = null;
 let dirty = false;
-/** A `show` waiting for its picture to reach the canvas. */
-let showing: { call: number; drawn: boolean } | null = null;
+/** A `show` waiting for its picture to reach the canvas. `keeps` is whether it asked for "current". */
+let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
+/** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
+let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 
-/** The direction to fit the model from once the canvas has a size, because the fit depends on it. */
+/** The direction to fit a newly shown model from, once the canvas has the size the fit depends on. */
 let fitFrom: Pick<CadCamera, "azimuth" | "elevation"> | null = null;
 
 const moving = () => goal !== null;
@@ -93,9 +96,16 @@ function onFrame(now: number) {
     fitFrom = null;
     dirty = true;
   }
+  if (nextView && !showing) {
+    const view = nextView;
+    nextView = null;
+    receive(view);
+  }
   // `show` promises its own camera's picture, so nothing moves before that is drawn.
   if (goal && !showing) {
-    const next = approach(shown.camera, goal, 1 - Math.exp((movedAt - now) / ease));
+    // Counted between frames, because a frame's own time can be older than the input that led to it.
+    const elapsed = movedAt === null ? 16 : now - movedAt;
+    const next = approach(shown.camera, goal, 1 - Math.exp(-elapsed / ease));
     const arrived = looksSame(next, goal);
     shown = { ...shown, camera: arrived ? goal : next };
     if (arrived) goal = null;
@@ -125,21 +135,35 @@ function onFrame(now: number) {
     try {
       renderer.draw(shown.model, shown, size.ratio);
     } catch (cause) {
-      if (!showing) throw cause;
-      fail(showing.call)(cause);
-      showing = null;
+      const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
+      if (!showing && !outOfMemory) throw cause;
+      // The last picture stays, and the next change tries again.
+      goal = null;
+      if (showing) abandonShow(cause);
       return;
     }
     if (showing) showing.drawn = true;
-    if (reported?.camera !== shown.camera || reported.size !== size) {
-      reported = { camera: shown.camera, size };
+    const { camera } = shown;
+    const news = onCanvas?.scene.camera !== camera || onCanvas.size !== size;
+    onCanvas = { scene: shown, size };
+    if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-      post({ type: "drawn", camera: shown.camera, width, height });
+      post({ type: "drawn", camera, width, height });
     }
   }
   if (settled) post({ type: "settled" });
   movedAt = now;
-  if (moving() || showing?.drawn) requestFrame(false);
+  if (moving() || nextView || showing?.drawn) requestFrame(false);
+}
+
+/** Goes back to what is on the canvas, because what `show` asked for will never be. */
+function abandonShow(cause: unknown) {
+  if (showing) fail(showing.call)(cause);
+  showing = null;
+  goal = null;
+  fitFrom = null;
+  nextView = null;
+  shown = onCanvas?.scene ?? null;
 }
 
 function pick([x, y]: readonly [number, number]): CadHit | null {
@@ -168,8 +192,7 @@ function fitted(
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
-  // A frame is about 16 ms. Counting from now would leave the first one still.
-  if (!moving()) movedAt = performance.now() - 16;
+  if (!moving()) movedAt = null;
   goal = camera;
   ease = milliseconds;
   requestFrame();
@@ -211,14 +234,18 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
-  showing = { call, drawn: false };
-  const kept = asked === "current" ? shown : null;
+  // A model asked for but never drawn, and not itself carrying on, has nothing to carry on from.
+  const neverDrawn = showing && !showing.drawn && !showing.keeps;
+  const kept = asked === "current" ? (neverDrawn ? (onCanvas?.scene ?? null) : shown) : null;
   const camera = asked === "current" ? null : asked;
-  if (!kept) {
+  showing = { call, drawn: false, keeps: kept !== null };
+  if (!kept || neverDrawn) {
     goal = null;
-    fitFrom = camera ? null : STANDARD_VIEWS.isometric;
+    nextView = null;
+    fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
   }
-  if (shown?.modelId !== modelId) {
+  const before = kept ?? shown;
+  if (before?.modelId !== modelId) {
     clearHover();
     measured = [];
     measuring = false;
@@ -231,7 +258,7 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
       // Until the next frame, which fits it.
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
-  } else shown = { ...shown, camera: camera ?? shown.camera };
+  } else shown = { ...before, camera: camera ?? before.camera };
   hoverPending = true;
   requestFrame();
 }
@@ -263,7 +290,7 @@ function answer(message: CadViewerCall) {
       return show(message.input.modelId, message.input.camera, call);
     case "capture": {
       // A picture that `show` has yet to draw is not the current one.
-      const waiting = (showing && !showing.drawn) || fitFrom || moving() || dragging;
+      const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
       if (!shown || !hasSize() || waiting || shown.section || shown.explode > 0)
         return post({ type: "answer", call, output: null });
       const { camera, highlights } = shown;
@@ -331,15 +358,14 @@ function receive(message: CadViewerMessage) {
       if (!model) return;
       models.delete(message.modelId);
       renderer?.forget(model);
+      if (onCanvas?.scene.model === model) {
+        onCanvas = null;
+        renderer?.clear();
+        post({ type: "blank" });
+      }
       if (shown?.model !== model) return;
       clearHover();
-      shown = null;
-      goal = null;
-      if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
-      showing = null;
-      reported = null;
-      renderer?.clear();
-      return post({ type: "blank" });
+      return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
     case "pickMode":
       pickMode = message.mode;
@@ -361,12 +387,13 @@ function receive(message: CadViewerMessage) {
   if (!shown) return;
   switch (message.type) {
     case "view": {
-      const direction =
-        message.view === "fit" ? (fitFrom ?? goal ?? shown.camera) : STANDARD_VIEWS[message.view];
-      if (!hasSize() || fitFrom) {
-        fitFrom = direction;
-        return requestFrame();
+      if (!hasSize() || showing) {
+        goal = null;
+        nextView = message;
+        return requestFrame(false);
       }
+      const direction =
+        message.view === "fit" ? (goal ?? shown.camera) : STANDARD_VIEWS[message.view];
       return moveTo(
         fitted(shown.model, direction, shown.explode),
         message.animate ? EASE.view : 1e-3,

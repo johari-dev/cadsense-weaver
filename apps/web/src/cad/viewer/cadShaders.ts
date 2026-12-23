@@ -6,6 +6,7 @@ export const CONTACT_SIZE = 1024;
 
 const HEAD = /* glsl */ `#version 300 es
 precision highp float;
+precision highp sampler2D;
 precision highp sampler2DShadow;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -133,8 +134,8 @@ uniform vec4 faceColor;
 uniform float faceState;
 out vec3 world;
 out vec3 facing;
-flat out vec4 base;
-flat out float state;
+out vec4 base;
+out float state;
 void main() {
   world = placed();
   facing = vec3(dot(row0.xyz, normal), dot(row1.xyz, normal), dot(row2.xyz, normal));
@@ -144,9 +145,10 @@ void main() {
 }`,
       `${HEAD}${CUT}${DITHER}${lighting(look)}${highlight(look)}
 in vec3 facing;
-flat in vec4 base;
-flat in float state;
+in vec4 base;
+in float state;
 uniform vec3 eye;
+uniform float faceState;
 out vec4 result;
 void main() {
   cut();
@@ -158,6 +160,8 @@ void main() {
   // cut face is what belongs here. The renderer gives it its depth afterwards.
   float reach = (plane.w - dot(eye, plane.xyz)) / dot(world - eye, plane.xyz);
   if (!gl_FrontFacing && reach > 0.0 && reach < 1.0) {
+    // The cut face is not the highlighted face behind it.
+    if (faceState > 0.0) discard;
     at = eye + (world - eye) * reach;
     n = plane.xyz;
     material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
@@ -185,14 +189,14 @@ void main() { cut(); result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
 /** Pixels per meter at a depth of one, and the size in pixels at which lines reach full strength. */
 uniform vec2 scale;
 out vec3 world;
-flat out float strength;
+out float strength;
 void main() {
   world = placed();
   gl_Position = viewProjection * vec4(world, 1.0);
   strength = clamp(explodeAndSize.w * scale.x / gl_Position.w / scale.y, ${float(look.edges.faintest)}, 1.0);
 }`,
       `${HEAD}${CUT}
-flat in float strength;
+in float strength;
 out vec4 result;
 void main() { cut(); result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
     ],

@@ -33,6 +33,7 @@ export interface CadPick {
 
 /** Hides everything on the side of the plane that `normal` points to. */
 export interface CadSection {
+  /** Of length one. */
   readonly normal: Vec3;
   /** Distance from the origin to the plane, along `normal`. */
   readonly offset: number;
