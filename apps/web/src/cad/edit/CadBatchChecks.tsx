@@ -12,13 +12,15 @@ import type { CadEditViewer } from "./cadEditing";
  */
 export function CadBatchChecks(props: {
   readonly batch: CadBatch;
-  /** Null while it does not show the model this batch rebuilt. What was found before then stays. */
+  /** Null while it still loads the model this batch rebuilt. */
   readonly viewer: Pick<CadEditViewer, "boundsOf"> | null;
 }) {
   const { batch, viewer } = props;
   const gt = useGT();
+  // Main can move before the merge, and then the same batch is built and checked again.
+  const check = `${batch.batchId} ${batch.checkedBranch}`;
   const [found, setFound] = useState<{
-    readonly batchId: string;
+    readonly check: string;
     /** Null when the model could not be measured. */
     readonly names: ReadonlyArray<string> | null;
   } | null>(null);
@@ -29,13 +31,15 @@ export function CadBatchChecks(props: {
     void misplacedHoles(batch, viewer)
       .catch(() => null)
       .then((names) => {
-        if (current) setFound({ batchId: batch.batchId, names });
+        if (!current) return;
+        // What was measured stays true when the model cannot be measured again.
+        setFound((last) => (names === null && last?.check === check ? last : { check, names }));
       });
     return () => {
       current = false;
     };
-  }, [batch, viewer]);
-  if (found?.batchId !== batch.batchId || found.names?.length === 0) return null;
+  }, [batch, viewer, check]);
+  if (found?.check !== check || found.names?.length === 0) return null;
   return (
     <p className="flex items-start gap-1.5 text-destructive-foreground text-xs" role="alert">
       <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />

@@ -1,5 +1,6 @@
 import {
   CadBatch,
+  CadBatchId,
   CadDraft,
   type CadDraftVersionSummary,
   type CadOperation,
@@ -221,6 +222,7 @@ function Panel(props: {
   readOnly?: boolean;
   measuring?: boolean;
   batch?: CadBatch | null;
+  showsBatch?: boolean;
   thread?: string;
 }) {
   const { server, viewer } = props;
@@ -239,6 +241,7 @@ function Panel(props: {
             threadId: ThreadId.make(props.thread ?? "thread-1"),
           }}
           batch={props.batch ?? null}
+          showsBatch={props.showsBatch ?? false}
           measuring={props.measuring ?? false}
           onStopMeasuring={() => {}}
           readOnly={props.readOnly ?? false}
@@ -993,7 +996,9 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
     .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
   // Onshape would not say what the hole made, which does not mean that it is misplaced.
   viewer.boxes = {};
-  await screen.rerender(<CadBatchChecks batch={{ ...ready }} viewer={viewer} />);
+  await screen.rerender(
+    <CadBatchChecks batch={{ ...ready, batchId: CadBatchId.make("batch-2") }} viewer={viewer} />,
+  );
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Weaver could not check where the new holes landed. Look before merging.");
@@ -1011,14 +1016,24 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
   await expect.poll(() => addedNames(server)).toEqual(["Hole 1 point", "Hole 1"]);
   const placeholder = server.features.at(-1)!.featureId;
   const ready = { _tag: "ready-to-merge", problems: [] };
+  const draftWithHole = server.features;
   const wrong = screen.getByText(/which the draft deletes/);
 
   // Onshape calls it by an id of its own, which the draft has never heard of.
   const batch = batchOf(server, ready, { [placeholder]: "FBuiltHole" });
-  await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} showsBatch />);
   await viewer.clickFace(["FBuiltHole"]);
   await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();
   await expect.element(wrong).not.toBeInTheDocument();
+  // The user is looking at it. After another edit the model is behind again.
+  await expect.element(screen.getByText(/Not on the model yet/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
+  await screen.getByRole("textbox", { name: "Hole 1 Diameter" }).fill("4 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(/still shows the old shape/)).toBeVisible();
+  await screen.getByRole("button", { name: "Delete Hole 1" }).click();
+  await expect.element(screen.getByText("Made by Hole 1, which the draft deletes")).toBeVisible();
+  await act(() => server.save("user", draftWithHole));
 
   // Once synced, the draft uses Onshape's id too. Here that is the id it already has.
   const synced = batchOf(server, ready, { "an older placeholder": placeholder });

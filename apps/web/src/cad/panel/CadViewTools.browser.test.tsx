@@ -11,7 +11,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -20,7 +20,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad, SYNCED } from "../../../test/fakeCad";
+import { batchOf, CHANGES, draftOf, installFakeCad, MOVED, SYNCED } from "../../../test/fakeCad";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -44,6 +44,11 @@ const thread = threadWithHistory("thread-tools", 1);
 const button = (name: string | RegExp) => page.getByRole("button", { name });
 /** The server has no rebuilt model for this batch. */
 const NO_MODEL = "batch-without-model";
+/** Whether a click on it would reach it. */
+const isOnTop = (locator: Locator) => {
+  const { x, y, width, height } = locator.element().getBoundingClientRect();
+  return locator.element().contains(document.elementFromPoint(x + width / 2, y + height / 2));
+};
 const plateDepth = page.getByRole("textbox", { name: "Plate Depth" });
 
 installFakeSocket();
@@ -222,12 +227,17 @@ it.each([
     await button("5 features").click(REACH);
     const card = page.getByRole("region", { name: "Features and variables" });
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-${label}.png` });
+    app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+    await button("Apply").click(REACH);
+    const failed = page.getByText(/^Could not apply\./);
+    await vi.waitFor(() => expect(isOnTop(failed)).toBe(true));
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-failed-${label}.png` });
     await card.getByRole("button", { name: "Close" }).click(REACH);
     await expect.element(card).not.toBeInTheDocument();
 
     app.cad.refuseSaves(true);
     await button(/^Undo/).click(REACH);
-    const refused = page.getByRole("alert");
+    const refused = page.getByRole("alert").filter({ hasText: /The draft just changed/ });
     await expect.element(refused).toMatchTextContent(/The draft just changed somewhere else/);
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-refused-${label}.png` });
     await refused.getByRole("button", { name: "Dismiss" }).click(REACH);
@@ -238,7 +248,36 @@ it.each([
     await expect.element(plateDepth).not.toBeInTheDocument();
     await userEvent.keyboard("{Control>}z{/Control}");
     await expect.element(button("1 change")).not.toBeInTheDocument();
-    expect(app.cad.calls).toEqual([]);
+    expect(app.cad.calls).toMatchObject([{ method: "apply" }]);
+  },
+);
+
+it.each([380, 580, 760])(
+  "keeps the batch card and the feature list usable, %i px",
+  async (width) => {
+    await using app = await openBlock(width, 51);
+    await act(() =>
+      app.cad.set({
+        draft: draftOf(CHANGES, 51),
+        batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
+      }),
+    );
+    await button("5 features").click(REACH);
+    const card = page.getByRole("region", { name: "Features and variables" });
+    await button("Synced").click(REACH);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/ready-card-${width}.png` });
+    await card.getByRole("button", { name: "Close" }).click(REACH);
+    await button("Merge 3 changes").click(REACH);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
+
+    // The draft can still be edited here, but the toolbar's place is taken.
+    app.cad.refuseSaves(true);
+    await button("5 features").click(REACH);
+    await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);
+    await card.getByRole("button", { name: "Suppress Bolt holes" }).click(REACH);
+    const refused = page.getByText(/The draft just changed somewhere else/);
+    await expect.element(refused).toBeVisible();
+    expect(app.panel.element().contains(refused.element())).toBe(false);
   },
 );
 
@@ -273,7 +312,11 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
   await expect.element(button("Synced")).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
   await expect.element(warning).toBeVisible();
-  await act(() => button("With changes").click());
+  // Main moved, so the same batch is built and checked again. That model has not been looked at.
+  const { batch, ...rest } = ready("misplaced");
+  await act(() => app.cad.set({ ...rest, batch: { ...batch, checkedBranch: MOVED } }));
+  await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(warning, SLOW).toBeVisible();
   await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
 
   clicked(0);

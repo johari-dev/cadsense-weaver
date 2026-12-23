@@ -56,7 +56,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   /** The batch whose rebuilt model the user turned off, to look at the synced one. */
-  const [comparing, setComparing] = useState<CadBatch["batchId"] | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
   const threadKey = scopedThreadKey(threadRef);
 
   const content = () => {
@@ -82,7 +82,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
     const batch = batchQuery.data;
     const opening = openingSource(batch);
-    const source: CadModelSource = comparing === batch?.batchId ? { _tag: "synced" } : opening;
+    // A new check rebuilds the model again, and the user has not turned that one off.
+    const rebuilt = batch && `${batch.batchId} ${batch.checkedBranch}`;
+    const source: CadModelSource =
+      comparing !== null && comparing === rebuilt ? { _tag: "synced" } : opening;
     return (
       <cadPanelSlots.Model
         threadRef={threadRef}
@@ -104,7 +107,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             source={source}
             onCompare={
               opening._tag === "batch"
-                ? (next) => setComparing(next === "synced" ? opening.batchId : null)
+                ? (next) => setComparing(next === "synced" ? rebuilt : null)
                 : null
             }
           />
@@ -375,8 +378,8 @@ function OpenedPartStudio(props: {
       ) : null}
     </>
   );
-  const isUnreadable = phase === "empty" || phase === "failed";
-  const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
+  const canMeasure = source._tag === "batch" && phase !== "empty" && phase !== "failed";
+  const rebuiltModel = canMeasure ? viewer : NO_MODEL;
   const hasNotices =
     signedOut || actions.failed !== null || broken !== undefined || unreadableEdits;
 
@@ -394,6 +397,7 @@ function OpenedPartStudio(props: {
           viewer={viewer}
           draft={draft}
           batch={latest}
+          showsBatch={source._tag === "batch"}
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
@@ -432,6 +436,8 @@ function OpenedPartStudio(props: {
               CAD_SURFACE_CLASS,
               // When narrow, clear of the button that opens the feature list. The open list covers this.
               "@max-2xl:first:mt-10",
+              // The answer to a click must be seen, so it lies over the list, below its Close button.
+              actions.failed !== null && "z-20 @max-2xl:mt-10",
               "flex min-h-0 w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
             )}
           >
@@ -439,15 +445,15 @@ function OpenedPartStudio(props: {
           </div>
         ) : null}
       </div>
-      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
-        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:w-max @xl:-translate-x-1/2">
+      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
+        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesAboveToolbar ? null : notes}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
         {batch === null ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
             <CadBatchCard
               key={batch.batchId}
               batch={batch}
@@ -551,7 +557,7 @@ function isLoading(phase: CadModelPhase): boolean {
   }
 }
 
-/** A rebuilt model that cannot be shown knows nothing about any feature. */
+/** Stands in for a rebuilt model that is not there to measure. It knows nothing about any feature. */
 const NO_MODEL = { boundsOf: () => Promise.resolve(null) };
 
 const NOTE_CLASS = cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2 text-center");

@@ -112,6 +112,8 @@ interface CardProps {
   readonly draft: CadDraft;
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   readonly versions: VersionCache;
+  /** The features of the model on screen. */
+  readonly modelFeatures: ReadonlyArray<OnshapeFeature>;
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
@@ -236,7 +238,7 @@ function Variables(props: CardProps) {
     props.draft.workingFeatures.map((feature) => [feature.featureId, feature]),
   );
   const synced = new Map(
-    variablesOf({ ...props.draft, workingFeatures: props.draft.baseFeatures }).map((variable) => [
+    variablesOf({ ...props.draft, workingFeatures: props.modelFeatures }).map((variable) => [
       variable.featureId,
       variable.expression,
     ]),

@@ -168,7 +168,7 @@ function Card(props: {
       aria-label={props.title}
       className={cn(
         CAD_SURFACE_CLASS,
-        "flex max-h-[min(26rem,100%)] w-full flex-col gap-2 p-3 @xl:w-75",
+        "flex max-h-[min(26rem,100%)] w-full flex-col gap-2 p-3 @2xl:w-75",
       )}
     >
       <h3 className={cn("flex items-start gap-1.5 text-sm font-semibold", TONES[tone])}>

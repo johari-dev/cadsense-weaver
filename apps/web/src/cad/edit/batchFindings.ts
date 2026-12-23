@@ -1,6 +1,7 @@
 import type { CadBatch, CadDraft } from "@t3tools/contracts";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
+import { applyOperations } from "./cadFeatures";
 
 /** The draft's own ids of the features an Apply added, by the id Onshape gave each of them. */
 const placeholdersOf = (batch: CadBatch) =>
@@ -23,6 +24,16 @@ export const inDraftIds = (
     featureIds: pick.featureIds.map((id) => (known.has(id) ? id : (placeholders.get(id) ?? id))),
   };
 };
+
+/** The features of the model on screen, by the draft's ids: as synced, or as the batch rebuilt it. */
+export const featuresOnModel = (
+  { baseFeatures, manifest }: Pick<CadDraft, "baseFeatures" | "manifest">,
+  rebuiltBy: CadBatch | null,
+) =>
+  // After a sync the operations no longer belong on these features.
+  rebuiltBy?.plan.source.microversionId === manifest.source.microversionId
+    ? applyOperations(baseFeatures, rebuiltBy.plan.operations)
+    : baseFeatures;
 
 /** What the last Apply found wrong, by the draft's own feature id. Null when Onshape gave no reason. */
 export const problemsByFeature = (

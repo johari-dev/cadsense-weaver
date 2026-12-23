@@ -41,6 +41,8 @@ export interface CadEditSlotProps {
   readonly draft: CadDraft;
   /** The thread's latest batch, null when there is none. */
   readonly batch: CadBatch | null;
+  /** The model on screen is the one that batch rebuilt, not the synced one. */
+  readonly showsBatch: boolean;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** An earlier version's features, null if they could not be read. */
