@@ -903,7 +903,7 @@ it("outlines a black part, which a dark panel would swallow, and no other", asyn
     ).length;
   };
   const fromBelow = { ...FRONT_CAMERA, azimuth: -1, elevation: -0.5 };
-  expect(await outlined([18, 18, 20, 255], FRONT_CAMERA)).toBeGreaterThan(50);
+  expect(await outlined([18, 18, 20, 255], fromBelow)).toBeGreaterThan(100);
   // Poorly lit, and so small that there is little more of it than the lines on its edges.
   expect(await outlined([150, 0, 0, 255], fromBelow)).toBe(0);
   expect(await outlined(RED, { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 30 })).toBe(0);
