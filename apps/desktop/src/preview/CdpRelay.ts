@@ -80,6 +80,17 @@ const BROWSER_CONTEXT_ID = "t3-preview";
 const ANNOUNCE = Symbol("announce");
 const PAGE_SESSION_ID = "t3-preview-page";
 
+/**
+ * These reach every page in the app, whatever browser profile it is in: `Target` lists, attaches to and
+ * closes them, and a trace records them all. A tab gets only what Chromium attaches to it by itself,
+ * its own frames and workers.
+ */
+const reachesOtherTabs = (method: string) =>
+  method.startsWith("Tracing.") ||
+  (method.startsWith("Target.") &&
+    method !== "Target.setAutoAttach" &&
+    method !== "Target.detachFromTarget");
+
 const ACKNOWLEDGED = new Set([
   "Target.setDiscoverTargets",
   "Browser.grantPermissions",
@@ -269,6 +280,11 @@ export function createCdpRelayConnection(
   let runtimeReset: Promise<unknown> | undefined;
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
+    if (reachesOtherTabs(command.method)) {
+      return Promise.reject(
+        new Error(`Not supported for a desktop preview tab: ${command.method}`),
+      );
+    }
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
