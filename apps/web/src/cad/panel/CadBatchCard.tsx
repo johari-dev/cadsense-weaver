@@ -86,6 +86,8 @@ function useFailureTitle() {
         if (others.length === 0) return gt`${{ name: first.name }} did not rebuild`;
         return gt`${{ count: others.length + 1 }} features did not rebuild`;
       }
+      case "target-not-empty":
+        return gt`The Part Studio is no longer empty`;
       case "rejected":
         return rejectedTitle(failure.step);
       case "onshape":
@@ -725,6 +727,18 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               baseFeatures={props.draft?.baseFeatures ?? []}
             />
           )}
+          {props.notices}
+        </Card>
+      );
+    case "target-not-empty":
+      return (
+        <Card tone="error" batch={batch} buttons={back}>
+          <p>
+            <T>
+              It has features by now, and Weaver only adds a new part to an empty Part Studio. Your
+              part is safe here.
+            </T>
+          </p>
           {props.notices}
         </Card>
       );

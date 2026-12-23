@@ -52,6 +52,7 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
+import { moveAlong } from "../moveAlong";
 import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
@@ -809,7 +810,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           <div
             aria-label={gt`Model tools`}
             className="pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
-            onKeyDown={moveAlongToolbar}
+            onKeyDown={moveAlong}
             role="toolbar"
           >
             <ToolButton
@@ -876,17 +877,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 }
 
 const Divider = () => <span className="mx-0.75 h-4 w-px bg-border" />;
-
-/** Left and right move between the tools, whoever drew them. */
-const moveAlongToolbar = (event: React.KeyboardEvent<HTMLDivElement>) => {
-  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-  if (step === 0) return;
-  const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
-  const at = buttons.indexOf(event.target as HTMLElement);
-  if (at === -1) return;
-  event.preventDefault();
-  buttons[(at + step + buttons.length) % buttons.length]?.focus();
-};
 
 function ToolButton(props: {
   readonly active: boolean;

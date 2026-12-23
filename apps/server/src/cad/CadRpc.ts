@@ -43,6 +43,7 @@ export const layer = Layer.mergeAll(
   CadBatchRpcGroup.toLayer(
     Effect.map(CadBatches.CadBatches, (batches) =>
       CadBatchRpcGroup.of({
+        [CAD_WS_METHODS.setTarget]: (input) => batches.setTarget(input),
         [CAD_WS_METHODS.apply]: (input) => batches.apply(input),
         [CAD_WS_METHODS.merge]: (input) => batches.merge(input),
         [CAD_WS_METHODS.checkMerge]: (input) => batches.checkMerge(input),

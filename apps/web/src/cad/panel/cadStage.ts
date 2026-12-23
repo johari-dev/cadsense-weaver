@@ -5,6 +5,7 @@ import type {
   CadLocalCopyStatus,
   CadLocalRebuild,
   CadLocalResult,
+  CadMilestone,
   CadModelSource,
   CadPartStudioRef,
 } from "@t3tools/contracts";
@@ -120,6 +121,17 @@ export const shapesOf = (
 /** What the panel shows first: whatever has the most of the user's changes. */
 export const openingSource = (shapes: ReadonlyArray<CadModelSource>): CadModelSource =>
   shapes.at(-1) ?? { _tag: "synced" };
+
+/**
+ * Whether a milestone is of the part that is open, among all that a thread has had. One without a
+ * source is from before a part was in Onshape, and stays with it afterwards.
+ */
+export const isOfPart = ({ source, canRestore }: CadMilestone, { onshape }: LocalCopy) =>
+  canRestore ||
+  source === null ||
+  (source.documentId === onshape?.source.documentId &&
+    source.workspaceId === onshape.source.workspaceId &&
+    source.elementId === onshape.source.elementId);
 
 /** The draft's features that are not in this computer's shape, in build order. */
 export const missingFeatures = ({ features, stop }: CadLocalResult) =>

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CadRequestError,
+  CadTargetNotEmptyError,
   type OnshapeCall,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -363,6 +364,7 @@ const makeWorld = Effect.gen(function* () {
       }),
     startPart: (discardRevision?: number) =>
       mirror.startPart({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
+    setTarget: (revision: number, url = URL) => mirror.setTarget({ threadId, revision, url }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
     draft: mirror.readDraft({ threadId }),
@@ -486,6 +488,131 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* Deferred.succeed(goOn, undefined);
         yield* Fiber.join(leaving);
         expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    // Ways setting its place can go wrong: features or history are lost, whether it is refused or not;
+    // it goes to a Part Studio that is not empty, or was not when it was read; an older view can still
+    // send it to the old place; the wrong account is saved with it.
+    it.effect("gets a place in Onshape and keeps its features and history", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([]);
+        yield* world.startPart();
+        const { revision } = yield* world.update((yield* world.draft).revision, {
+          _tag: "add-feature",
+          feature: added("first"),
+          afterFeatureId: null,
+        });
+        const { milestoneId } = yield* world.mirror.saveMilestone(
+          { threadId, revision, name: "Before it had a place" },
+          "user",
+        );
+        const before = yield* world.history;
+        const set = yield* world.setTarget(revision);
+        expect(set.revision).toBeGreaterThan(revision);
+
+        const draft = yield* world.draft;
+        expect(draft.manifest).toMatchObject({
+          name: "Part Studio 1",
+          accountId: ACCOUNT,
+          source: { documentId: DOCUMENT, elementId: ELEMENT, microversionId: version(2) },
+        });
+        expect(draft).toMatchObject({ revision: set.revision, baseFeatures: [] });
+        expect(names(draft.workingFeatures)).toEqual(["first"]);
+        const [latest, ...older] = yield* world.history;
+        expect(older).toEqual(before);
+        expect(latest).toMatchObject({ undoTo: before[0]!.undoTo, author: "user" });
+        expect(world.models.saves).toEqual([]);
+        expect(world.onshape.calls.every(({ accountId }) => accountId === ACCOUNT)).toBe(true);
+        const late = update(renamed(added("first"), "late"));
+        expect(yield* Effect.flip(world.update(revision, late))).toEqual(
+          requestError("draft-changed"),
+        );
+        yield* world.sync();
+        expect(names((yield* world.draft).workingFeatures)).toEqual(["first"]);
+
+        // It is the same part, so its milestones go along.
+        const edited = yield* world.update((yield* world.draft).revision, {
+          _tag: "add-feature",
+          feature: added("second"),
+          afterFeatureId: null,
+        });
+        yield* world.mirror.restoreMilestone({ threadId, milestoneId, revision: edited.revision });
+        const back = yield* world.draft;
+        expect(names(back.workingFeatures)).toEqual(["first"]);
+        expect(back.manifest?.source.elementId).toBe(ELEMENT);
+      }),
+    );
+
+    it.effect("keeps its old place, or none, when a new one is refused", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.startPart();
+        const { revision } = yield* world.draft;
+        const refused = (url?: string) => Effect.flip(world.setTarget(revision, url));
+        const full = new CadTargetNotEmptyError({ featureCount: base.length });
+        expect(yield* refused()).toEqual(full);
+        expect(yield* refused("not a link")).toEqual(requestError("not-a-part-studio"));
+        world.onshape.elementType = "ASSEMBLY";
+        expect(yield* refused()).toEqual(requestError("not-a-part-studio"));
+        world.onshape.elementType = "PARTSTUDIO";
+        world.onshape.signedIn = false;
+        expect(yield* refused()).toEqual(new OnshapeSignedOutError());
+        world.onshape.signedIn = true;
+        expect(yield* world.draft).toMatchObject({ manifest: null, revision });
+
+        world.onshape.edit([]);
+        const linked = yield* world.setTarget(revision);
+        world.onshape.edit(base);
+        expect(yield* refused()).toEqual(requestError("draft-changed"));
+        expect(yield* Effect.flip(world.setTarget(linked.revision))).toEqual(full);
+        expect((yield* world.draft).manifest?.source.microversionId).toBe(version(2));
+      }),
+    );
+
+    it.effect("does not count as empty when features arrive while it is read", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.edit([]);
+        yield* world.startPart();
+        let isFirst = true;
+        world.onshape.after = (path) => {
+          if (!path.endsWith("/variables") || !isFirst) return;
+          isFirst = false;
+          world.onshape.edit(base);
+        };
+        const { revision } = yield* world.draft;
+        expect(yield* Effect.flip(world.setTarget(revision))).toEqual(
+          new CadTargetNotEmptyError({ featureCount: base.length }),
+        );
+        expect((yield* world.draft).manifest).toBeNull();
+      }),
+    );
+
+    it.effect("gets no other place while it is edited, or once it has a base", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.draft;
+        const asked = world.onshape.calls.length;
+        expect(yield* Effect.flip(world.setTarget(revision))).toEqual(
+          requestError("already-in-onshape"),
+        );
+        expect(world.onshape.calls).toHaveLength(asked);
+
+        yield* world.startPart();
+        world.onshape.edit([]);
+        world.onshape.before = (path) =>
+          path.endsWith("/features")
+            ? world.editWorking((features) => [...features, added("meanwhile")]).pipe(Effect.orDie)
+            : Effect.void;
+        expect(yield* Effect.flip(world.setTarget((yield* world.draft).revision))).toEqual(
+          requestError("draft-changed"),
+        );
+        const draft = yield* world.draft;
+        expect(draft.manifest).toBeNull();
+        expect(names(draft.workingFeatures)).toEqual(["meanwhile"]);
       }),
     );
 

@@ -4,9 +4,12 @@ import {
   type CadBatchState,
   CAD_WS_METHODS,
   type CadLocalResult,
+  CadMilestoneId,
   type CadModelSource,
   type CadReadModelInput,
   CadRequestError,
+  OnshapeElementId,
+  OnshapeFeatureId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -26,6 +29,7 @@ import {
   CHANGES,
   draftOf,
   installFakeCad,
+  milestoneOf,
   MOVED,
   problem,
   rebuiltHere,
@@ -39,6 +43,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
+import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
 
 // Failures these guard against: this computer's shape passes for Onshape's, or an older one for the
@@ -501,4 +506,240 @@ it("changes nothing where the server cannot rebuild a draft itself", async () =>
   await act(() => app.cad.set({ batch: null }));
   await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
   expect(app.asked.some(({ _tag }) => _tag === "local")).toBe(false);
+});
+
+// With milestones, these guard against: one seems lost, or cannot be reached among many; going back loses what came later,
+// happens unasked, or is offered where it would undo Onshape's changes; a refusal goes unexplained.
+
+/**
+ * The draft with all three changes, of which the milestones have only the first. Its revision is no
+ * other test's, because the app never reads the same one twice.
+ */
+const later = {
+  ...draftOf(CHANGES, 30),
+  workingFeatures: applyOperations(draft.baseFeatures, CHANGES),
+};
+const gears = page.getByRole("button", { name: "Gears, a milestone" });
+const comparison = page.getByRole("region", { name: "Gears compared with now" });
+
+it.each([
+  ["narrow", 380, "dark"],
+  ["wide", 760, "light"],
+] as const)(
+  "compares a milestone with now and goes back to it, %s, %i px, %s",
+  async (size, width, theme) => {
+    const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
+    await using app = await openPanel(
+      { draft: later, milestones, ...rebuilt(rebuiltHere(30)) },
+      { width, theme },
+    );
+    await gears.click();
+    const changes = comparison.getByRole("list", { name: "Changes" });
+    await expect.element(changes).toMatchTextContent(/Bearing bore.*Hole 4/);
+    await expect.element(changes).not.toMatchTextContent(/Plate/);
+    await expect.element(comparison).toMatchTextContent(/they stay saved as a milestone/);
+    // The model is still the draft's, and nothing may suggest otherwise.
+    await expect.element(comparison).toMatchTextContent(/The model does not show this milestone/);
+    await expect.element(gears).toHaveAttribute("aria-expanded", "true");
+    await expect.element(gears).not.toHaveAttribute("aria-pressed");
+    await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => pictureOf(now), SLOW).toBe("local");
+    await app.panel.screenshot({
+      path: `__screenshots__/cad-panel/milestone-compare-${size}-${theme}.png`,
+    });
+
+    comparison.getByRole("button", { name: "Continue from Gears" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(comparison).not.toBeInTheDocument();
+    // The button that had the focus is gone, and the keyboard goes on in the row.
+    await vi.waitFor(() => expect(row.element().contains(document.activeElement)).toBe(true));
+    // What came later is still there, and the way back to it as well.
+    const kept = page.getByRole("button", { name: "Before going back, a milestone" });
+    await expect.element(kept).toBeInViewport({ ratio: 1 });
+    await expect.element(button("1 change")).toBeVisible();
+    await kept.click();
+    await expect
+      .element(page.getByRole("region", { name: "Before going back compared with now" }))
+      .toMatchTextContent(/Hole 4 *Deleted/);
+    expect(app.cad.calls).toEqual([]);
+  },
+);
+
+it("saves the draft on screen as a milestone, once", async () => {
+  await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  const save = button("Save milestone");
+  await save.click();
+  const name = page.getByRole("textbox", { name: "Milestone name" });
+  await expect.element(name).toHaveFocus();
+  await userEvent.keyboard("Motor");
+  // An agent's edit, which the user has not looked at, must not go into it unnoticed.
+  await act(() => app.cad.set({ draft: { ...later, revision: 31 }, ...rebuilt(rebuiltHere(31)) }));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/changed a moment ago/);
+  await expect.element(row.getByRole("button", { name: /a milestone$/ })).not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-save-refused.png" });
+  await button("Save").click();
+  await expect.element(row.getByRole("button", { name: "Motor, a milestone" })).toBeVisible();
+  await vi.waitFor(() => expect(row.element().contains(document.activeElement)).toBe(true));
+  await expect.element(name).not.toBeInTheDocument();
+  // There is nothing new to save until the next change.
+  await expect.element(save).not.toBeInTheDocument();
+  await act(() => app.cad.set({ draft: { ...later, revision: 32 } }));
+  await expect.element(save).toBeVisible();
+
+  // A form that went away with the changes stays away, or it would catch what is typed elsewhere.
+  await save.click();
+  await expect.element(name).toBeVisible();
+  await act(() => app.cad.set({ draft: draftOf([], 33) }));
+  await expect.element(name).not.toBeInTheDocument();
+  await act(() => app.cad.set({ draft: { ...later, revision: 34 } }));
+  await expect.element(save).toBeVisible();
+  await expect.element(name).not.toBeInTheDocument();
+});
+
+it("saves no edit the user was not told about, in whatever order the news comes", async () => {
+  await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  const alert = page.getByRole("alert");
+  const saved = (name: string) => row.getByRole("button", { name: `${name}, a milestone` });
+  const edit = (revision: number) =>
+    act(() => app.cad.set({ draft: { ...later, revision }, ...rebuilt(rebuiltHere(revision)) }));
+  // The refusal comes first and the news of the edit after it. One more press is enough.
+  await button("Save milestone").click();
+  await userEvent.keyboard("Motor");
+  app.cad.refuseSaves(true);
+  await button("Save").click();
+  await expect.element(alert).toMatchTextContent(/changed a moment ago/);
+  app.cad.refuseSaves(false);
+  await edit(31);
+  await button("Save").click();
+  await expect.element(saved("Motor")).toBeVisible();
+
+  // Another failure says nothing about an edit, so the one after it is still refused.
+  await edit(32);
+  await button("Save milestone").click();
+  await userEvent.keyboard("Shafts");
+  {
+    using _full = answerRpc(CAD_WS_METHODS.saveMilestone, () =>
+      Effect.fail(new CadRequestError({ reason: "storage-failed" })),
+    );
+    await button("Save").click();
+    await expect.element(alert).toMatchTextContent(/could not read or save/);
+  }
+  await edit(33);
+  await button("Save").click();
+  await expect.element(alert).toMatchTextContent(/changed a moment ago/);
+  await expect.element(saved("Shafts")).not.toBeInTheDocument();
+  await button("Save").click();
+  await expect.element(saved("Shafts")).toBeVisible();
+});
+
+it("offers the way back only where it undoes nothing of Onshape's", async () => {
+  const old = milestoneOf("Gears", 2, { canRestore: false });
+  const elsewhere = milestoneOf("Other part", 1, {
+    source: { ...old.source!, elementId: OnshapeElementId.make("9".repeat(24)) },
+    canRestore: false,
+  });
+  const beforeOnshape = milestoneOf("First sketch", 0, { source: null, canRestore: false });
+  await using app = await openPanel({
+    draft: later,
+    milestones: [beforeOnshape, elsewhere, old],
+    ...rebuilt(rebuiltHere(30)),
+  });
+  const goBack = comparison.getByRole("button", { name: "Continue from Gears" });
+  await gears.click();
+  await expect.element(row.getByText("Other part")).not.toBeInTheDocument();
+  // From before the part was in Onshape. It must not seem lost after the first send.
+  await expect
+    .element(row.getByRole("button", { name: "First sketch, a milestone" }))
+    .toBeInTheDocument();
+  await expect.element(comparison).toMatchTextContent(/changed in Onshape since this milestone/);
+  await expect.element(goBack).not.toBeInTheDocument();
+
+  // While changes are on their way to Onshape, the draft must stay what was sent.
+  await act(() =>
+    app.cad.set({
+      milestones: [milestoneOf("Gears", 2)],
+      batch: batchOf({ _tag: "applying", appliedOperations: 1 }),
+    }),
+  );
+  await expect.element(goBack).toBeDisabled();
+  // Also right after the click on Merge, when the batch does not say so yet.
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(goBack).toBeEnabled();
+  {
+    using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
+    await button("Merge 3 changes").click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+    await expect.element(goBack).toBeDisabled();
+  }
+  await act(() => app.goTo(stuckThread));
+  await act(() => app.goTo(thread));
+  await act(() => app.cad.set({ batch: null }));
+  await gears.click();
+  app.cad.refuseSaves(true);
+  await goBack.click();
+  await expect.element(comparison.getByRole("alert")).toMatchTextContent(/changed a moment ago/);
+  await expect.element(goBack).toHaveFocus();
+  await expect.element(button("3 changes")).toBeVisible();
+});
+
+it("keeps a hundred milestones in reach of the mouse and the keyboard", async () => {
+  const milestones = Array.from({ length: 100 }, (_, index) =>
+    milestoneOf(index === 99 ? "Gears" : `Step ${index}`, index + 1, {
+      milestoneId: CadMilestoneId.make(`step-${index}`),
+    }),
+  );
+  await using app = await openPanel(
+    { draft: { ...later, revision: 200 }, milestones, ...rebuilt(rebuiltHere(200)) },
+    { width: 380 },
+  );
+  // The newest come first into view.
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  expect(app.panel.element().scrollWidth).toBeLessThanOrEqual(app.panel.element().clientWidth);
+  await now.click();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(gears).toHaveFocus();
+  await expect.element(gears).toBeInViewport({ ratio: 1 });
+  await userEvent.keyboard("{Enter}");
+  await expect.element(comparison).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-many.png" });
+  expect(row.element().querySelectorAll("button[tabindex='0']")).toHaveLength(1);
+});
+
+it("leaves room for the model and the buttons, however much has changed", async () => {
+  const added = Array.from({ length: 40 }, (_, index) => ({
+    ...later.workingFeatures[1]!,
+    featureId: OnshapeFeatureId.make(`added-${index}`),
+    name: `Added ${index}`,
+  }));
+  await using app = await openPanel({
+    draft: { ...later, workingFeatures: [...later.workingFeatures, ...added] },
+    milestones: [milestoneOf("Gears", 2)],
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await gears.click();
+  const goBack = comparison.getByRole("button", { name: "Continue from Gears" });
+  for (const height of [700, 420]) {
+    await page.viewport(1500, height);
+    await expect.element(goBack).toBeInViewport({ ratio: 1 });
+    const whole = app.panel.element().getBoundingClientRect();
+    // From the panel's top to the first line of the row is the model's.
+    const share = (row.element().getBoundingClientRect().top - whole.top) / whole.height;
+    expect(share).toBeGreaterThan(0.38);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/milestone-long-${height}.png` });
+  }
+});
+
+it("says so when the milestones cannot be read, instead of showing none", async () => {
+  // Also without any change, when nothing else would be in the row.
+  await using _app = await openPanel(
+    { draft: draftOf([], 30), milestones: null, ...rebuilt(rebuiltHere(30)) },
+    { on: threadWithHistory("thread-broken-milestones", 1) },
+  );
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/^Your milestones could not be loaded\./);
 });

@@ -362,6 +362,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   ],
   failed: [
     {
+      name: "failed-target-not-empty",
+      show: failed({ _tag: "target-not-empty", featureCount: 2 }),
+      says: "Your part is safe here.",
+      next: "Back to draft",
+    },
+    {
       show: failed({ _tag: "rebuild-failed", problems: [problem()] }),
       says: "Bore lead-in did not rebuild",
       next: "Back to draft",
