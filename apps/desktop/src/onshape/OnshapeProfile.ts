@@ -129,7 +129,7 @@ export class OnshapeProfile extends Context.Service<
       session: Electron.Session,
       call: ReadCall,
     ) => Effect.Effect<OnshapeAnswer, OnshapeError>;
-    /** Runs a call on another route under the same stop after a block or a limit. */
+    /** Runs a call on another route under the same stops and pauses as reads. */
     readonly guard: OnshapeGate.OnshapeGate["guard"];
     /**
      * Shows Onshape's own sign-in page, which closes by itself once the user has signed in. Waits
@@ -350,12 +350,12 @@ const make = Effect.gen(function* () {
   }).pipe(confirming.withPermits(1));
 
   /** Calls that wait here together share one answer, unless the page is still open. */
-  const confirmSincePage = Effect.gen(function* () {
-    if (confirmedUpTo === timesOpened) return;
+  const confirmSincePage = Effect.fnUntraced(function* (signIn: SignedIn) {
+    if (confirmedUpTo === timesOpened || !(yield* isCurrent(signIn))) return;
     const upTo = signInWindow === null ? timesOpened : confirmedUpTo;
     yield* check;
     confirmedUpTo = upTo;
-  }).pipe(confirming.withPermits(1));
+  }, confirming.withPermits(1));
 
   const start = yield* Effect.cached(
     Effect.gen(function* () {
@@ -505,7 +505,7 @@ const make = Effect.gen(function* () {
     signedIn,
     isCurrent: Effect.fn("OnshapeProfile.isCurrent")(isCurrent),
     confirmCurrent: Effect.fn("OnshapeProfile.confirmCurrent")(function* (signIn) {
-      yield* confirmSincePage;
+      yield* confirmSincePage(signIn);
       return yield* isCurrent(signIn);
     }),
     recheck: Effect.fn("OnshapeProfile.recheck")(function* (signIn) {

@@ -42,7 +42,7 @@ interface PageClientResponse {
   readonly text?: string | Blob;
 }
 
-export interface PageCall extends Omit<MatchedOperation, "allowance"> {
+export interface PageCall extends MatchedOperation {
   readonly method: ApplyCall["method"];
   readonly url: string;
   readonly server: string;

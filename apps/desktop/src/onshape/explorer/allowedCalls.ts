@@ -19,28 +19,20 @@ const PLACEHOLDERS: Readonly<Record<string, RegExp>> = {
   fid: /^[A-Za-z0-9_+/-]+$/,
 };
 
-/**
- * What a limit from Onshape holds back. Two kinds of call have small allowances of their own, and
- * running out of one must not stop the user from discarding a batch.
- */
-export type Allowance = "every call" | "feature list" | "feature script";
-
 /** Everything the apply route may send, as paths of Onshape's own API description. */
-const ALLOWED: ReadonlyArray<
-  readonly [method: ApplyCall["method"], template: string, allowance?: Allowance]
-> = [
+const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: string]> = [
   ["GET", "/documents/d/{did}/workspaces"],
   ["POST", "/documents/d/{did}/workspaces"],
   ["DELETE", "/documents/d/{did}/workspaces/{wid}"],
   ["GET", "/documents/d/{did}/{wv}/{wvid}/currentmicroversion"],
-  ["GET", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features", "feature list"],
+  ["GET", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features"],
   ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features"],
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/updates"],
   ["DELETE", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}"],
   // Moves the rollback bar, which is how a feature is added before existing ones.
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/rollback"],
   // Computes without changing the document.
-  ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript", "feature script"],
+  ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript"],
   ["POST", "/documents/{did}/workspaces/{wid}/merge"],
   ["POST", "/documents/{did}/w/{wid}/restore/{vm}/{vmid}"],
 ];
@@ -48,7 +40,6 @@ const ALLOWED: ReadonlyArray<
 export interface MatchedOperation {
   readonly template: string;
   readonly parameters: Readonly<Record<string, string>>;
-  readonly allowance: Allowance;
 }
 
 const decodeSegment = (segment: string) => {
@@ -72,6 +63,8 @@ const matchTemplate = (template: string, path: string): MatchedOperation["parame
     }
     const value = decodeSegment(actual[index] ?? "");
     if (value === null || !PLACEHOLDERS[name]?.test(value)) return null;
+    // Only a feature's id needs encoding. Other spellings of a call could pass for another endpoint.
+    if (name !== "fid" && value !== actual[index]) return null;
     parameters[name] = value;
   }
   return parameters;
@@ -87,10 +80,10 @@ export const matchOperation = ({
   if (query !== undefined && Object.keys(query).length > 0) return null;
   const hasObjectBody = typeof body === "object" && body !== null && !Array.isArray(body);
   if (method === "POST" ? !hasObjectBody : body !== undefined) return null;
-  for (const [allowedMethod, template, allowance = "every call"] of ALLOWED) {
+  for (const [allowedMethod, template] of ALLOWED) {
     if (method !== allowedMethod) continue;
     const parameters = matchTemplate(template, path);
-    if (parameters !== null) return { template, parameters, allowance };
+    if (parameters !== null) return { template, parameters };
   }
   return null;
 };

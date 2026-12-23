@@ -178,7 +178,7 @@ const play = async () => {
             Stream.decodeText(),
             Stream.splitLines,
             Stream.map((line) => JSON.parse(line)),
-            Stream.filter((event) => event.type !== "session"),
+            Stream.filter((event) => event.type !== "session" && event.type !== "body"),
             Stream.take(calls.length),
             Stream.runCollect,
           );
@@ -976,6 +976,260 @@ const play = async () => {
         sessions,
         answer,
         requests: site.seen.filter(({ host }) => host.includes("onshape")).length,
+      };
+    },
+
+    apply: async () => {
+      const path = `/partstudios/d/${DID}/w/${WID}/e/${EID}/features`;
+      const write = (accountId: string, more: Call = {}) =>
+        server.call({
+          route: "apply",
+          method: "POST",
+          path,
+          accountId,
+          body: { feature: 1 },
+          ...more,
+        });
+      const writes = (sent: ReadonlyArray<StandIn.SeenRequest>) =>
+        sent.filter(({ method, url }) => method !== "GET" && url !== "/sign-in-as");
+      const first = await requestsDuring(() => write(USERS.ada));
+      const refused = await requestsDuring(async () => [
+        await write(USERS.bob),
+        await write(USERS.ada, { path: `/documents/${DID}`, method: "DELETE" }),
+      ]);
+      // The user signs out while one write is on its way and another waits behind it.
+      site.replies.set(path, () => {});
+      const { outcome: cutOff, sent } = await requestsDuring(async () => {
+        const from = site.seen.length;
+        const running = write(USERS.ada);
+        await until("the write", () => writes(site.seen.slice(from)).length === 1);
+        const waiting = write(USERS.ada);
+        await sleep(300);
+        const pages = windowsIn(await onshape());
+        await run(profile.signOut);
+        return {
+          running: await running,
+          waiting: await waiting,
+          pagesBefore: pages.length,
+          pagesAfter: pages.filter((page) => !page.isDestroyed()).length,
+        };
+      });
+      site.replies.clear();
+      await signIn("bob");
+      return {
+        first: { answer: first.outcome, writes: writes(first.sent) },
+        refused: { answers: refused.outcome, writes: writes(refused.sent) },
+        cutOff,
+        writesSentWhileCutOff: writes(sent).length,
+        next: await write(USERS.bob),
+      };
+    },
+
+    applyTurns: async () => {
+      const studio = `/partstudios/d/${DID}/w/${WID}/e/${EID}`;
+      const path = `${studio}/features`;
+      const write = (name: string, more: Call = {}) =>
+        server.call({
+          route: "apply",
+          method: "POST",
+          path,
+          accountId: USERS.ada,
+          body: { name },
+          ...more,
+        });
+      /** Records which writes arrive, and as whom. With `held`, the first one waits for `release`. */
+      const receive = (held = false, status = 200) => {
+        const landed: Array<string> = [];
+        const { promise, resolve: release } = Promise.withResolvers<void>();
+        site.replies.set(path, async (request, response) => {
+          let body = "";
+          for await (const chunk of request) body += String(chunk);
+          const name = body === "" ? request.method : JSON.parse(body).name;
+          landed.push(`${site.userOf(request)} ${name}`);
+          if (held && landed.length === 1) await promise;
+          site.json(response, landed.length === 1 ? status : 200, {});
+        });
+        return { landed, release };
+      };
+      /** One write is on its way, and another waits behind it. */
+      const inLine = async (status?: number) => {
+        const { landed, release } = receive(true, status);
+        const running = write("running").catch(() => "disconnected");
+        await until("the write", () => landed.length === 1);
+        const waiting = write("waiting").catch(() => "disconnected");
+        await sleep(300);
+        return { landed, release, running, waiting };
+      };
+      const discard = () =>
+        write("", {
+          method: "DELETE",
+          path: `/documents/d/${DID}/workspaces/${WID}`,
+          body: undefined,
+        });
+      /** Lets calls through again after a stop. */
+      const lookAtOnshape = async () => {
+        const opening = await openSignIn();
+        opening.window.close();
+        await opening.result;
+      };
+      await run(profile.signOut);
+      await signIn("ada");
+
+      const together = await (async () => {
+        const { landed } = receive();
+        const { outcome, sent } = await requestsDuring(() =>
+          Promise.all([write("one"), write("two")]),
+        );
+        const pages = sent.filter(({ url }) => url === "/glassworks/explorer/").length;
+        return { answers: outcome, landed: landed.sort(), pages };
+      })();
+
+      const switched = await (async () => {
+        const { window } = await openSignIn();
+        // The app asks who is signed in once the page has settled, which is not what is counted here.
+        await sleep(1_000);
+        const { landed, release, running, waiting } = await inLine();
+        const from = site.seen.length;
+        await window.webContents.executeJavaScript(
+          `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => {})`,
+        );
+        release();
+        const answers = { running: await running, waiting: await waiting };
+        const askedAfterEnd = site.seen
+          .slice(from)
+          .filter(({ url, signedIn }) => url.endsWith(SESSION_INFO) && !signedIn).length;
+        return { ...answers, landed, askedAfterEnd };
+      })();
+      await signIn("ada");
+
+      // This sign-in has no page for writes yet, and Onshape stops the app while one loads.
+      const stoppedWhileLoading = await (async () => {
+        const { landed } = receive();
+        const loaded = Promise.withResolvers<void>();
+        let loading = false;
+        site.replies.set("/api/openapi", () => {
+          loading = true;
+          return loaded.promise;
+        });
+        const waiting = write("waiting");
+        await until("the page", () => loading);
+        site.replies.set(EDGES, (_request, response) => site.json(response, 402, {}));
+        await read(EDGES);
+        loaded.resolve();
+        return { waiting: await waiting, landed };
+      })();
+      await lookAtOnshape();
+
+      // Both routes ask for the same list, each for its own kind of version.
+      const sameEndpoint = await (async () => {
+        site.replies.set(FEATURES, (_request, response) =>
+          site.json(response, 429, {}, { "retry-after": "1" }),
+        );
+        await read(FEATURES);
+        const { landed } = receive();
+        const outcome = await write("", { method: "GET", body: undefined });
+        await sleep(1_100);
+        return { outcome, landed };
+      })();
+
+      const limited = await (async () => {
+        const script = `${studio}/featurescript`;
+        site.replies.set(script, (_request, response) => site.json(response, 429, {}));
+        site.replies.set(path, (_request, response) =>
+          site.json(response, 429, {}, { "retry-after": "1" }),
+        );
+        const outcome = {
+          script: await write("script", { path: script }),
+          add: await write("add"),
+          discard: await discard(),
+          read: await read(MICROVERSION),
+        };
+        await sleep(1_100);
+        return outcome;
+      })();
+
+      const tooLarge = await (async () => {
+        site.replies.set(path, (_request, response) =>
+          site.json(response, 200, { text: "x".repeat(2_000_000) }),
+        );
+        const last = async (call: Call) =>
+          (await sendRaw([{ route: "apply", path, accountId: USERS.ada, ...call }]))[0];
+        return {
+          write: await last({ method: "POST", body: {} }),
+          read: await last({ method: "GET" }),
+        };
+      })();
+
+      const stopped = await (async () => {
+        const { landed, release, running, waiting } = await inLine();
+        site.replies.set(EDGES, (_request, response) => site.json(response, 402, {}));
+        const refusal = await read(EDGES);
+        release();
+        return { refusal, running: await running, waiting: await waiting, landed };
+      })();
+
+      await lookAtOnshape();
+      const stoppedByWrite = await (async () => {
+        const { landed, release, running, waiting } = await inLine(402);
+        release();
+        const answers = [await running, await waiting, await read(MICROVERSION), await discard()];
+        await lookAtOnshape();
+        const afterLooking = [await write("again"), await discard()];
+        return { answers, afterLooking, landed };
+      })();
+
+      // While the page is open, the app confirms the account around each call.
+      const opening = await openSignIn();
+      const unconfirmed = await (async () => {
+        const { landed } = receive();
+        site.replies.set(SESSION_INFO, failing);
+        const before = await write("before");
+        site.replies.delete(SESSION_INFO);
+        site.replies.set(path, (_request, response) => {
+          landed.push("after");
+          site.replies.set(SESSION_INFO, failing);
+          site.json(response, 200, {});
+        });
+        const after = await write("after");
+        site.replies.delete(SESSION_INFO);
+        return { before, after, landed };
+      })();
+      opening.window.close();
+      await opening.result;
+
+      const serverGone = await (async () => {
+        const { landed, release } = await inLine();
+        const stopping = server.stop().then(() => "stopped");
+        const outcome = await Promise.race([stopping, sleep(5_000).then(() => "held up")]);
+        if (outcome === "held up") release();
+        await stopping;
+        server = await startServer();
+        const next = write("next");
+        await sleep(500);
+        const whileRunning = [...landed];
+        release();
+        return { outcome, whileRunning, next: await next, landed };
+      })();
+
+      const stoppedAfterServer = await (async () => {
+        const { release } = await inLine(402);
+        await server.stop();
+        release();
+        server = await startServer();
+        return read(MICROVERSION);
+      })();
+      return {
+        together,
+        switched,
+        stoppedWhileLoading,
+        sameEndpoint,
+        limited,
+        tooLarge,
+        stopped,
+        stoppedByWrite,
+        unconfirmed,
+        serverGone,
+        stoppedAfterServer,
       };
     },
 

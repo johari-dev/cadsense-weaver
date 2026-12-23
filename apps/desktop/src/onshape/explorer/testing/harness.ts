@@ -20,6 +20,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ElectronWindow from "../../../electron/ElectronWindow.ts";
+import * as OnshapeGate from "../../OnshapeGate.ts";
 import * as OnshapeExplorer from "../OnshapeExplorer.ts";
 import { findPageClient } from "../pageScripts.ts";
 
@@ -231,12 +232,12 @@ const lostWrite = (disturb: (window: Electron.BrowserWindow) => void) =>
     return { outcome, next, sent: summary(onshape), newPage: explorerWindow(onshape)?.id !== id };
   });
 
-const answered = (answer: (request: SeenRequest) => Response, call = ADD) =>
+const answered = (answer: (request: SeenRequest) => Response, call = ADD, next = READ) =>
   Effect.fnUntraced(function* ({ onshape, explorer }: Tools) {
     onshape.answer = answer;
     const first = yield* settle(explorer.call(call));
     onshape.answer = () => json({ ok: true });
-    const second = yield* settle(explorer.call(READ));
+    const second = yield* settle(explorer.call(next));
     return { first, second, sent: summary(onshape) };
   });
 
@@ -349,6 +350,12 @@ const scenarios = {
     apply("GET", `/partstudios/d/${DID}/v/${WID}/e/${EID}/features`),
   ),
   badIdRefused: refused(apply("DELETE", `/documents/d/${DID}/workspaces/${WID}%2Fx`)),
+  encodedIdRefused: refused(
+    apply("POST", `${STUDIO}/features`.replace("/d/d", "/d/%64"), { feature: {} }),
+  ),
+  encodedWorkspaceRefused: refused(
+    apply("POST", `${STUDIO}/features`.replace("/w/", "/%77/"), { feature: {} }),
+  ),
   oddIdsRefused: Effect.fnUntraced(function* ({ onshape, explorer }: Tools) {
     const ids = ["x/..;/..;/y", "x\\..\\y", "%2e%2e", "a b", "é"];
     const outcomes = yield* Effect.forEach(ids, (id) =>
@@ -542,29 +549,32 @@ const scenarios = {
   forbidden: answered(() => json({ message: "No access" }, { status: 403 })),
   signedOut: answered(() => json({ message: "Unauthenticated" }, { status: 401 })),
   limitedWithTime: Effect.fnUntraced(function* (tools: Tools) {
-    const limited = yield* answered(() =>
-      json({}, { status: 429, headers: { "retry-after": "90" } }),
+    const limited = yield* answered(
+      () => json({}, { status: 429, headers: { "retry-after": "90" } }),
+      ADD,
+      ADD,
     )(tools);
     // Asking again must not extend the wait.
     yield* TestClock.adjust("89500 millis");
-    yield* settle(tools.explorer.call(READ));
+    yield* settle(tools.explorer.call(ADD));
     yield* TestClock.adjust("500 millis");
-    return { ...limited, afterWait: yield* settle(tools.explorer.call(READ)) };
+    return { ...limited, afterWait: yield* settle(tools.explorer.call(ADD)) };
   }),
   limitedWhileOthersWait: Effect.fnUntraced(function* ({ onshape, explorer }: Tools) {
     onshape.answer = () => json({}, { status: 429, headers: { "retry-after": "0" } });
-    const outcomes = yield* Effect.forEach(
-      [ADD, ADD, READ],
-      (call) => settle(explorer.call(call)),
-      {
-        concurrency: "unbounded",
-      },
-    );
+    const outcomes = yield* Effect.forEach([ADD, ADD, ADD], (call) => settle(explorer.call(call)), {
+      concurrency: "unbounded",
+    });
     return { outcomes, sent: summary(onshape) };
   }),
   limitedWithoutTime: answered(() => json({}, { status: 402 })),
   limitedFeatureScript: limitedAlone(apply("POST", `${STUDIO}/featurescript`, { script: "x" })),
   limitedFeatureList: limitedAlone(READ),
+  limitedFeatureDelete: answered(
+    () => json({}, { status: 429 }),
+    apply("DELETE", `${STUDIO}/features/featureid/Fa`),
+    apply("DELETE", `${STUDIO}/features/featureid/Fb`),
+  ),
   challengedFeatureScript: answered(
     () => new Response("", { status: 202, headers: { "x-amzn-waf-action": "challenge" } }),
     apply("POST", `${STUDIO}/featurescript`, { script: "x" }),
@@ -776,7 +786,9 @@ const run = (name: string, scenario: (tools: Tools) => Effect.Effect<unknown, Sc
     );
     yield* electronWindow.setMain(main);
     const signIn = yield* Scope.fork(yield* Effect.scope);
-    const explorer = yield* OnshapeExplorer.make(onshape.session).pipe(Scope.provide(signIn));
+    const explorer = yield* OnshapeExplorer.make(onshape.session, OnshapeGate.make().guard).pipe(
+      Scope.provide(signIn),
+    );
     const end = Scope.close(signIn, Exit.void);
     return yield* scenario({ onshape, explorer, main, end });
   }).pipe(

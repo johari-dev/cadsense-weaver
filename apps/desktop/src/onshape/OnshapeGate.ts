@@ -43,7 +43,7 @@ export const make = () => {
         }),
       );
     }),
-    /** Records an answer's `x-rate-limit-remaining`. */
+    /** Records a read's `x-rate-limit-remaining`. The apply route waits for the 429 instead. */
     remaining: (endpoint: string, remaining: string | null) =>
       Number.parseInt(remaining ?? "", 10) <= 0
         ? pause(endpoint, DEFAULT_PAUSE_SECONDS)

@@ -4,22 +4,24 @@ import {
   DesktopOnshapeEvent,
   type OnshapeCall,
   type OnshapeError,
-  type OnshapeResponse,
   OnshapeSignedOutError,
   OnshapeWrongAccountError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as OnshapeExplorer from "./explorer/OnshapeExplorer.ts";
 import * as OnshapeProfile from "./OnshapeProfile.ts";
 import {
-  endpointOf,
   isServerRead,
   limitBytes,
   MAX_REFUSAL_BYTES,
@@ -27,14 +29,12 @@ import {
   unavailable,
 } from "./onshapeReads.ts";
 
-type ApplyCall = Extract<OnshapeCall, { readonly route: "apply" }>;
-
 /** Bodies travel in pieces this long, so a large answer cannot hold up a small one. */
 const PIECE_BYTES = 48 * 1024;
 /** Pieces waiting for the server. Reading from Onshape pauses while it is full. */
 const OUTBOX_SIZE = 8;
-/** Tessellating a large Part Studio can take Onshape a while. */
-const CALL_TIMEOUT = "3 minutes";
+/** Tessellating a large Part Studio can take Onshape a while. The apply route has limits of its own. */
+const READ_TIMEOUT = "3 minutes";
 
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopOnshapeCommand));
 const decodeId = Schema.decodeUnknownOption(
@@ -47,6 +47,20 @@ const pieces = function* (bytes: Uint8Array) {
     yield Buffer.from(bytes.subarray(start, start + PIECE_BYTES)).toString("base64");
   }
 };
+
+/**
+ * Lets a caller that is cut off go at once, while `work` is cut off in its own time. A write under way
+ * holds its turn until Onshape answers, which must not hold up stopping the server.
+ */
+const inOwnTime = <A, E>(work: Effect.Effect<A, E>) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const working = yield* Effect.forkDetach(work);
+      return yield* restore(Fiber.join(working)).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => working.interruptUnsafe())),
+      );
+    }),
+  );
 
 export interface OnshapeConnection {
   readonly events: Stream.Stream<Uint8Array>;
@@ -64,19 +78,34 @@ export class OnshapeHost extends Context.Service<
 const make = Effect.gen(function* () {
   const profile = yield* OnshapeProfile.OnshapeProfile;
 
-  /** The apply route, on the sign-in's own session. Its module replaces this. */
-  const apply = (
-    _session: Electron.Session,
-    _call: ApplyCall,
-  ): Effect.Effect<OnshapeResponse, OnshapeError> =>
-    unavailable(false, "Applying changes is not available yet.");
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  /** The apply route works in a page of one sign-in's session, and ends with it. */
+  const explorers = new WeakMap<Electron.Session, OnshapeExplorer.OnshapeExplorer>();
+  const opening = yield* Semaphore.make(1);
+  const explorerIn = Effect.fnUntraced(function* ({
+    session,
+    scope,
+  }: OnshapeProfile.SignInSession) {
+    const existing = explorers.get(session);
+    if (existing !== undefined) return existing;
+    const explorer = yield* OnshapeExplorer.make(session, profile.guard).pipe(
+      Scope.provide(scope),
+      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+    );
+    explorers.set(session, explorer);
+    return explorer;
+  }, opening.withPermits(1));
 
   const send = (
-    session: Electron.Session,
+    current: OnshapeProfile.SignInSession,
     call: OnshapeCall,
+    confirm: Effect.Effect<void, OnshapeError>,
   ): Effect.Effect<OnshapeAnswer, OnshapeError> => {
     if (call.route === "apply") {
-      return profile.guard(endpointOf(call), apply(session, call)).pipe(
+      return explorerIn(current).pipe(
+        // The user may switch accounts on Onshape's page while a write waits for its turn.
+        Effect.flatMap((explorer) => explorer.call(call, confirm)),
+        inOwnTime,
         Effect.map(({ body, ...answer }) => ({
           ...answer,
           bytes:
@@ -86,7 +115,7 @@ const make = Effect.gen(function* () {
         })),
       );
     }
-    return profile.read(session, call);
+    return profile.read(current.session, call);
   };
 
   /** Asking who is signed in may have been sent. The call itself was not. */
@@ -117,13 +146,16 @@ const make = Effect.gen(function* () {
         });
       }
       // Checked after taking the session, so this call stays with this sign-in if another follows.
-      const { session } = yield* profile.current;
+      const current = yield* profile.current;
       const isStillSignedIn = profile.confirmCurrent(signIn);
-      if (!(yield* Effect.catchTags(isStillSignedIn, couldNotAsk))) {
-        return yield* new OnshapeSignedOutError();
-      }
+      const confirm = Effect.gen(function* () {
+        if (!(yield* Effect.catchTags(isStillSignedIn, couldNotAsk))) {
+          return yield* new OnshapeSignedOutError();
+        }
+      });
+      yield* confirm;
       onSend();
-      const { bytes, ...response } = yield* send(session, call).pipe(
+      const { bytes, ...response } = yield* send(current, call, confirm).pipe(
         Effect.catchTags({
           OnshapeSignedOutError: Effect.fnUntraced(function* (error) {
             yield* profile.recheck(signIn);
@@ -138,7 +170,13 @@ const make = Effect.gen(function* () {
         Stream.runForEach((base64) => Queue.offer(outbox, { type: "body", id, base64 })),
         // A refusal without its whole message is still an answer.
         Effect.catchTags({
-          OnshapeTooLargeError: (error) => (refused ? Effect.void : Effect.fail(error)),
+          OnshapeTooLargeError: (error) => {
+            if (refused) return Effect.void;
+            // Whatever its answer, a write is done.
+            return call.route === "apply" && call.method !== "GET"
+              ? unavailable(true, "Onshape's answer to a write is too large.")
+              : Effect.fail(error);
+          },
         }),
       );
       const stillSignedIn = yield* isStillSignedIn.pipe(Effect.orElseSucceed(() => false));
@@ -154,31 +192,32 @@ const make = Effect.gen(function* () {
         Stream.map((line) => `${line}\n`),
         Stream.encodeText,
       ),
-      handleCommandLine: (line) => {
+      handleCommandLine: Effect.fn("OnshapeHost.handleCommandLine")(function (line: string) {
         const command = decodeCommand(line);
         const id = decodeId(line);
         if (Option.isNone(id)) return Effect.logWarning("Ignored an unreadable Onshape command.");
         let maybeSent = false;
-        return (
-          Option.isSome(command)
-            ? answer(command.value, () => {
-                maybeSent = true;
-              }).pipe(
-                Effect.timeoutOrElse({
-                  duration: CALL_TIMEOUT,
-                  orElse: () => unavailable(maybeSent, "Onshape took too long to answer."),
-                }),
-                Effect.catchDefect((cause) =>
-                  unavailable(maybeSent, "The call failed unexpectedly.", cause),
-                ),
-              )
-            : unavailable(false, "The call is not valid.")
-        ).pipe(
+        const run = Effect.gen(function* () {
+          if (Option.isNone(command)) return yield* unavailable(false, "The call is not valid.");
+          const answered = answer(command.value, () => {
+            maybeSent = true;
+          });
+          // A write may wait for others, and must not be given up on while it does.
+          if (command.value.call.route === "apply") return yield* answered;
+          return yield* Effect.timeoutOrElse(answered, {
+            duration: READ_TIMEOUT,
+            orElse: () => unavailable(maybeSent, "Onshape took too long to answer."),
+          });
+        });
+        return run.pipe(
+          Effect.catchDefect((cause) =>
+            unavailable(maybeSent, "The call failed unexpectedly.", cause),
+          ),
           Effect.catch((error) => Queue.offer(outbox, { type: "error", id: id.value.id, error })),
           Effect.forkIn(scope),
           Effect.asVoid,
         );
-      },
+      }),
     } satisfies OnshapeConnection;
   });
 

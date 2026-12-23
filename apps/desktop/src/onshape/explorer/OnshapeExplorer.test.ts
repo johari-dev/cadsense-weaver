@@ -92,6 +92,8 @@ describe("OnshapeExplorer", () => {
       seen.otherMethodRefused,
       seen.versionWorkspaceRefused,
       seen.badIdRefused,
+      seen.encodedIdRefused,
+      seen.encodedWorkspaceRefused,
       seen.climbingIdRefused,
       seen.climbingInsideIdRefused,
       seen.missingBodyRefused,
@@ -128,22 +130,24 @@ describe("OnshapeExplorer", () => {
     const limited = { error: "OnshapeBlockedError", reason: "limited" };
     const blocked = { error: "OnshapeBlockedError", reason: "blocked" };
     const onlyFirst = (error: typeof limited) => ({
-      outcomes: [error, { ...error, retryAfterSeconds: 60 }],
+      outcomes: [error, error],
       sent: [],
       pageLoads: 1,
     });
+    // Onshape limits these with a 429 that names no time.
+    const waiting = { ...limited, retryAfterSeconds: 60 };
     expect(seen.challengeReloads).toMatchObject({ outcomes: [blocked, blocked], sent: [] });
     expect(seen.challengeHangs).toEqual(onlyFirst(blocked));
     expect(seen.challengeHangsShown).toEqual({ visible: true });
     expect(seen.reloadsIntoChallenge).toEqual({
-      outcomes: [blocked, { ...blocked, retryAfterSeconds: 60 }],
+      outcomes: [blocked, blocked],
       sent: [READ],
       pageLoads: 2,
     });
     expect(seen.challengeShown).toEqual({ outcome: blocked, sent: [], visible: true });
-    expect(seen.limitedSpec).toEqual(onlyFirst(limited));
+    expect(seen.limitedSpec).toEqual(onlyFirst(waiting));
     expect(seen.challengedSpec).toEqual(onlyFirst(blocked));
-    expect(seen.limitedScript).toEqual(onlyFirst(limited));
+    expect(seen.limitedScript).toEqual(onlyFirst(waiting));
     expect(seen.challengedScript).toEqual(onlyFirst(blocked));
   });
 
@@ -215,10 +219,11 @@ describe("OnshapeExplorer", () => {
     });
     const waiting = { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 };
     expect(seen.limitedWhileOthersWait).toEqual({
-      outcomes: [{ error: "OnshapeBlockedError", reason: "limited" }, waiting, waiting],
+      outcomes: [waiting, waiting, waiting],
       sent: [ADD],
     });
-    expect(seen.limitedWithoutTime).toMatchObject({
+    // Out of calls altogether, which no wait ends.
+    expect(seen.limitedWithoutTime).toEqual({
       first: { error: "OnshapeBlockedError", reason: "limited" },
       second: { error: "OnshapeBlockedError", reason: "limited" },
       sent: [ADD],
@@ -226,20 +231,26 @@ describe("OnshapeExplorer", () => {
   });
 
   it("lets the user add and discard when only an allowance of its own ran out", () => {
-    const limited = { error: "OnshapeBlockedError", reason: "limited" };
+    const limited = { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 };
     const others = [
       ADD,
       `DELETE /api/v17/documents/d/${"d".repeat(24)}/workspaces/${"a".repeat(24)}`,
     ];
     const expected = (call: string) => ({
       first: limited,
-      second: { ...limited, retryAfterSeconds: 60 },
+      second: limited,
       add: read,
       discard: read,
       sent: [call, ...others],
     });
     expect(seen.limitedFeatureScript).toEqual(expected(`POST ${STUDIO}/featurescript`));
     expect(seen.limitedFeatureList).toEqual(expected(READ));
+    // Whichever feature it is, deleting one is the same endpoint.
+    expect(seen.limitedFeatureDelete).toEqual({
+      first: limited,
+      second: limited,
+      sent: [`DELETE ${STUDIO}/features/featureid/Fa`],
+    });
   });
 
   it("stops sending after a block or a challenge", () => {
