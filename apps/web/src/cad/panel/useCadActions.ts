@@ -58,8 +58,9 @@ export function useCadActions(
 
   const { failed } = state;
   const stillApplies =
-    failed?.situation === situation ||
-    (failed?.action === "discard" && branches !== undefined && failed.branches === branches);
+    failed?.action === "discard" && failed.branches !== undefined
+      ? failed.branches === branches
+      : failed?.situation === situation;
   // Forgotten for good, or it would be back when the user signs in again.
   if (failed !== null && !stillApplies) setState({ ...state, failed: null });
 

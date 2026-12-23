@@ -747,8 +747,11 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Could not delete the temporary branch/);
   // Signing out and in again starts over; the old refusal must not come back with the user.
+  const signedOut = page.getByText("You are signed out of Onshape.");
   await act(() => cad.set({ session: { _tag: "signed-out" } }));
+  await expect.element(signedOut).toBeVisible();
   await act(() => cad.set({ session: signedIn }));
+  await expect.element(signedOut).not.toBeInTheDocument();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   await button("Discard").click();
   await dialog.getByRole("button", { name: "Delete branch" }).click();
