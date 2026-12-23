@@ -2554,6 +2554,103 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(bottoms(tip(-1))).toBe(0);
   });
 
+  it("stops where a pick finds several things and the feature takes the first", () => {
+    // Ways this goes wrong: a sketch lands on another face, or a plane or pattern points the other
+    // way; it stops for nothing where a pick finds just one, picks come in a list, or all that's
+    // found gives the same; the message doesn't say which feature, input and pick to change.
+    const facesOf = 'qCreatedBy(makeId("Block_2"), EntityType.FACE)';
+    const across = (sense: string) => `qParallelPlanes(${facesOf}, vector(1, 0, 0), ${sense})`;
+    const right = across("false");
+    const left = right.replace("vector(1", "vector(-1");
+    const top = made("CAP_FACE", "FACE", "Block_2/opExtrude", {
+      ...sides("Block_1"),
+      isStart: false,
+    });
+    const last = (...features: readonly FeatureJson[]) => {
+      const result = replay([...block, ...features]);
+      return result.last.status === "OK" ? "OK" : why(result);
+    };
+    const sketchOn = (plane: string) => ({
+      ...sketch("On_1", TOP, [circle("dot", [0, 0], 1)]),
+      parameters: [written("sketchPlane", plane)],
+    });
+    expect(last(sketchOn(facesOf))).toMatch(
+      /^Feature On_1, input "sketchPlane": pick 1 finds 6 faces where one is needed/,
+    );
+    expect(last(sketchOn(right))).toBe("OK");
+    // Two halves of a top lie in one plane, so either gives the same sketch.
+    const groove = [
+      rectangle("Groove_1", top, [10, -1], [15, 21]),
+      set(
+        extrude("Groove_2", regionsOf("Groove_1"), "4 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", true),
+      ),
+    ];
+    const upward = `qParallelPlanes(qOwnedByBody(qAllSolidBodies(), EntityType.FACE), vector(0, 0, 1), false)`;
+    const tops = `qFarthestAlong(${upward}, vector(0, 0, 1))`;
+    const grooved = replay([...block, ...groove, sketchOn(tops)]);
+    expect(grooved.last.status, why(grooved)).toBe("OK");
+    expect(last(...groove, sketchOn(upward))).toMatch(/pick 1 finds 3 faces/);
+
+    const row = (direction: string) =>
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("directionOne", direction),
+        amount("distance", "50 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+      ]);
+    expect(last(row(across("true")))).toMatch(
+      /^Feature Row_1, input "directionOne": pick 1 finds 2 faces/,
+    );
+    expect(last(row(right))).toBe("OK");
+    // For a direction only the way they face matters: the groove's floor is lower than the tops.
+    expect(last(...groove, row(upward))).toBe("OK");
+
+    const plane = (type: string, ...picked: string[]) =>
+      feature("Mid_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", type),
+        written("entities", ...picked),
+        flag("flipAlignment", false),
+        flag("flipNormal", false),
+      ]);
+    const middle = (...picked: string[]) => plane("MID_PLANE", ...picked);
+    expect(last(middle(across("true")))).toMatch(
+      /^Feature Mid_1, input "entities": pick 1 finds 2 faces/,
+    );
+    // Three corners give a plane that faces up or down by their order.
+    const wedge = [
+      sketch("Wedge_1", TOP, [
+        line("a", [60, 0], [70, 0]),
+        line("b", [70, 0], [60, 10]),
+        line("c", [60, 10], [60, 0]),
+      ]),
+      extrude("Wedge_2", regionsOf("Wedge_1"), "5 mm", "NEW"),
+    ];
+    const corners =
+      'qAdjacent(qCapEntity(makeId("Wedge_2"), CapType.END, EntityType.FACE), AdjacencyType.VERTEX, EntityType.VERTEX)';
+    expect(last(...wedge, plane("THREE_POINT", corners))).toMatch(/pick 1 finds 3 vertices/);
+    // One pick for each side says which way it faces: from it, the disc goes one way or the other.
+    const discFrom = (...picked: string[]) => {
+      const result = replay([
+        ...block,
+        middle(...picked),
+        sketch("Disc_1", made("DUMMY", "FACE", "Mid_1/planeOp"), [circle("disc", [0, 0], 2)]),
+        extrude("Disc_2", regionsOf("Disc_1"), "30 mm", "NEW"),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes;
+    };
+    expect(discFrom(right, left)).toHaveLength(2);
+    expect(discFrom(left, right)).toHaveLength(2);
+  });
+
   it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {
     const body = (id: string, sketchId: string) =>
       made("SWEPT_BODY", "BODY", `${id}/opExtrude`, sides(sketchId));

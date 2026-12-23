@@ -4,6 +4,7 @@ import {
   historyOf,
   ordered,
   removeBodies,
+  flatNormal,
   imagesOf,
   mayHaveMade,
   replaceBodies,
@@ -32,11 +33,48 @@ import { distance, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { cutEach, type CutParts } from "./cuts.ts";
 import { tidied } from "./faceEdit.ts";
-import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
+import {
+  idOf,
+  kernel,
+  magnitude,
+  normalized,
+  resolve,
+  resolveFirst,
+  transient,
+  vector,
+} from "./geometryArgs.ts";
 import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdPlane } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
+
+/** std's inputs that read a flat face for the way it faces alone (its `ALLOWS_DIRECTION` filter). */
+const DIRECTIONS = new Set([
+  "directionOne",
+  "directionTwo",
+  "extrudeDirection",
+  "direction",
+  "transformDirection",
+  "pullDirectionEntity",
+  "lockDirectionQuery",
+]);
+/**
+ * Whether two flat faces face the same way, and unless only that matters, lie in one plane. A sketch
+ * on either is the same then, as std moves its origin to the middle of the world.
+ */
+function samePlane(oc: Oc, one: Entity, other: Entity, onlyDirection: boolean): boolean {
+  const [a, b] = [one, other].map(({ type, frame, shape }) => {
+    const normal = type === "FACE" && !frame ? flatNormal(oc, shape) : null;
+    if (!normal) return null;
+    const position = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true).Plane().Position();
+    return { normal, x: xyz(position.XDirection()), at: xyz(position.Location()) };
+  });
+  if (!a || !b) return false;
+  const near = (one: Vec3, other: Vec3) => one.every((v, i) => Math.abs(v - other[i]!) < 1e-9);
+  if (!near([...a.normal], [...b.normal])) return false;
+  const apart = a.normal.reduce((sum, v, i) => sum + v * (a.at[i]! - b.at[i]!), 0);
+  return onlyDirection || (near(a.x, b.x) && Math.abs(apart) < 1e-9);
+}
 
 // ------------------------------------------------------------------ attributes and properties
 
@@ -298,7 +336,9 @@ export const GEOMETRY_BUILTINS = {
    */
   evPlane: ([ctx, args], call) => {
     const { model, oc } = kernel(call, ctx);
-    const entity = resolve(call, model, oc, map(call, args, "definition").getField("face"))[0];
+    const entity = resolveFirst(call, model, oc, map(call, args, "definition").getField("face"), {
+      same: (one, other, input) => samePlane(oc, one, other, DIRECTIONS.has(input)),
+    });
     // A mate connector's body and vertex carry its coordinate system; std's `plane(cSys)`.
     if (entity?.frame)
       return stdPlane(call, entity.frame.origin, entity.frame.zAxis, entity.frame.xAxis);

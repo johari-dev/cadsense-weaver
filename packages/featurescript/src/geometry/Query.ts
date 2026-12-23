@@ -262,7 +262,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   if (!(map instanceof FsMap)) return env.fail("Expected a Query.");
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
-    const found = evaluateQuery({ ...env, pick }, map.set("replayedPick", undefined));
+    const alone = untag(map.getField("replayedAlone")) === true;
+    const picked = map.set("replayedPick", undefined).set("replayedAlone", undefined);
+    const found = evaluateQuery({ ...env, pick }, picked);
+    if (alone && found.length > 1 && !inOrder(env, picked, true))
+      return env.unsupported(tooMany(pick, found));
     env.picked?.(pick, found.length > 0);
     return found;
   }
@@ -310,18 +314,47 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   return found;
 }
 
-/** Whether the order in which a query finds things is one std promises, or it finds just one. */
-function inOrder(env: QueryEnv, query: FsValue | undefined): boolean {
+/** The labels of the feature's picks anywhere in a query (see `QueryEnv.pick`). */
+export function picksIn(query: FsValue | undefined): string[] {
+  const value = query === undefined ? undefined : untag(query);
+  if (Array.isArray(value)) return (value as FsArray).flatMap(picksIn);
+  if (!(value instanceof FsMap)) return [];
+  const label = value.getField("replayedPick");
+  return typeof label === "string" ? [label] : value.entries().flatMap(([, item]) => picksIn(item));
+}
+/** The feature and the input a pick's label names, and which of the input's picks it is. */
+export function pickedFor(pick: string) {
+  const [, feature = "", input = "", index = ""] = /^([^/]*)\/(.*) (\d+)$/.exec(pick) ?? [];
+  return { feature, input, index };
+}
+/** What to say where a pick finds several things and the feature uses one. */
+export function tooMany(pick: string, found: readonly Entity[]): string {
+  const { feature, input, index } = pickedFor(pick);
+  const kinds = new Set(found.map(({ type }) => type.toLowerCase()));
+  const kind = kinds.size === 1 ? [...kinds][0]! : "thing";
+  const many = { body: "bodies", vertex: "vertices" }[kind] ?? `${kind}s`;
+  return `Feature ${feature}, input "${input}": pick ${index} finds ${found.length} ${many} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
+}
+
+/**
+ * Whether the order in which a query finds things is one std promises, or it finds just one. A pick
+ * Onshape saved names one thing: with `pieces`, one that's in several pieces here will do. That's
+ * for where any of them gives the same, like the axis of a round edge.
+ */
+export function inOrder(env: QueryEnv, query: FsValue | undefined, pieces = false): boolean {
   if (query === undefined) return false;
   if (evaluateQuery({ ...env, pick: undefined }, query).length < 2) return true;
   const map = untag(query) as FsMap;
+  if (map.getField("savedPick") === true) return pieces;
   switch (text(map.getField("queryType"))) {
     case "UNION":
-      return (untag(map.getField("subqueries")) as FsArray).every((part) => inOrder(env, part));
+      return (untag(map.getField("subqueries")) as FsArray).every((part) =>
+        inOrder(env, part, pieces),
+      );
     case "INTERSECTION":
-      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0]);
+      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0], pieces);
     case "SUBTRACTION":
-      return inOrder(env, map.getField("query1"));
+      return inOrder(env, map.getField("query1"), pieces);
     default:
       return false;
   }

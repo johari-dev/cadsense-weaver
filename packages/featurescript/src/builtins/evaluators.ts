@@ -2,6 +2,7 @@ import { axisSense } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
+import { flatNormal } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import { faceRegion, filletRadius, insideOther, onFace, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
@@ -33,7 +34,7 @@ import {
   scaled,
   unit,
 } from "./edges.ts";
-import { kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
+import { kernel, magnitude, normalized, resolve, resolveFirst, vector } from "./geometryArgs.ts";
 import {
   length,
   lengthVector,
@@ -67,9 +68,9 @@ function first(
   field: string,
   type: EntityType,
 ): Entity {
-  const entity = resolve(call, model, oc, definition.getField(field)).find(
-    (candidate) => candidate.type === type,
-  );
+  const entity = resolveFirst(call, model, oc, definition.getField(field), {
+    fits: (candidate) => candidate.type === type,
+  });
   if (!entity) return call.fail(`${field} resolves to no ${type.toLowerCase()}.`);
   return entity;
 }
@@ -713,7 +714,16 @@ export const EVALUATOR_BUILTINS = {
   },
   evAxis: ([ctx, args], call) => {
     const input = open(call, ctx, args);
-    const entity = resolve(call, input.model, input.oc, input.definition.getField("axis"))[0];
+    const axis = input.definition.getField("axis");
+    // std: "If the query finds one entity with an axis ... Otherwise throw". Flat faces have none,
+    // however many: std's `extractDirection` then takes their normal.
+    const candidates = resolve(call, input.model, input.oc, axis);
+    if (
+      candidates.length > 1 &&
+      candidates.every((one) => one.type === "FACE" && flatNormal(input.oc, one.shape))
+    )
+      return call.fail("CANNOT_RESOLVE_AXIS: flat faces have no axis.");
+    const entity = resolveFirst(call, input.model, input.oc, axis);
     if (!entity) return call.fail("CANNOT_RESOLVE_AXIS: axis resolves to nothing.");
     // With allowSketchPoints, a sketch point's axis runs along its sketch's normal (std's Hole
     // places holes at sketch points so).
@@ -807,7 +817,7 @@ export const EVALUATOR_BUILTINS = {
   /** The radius of the fillet that made a face; faces no fillet made are BAD_GEOMETRY. */
   evFilletRadius: ([ctx, args], call) => {
     const input = open(call, ctx, args);
-    const face = resolve(call, input.model, input.oc, input.definition.getField("face"))[0];
+    const face = resolveFirst(call, input.model, input.oc, input.definition.getField("face"));
     const radius =
       face?.type === "FACE"
         ? filletRadius(
@@ -845,12 +855,18 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     // A mate connector or point body is a single vertex, and Onshape evaluates it as one.
     const vertex =
-      resolve(call, input.model, input.oc, input.definition.getField("vertex")).find(
-        (entity) =>
+      resolveFirst(call, input.model, input.oc, input.definition.getField("vertex"), {
+        fits: (entity) =>
           entity.type === "VERTEX" ||
           (entity.type === "BODY" &&
             (entity.bodyType === "MATE_CONNECTOR" || entity.bodyType === "POINT")),
-      ) ?? call.fail("vertex resolves to no vertex.");
+        same: (one, other) => {
+          const [a, b] = [one, other].map(({ shape }) =>
+            xyz(input.oc.BRep_Tool.Pnt(input.oc.TopoDS.Vertex(shape))),
+          );
+          return Math.hypot(...a!.map((v, i) => v - b![i]!)) < 1e-9;
+        },
+      }) ?? call.fail("vertex resolves to no vertex.");
     return lengthVector(call, xyz(input.oc.BRep_Tool.Pnt(input.oc.TopoDS.Vertex(vertex.shape))));
   },
   evDistance: ([ctx, args], call) => {
@@ -908,7 +924,7 @@ export const EVALUATOR_BUILTINS = {
   evFaceTangentPlanesAtEdge: ([ctx, args], call) => {
     const input = open(call, ctx, args);
     const edge = first(call, input, "edge", "EDGE");
-    const face = resolve(call, input.model, input.oc, input.definition.getField("face"))[0];
+    const face = resolveFirst(call, input.model, input.oc, input.definition.getField("face"));
     if (face?.type !== "FACE") return regenError(call, "NO_TANGENT_PLANE");
     if (reversedInFace(input.oc, face.shape, edge.shape) === null)
       return call.fail("The face isn't adjacent to the edge.");

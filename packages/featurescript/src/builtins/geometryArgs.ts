@@ -1,4 +1,11 @@
-import { evaluateQuery } from "../geometry/Query.ts";
+import {
+  evaluateQuery,
+  inOrder,
+  pickedFor,
+  picksIn,
+  tooMany,
+  type QueryEnv,
+} from "../geometry/Query.ts";
 import type { Entity } from "../geometry/Model.ts";
 import type { Vec2, Vec3 } from "../geometry/Sketch.ts";
 import type { Oc } from "../geometry/occt.ts";
@@ -53,25 +60,55 @@ export const transient = (call: BuiltinCall, entity: Entity) =>
     ["transientId", entity.id],
   ]);
 
+const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => ({
+  oc,
+  state: model.geometry,
+  fail: call.fail,
+  unsupported: call.unsupported,
+  locate: (id) => model.locate(id),
+  named: (id) => model.named(id),
+  picked: (pick, found, key = pick) => {
+    if (!model.picked(key, found))
+      // The message goes with its feature, so it leaves the feature's id out.
+      call.unsupported(
+        `The pick "${pick.slice(pick.indexOf("/") + 1)}" finds nothing in the local model, so what Onshape would make isn't known.`,
+      );
+  },
+});
 export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue): Entity[] =>
-  evaluateQuery(
-    {
-      oc,
-      state: model.geometry,
-      fail: call.fail,
-      unsupported: call.unsupported,
-      locate: (id) => model.locate(id),
-      named: (id) => model.named(id),
-      picked: (pick, found, key = pick) => {
-        if (!model.picked(key, found))
-          // The message goes with its feature, so it leaves the feature's id out.
-          call.unsupported(
-            `The pick "${pick.slice(pick.indexOf("/") + 1)}" finds nothing in the local model, so what Onshape would make isn't known.`,
-          );
-      },
-    },
-    query,
-  );
+  evaluateQuery(queryEnv(call, model, oc), query);
+
+/** How a builtin that takes one entity tells what it can use. */
+interface Taking {
+  /** Which entities it looks at; the rest are passed over. */
+  readonly fits?: (entity: Entity) => boolean;
+  /** Whether two give the same result, for the feature's input called `input`. */
+  readonly same?: (one: Entity, other: Entity, input: string) => boolean;
+}
+
+/**
+ * The first entity a query finds that `fits`, for what takes one, like a plane or an axis. Which one
+ * is first in Onshape isn't known where a feature's pick finds several, so a replay stops there,
+ * unless they all give the same.
+ */
+export function resolveFirst(
+  call: BuiltinCall,
+  model: ModelContext,
+  oc: Oc,
+  query: FsValue,
+  { fits = () => true, same = () => false }: Taking = {},
+): Entity | undefined {
+  const env = queryEnv(call, model, oc);
+  const found = evaluateQuery(env, query).filter(fits);
+  const [first, ...others] = found;
+  if (!first || others.length === 0 || !model.exact) return first;
+  const [pick] = picksIn(query);
+  if (pick === undefined || inOrder(env, query, true)) return first;
+  const { input } = pickedFor(pick);
+  return others.every((other) => same(first, other, input))
+    ? first
+    : call.unsupported(tooMany(pick, found));
+}
 
 export const idOf = (value: FsValue): readonly string[] =>
   (untag(value) as FsArray).map((part) => String(untag(part)));

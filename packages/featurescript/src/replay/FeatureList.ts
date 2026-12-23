@@ -282,8 +282,8 @@ const query = (json: QueryJson): string => {
  * A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`).
  * `input` tells it from every other pick in the list: the feature, then the input within it.
  */
-const picked = (input: string, text: string, index: number) =>
-  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}}) as Query)`;
+const picked = (input: string, text: string, index: number, alone = false) =>
+  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}${alone ? ', "replayedAlone" : true' : ""}}) as Query)`;
 
 /** A query as a feature's input holds it, for resolving one before it's in a feature. */
 export const pickText = (query: string) => picked("picked", safeQuery(query), 0);
@@ -293,6 +293,7 @@ function parameterValue(
   parameter: ParameterJson,
   owner: string,
   reference: (parameterId: string) => string | undefined = () => undefined,
+  alone = false,
 ): string {
   const input = `${owner}/${parameter.parameterId}`;
   switch (kindOf(parameter)) {
@@ -312,7 +313,7 @@ function parameterValue(
       const given = reference(parameter.parameterId);
       return given === undefined
         ? `qUnion([${(parameter.queries ?? [])
-            .map((pick, index) => picked(input, query(pick), index))
+            .map((pick, index) => picked(input, query(pick), index, alone))
             .join(", ")}])`
         : picked(input, safeQuery(given), 0);
     }
@@ -332,6 +333,12 @@ function parameterValue(
       return unreplayable(`An input of type ${kindOf(parameter)}`);
   }
 }
+/**
+ * Whether a feature reads `entities` one by one, in the order it finds them: a plane between two
+ * faces or through three points faces the way they come. Each pick may find just one then.
+ */
+const goesInOrder = (parameters: readonly ParameterJson[]) =>
+  parameters.some(({ parameterId, value }) => parameterId === "cplaneType" && value !== "OFFSET");
 const definition = (
   parameters: readonly ParameterJson[],
   owner: string,
@@ -339,7 +346,10 @@ const definition = (
   extra: readonly string[] = [],
 ) =>
   `{${[
-    ...parameters.map((p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference)}`),
+    ...parameters.map(
+      (p) =>
+        `${literal(p.parameterId)} : ${parameterValue(p, owner, reference, goesInOrder(parameters))}`,
+    ),
     ...extra,
   ].join(", ")}}`;
 
