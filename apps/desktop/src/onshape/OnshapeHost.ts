@@ -22,7 +22,6 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as OnshapeExplorer from "./explorer/OnshapeExplorer.ts";
 import * as OnshapeProfile from "./OnshapeProfile.ts";
 import {
-  endpointOf,
   isServerRead,
   limitBytes,
   MAX_REFUSAL_BYTES,
@@ -89,7 +88,7 @@ const make = Effect.gen(function* () {
   }: OnshapeProfile.SignInSession) {
     const existing = explorers.get(session);
     if (existing !== undefined) return existing;
-    const explorer = yield* OnshapeExplorer.make(session).pipe(
+    const explorer = yield* OnshapeExplorer.make(session, profile.guard).pipe(
       Scope.provide(scope),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
     );
@@ -103,24 +102,18 @@ const make = Effect.gen(function* () {
     confirm: Effect.Effect<void, OnshapeError>,
   ): Effect.Effect<OnshapeAnswer, OnshapeError> => {
     if (call.route === "apply") {
-      const endpoint = endpointOf(call);
-      // While it waited for its turn, the user or another call's answer may have changed what is allowed.
-      const beforeSending = Effect.andThen(confirm, profile.guard(endpoint, Effect.void));
-      return profile
-        .guard(
-          endpoint,
-          Effect.flatMap(explorerIn(current), (explorer) => explorer.call(call, beforeSending)),
-        )
-        .pipe(
-          inOwnTime,
-          Effect.map(({ body, ...answer }) => ({
-            ...answer,
-            bytes:
-              body === undefined
-                ? Stream.empty
-                : Stream.encodeText(Stream.succeed(JSON.stringify(body))),
-          })),
-        );
+      return explorerIn(current).pipe(
+        // The user may switch accounts on Onshape's page while a write waits for its turn.
+        Effect.flatMap((explorer) => explorer.call(call, confirm)),
+        inOwnTime,
+        Effect.map(({ body, ...answer }) => ({
+          ...answer,
+          bytes:
+            body === undefined
+              ? Stream.empty
+              : Stream.encodeText(Stream.succeed(JSON.stringify(body))),
+        })),
+      );
     }
     return profile.read(current.session, call);
   };

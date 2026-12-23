@@ -392,9 +392,19 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       });
     });
 
-    it("still discards and reads when one endpoint is limited without a time", () => {
+    it("lets writes and reads through again once the user has looked at Onshape", () => {
+      const limited = { error: "OnshapeBlockedError", reason: "limited" };
+      expect(withoutKeyring.applyTurns.stoppedByWrite).toEqual({
+        answers: [limited, limited, limited, limited],
+        afterLooking: [done, done],
+        landed: ["ada running", "ada again"],
+      });
+    });
+
+    it("still discards and reads when other endpoints are limited", () => {
       expect(withoutKeyring.applyTurns.limited).toEqual({
         script: { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 60 },
+        add: { error: "OnshapeBlockedError", reason: "limited", retryAfterSeconds: 1 },
         discard: answeredFor("ada"),
         read: answeredFor("ada"),
       });
@@ -413,6 +423,11 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         whileRunning: ["ada running"],
         next: done,
         landed: ["ada running", "ada next"],
+      });
+      // Onshape's answer to a write still counts when its server is gone.
+      expect(withoutKeyring.applyTurns.stoppedAfterServer).toEqual({
+        error: "OnshapeBlockedError",
+        reason: "limited",
       });
     });
   });

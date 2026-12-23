@@ -25,9 +25,9 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import { DEFAULT_PAUSE_SECONDS } from "../OnshapeGate.ts";
-import { retryAfterSeconds } from "../onshapeReads.ts";
-import { type Allowance, type ApplyCall, matchOperation } from "./allowedCalls.ts";
+import { DEFAULT_PAUSE_SECONDS, type OnshapeGate } from "../OnshapeGate.ts";
+import { endpointOf, retryAfterSeconds } from "../onshapeReads.ts";
+import { type ApplyCall, matchOperation } from "./allowedCalls.ts";
 import {
   callPageClient,
   findPageClient,
@@ -41,6 +41,9 @@ export type { ApplyCall };
 const ORIGIN = "https://cad.onshape.com";
 const EXPLORER_URL = `${ORIGIN}/glassworks/explorer/`;
 const API_VERSION = OnshapeApiVersion.literal;
+
+/** A limit on the page holds back every call that needs it, and no read. */
+const PAGE_ENDPOINT = "GET /glassworks/explorer/";
 
 const IDLE_TIME = "2 minutes";
 const LOAD_TIMEOUT = "30 seconds";
@@ -172,19 +175,18 @@ const interpret = ({
 /**
  * The page opens in `session` on the first call and closes after a short idle time. Close the scope
  * when the sign-in ends: that also answers the calls still running or waiting, and refuses new ones.
+ * `guard` alone decides, for both routes, what a block or a limit holds back and until when.
  */
-export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electron.Session) {
+export const make = Effect.fn("OnshapeExplorer.make")(function* (
+  session: Electron.Session,
+  guard: OnshapeGate["guard"],
+) {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const scope = yield* Effect.scope;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   /** There, a hidden page must not outlive the main window: it would keep the app running. */
   const quitsWithLastWindow = (yield* HostProcess.Platform) !== "darwin";
   const oneAtATime = yield* Semaphore.make(1);
-  /** Why and until when nothing is sent. */
-  const pauses = new Map<
-    Allowance,
-    { readonly reason: OnshapeBlockedError["reason"]; readonly until: number }
-  >();
 
   let sending = false;
 
@@ -333,48 +335,18 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     }
   });
 
-  const startPause = Effect.fnUntraced(function* (
-    error: OnshapeBlockedError,
-    allowance: Allowance,
-  ) {
-    const now = yield* Clock.currentTimeMillis;
-    const seconds = error.retryAfterSeconds ?? DEFAULT_PAUSE_SECONDS;
-    pauses.set(error.reason === "limited" ? allowance : "every call", {
-      reason: error.reason,
-      until: now + seconds * 1000,
-    });
-  });
-  const refuseWhilePaused = Effect.fnUntraced(function* (allowance: Allowance) {
-    const now = yield* Clock.currentTimeMillis;
-    for (const [paused, { reason, until }] of pauses) {
-      if (now >= until || (paused !== "every call" && paused !== allowance)) continue;
-      return yield* new OnshapeBlockedError({
-        reason,
-        retryAfterSeconds: Math.ceil((until - now) / 1000),
-      });
-    }
-  });
-
   const sendInPage = Effect.fnUntraced(function* (
     script: string,
-    allowance: Allowance,
+    endpoint: string,
     beforeSending: Effect.Effect<void, OnshapeError>,
   ) {
-    const current = yield* page.pipe(
-      Effect.tap(awaitClient),
-      Effect.tapErrorTag("OnshapeBlockedError", (error) => startPause(error, "every call")),
-    );
+    const current = yield* guard(PAGE_ENDPOINT, Effect.tap(page, awaitClient));
     yield* beforeSending;
     yield* refuseWhileQuitting;
     // Not a child, so a caller that gives up still holds back the next call until this one is over.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const sending = yield* Effect.forkIn(
-          send(current, script).pipe(
-            Effect.tapErrorTag("OnshapeBlockedError", (error) => startPause(error, allowance)),
-          ),
-          scope,
-        );
+        const sending = yield* Effect.forkIn(guard(endpoint, send(current, script)), scope);
         const sent = yield* restore(Fiber.await(sending)).pipe(
           Effect.onInterrupt(() => Fiber.await(sending)),
         );
@@ -393,9 +365,9 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     if (matched === null) {
       return yield* unavailable(false, `${request.method} is not allowed on this path.`);
     }
-    const { allowance, ...operation } = matched;
+    const endpoint = endpointOf(request);
     const pageCall: PageCall = {
-      ...operation,
+      ...matched,
       method: request.method,
       url: `${ORIGIN}/api/${API_VERSION}${request.path}`,
       server: `${ORIGIN}/api/${API_VERSION}`,
@@ -405,8 +377,9 @@ export const make = Effect.fn("OnshapeExplorer.make")(function* (session: Electr
     // Written out before waiting for a turn, so what is sent is what was checked.
     const script = pageScript(callPageClient, pageCall);
     return yield* Effect.gen(function* () {
-      yield* refuseWhilePaused(allowance);
-      return yield* Effect.scoped(sendInPage(script, allowance, beforeSending));
+      // Asked again when sending. This spares opening the page.
+      yield* guard(endpoint, Effect.void);
+      return yield* Effect.scoped(sendInPage(script, endpoint, beforeSending));
     }).pipe(oneAtATime.withPermit);
   });
 

@@ -128,7 +128,7 @@ describe("OnshapeExplorer", () => {
     const limited = { error: "OnshapeBlockedError", reason: "limited" };
     const blocked = { error: "OnshapeBlockedError", reason: "blocked" };
     const onlyFirst = (error: typeof limited) => ({
-      outcomes: [error, { ...error, retryAfterSeconds: 60 }],
+      outcomes: [error, error],
       sent: [],
       pageLoads: 1,
     });
@@ -138,7 +138,7 @@ describe("OnshapeExplorer", () => {
     expect(seen.challengeHangs).toEqual(onlyFirst(blocked));
     expect(seen.challengeHangsShown).toEqual({ visible: true });
     expect(seen.reloadsIntoChallenge).toEqual({
-      outcomes: [blocked, { ...blocked, retryAfterSeconds: 60 }],
+      outcomes: [blocked, blocked],
       sent: [READ],
       pageLoads: 2,
     });
@@ -223,7 +223,7 @@ describe("OnshapeExplorer", () => {
     // Out of calls altogether, which no wait ends.
     expect(seen.limitedWithoutTime).toEqual({
       first: { error: "OnshapeBlockedError", reason: "limited" },
-      second: waiting,
+      second: { error: "OnshapeBlockedError", reason: "limited" },
       sent: [ADD],
     });
   });
@@ -243,6 +243,12 @@ describe("OnshapeExplorer", () => {
     });
     expect(seen.limitedFeatureScript).toEqual(expected(`POST ${STUDIO}/featurescript`));
     expect(seen.limitedFeatureList).toEqual(expected(READ));
+    // Whichever feature it is, deleting one is the same endpoint.
+    expect(seen.limitedFeatureDelete).toEqual({
+      first: limited,
+      second: limited,
+      sent: [`DELETE ${STUDIO}/features/featureid/Fa`],
+    });
   });
 
   it("stops sending after a block or a challenge", () => {

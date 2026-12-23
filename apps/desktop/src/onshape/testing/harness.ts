@@ -1038,7 +1038,7 @@ const play = async () => {
           ...more,
         });
       /** Records which writes arrive, and as whom. With `held`, the first one waits for `release`. */
-      const receive = (held = false) => {
+      const receive = (held = false, status = 200) => {
         const landed: Array<string> = [];
         const { promise, resolve: release } = Promise.withResolvers<void>();
         site.replies.set(path, async (request, response) => {
@@ -1046,18 +1046,30 @@ const play = async () => {
           for await (const chunk of request) body += String(chunk);
           landed.push(`${site.userOf(request)} ${JSON.parse(body).name}`);
           if (held && landed.length === 1) await promise;
-          site.json(response, 200, {});
+          site.json(response, landed.length === 1 ? status : 200, {});
         });
         return { landed, release };
       };
       /** One write is on its way, and another waits behind it. */
-      const inLine = async () => {
-        const { landed, release } = receive(true);
+      const inLine = async (status?: number) => {
+        const { landed, release } = receive(true, status);
         const running = write("running").catch(() => "disconnected");
         await until("the write", () => landed.length === 1);
         const waiting = write("waiting").catch(() => "disconnected");
         await sleep(300);
         return { landed, release, running, waiting };
+      };
+      const discard = () =>
+        write("", {
+          method: "DELETE",
+          path: `/documents/d/${DID}/workspaces/${WID}`,
+          body: undefined,
+        });
+      /** Lets calls through again after a stop. */
+      const lookAtOnshape = async () => {
+        const opening = await openSignIn();
+        opening.window.close();
+        await opening.result;
       };
       await run(profile.signOut);
       await signIn("ada");
@@ -1085,15 +1097,17 @@ const play = async () => {
       const limited = await (async () => {
         const script = `${studio}/featurescript`;
         site.replies.set(script, (_request, response) => site.json(response, 429, {}));
-        return {
+        site.replies.set(path, (_request, response) =>
+          site.json(response, 429, {}, { "retry-after": "1" }),
+        );
+        const outcome = {
           script: await write("script", { path: script }),
-          discard: await write("", {
-            method: "DELETE",
-            path: `/documents/d/${DID}/workspaces/${WID}`,
-            body: undefined,
-          }),
+          add: await write("add"),
+          discard: await discard(),
           read: await read(MICROVERSION),
         };
+        await sleep(1_100);
+        return outcome;
       })();
 
       const tooLarge = await (async () => {
@@ -1116,7 +1130,17 @@ const play = async () => {
         return { refusal, running: await running, waiting: await waiting, landed };
       })();
 
-      // Opening Onshape lets calls through again, and makes the app confirm the account around each.
+      await lookAtOnshape();
+      const stoppedByWrite = await (async () => {
+        const { landed, release, running, waiting } = await inLine(402);
+        release();
+        const answers = [await running, await waiting, await read(MICROVERSION), await discard()];
+        await lookAtOnshape();
+        const afterLooking = [await write("again"), await discard()];
+        return { answers, afterLooking, landed };
+      })();
+
+      // While the page is open, the app confirms the account around each call.
       const opening = await openSignIn();
       const unconfirmed = await (async () => {
         const { landed } = receive();
@@ -1148,7 +1172,25 @@ const play = async () => {
         release();
         return { outcome, whileRunning, next: await next, landed };
       })();
-      return { together, switched, limited, tooLarge, stopped, unconfirmed, serverGone };
+
+      const stoppedAfterServer = await (async () => {
+        const { release } = await inLine(402);
+        await server.stop();
+        release();
+        server = await startServer();
+        return read(MICROVERSION);
+      })();
+      return {
+        together,
+        switched,
+        limited,
+        tooLarge,
+        stopped,
+        stoppedByWrite,
+        unconfirmed,
+        serverGone,
+        stoppedAfterServer,
+      };
     },
 
     twoChecks: async () => {

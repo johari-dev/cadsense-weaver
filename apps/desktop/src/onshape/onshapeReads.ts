@@ -42,7 +42,7 @@ export const isServerRead = ({ method, path }: ReadCall) =>
 
 /** The path without its ids, which is how Onshape counts calls. */
 export const endpointOf = ({ method, path }: OnshapeCall) =>
-  `${method} ${path.replace(/[0-9a-f]{24}/g, "*")}`;
+  `${method} ${path.replace(/[0-9a-f]{24}/g, "*").replace(/(\/featureid\/).+/, "$1*")}`;
 
 /** Fails with the contract's error, which has no room for the reason, so that goes to the log. */
 export const unavailable = (maybeSent: boolean, reason: string, cause?: unknown) =>
