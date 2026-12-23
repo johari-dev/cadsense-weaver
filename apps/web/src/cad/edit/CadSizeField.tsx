@@ -31,7 +31,9 @@ export function CadSizeField(props: {
   const messageId = useId();
   const input = useRef<HTMLInputElement>(null);
   /** The newest value on its way to the draft. A later one can follow before it arrives. */
-  const queued = useRef<string | null>(null);
+  const queued = useRef<{ readonly expression: string } | null>(null);
+  /** Set while the field warns that the size changed. Only Enter may then replace it. */
+  const warned = useRef(false);
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,8 +55,8 @@ export function CadSizeField(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
   useEffect(() => () => close(), []);
 
-  const save = async () => {
-    if (typed === null) return;
+  const save = async (by: "enter" | "blur") => {
+    if (typed === null || (warned.current && by === "blur")) return;
     if (queued.current === null && typed.text.trim() === typed.seen.trim()) {
       setTyped(null);
       setProblem(null);
@@ -71,19 +73,22 @@ export function CadSizeField(props: {
     }
     const { expression } = next;
     // Enter and leaving the field both save.
-    if (queued.current === expression) return;
+    if (queued.current?.expression === expression) return;
     if (queued.current === null && typed.seen !== size.expression) {
+      warned.current = true;
       setTyped({ ...typed, seen: size.expression });
       setProblem(
         gt`This changed to ${{ value: size.expression }} while you were typing. Press Enter to replace it.`,
       );
       return;
     }
-    const expected = queued.current ?? size.expression;
-    queued.current = expression;
+    warned.current = false;
+    const expected = queued.current?.expression ?? size.expression;
+    const mine = { expression };
+    queued.current = mine;
     const failure = await props.onSave(expression, expected);
     // A newer value is on its way, and reports for both.
-    if (queued.current !== expression) return;
+    if (queued.current !== mine) return;
     queued.current = null;
     if (failure !== null && input.current === null) return lose(failure);
     setProblem(failure);
@@ -126,8 +131,9 @@ export function CadSizeField(props: {
             autoComplete="off"
             data-saved={typed === null ? "" : undefined}
             className="field-sizing-content min-w-6 max-w-56 bg-transparent outline-none selection:bg-primary selection:text-primary-foreground"
-            onBlur={() => void save()}
+            onBlur={() => void save("blur")}
             onChange={(event) => {
+              warned.current = false;
               setTyped({ text: event.target.value, seen: typed?.seen ?? size.expression });
               setProblem(null);
             }}
@@ -138,9 +144,10 @@ export function CadSizeField(props: {
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") void save();
+              if (event.key === "Enter") void save("enter");
               else if (event.key === "Escape" && typed !== null) {
                 event.stopPropagation();
+                warned.current = false;
                 setTyped(null);
                 setProblem(null);
               }

@@ -180,6 +180,7 @@ const KEPT_VERSIONS = 4;
 export class VersionCache {
   readonly #versions = new Map<number, Promise<Features | null>>();
   readonly #steps = new Map<string, Promise<DraftStep | null>>();
+  readonly #failed = new Set<string>();
 
   async load(revision: number, read: ReadVersion): Promise<Features | null> {
     const loading = this.#versions.get(revision) ?? read(revision).catch(() => null);
@@ -195,10 +196,20 @@ export class VersionCache {
     const known = this.#steps.get(key);
     if (known) return known;
     const naming = Promise.all([this.load(from, read), this.load(to, read)]).then(
-      ([before, after]) => (before && after ? draftStep(before, after) : null),
+      ([before, after]) => {
+        if (before && after) return draftStep(before, after);
+        this.#failed.add(key);
+        return null;
+      },
     );
     this.#steps.set(key, naming);
     return naming;
+  }
+
+  /** Forgets steps that did not load. Not done at once, or a render that waits for one never ends. */
+  retryFailed() {
+    for (const key of this.#failed) this.#steps.delete(key);
+    this.#failed.clear();
   }
 
   #remember(revision: number, loading: Promise<Features | null>) {

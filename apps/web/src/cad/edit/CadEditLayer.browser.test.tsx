@@ -39,6 +39,7 @@ class StandInServer {
   readonly #versions: Array<{ features: Features; author: Author }> = [
     { features: bracket, author: "user" },
   ];
+  #historyStart = 1;
   /** Set to hold saves until the test lets them through. */
   gate: Promise<void> | null = null;
   /** Set to keep the screen behind until `deliver`, as separate reads after a save do. */
@@ -74,6 +75,7 @@ class StandInServer {
           savedAt: "2026-12-23T06:00:00.000Z",
           contentId: JSON.stringify(version.features),
         }))
+        .slice(this.#historyStart - 1)
         .toReversed(),
     };
   }
@@ -94,6 +96,12 @@ class StandInServer {
 
   get revision() {
     return this.#versions.length;
+  }
+
+  /** The history starts over, and the revision does not. */
+  sync(features: Features) {
+    this.#versions.push({ author: "user", features });
+    this.#historyStart = this.#versions.length;
   }
 
   /** A fresh page: nothing is left but what the server saved. */
@@ -167,7 +175,7 @@ class StandInViewer implements CadEditViewer {
 
 function Panel(props: {
   server: StandInServer;
-  viewer: StandInViewer;
+  viewer: StandInViewer | null;
   readOnly?: boolean;
   thread?: string;
 }) {
@@ -254,20 +262,64 @@ it("leaves an expression alone until it is retyped, and never guesses a unit", a
   await expect.element(size).toHaveValue("#thk + 15 mm");
 });
 
-it("keeps what was typed when the agent changes the same size first", async () => {
+it("replaces a size the agent changed only after Enter confirms it", async () => {
   await using panel = await open();
   await panel.viewer.clickFace([BORE]);
   const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const chat = panel.screen.getByRole("textbox", { name: "Chat" });
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
   await userEvent.fill(size, "9 mm");
   await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "12 mm")));
   await userEvent.keyboard("{Enter}");
   await expect
     .element(panel.screen.getByRole("alert"))
     .toHaveTextContent("This changed to 12 mm while you were typing. Press Enter to replace it.");
+  // Leaving the field is no answer to that, however often.
+  await chat.click();
+  await size.click();
+  await chat.click();
   await expect.element(size).toHaveValue("9 mm");
-  expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("12 mm");
+  expect(saved()).toBe("12 mm");
+  expect(panel.server.revision).toBe(2);
+  await size.click();
   await userEvent.keyboard("{Enter}");
-  await expect.poll(() => expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+  await expect.poll(saved).toBe("9 mm");
+});
+
+it("keeps a refusal on screen when an earlier edit finishes after it", async () => {
+  await using panel = await open();
+  await panel.viewer.clickFace([BORE]);
+  panel.server.late = true;
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => panel.server.revision).toBe(2);
+  panel.server.save("agent", change(panel.server.features, BASE, "depth", "14 mm"));
+  await panel.screen.getByRole("button", { name: "Suppress Bore" }).click();
+  const refusal = panel.screen.getByText(
+    "The draft just changed somewhere else. Check it, then try again.",
+  );
+  await expect.element(refusal).toBeVisible();
+  await act(() => panel.server.deliver("draft", "history"));
+  await expect.element(panel.screen.getByRole("button", { name: "Unsuppress Bore" })).toBeVisible();
+  await expect.element(refusal).toBeVisible();
+});
+
+it("does not restore a version from before a sync that just arrived", async () => {
+  await using panel = await open();
+  await act(() => panel.server.save("user", change(bracket, BASE, "depth", "14 mm")));
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  await panel.screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(panel.screen.getByText("Base Depth = 14 mm", { exact: true })).toBeVisible();
+  // The synced draft is on screen before its new history is.
+  panel.server.late = true;
+  const synced = change(bracket, BASE, "depth", "99 mm");
+  panel.server.sync(synced);
+  await act(() => panel.server.deliver("draft"));
+  await panel.screen.getByRole("button", { name: "Restore" }).click();
+  await act(() => panel.server.deliver("history"));
+  await expect
+    .element(panel.screen.getByText("That version is from before the last sync."))
+    .toBeVisible();
+  expect(panel.server.features).toEqual(synced);
 });
 
 it("keeps what was typed when the draft changes while it is being saved", async () => {
@@ -401,7 +453,11 @@ it("takes focus only for a click on the model", async () => {
   await screen.rerender(<Panel server={server} viewer={viewer} />);
   await expect.element(screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
   await userEvent.keyboard("25 wide");
-  await expect.element(chat).toHaveValue("make it 25 wide");
+  // The model reloads.
+  await screen.rerender(<Panel server={server} viewer={null} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await userEvent.keyboard(", then stop");
+  await expect.element(chat).toHaveValue("make it 25 wide, then stop");
   expect(server.features).toEqual(bracket);
 });
 

@@ -42,7 +42,11 @@ export const SIZE_LABELS = {
   sinkDiameter: msg("Countersink diameter"),
   tapDepth: msg("Tapped depth"),
   tapDiameter: msg("Tap drill diameter"),
+  startOffset: msg("Start offset"),
+  secondOffset: msg("Second offset"),
   thickness: msg("Thickness"),
+  thickness1: msg("Thickness 1"),
+  thickness2: msg("Thickness 2"),
   tipAngle: msg("Tip angle"),
   value: msg("Value"),
   width: msg("Width"),
@@ -74,8 +78,8 @@ const isUpTo = (end: Json) => typeof end === "string" && end.startsWith("UP_TO_"
 /** Wall thicknesses that extrude, revolve and thicken share. */
 const wallSizes = (inputs: Inputs, used: boolean): ReadonlyArray<SizeRule> => [
   ["thickness", "thickness", used && inputs.get("midplane") === true],
-  ["thickness1", "thickness", used && inputs.get("midplane") !== true],
-  ["thickness2", "thickness", used && inputs.get("midplane") !== true],
+  ["thickness1", "thickness1", used && inputs.get("midplane") !== true],
+  ["thickness2", "thickness2", used && inputs.get("midplane") !== true],
 ];
 
 /**
@@ -85,6 +89,8 @@ const wallSizes = (inputs: Inputs, used: boolean): ReadonlyArray<SizeRule> => [
  */
 const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<SizeRule>>> = {
   extrude: (inputs) => {
+    // A cut in a flat sheet metal pattern goes through it.
+    if (inputs.get("domain") === "FLAT") return [];
     const is = (id: string) => inputs.get(id) === true;
     const end = inputs.get("endBound") ?? "BLIND";
     const secondEnd = inputs.get("secondDirectionBound") ?? "BLIND";
@@ -98,7 +104,7 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
       ["secondDirectionDepth", "secondDepth", second && secondEnd === "BLIND"],
       [
         "secondDirectionOffsetDistance",
-        "offset",
+        "secondOffset",
         second && isUpTo(secondEnd) && is("hasSecondDirectionOffset"),
       ],
       [
@@ -107,11 +113,11 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
         solid &&
           second &&
           is("hasSecondDirectionDraft") &&
-          is("secondDirectionOppositeDirection") !== is("oppositeDirection"),
+          (inputs.get("secondDirectionOppositeDirection") !== false) !== is("oppositeDirection"),
       ],
       [
         "startOffsetDistance",
-        "offset",
+        "startOffset",
         is("startOffset") && (inputs.get("startOffsetBound") ?? "BLIND") === "BLIND",
       ],
       ...wallSizes(inputs, inputs.get("bodyType") === "THIN"),
@@ -127,7 +133,7 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
       ["angle", "angle", partial && blind],
       ["endBoundOffset", "offset", partial && !blind && is("endBoundHasOffset")],
       ["angleBack", "secondAngle", start && blindStart],
-      ["startBoundOffset", "offset", start && !blindStart && is("startBoundHasOffset")],
+      ["startBoundOffset", "startOffset", start && !blindStart && is("startBoundHasOffset")],
       ...wallSizes(inputs, inputs.get("bodyType") === "THIN"),
     ];
   },
@@ -215,7 +221,7 @@ const SIZE_RULES: Readonly<Record<string, (inputs: Inputs) => ReadonlyArray<Size
           ["lengthValue", "value", inputs.get("variableType") === "LENGTH"],
           ["angleValue", "value", inputs.get("variableType") === "ANGLE"],
           ["numberValue", "value", inputs.get("variableType") === "NUMBER"],
-          ["anyValue", "value", inputs.get("variableType") === "ANY"],
+          ["anyValue", "value", (inputs.get("variableType") ?? "ANY") === "ANY"],
         ]
       : [],
 };
@@ -319,8 +325,13 @@ export const setSize = (
 };
 
 const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
+const UNIT = String.raw`(?:mm|cm|m|in|ft|yd|mil|deg|rad|(?:milli|centi)?meter|inch|foot|yard|degree|radian)`;
 const BARE_NUMBER = new RegExp(`^${NUMBER}$`, "i");
-const NUMBER_WITH_UNIT = new RegExp(String.raw`^${NUMBER}\s*\*?\s*([a-z]+)$`, "i");
+const NUMBER_WITH_UNIT = new RegExp(String.raw`^${NUMBER}\s*\*?\s*(${UNIT})$`, "i");
+/** Arithmetic without a unit or a variable, such as `3/8`. */
+const BARE_ARITHMETIC = /^[\d.\s+\-*/()]*\d[\d.\s+\-*/()]*$/;
+/** Many languages write 2.5 as `2,5`, which an expression cannot mean in any other way. */
+const DECIMAL_COMMA = new RegExp(String.raw`^([-+]?\d+),(\d+\s*(?:\*?\s*${UNIT})?)$`, "i");
 
 /** How much of `expression` is a leading number, or all of it when it is not a number with a unit. */
 export const numberLength = (expression: string): number =>
@@ -328,36 +339,32 @@ export const numberLength = (expression: string): number =>
     ? (new RegExp(`^${NUMBER}`, "i").exec(expression)?.[0].length ?? expression.length)
     : expression.length;
 
-/** Known inputs that take a plain number. Every other known size needs a unit. */
-const UNITLESS = new Set([
-  "instanceCount",
-  "instanceCountTwo",
-  "numberValue",
-  "anyValue",
-  "rho",
-  "magnitude",
-]);
+/** Known inputs that take a plain number. */
+const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "rho", "magnitude"]);
 
 /**
- * What to save for the text typed over `size`. A bare number takes the unit it replaces. Anything
- * else is kept exactly as typed, because only Onshape evaluates expressions.
+ * What to save for the text typed over `size`. A number, or arithmetic such as `3/8`, takes the unit
+ * it replaces. Anything else is kept exactly as typed, because only Onshape evaluates expressions.
  */
 export const typedExpression = (
   typed: string,
   size: FeatureSize,
 ): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" } => {
-  const expression = typed.trim();
+  const expression = typed.trim().replace(DECIMAL_COMMA, "$1.$2");
+  const old = size.expression.trim();
   if (expression === "") return { problem: "empty" };
-  if (
-    !BARE_NUMBER.test(expression) ||
-    BARE_NUMBER.test(size.expression.trim()) ||
-    UNITLESS.has(size.parameterId)
-  ) {
-    return { expression };
+  if (!BARE_ARITHMETIC.test(expression) && !BARE_NUMBER.test(expression)) return { expression };
+  if (UNITLESS.has(size.parameterId) || BARE_NUMBER.test(old)) return { expression };
+  const unit = NUMBER_WITH_UNIT.exec(old)?.[1];
+  if (unit !== undefined) {
+    return {
+      expression: `${BARE_NUMBER.test(expression) ? expression : `(${expression})`} ${unit}`,
+    };
   }
-  const unit = NUMBER_WITH_UNIT.exec(size.expression.trim())?.[1];
-  if (unit !== undefined) return { expression: `${expression} ${unit}` };
-  return size.label === null ? { expression } : { problem: "needs-unit" };
+  // Nobody can say whether an unknown input, or a variable of any type, is a length.
+  return size.label === null || size.parameterId === "anyValue"
+    ? { expression }
+    : { problem: "needs-unit" };
 };
 
 const variableName = (feature: OnshapeFeature) => {

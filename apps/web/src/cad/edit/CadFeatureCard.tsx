@@ -136,7 +136,9 @@ export function CadFeatureCard(props: CardProps) {
         <ToggleGroup
           aria-label={gt`Show`}
           onValueChange={([next]) => {
-            if (next !== undefined) setTab(next as Tab);
+            if (next === undefined) return;
+            props.versions.retryFailed();
+            setTab(next as Tab);
           }}
           value={[tab]}
         >
@@ -282,6 +284,8 @@ function Versions(props: CardProps) {
     <ol className="py-1">
       {history.map((version, index) => {
         const before = history[index + 1];
+        // Old versions are dropped from just above the synced one, whoever made them.
+        const isTrimmed = before !== undefined && version.revision - before.revision > 1;
         return (
           <li
             key={version.revision}
@@ -297,6 +301,8 @@ function Versions(props: CardProps) {
               <div className="truncate">
                 {before === undefined ? (
                   <T>Synced from Onshape</T>
+                ) : isTrimmed ? (
+                  <T>Earlier edits</T>
                 ) : (
                   <Suspense fallback={<T>Loading</T>}>
                     <CadStepName
@@ -307,7 +313,7 @@ function Versions(props: CardProps) {
                 )}
               </div>
               <div className="truncate text-2xs text-muted-foreground">
-                {before === undefined ? null : `${authors[version.author]} · `}
+                {before === undefined || isTrimmed ? null : `${authors[version.author]} · `}
                 <RelativeTime timestamp={version.savedAt} />
               </div>
             </div>

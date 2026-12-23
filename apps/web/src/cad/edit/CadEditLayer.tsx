@@ -100,6 +100,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [lastSelection, setSelection] = useState<Selection | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  if (readOnly && deleting !== null) setDeleting(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each saved draft to the queue of edits waiting for it
   useEffect(() => writer.show({ draft, history }), [writer, draft, history]);
@@ -121,7 +122,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
-  useEffect(() => viewer?.onSelect((pick) => onPick(pick)), [viewer]);
+  useEffect(() => {
+    const stop = viewer?.onSelect((pick) => onPick(pick));
+    return () => {
+      stop?.();
+      // The pick belongs to the model that is going away.
+      setSelection((last) => (last?.from === "model" ? null : last));
+    };
+  }, [viewer]);
 
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
@@ -138,7 +146,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     );
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
-    setNotice(await edit(...input));
+    const problem = await edit(...input);
+    // An earlier edit can finish after a later one was refused.
+    if (problem !== null) setNotice(problem);
   };
   // A toast, because the field is gone and maybe this whole layer with it.
   const reportLost = (problem: string) =>
@@ -202,6 +212,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       async (shown) => {
         const revision = choose(shown.history);
         if (revision === null) return [];
+        // A sync starts the history over, and the version chosen before it would undo that sync.
+        const isKept = shown.history.some((version) => version.revision === revision);
+        if (!isKept) return { problem: gt`That version is from before the last sync.` };
         const features = await versions.load(revision, readVersion);
         if (features === null) return { problem: gt`That version could not be loaded. Try again.` };
         return draftOperations(shown.draft.workingFeatures, features);
@@ -428,7 +441,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       </div>
 
       <DeleteDialog
-        deleting={readOnly ? null : deleting}
+        deleting={deleting}
         onClose={() => setDeleting(null)}
         onConfirm={(accepted) => deleteFeature(accepted.feature, accepted)}
       />

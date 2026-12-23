@@ -121,6 +121,21 @@ describe("sizes", () => {
     expect(typed(bore, " 9.5 ")).toEqual({ expression: "9.5 mm" });
     expect(typed(bore, "#width / 10")).toEqual({ expression: "#width / 10" });
     expect(typed(bore, "0.25 in")).toEqual({ expression: "0.25 in" });
+    expect(typed(bore, "3/8")).toEqual({ expression: "(3/8) mm" });
+    expect(typed(bore, "10 + 2")).toEqual({ expression: "(10 + 2) mm" });
+    expect(typed(bore, "2,5")).toEqual({ expression: "2.5 mm" });
+    expect(typed(bore, "2,5 in")).toEqual({ expression: "2.5 in" });
+    expect(typed(bore, "max(1 mm, #thk)")).toEqual({ expression: "max(1 mm, #thk)" });
+    const variable = (parameterId: string, expression: string) => ({
+      key: parameterId,
+      label: "value" as const,
+      parameterId,
+      expression,
+    });
+    expect(typedExpression("1.25", variable("anyValue", "0.25 in"))).toEqual({
+      expression: "1.25 in",
+    });
+    expect(typedExpression("7", variable("numberValue", "2*PI"))).toEqual({ expression: "7" });
     expect(typed(bore, "  ")).toEqual({ problem: "empty" });
     expect(typed(named(bracket, "Base"), "12")).toEqual({ problem: "needs-unit" });
     const count = sizesOf(named(bracket, "Drill pattern")).sizes[1]!;
