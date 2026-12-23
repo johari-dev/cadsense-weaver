@@ -5,6 +5,7 @@ import {
   type CadModelFile,
   type CadReadModelInput,
   CadRequestError,
+  OnshapeElementId,
   ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -179,7 +180,7 @@ it("says a model is live only while that model is on screen", async () => {
   await using app = await openApp("cad-live");
   const told: Array<string> = [];
   using _slot = listen(({ revision }, phase) => {
-    const what = `${revision === SYNCED ? "old" : "new"} revision: ${phase}`;
+    const what = `${revision.endsWith(SYNCED) ? "old" : "new"} revision: ${phase}`;
     told.push(phase === "live" ? `${what} ${seen()}` : what);
   });
   app.models.set("cad-live", "red");
@@ -191,6 +192,19 @@ it("says a model is live only while that model is on screen", async () => {
   expect(new Set(told.filter((line) => line.includes("live")))).toEqual(
     new Set(["old revision: live red", "new revision: live green"]),
   );
+});
+
+it("shows the model of another part studio in the same document", async () => {
+  await using app = await openApp("cad-live");
+  app.models.set("cad-live", "red");
+  await app.show();
+  await vi.waitFor(() => expect(onScreen()).toBe("cad-live, red"), SLOW);
+  app.models.set("cad-live", "green");
+  // All part studios of a document share its microversion.
+  const draft = draftOf([], 2);
+  const source = { ...draft.manifest.source, elementId: OnshapeElementId.make("9".repeat(24)) };
+  await act(() => app.cad.set({ draft: { ...draft, manifest: { ...draft.manifest, source } } }));
+  await vi.waitFor(() => expect(onScreen()).toBe("cad-live, green"), SLOW);
 });
 
 it("shows a thread's text and its model's picture in the same frame", async () => {
