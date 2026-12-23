@@ -16,6 +16,10 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadLocalFeature,
+  type CadLocalRebuild,
+  type CadLocalResult,
+  CadNotAvailableError,
   type CadOperation,
   type CadReadDraftVersionInput,
   CadRequestError,
@@ -141,6 +145,44 @@ export const problem = (fields: Partial<CadFeatureProblem> = {}): CadFeatureProb
   ...fields,
 });
 
+/** A finished rebuild on this computer. Name a feature to have it stop there. */
+export const rebuiltHere = (
+  draftRevision: number,
+  stopsAt: string | null = null,
+  fields: Partial<CadLocalResult> = {},
+): CadLocalResult => {
+  const features = applyOperations(BASE, CHANGES);
+  const end = features.findIndex(({ featureId }) => featureId === stopsAt);
+  const isMissing = (index: number) => end !== -1 && index >= end;
+  const changed = new Set<string>(
+    CHANGES.flatMap((change) => ("feature" in change ? [change.feature.featureId] : [])),
+  );
+  return {
+    draftRevision,
+    features: features.map(({ featureId }, index): CadLocalFeature => ({
+      featureId,
+      status: isMissing(index) ? "NOT_BUILT" : "OK",
+      message: null,
+      parameterId: null,
+    })),
+    stop:
+      stopsAt === null
+        ? null
+        : {
+            featureId: OnshapeFeatureId.make(stopsAt),
+            reason: "not-supported",
+            message: "This computer cannot build a tapped hole yet.",
+          },
+    leftOut: features.flatMap(({ featureId, name }, index) =>
+      isMissing(index) && changed.has(featureId)
+        ? [{ featureId, name, change: featureId === "hole-4" ? "added" : "edited" } as const]
+        : [],
+    ),
+    hasModel: true,
+    ...fields,
+  };
+};
+
 const versionOf = (draft: CadDraft, undoTo: number | null): CadDraftVersion => ({
   revision: draft.revision,
   author: "user",
@@ -156,6 +198,8 @@ export interface CadWorld {
   readonly draft: CadDraft | null;
   readonly syncing: boolean;
   readonly batch: CadBatch | null;
+  /** What this computer made of the draft. Null on a server that cannot rebuild one. */
+  readonly rebuild: CadLocalRebuild | null;
 }
 
 type OnshapeWork =
@@ -184,6 +228,7 @@ const EMPTY: CadWorld = {
   draft: null,
   syncing: false,
   batch: null,
+  rebuild: null,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -211,6 +256,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
     answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
+    answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
+      pick(({ rebuild }) => rebuild).pipe(
+        Stream.mapEffect((rebuild) =>
+          rebuild === null ? Effect.fail(new CadNotAvailableError()) : Effect.succeed(rebuild),
+        ),
+      ),
+    ),
     answerRpc(CAD_WS_METHODS.readDraft, () =>
       Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
     ),

@@ -9,9 +9,12 @@ export function CadContextChip(props: {
   readonly record: CadContextRecord;
   readonly copyMarkdown?: string;
 }) {
-  const { label, features, faceIds, edgeIds, leftOut } = props.record;
+  const { label, features, faceIds, edgeIds, leftOut, localShape } = props.record;
   const gt = useGT();
-  const picked = gt`Faces: ${{ faces: faceIds.length }}, edges: ${{ edges: edgeIds.length }}`;
+  const picked =
+    localShape === undefined
+      ? gt`Faces: ${{ faces: faceIds.length }}, edges: ${{ edges: edgeIds.length }}`
+      : gt`On this computer, not checked by Onshape`;
   return (
     <ContextChipShell
       aria-label={gt`CAD selection, ${{ label }}`}

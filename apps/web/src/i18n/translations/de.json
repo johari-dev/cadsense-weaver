@@ -4190,6 +4190,63 @@
   "2641e96ead74fb75": "Synchronisiert",
   "92d7e58218ba8458": "Auf dem temporären Branch",
   "d4e5d648a4dd8fae": "Stand der letzten Synchronisierung",
+  "5ce0a9e744bc0d05": "Formen",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Haupt",
+  "2924c027ab8ca81d": "Haupt, von Onshape",
+  "b33170f529f000d0": "Dieser Computer",
+  "22f257d19888e1d5": "Jetzt",
+  "37b39a68244cb4ed": "Jetzt, von diesem Computer",
+  "289cfba8e660964f": "Ohne deine neuesten Änderungen",
+  "3d08eca2d7d43f67": "Unvollständig",
+  "419f0d628cf40808": "Branch",
+  "cd57cd90108802af": "Branch, von Onshape",
+  "2d185cc11c991d67": "Formen anzeigen",
+  "970d874e015d16d4": "Formen ausblenden",
+  "e3ab2e2511c53475": "Wird gesendet",
+  "851798a4c85015c2": "Wird geprüft",
+  "47ec6adb824e5a49": "Unklar",
+  "d9fb5f81e4193e31": "Nicht gesendet",
+  "ef196b88665d0acc": "Die Form mit deinen Änderungen wird aufgebaut",
+  "5522011431d59715": "Kein Volumenkörper zum Anzeigen",
+  "44c7316361d0f52c": "Dein Entwurf enthält keinen Volumenkörper, deshalb gibt es keine Form mit deinen Änderungen.",
+  "e3322339261f2414": [
+    "Deine Änderungen, die nicht angezeigt werden: ",
+    ["names"],
+    " und ",
+    ["count"],
+    " weitere."
+  ],
+  "b9cbc6a994f1468b": ["Deine Änderungen, die nicht angezeigt werden: ", ["names"], "."],
+  "edd8f3260c329af3": "Onshape kann vielleicht trotzdem aufbauen, was hier fehlt.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feature kann hier nicht angezeigt werden"],
+        "other": [["count"], " Features können hier nicht angezeigt werden"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "Dieser Computer kann deine Änderungen nicht anzeigen",
+  "5d9e5761a8da788b": "Ohne deine Änderungen",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feature nicht angezeigt"],
+        "other": [["count"], " Features nicht angezeigt"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "Auf dem temporären Branch",
+  "2e1718311bb9aea9": "Nicht von Onshape geprüft",
+  "0774304ed5b088ed": "Stand der letzten Synchronisierung",
+  "e217dbc4deaaabfe": "Formen",
+  "367a5ea266971759": "Auf diesem Computer",
+  "6b44e6302dbc5271": "Von Onshape",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
   "93907bfdcd618aba": "Entwurf durch den Stand in Onshape ersetzen?",
@@ -7521,6 +7578,7 @@
     " möglicherweise nicht. Drücke die Eingabetaste, um es trotzdem zu speichern."
   ],
   "63613a091a55e2c2": ["Flächen: ", ["faces"], ", Kanten: ", ["edges"]],
+  "897fe02ebc799aa1": "Auf diesem Computer, nicht von Onshape geprüft",
   "86396432ecc049a1": ["CAD-Auswahl, ", ["label"]],
   "57faa420cdd886d2": [["count"], " weitere ausgelassen"],
   "e82fc266117d7a3c": "Zeichne um einen Teil des Modells.",
@@ -7528,6 +7586,7 @@
   "6062abc8cfbbfce1": "Bereich wird geprüft",
   "31b63608686316e5": "Dieser Bereich konnte nicht gelesen werden. Zeichne ihn noch einmal.",
   "238f1adf78fffe0b": "Hier ist nichts. Zeichne um einen Teil des Modells.",
+  "a00fc679fdb5331f": "Dieses Werkzeug braucht eine Form von Onshape. Wähle in der Reihe der Formen „Haupt“, um es zu verwenden.",
   "2119d95acf97a4ee": "Wenn im Chatfeld eine Frage offen ist, beantworte sie zuerst. Versuche es sonst noch einmal.",
   "f4cf3266f32f703b": "Dazu fragen",
   "50379224b3ec6447": "Zum umrandeten Bereich fragen",
@@ -7535,6 +7594,10 @@
   "5f35021e1c9329ed": "Was soll sich hier ändern?",
   "73d3bd417103914d": "Bereich umranden und dazu fragen",
   "2c6d90db4a0cd599": "Kante",
+  "c2412deb990b9f1f": "Die angezeigte Form ist vielleicht älter als deine neuesten Änderungen.",
+  "0f566e6ac5f4978e": "Dieser Computer kann diese Änderung nicht anzeigen. Onshape hat sie noch nicht geprüft.",
+  "61de1d716de36d86": "Dieser Computer kann dieses Feature nicht anzeigen.",
+  "4fe6c79e85ce94cb": "Dieses Feature konnte auf diesem Computer nicht aufgebaut werden.",
   "fb467e9bb0361669": ["Das neue Feature wurde nicht gespeichert. ", ["reason"]],
   "fa13284ae5a66891": "Umrandeter Bereich",
   "6bcf2e97107cda93": "Kante",

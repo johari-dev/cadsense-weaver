@@ -4151,6 +4151,57 @@
   "2641e96ead74fb75": "Synkroniserad",
   "92d7e58218ba8458": "På den tillfälliga grenen",
   "d4e5d648a4dd8fae": "Som vid senaste synkroniseringen",
+  "5ce0a9e744bc0d05": "Former",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Huvud",
+  "2924c027ab8ca81d": "Huvud, från Onshape",
+  "b33170f529f000d0": "Den här datorn",
+  "22f257d19888e1d5": "Nu",
+  "37b39a68244cb4ed": "Nu, från den här datorn",
+  "289cfba8e660964f": "Utan dina senaste ändringar",
+  "3d08eca2d7d43f67": "Ofullständig",
+  "419f0d628cf40808": "Gren",
+  "cd57cd90108802af": "Gren, från Onshape",
+  "2d185cc11c991d67": "Visa former",
+  "970d874e015d16d4": "Dölj former",
+  "e3ab2e2511c53475": "Skickar",
+  "851798a4c85015c2": "Kontrollerar",
+  "47ec6adb824e5a49": "Okänt",
+  "d9fb5f81e4193e31": "Inte skickat",
+  "ef196b88665d0acc": "Bygger formen med dina ändringar",
+  "5522011431d59715": "Ingen solid att visa",
+  "44c7316361d0f52c": "Ditt utkast har ingen solid del, så det finns ingen form med dina ändringar.",
+  "e3322339261f2414": ["Dina ändringar som inte visas: ", ["names"], " och ", ["count"], " till."],
+  "b9cbc6a994f1468b": ["Dina ändringar som inte visas: ", ["names"], "."],
+  "edd8f3260c329af3": "Onshape kan kanske ändå bygga det som saknas här.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " funktion kan inte visas här"],
+        "other": [["count"], " funktioner kan inte visas här"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "Den här datorn kan inte visa dina ändringar",
+  "5d9e5761a8da788b": "Utan dina ändringar",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " funktion visas inte"],
+        "other": [["count"], " funktioner visas inte"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "På den tillfälliga grenen",
+  "2e1718311bb9aea9": "Inte kontrollerad av Onshape",
+  "0774304ed5b088ed": "Som vid senaste synkroniseringen",
+  "e217dbc4deaaabfe": "Former",
+  "367a5ea266971759": "På den här datorn",
+  "6b44e6302dbc5271": "Från Onshape",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
   "93907bfdcd618aba": "Ersätta ditt utkast med det som finns i Onshape?",
@@ -7463,6 +7514,7 @@
     ". Tryck på Retur för att spara ändå."
   ],
   "63613a091a55e2c2": ["Ytor: ", ["faces"], ", kanter: ", ["edges"]],
+  "897fe02ebc799aa1": "På den här datorn, inte kontrollerad av Onshape",
   "86396432ecc049a1": ["CAD-markering, ", ["label"]],
   "57faa420cdd886d2": [["count"], " till utelämnade"],
   "e82fc266117d7a3c": "Rita runt en del av modellen.",
@@ -7470,6 +7522,7 @@
   "6062abc8cfbbfce1": "Söker i området",
   "31b63608686316e5": "Det gick inte att läsa området. Rita det igen.",
   "238f1adf78fffe0b": "Inget här. Rita runt en del av modellen.",
+  "a00fc679fdb5331f": "Det här verktyget behöver en form från Onshape. Välj Huvud i raden med former för att använda det.",
   "2119d95acf97a4ee": "Om chattrutan ställer en fråga, svara på den först. Försök annars igen.",
   "f4cf3266f32f703b": "Fråga om detta",
   "50379224b3ec6447": "Fråga om det inringade området",
@@ -7477,6 +7530,10 @@
   "5f35021e1c9329ed": "Vad ska ändras här?",
   "73d3bd417103914d": "Ringa in ett område att fråga om",
   "2c6d90db4a0cd599": "Kant",
+  "c2412deb990b9f1f": "Formen på skärmen kan vara från före dina senaste ändringar.",
+  "0f566e6ac5f4978e": "Den här datorn kan inte visa ändringen. Onshape har inte kontrollerat den ännu.",
+  "61de1d716de36d86": "Den här datorn kan inte visa funktionen.",
+  "4fe6c79e85ce94cb": "Den här funktionen kunde inte byggas på den här datorn.",
   "fb467e9bb0361669": ["Den nya funktionen sparades inte. ", ["reason"]],
   "fa13284ae5a66891": "Inringat område",
   "6bcf2e97107cda93": "Kant",

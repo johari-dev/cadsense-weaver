@@ -1,6 +1,6 @@
 import { LRUCache } from "../../lib/lruCache";
 import type { CadCamera } from "../viewer/cadViewerTypes";
-import type { EncodeRequest } from "./encodeStill.worker";
+import type { EncodedStill, EncodeRequest } from "./encodeStill.worker";
 
 /** The last view of a thread's model, at full quality, with what it takes to show it live again. */
 export interface CadStill {
@@ -10,11 +10,19 @@ export interface CadStill {
   readonly picture: HTMLCanvasElement;
 }
 
+/** A small picture of just the model, for the row of shapes. */
+export interface CadTile {
+  readonly modelId: string;
+  readonly tile: Blob;
+}
+
 interface StoredStill {
   readonly key: string;
   readonly modelId: string;
   readonly camera: CadCamera;
   readonly image: Blob;
+  /** Missing in stills from before the row of shapes. */
+  readonly tile?: Blob;
   readonly savedAt: number;
 }
 
@@ -71,15 +79,17 @@ async function encode(picture: HTMLCanvasElement) {
   const image = await createImageBitmap(picture);
   const { worker, waiting } = getEncoder();
   const { port1, port2 } = new MessageChannel();
-  return new Promise<Blob | null>((resolve) => {
-    const finish = (encoded: Blob | null) => {
+  return new Promise<EncodedStill | null>((resolve) => {
+    const finish = (encoded: EncodedStill | null) => {
       waiting.delete(giveUp);
       port1.close();
       resolve(encoded);
     };
     const giveUp = () => finish(null);
     waiting.add(giveUp);
-    port1.addEventListener("message", ({ data }: MessageEvent<Blob | null>) => finish(data));
+    port1.addEventListener("message", ({ data }: MessageEvent<EncodedStill | null>) =>
+      finish(data),
+    );
     port1.start();
     worker.postMessage({ image, answer: port2 } satisfies EncodeRequest, [image, port2]);
   });
@@ -93,6 +103,9 @@ const decodedBytes = ({ picture }: CadStill) => picture.width * picture.height *
  */
 export function createCadStills() {
   const memory = new LRUCache<CadStill>(Number.POSITIVE_INFINITY, MEMORY_LIMIT_BYTES);
+  /** All of them, because one is a few kilobytes. */
+  const tiles = new Map<string, CadTile>();
+  const watchers = new Map<string, Set<() => void>>();
   let database: Promise<IDBDatabase> | undefined;
   const connect = async () => {
     const connection = await openDatabase();
@@ -110,6 +123,9 @@ export function createCadStills() {
       console.warn("CAD stills are unavailable.", error);
       return undefined;
     });
+
+  const read = (key: string) =>
+    attempt(store("readonly").then((stills) => settled<StoredStill | undefined>(stills.get(key))));
 
   const restore = async (stored: StoredStill) => {
     const still: CadStill = {
@@ -146,10 +162,18 @@ export function createCadStills() {
     get: async (key: string): Promise<CadStill | null> => {
       const recent = memory.get(key);
       if (recent) return recent;
-      const stored = await attempt(
-        store("readonly").then((stills) => settled<StoredStill | undefined>(stills.get(key))),
-      );
+      const stored = await read(key);
       return stored ? ((await attempt(restore(stored))) ?? null) : null;
+    },
+
+    getTile: async (key: string): Promise<CadTile | null> => {
+      const recent = tiles.get(key);
+      if (recent) return recent;
+      const stored = await read(key);
+      // A newer one may have been made while this one was read.
+      return (
+        tiles.get(key) ?? (stored?.tile ? { modelId: stored.modelId, tile: stored.tile } : null)
+      );
     },
 
     put: async (key: string, modelId: string, camera: CadCamera, image: ImageBitmap) => {
@@ -158,7 +182,19 @@ export function createCadStills() {
       const encoded = await attempt(encode(still.picture));
       // Newer views make this one pointless to keep.
       if (!encoded || memory.get(key) !== still) return;
-      await attempt(write({ key, modelId, camera, image: encoded, savedAt: Date.now() }));
+      tiles.set(key, { modelId, tile: encoded.tile });
+      for (const report of watchers.get(key) ?? []) report();
+      await attempt(write({ key, modelId, camera, ...encoded, savedAt: Date.now() }));
+    },
+
+    /** Calls `report` after each new tile for this key, until the returned function is called. */
+    watch: (key: string, report: () => void) => {
+      const reports = watchers.get(key) ?? new Set();
+      watchers.set(key, reports.add(report));
+      return () => {
+        reports.delete(report);
+        if (reports.size === 0 && watchers.get(key) === reports) watchers.delete(key);
+      };
     },
 
     /** Brings the newest stills into memory, so even a first visit shows one in its first frame. */
