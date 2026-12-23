@@ -271,13 +271,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const found = matches(env, map);
   const type = text(map.getField("queryType"));
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
-    // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here.
-    if (
-      idOf(map.getField("featureId") ?? map.getField("operationId")).some((part) =>
-        part.includes("."),
-      )
-    )
-      return env.unsupported("A pick by an id with a dot in it isn't read locally.");
+    // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here, and an
+    // empty id would match everything.
+    const parts = idOf(map.getField("featureId") ?? map.getField("operationId"));
+    if (parts.length === 0 || parts.some((part) => part === "" || part.includes(".")))
+      return env.unsupported("A pick by an empty id, or one with a dot in it, isn't read locally.");
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
     const id = joined(idOf(map.getField("featureId") ?? map.getField("operationId")));

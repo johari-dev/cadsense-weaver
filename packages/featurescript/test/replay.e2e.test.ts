@@ -1843,15 +1843,16 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...block, rounded("R_1", "0.5 mm", gone)]))).toMatch(
       /CAP_ENTITY of Gone_1" finds nothing/,
     );
-    // Nor may a dot hide which operation is meant.
-    expect(
-      why(
-        replay([
-          ...pocket,
-          rounded("R_1", "0.5 mm", 'qCreatedBy(makeId("Cut_2.boolean"), EntityType.EDGE)'),
-        ]),
-      ),
-    ).toMatch(/id with a dot/);
+    // Nor may a dot hide which operation is meant, or an empty id take everything.
+    for (const id of ["Cut_2.boolean", ""])
+      expect(
+        why(
+          replay([
+            ...pocket,
+            rounded("R_1", "0.5 mm", `qCreatedBy(makeId("${id}"), EntityType.EDGE)`),
+          ]),
+        ),
+      ).toMatch(/empty id, or one with a dot/);
   });
 
   it("stops at a pick that finds nothing, instead of building on the others", () => {
