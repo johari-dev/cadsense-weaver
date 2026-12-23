@@ -1,5 +1,9 @@
-// Maps changed files to workspace packages for scripts/check-changed.ts. Unknown
+// Maps changed files to workspace packages for scripts/check-changed.ts and CI. Unknown
 // paths affect every package; recognized packages pull in their dependents.
+//
+//   node .github/scripts/ci-changes.cjs [base]   print the CI jobs that HEAD's changes since
+//                                                base need, as key=value lines; all without one
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -83,14 +87,18 @@ function ownersOf(file, roots) {
   return extra.length > 0 ? extra : null;
 }
 
+// The CI jobs of these packages; every other package's tests share one job.
+const OWN_JOB = ["t3", "@t3tools/web"];
+
+// `files` is null for a full run.
 function decide(files, packages) {
   const all = new Set(packages.map((pkg) => pkg.name));
   const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
   let affected = new Set();
-  let everything = false;
+  let everything = files === null;
   let rust = false;
 
-  for (const file of files) {
+  for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
     const owners = ownersOf(file, roots);
     if (owners === null) {
@@ -124,10 +132,32 @@ function decide(files, packages) {
     affected: [...affected].sort(),
     outputs: {
       build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web"),
-      test: packages.some((pkg) => pkg.hasTest && has(pkg.name)),
+      test_server: has("t3"),
+      test_web: has("@t3tools/web"),
+      test_filters: packages
+        .filter((pkg) => pkg.hasTest && has(pkg.name) && !OWN_JOB.includes(pkg.name))
+        .map((pkg) => `--filter=${pkg.name}`)
+        .join(" "),
       rust: everything || rust,
     },
   };
 }
 
 module.exports = { readWorkspace, decide };
+
+if (require.main === module) {
+  const base = process.argv[2];
+  // --no-renames lists a rename as its old and new path.
+  const files = base
+    ? execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      })
+        .split("\0")
+        .filter(Boolean)
+    : null;
+  for (const [job, value] of Object.entries(decide(files, readWorkspace()).outputs)) {
+    console.log(`${job}=${value}`);
+  }
+}

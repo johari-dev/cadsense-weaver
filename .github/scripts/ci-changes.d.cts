@@ -8,13 +8,15 @@ interface WorkspacePackage {
 export function readWorkspace(): Array<WorkspacePackage>;
 
 export function decide(
-  files: ReadonlyArray<string>,
+  files: ReadonlyArray<string> | null,
   packages: ReadonlyArray<WorkspacePackage>,
 ): {
   affected: Array<string>;
   outputs: {
     build: boolean;
-    test: boolean;
+    test_server: boolean;
+    test_web: boolean;
+    test_filters: string;
     rust: boolean;
   };
 };
