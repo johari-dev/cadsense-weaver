@@ -310,6 +310,45 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   return found;
 }
 
+/** Whether the order in which a query finds things is one std promises, or it finds just one. */
+function inOrder(env: QueryEnv, query: FsValue | undefined): boolean {
+  if (query === undefined) return false;
+  if (evaluateQuery({ ...env, pick: undefined }, query).length < 2) return true;
+  const map = untag(query) as FsMap;
+  switch (text(map.getField("queryType"))) {
+    case "UNION":
+      return (untag(map.getField("subqueries")) as FsArray).every((part) => inOrder(env, part));
+    case "INTERSECTION":
+      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0]);
+    case "SUBTRACTION":
+      return inOrder(env, map.getField("query1"));
+    default:
+      return false;
+  }
+}
+
+/** How many groups `entities` form, when those that share an edge or vertex go together. */
+function groupsOf(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): number {
+  const left = new Map(entities.map(({ id, shape }) => [id, subShapes(oc, shape, by)]));
+  let groups = 0;
+  while (left.size) {
+    groups++;
+    const reached = new ShapeSet<true>(oc);
+    const [first] = left.values();
+    for (const part of first!) reached.set(part, true);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [id, parts] of left)
+        if (parts === first || parts.some((part) => reached.has(part))) {
+          for (const part of parts) reached.set(part, true);
+          left.delete(id);
+          grew = true;
+        }
+    }
+  }
+  return groups;
+}
+
 function matches(env: QueryEnv, map: FsMap): Entity[] {
   const type = text(map.getField("queryType"));
   const all = (filter: (entity: Entity) => boolean) => ordered(env.state, filter);
@@ -333,6 +372,23 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     return (creator: readonly string[]) => continues(joined(creator), from);
   };
 
+  /** What the operations that `made` names made, of the query's type. `name` is for messages. */
+  const createdBy = (made: (creator: readonly string[]) => boolean, name: string) => {
+    const wanted = (entity: Entity) => entityType === null || entity.type === entityType;
+    // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
+    const its = ({ createdBy: first, alsoCreatedBy = [] }: Entity) =>
+      [first, ...alsoCreatedBy].some(made);
+    const maybe = ({ maybeCreatedBy = [] }: Entity) => maybeCreatedBy.some(made);
+    if (env.pick === undefined)
+      // Outside a replay, the likeliest answer.
+      return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
+    if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
+      return env.unsupported(
+        `Whether Onshape counts what ${name} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
+      );
+    return all((entity) => wanted(entity) && its(entity));
+  };
+
   switch (type) {
     case "NOTHING":
       return [];
@@ -354,20 +410,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       return entity ? [entity] : [];
     }
     case "CREATED_BY": {
-      const made = madeBy("featureId");
-      const wanted = (entity: Entity) => entityType === null || entity.type === entityType;
-      // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
-      const its = ({ createdBy, alsoCreatedBy = [] }: Entity) =>
-        [createdBy, ...alsoCreatedBy].some(made);
-      const maybe = ({ maybeCreatedBy = [] }: Entity) => maybeCreatedBy.some(made);
-      if (env.pick === undefined)
-        // Outside a replay, the likeliest answer.
-        return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
-      if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
-        return env.unsupported(
-          `Whether Onshape counts what ${joined(locatedId("featureId"))} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
-        );
-      return all((entity) => wanted(entity) && its(entity));
+      return createdBy(madeBy("featureId"), joined(locatedId("featureId")));
     }
     case "SKETCH_REGION": {
       const id = joined(locatedId("featureId"));
@@ -495,6 +538,10 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "NTH_ELEMENT": {
       const results = sub();
+      if (env.pick !== undefined && !inOrder(env, map.getField("subquery")))
+        return env.unsupported(
+          "Which of these Onshape counts as the first or last isn't known: std calls the order arbitrary. Pick by direction or shape, or from a qUnion of single picks.",
+        );
       const n = Number(field(map, "n"));
       const entity = results.at(n < 0 ? results.length + n : n);
       return entity && (n >= 0 ? n < results.length : -n <= results.length) ? [entity] : [];
@@ -536,20 +583,27 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // they are adjacent to other seed entities".
       const kind = type === "EDGE_ADJACENT" ? "EDGE" : "VERTEX";
       const seeds = evaluateQuery(env, map.getField("query"));
+      const bodies = new Set(seeds.map((seed) => seed.body));
+      // OpenCascade has a vertex where a closed edge starts, which isn't one in Onshape.
+      const corners = new ShapeSet<true>(env.oc);
+      if (kind === "VERTEX")
+        for (const vertex of env.state.entities.values())
+          if (vertex.type === "VERTEX" && bodies.has(vertex.body)) corners.set(vertex.shape, true);
+      const partsOf = ({ type: of, shape }: Entity) =>
+        (of === kind ? [shape] : subShapes(env.oc, shape, kind)).filter(
+          (part) => kind === "EDGE" || corners.has(part),
+        );
       const shared = new ShapeSet<Entity[]>(env.oc);
       for (const seed of seeds)
-        for (const part of seed.type === kind ? [seed.shape] : subShapes(env.oc, seed.shape, kind))
-          shared.set(part, [...(shared.get(part) ?? []), seed]);
-      const bodies = new Set(seeds.map((seed) => seed.body));
+        for (const part of partsOf(seed)) shared.set(part, [...(shared.get(part) ?? []), seed]);
       return all(
         (entity) =>
           entity.type !== "BODY" &&
           bodies.has(entity.body) &&
           (entityType === null || entity.type === entityType) &&
           // Parts that one tool cut can hold the same edge; only a neighbour in its own part counts.
-          (entity.type === kind ? [entity.shape] : subShapes(env.oc, entity.shape, kind)).some(
-            (part) =>
-              shared.get(part)?.some((seed) => seed.body === entity.body && seed.id !== entity.id),
+          partsOf(entity).some((part) =>
+            shared.get(part)?.some((seed) => seed.body === entity.body && seed.id !== entity.id),
           ),
       );
     }
@@ -858,8 +912,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         }),
       );
     }
-    case "LOOP_EDGES":
-      return loopEdges(env, sub());
+    case "LOOP_EDGES": {
+      const seeds = sub();
+      const edges = loopEdges(env, seeds);
+      const faces = seeds.filter((seed) => seed.type === "FACE");
+      const holes = () => groupsOf(env.oc, edges, "VERTEX") > groupsOf(env.oc, faces, "EDGE");
+      if (env.pick !== undefined && faces.length && holes())
+        return env.unsupported(
+          "Whether Onshape counts the edges of a face's holes in qLoopEdges isn't known: std speaks of its outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
+        );
+      return edges;
+    }
     case "TANGENT_CONNECTED_FACES":
     case "CONVEX_CONNECTED_FACES":
     case "CONCAVE_CONNECTED_FACES": {
@@ -938,10 +1001,9 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const names = (untag(map.getField("instanceNames")) as FsArray).map((name) =>
         String(untag(name)),
       );
-      return all(
-        (entity) =>
-          (entityType === null || entity.type === entityType) &&
-          names.some((name) => continues(joined(entity.createdBy), joined([...id, name]))),
+      return createdBy(
+        (creator) => names.some((name) => continues(joined(creator), joined([...id, name]))),
+        `instance ${names.join(", ")} of ${joined(id)}`,
       );
     }
     // Closed composite parts don't exist locally, so they consume nothing.
@@ -953,7 +1015,10 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // dependencies aren't known locally.
       const found = new Map<string, Entity>();
       for (const entity of sub()) {
-        const creator = entity.type === "BODY" ? creatorOf(env.state, entity.createdBy) : undefined;
+        // What was merged into it had a profile of its own.
+        const merged = env.pick !== undefined && entity.alsoCreatedBy !== undefined;
+        const creator =
+          entity.type === "BODY" && !merged ? creatorOf(env.state, entity.createdBy) : undefined;
         const definition = untag(creator?.definition);
         if (creator?.builtin !== "opExtrude" || !(definition instanceof FsMap))
           return env.unsupported(

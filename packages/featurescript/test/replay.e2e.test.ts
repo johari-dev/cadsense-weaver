@@ -2379,6 +2379,82 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         expect(without([...fork, met], bodyOf(id)), id).toEqual([]);
     }
 
+    /** The volume once the flat faces `query` finds have moved out by a millimeter, or why not. */
+    const grown = (features: readonly FeatureJson[], query: string) => {
+      const result = replay([
+        ...features,
+        feature("Move_1", "moveFace", [
+          choice("moveFaceType", "MoveFaceType", "OFFSET"),
+          written("moveFaces", query),
+          amount("offsetDistance", "1 mm"),
+          flag("oppositeDirection", false),
+        ]),
+      ]);
+      return result.last.status === "OK" ? result.volumes[0] : why(result);
+    };
+    const facesOfFeature = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.FACE)`;
+    const top = 'qCapEntity(makeId("Block_2"), CapType.END, EntityType.FACE)';
+    const studded = [
+      ...block,
+      sketch(
+        "Stud_1",
+        made("CAP_FACE", "FACE", "Block_2/opExtrude", { ...sides("Block_1"), isStart: false }),
+        [circle("stud", [20, 10], 4)],
+      ),
+      extrude("Stud_2", regionsOf("Stud_1"), "6 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    // A round edge has no corner, so nothing meets at one: next to the top there are its four sides.
+    const cornered = `qGeometry(qAdjacent(qUnion([${top}, ${facesOfFeature("Stud_2")}]), AdjacencyType.VERTEX, EntityType.FACE), GeometryType.PLANE)`;
+    expect(grown(studded, cornered)).toBeCloseTo(42 * 22 * 10 + Math.PI * 16 * 6, 6);
+    const round = [
+      sketch("Rod_1", TOP, [circle("rod", [0, 0], 5)]),
+      extrude("Rod_2", regionsOf("Rod_1"), "10 mm", "NEW"),
+    ];
+    expect(
+      grown(round, `qAdjacent(${facesOfFeature("Rod_2")}, AdjacencyType.VERTEX, EntityType.FACE)`),
+    ).toMatch(/finds nothing/);
+
+    // The first of what comes in no particular order, unless there's only one or it's a list.
+    expect(grown(block, `qNthElement(${facesOfFeature("Block_2")}, 0)`)).toMatch(/order arbitrary/);
+    expect(grown(block, `qNthElement(${top}, 0)`)).toBeCloseTo(40 * 20 * 11, 6);
+    const bottom = top.replace("END", "START");
+    expect(grown(block, `qNthElement(qUnion([${bottom}, ${top}]), 1)`)).toBeCloseTo(
+      40 * 20 * 11,
+      6,
+    );
+
+    // The edges around a face, with a hole in it and without.
+    const around = (features: readonly FeatureJson[]) => {
+      const result = replay([...features, rounded("Round_1", "1 mm", `qLoopEdges(${top})`)]);
+      return result.last.status === "OK" ? result.volumes[0]! : why(result);
+    };
+    expect(around(block)).toBeLessThan(40 * 20 * 10);
+    expect(around(studded)).toMatch(/a face's holes/);
+
+    // Copies joined into one: a face that runs on from the first cube to the second is both's.
+    const cubes = [
+      rectangle("Cube_1", TOP, [0, 0], [10, 10]),
+      extrude("Cube_2", regionsOf("Cube_1"), "10 mm", "NEW"),
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", bodyOf("Cube_2")),
+        written("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+        amount("distance", "6 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+      ]),
+      join("Join_1", "Cube_2", "Row_1"),
+    ];
+    const copy = grown(cubes, 'qPatternInstances(makeId("Row_1"), "1", EntityType.FACE)');
+    expect(copy).toBe(grown(cubes, facesOfFeature("Row_1")));
+    // All but the first cube's own end move: 17 long, 12 wide and 12 high.
+    expect(copy).toBeCloseTo(17 * 12 * 12, 6);
+
     // A flat tip that reaches past the block by a hundredth of a millimeter isn't inside its bottom.
     const tip = (reach: number) =>
       replay([
