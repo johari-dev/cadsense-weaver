@@ -30,6 +30,7 @@
         "src/claude-history-worker.ts!",
         "src/cad-model-worker.ts!",
         "scripts/cli.ts",
+        "src/cad/testing/onshapeBridgeServer.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "src/provider/testFixtures/*.mjs",
@@ -52,6 +53,8 @@
         "src/preload.ts!",
         "src/preview-guest-preload.ts!",
         "src/preview-pip-preload.ts!",
+        // Its tests run this in a real Electron.
+        "src/onshape/testing/harness.ts",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.

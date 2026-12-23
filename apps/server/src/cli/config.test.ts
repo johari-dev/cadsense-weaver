@@ -329,6 +329,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         resourceMonitorPath: undefined,
         desktopBrowserControlFd: undefined,
         desktopBrowserFd: undefined,
+        desktopOnshapeControlFd: undefined,
+        desktopOnshapeFd: undefined,
         desktopTelemetryControlFd: undefined,
         desktopTelemetryFd: undefined,
       });

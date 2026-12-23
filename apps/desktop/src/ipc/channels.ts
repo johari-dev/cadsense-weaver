@@ -67,4 +67,7 @@ export const PREVIEW_FIND_RESULT_CHANNEL = "desktop:preview-find-result";
 export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
 export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";
 
+export const OPEN_ONSHAPE_SIGN_IN_CHANNEL = "desktop:open-onshape-sign-in";
+export const SIGN_OUT_OF_ONSHAPE_CHANNEL = "desktop:sign-out-of-onshape";
+
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";

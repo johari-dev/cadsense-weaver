@@ -368,6 +368,13 @@ export interface DesktopBridge {
     threadPopoutName?: string,
   ) => () => void;
   getWindowZoomFactor: () => number;
+  /**
+   * Opens Onshape's own sign-in page, or focuses it when it is open. Settles when it closes: true
+   * when the user is signed in by then. Rejects only when the page's window cannot open.
+   */
+  openOnshapeSignIn: () => Promise<boolean>;
+  /** Clears the Onshape browser profile and the saved sign-in. */
+  signOutOfOnshape: () => Promise<void>;
   preview: DesktopPreviewBridge;
 }
 

@@ -35,6 +35,7 @@ import {
 import { PRIMARY_PASTE_DISABLED_ARGUMENT } from "../preview/GuestProtocol.ts";
 import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { isTabPage } from "../preview/tabPages.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -622,6 +623,8 @@ export const make = Effect.gen(function* () {
         event.preventDefault();
         return;
       }
+      // A tab whose first page is refused has no page at all, and hangs whatever talks to it.
+      if (params.src && !isTabPage(params.src)) params.src = "about:blank";
       // The guest always runs the app's own preload, whatever the element asked for.
       webPreferences.preload = environment.previewGuestPreloadPath;
       webPreferences.sandbox = true;

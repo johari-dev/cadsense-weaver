@@ -1,5 +1,7 @@
 // Electron allows one debugger per webContents; share the manager's attachment.
 
+import { isTabPage } from "./tabPages.ts";
+
 export interface CdpRelayTarget {
   readonly send: (
     method: string,
@@ -284,6 +286,10 @@ export function createCdpRelayConnection(
       return Promise.reject(
         new Error(`Not supported for a desktop preview tab: ${command.method}`),
       );
+    }
+    // The session refuses these for whole tabs, but not for the frames in one.
+    if (command.method === "Page.navigate" && !isTabPage(String(command.params?.["url"]))) {
+      return Promise.reject(new Error("A preview tab opens only web pages."));
     }
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =

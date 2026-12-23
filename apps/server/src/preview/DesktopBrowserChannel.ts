@@ -257,6 +257,20 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   });
 });
 
+/** Reads a file descriptor the desktop app opened for this server, until the scope closes. */
+export const readDesktopFd = Effect.fn("readDesktopFd")(function* (fd: number) {
+  // Use cancellable socket reads; filesystem pipe reads keep Node alive after scope shutdown.
+  const readable = yield* Effect.acquireRelease(
+    Effect.sync(() => new NodeNet.Socket({ fd, readable: true, writable: false })),
+    (stream) => Effect.sync(() => stream.destroy()),
+  );
+  return NodeStream.fromReadable<Uint8Array, Error>({
+    evaluate: () => readable,
+    closeOnDone: true,
+    onError: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+});
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const inputFd = config.desktopBrowserFd;
@@ -293,18 +307,8 @@ const make = Effect.gen(function* () {
     });
   }
 
-  // Use cancellable socket reads; filesystem pipe reads keep Node alive after scope shutdown.
-  const readable = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeNet.Socket({ fd: inputFd, readable: true, writable: false })),
-    (stream) => Effect.sync(() => stream.destroy()),
-  );
-  return yield* makeFromInput(
-    NodeStream.fromReadable<Uint8Array, Error>({
-      evaluate: () => readable,
-      closeOnDone: true,
-      onError: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-    }),
-    (line) => writeAllToFileDescriptor(controlFd, Buffer.from(line)),
+  return yield* makeFromInput(yield* readDesktopFd(inputFd), (line) =>
+    writeAllToFileDescriptor(controlFd, Buffer.from(line)),
   );
 });
 

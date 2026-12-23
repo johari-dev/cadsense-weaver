@@ -135,6 +135,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   writeClipboardPng: (png: Uint8Array) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
+  openOnshapeSignIn: () => ipcRenderer.invoke(IpcChannels.OPEN_ONSHAPE_SIGN_IN_CHANNEL),
+  signOutOfOnshape: () => ipcRenderer.invoke(IpcChannels.SIGN_OUT_OF_ONSHAPE_CHANNEL),
   pasteAsText: (threadPopoutName) =>
     ipcRenderer.invoke(IpcChannels.PASTE_AS_TEXT_CHANNEL, threadPopoutName),
   onMenuAction: (listener) => {

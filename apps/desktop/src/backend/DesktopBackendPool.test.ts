@@ -15,6 +15,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as OnshapeHost from "../onshape/OnshapeHost.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -95,6 +96,7 @@ describe("DesktopBackendPool", () => {
           removeControlSource: () => Effect.void,
         }),
         DesktopBrowserHost.layer,
+        Layer.mock(OnshapeHost.OnshapeHost)({}),
         Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary: Effect.succeed({
             executablePath: "/electron",

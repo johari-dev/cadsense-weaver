@@ -1,0 +1,141 @@
+// oxlint-disable effecttsgo/node-builtin-import -- part of the main script of a bare Electron process
+/** A local cad.onshape.com, and any other site the scenarios need, behind one TLS port. */
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import type * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+
+export const DID = "d".repeat(24);
+export const WID = "a".repeat(24);
+export const EID = "e".repeat(24);
+export const MID = "b".repeat(24);
+export const USERS = { ada: "1".repeat(24), bob: "2".repeat(24) } as const;
+export type User = keyof typeof USERS;
+
+export interface SeenRequest {
+  readonly method: string;
+  readonly host: string;
+  readonly url: string;
+  readonly signedIn: boolean;
+}
+export type Reply = (
+  request: NodeHttp.IncomingMessage,
+  response: NodeHttp.ServerResponse,
+) => void | Promise<void>;
+
+/** One empty page. */
+const PDF = `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF`;
+
+/** Sign-ins outlive the app, as on the real site, so they live in a file the runs share. */
+export const start = async (options: {
+  readonly port: number;
+  readonly key: string;
+  readonly cert: string;
+  readonly sessionsFile: string;
+}) => {
+  const sessions: Record<string, User> = NodeFS.existsSync(options.sessionsFile)
+    ? JSON.parse(NodeFS.readFileSync(options.sessionsFile, "utf8"))
+    : {};
+  const saveSessions = () => NodeFS.writeFileSync(options.sessionsFile, JSON.stringify(sessions));
+  const seen: Array<SeenRequest> = [];
+  /** Answers for API paths, instead of the ordinary ones. */
+  const replies = new Map<string, Reply>();
+  let answers = 0;
+
+  const json = (
+    response: NodeHttp.ServerResponse,
+    status: number,
+    body: unknown,
+    headers: Record<string, string | ReadonlyArray<string>> = {},
+  ) => {
+    response.writeHead(status, {
+      "content-type": "application/json;charset=utf-8",
+      "x-api-version": "v17",
+      "x-rate-limit-remaining": "99",
+      ...headers,
+    } as NodeHttp.OutgoingHttpHeaders);
+    response.end(body === undefined ? undefined : JSON.stringify(body));
+  };
+  const cookies = (sid: string) => [
+    // The real site replaces the cookie with every answer and keeps older values valid. It does not
+    // give it a lifetime, but must not be able to make Chromium store it by doing so.
+    `on=${sid}.${++answers}; Domain=.onshape.com; Path=/; Secure; HttpOnly; Max-Age=86400`,
+    "XSRF-TOKEN=x; Path=/; Secure",
+    "_u=u; Path=/; Secure; HttpOnly",
+  ];
+
+  const sidOf = (request: NodeHttp.IncomingMessage) =>
+    /(?:^|; )on=([^.;]+)/.exec(request.headers.cookie ?? "")?.[1];
+
+  const server = NodeHttps.createServer(
+    { key: NodeFS.readFileSync(options.key), cert: NodeFS.readFileSync(options.cert) },
+    async (request, response) => {
+      const host = request.headers.host ?? "";
+      const url = request.url ?? "";
+      const sid = sidOf(request);
+      const user = sid === undefined ? undefined : sessions[sid];
+      seen.push({ method: request.method ?? "", host, url, signedIn: sid !== undefined });
+      const page = (body: string) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(`<!doctype html><title>${host}${url}</title>${body}`);
+      };
+      if (url.endsWith(".pdf")) {
+        response.writeHead(200, { "content-type": "application/pdf" });
+        return response.end(PDF);
+      }
+      if (host !== "cad.onshape.com") return page("another site");
+      if (url === "/sign-in-as" && request.method === "POST") {
+        let name = "";
+        for await (const chunk of request) name += String(chunk);
+        const fresh = `secret${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+        sessions[fresh] = name as User;
+        saveSessions();
+        return json(response, 200, {}, { "set-cookie": cookies(fresh) });
+      }
+      if (!url.startsWith("/api/")) return page('<iframe src="https://other.example/"></iframe>');
+      const path = url.slice("/api/v17".length).split("?")[0]!;
+      const reply = replies.get(path);
+      if (reply !== undefined) return reply(request, response);
+      if (path === "/users/sessioninfo") {
+        return user === undefined
+          ? json(response, 204, undefined)
+          : json(
+              response,
+              200,
+              { id: USERS[user], name: user, email: "private@example.com" },
+              { "set-cookie": cookies(sid!) },
+            );
+      }
+      return user === undefined
+        ? json(response, 401, { message: "Unauthenticated API request", status: 401 })
+        : json(response, 200, { read: path, by: user }, { "set-cookie": cookies(sid!) });
+    },
+  );
+  const listen = () =>
+    new Promise<void>((resolve) => server.listen(options.port, "127.0.0.1", resolve));
+  await listen();
+
+  return {
+    seen,
+    replies,
+    json,
+    /** The cookies an answer to this request would set, as whoever sent it. */
+    cookiesFor: (request: NodeHttp.IncomingMessage) => cookies(sidOf(request) ?? ""),
+    listen,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+    /** Ends every sign-in on the site's side. */
+    revokeAll: () => {
+      for (const sid of Object.keys(sessions)) delete sessions[sid];
+      saveSessions();
+    },
+  };
+};

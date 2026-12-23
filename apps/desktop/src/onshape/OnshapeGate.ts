@@ -1,0 +1,56 @@
+import { OnshapeBlockedError } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const isBlocked = Schema.is(OnshapeBlockedError);
+
+/** How long to leave an endpoint alone when Onshape says its calls are used up, but not until when. */
+export const DEFAULT_PAUSE_SECONDS = 60;
+
+/** Stops calls to Onshape after it blocks or limits us, on both routes. */
+export const make = () => {
+  /** Ends only when the user acts, by opening Onshape. */
+  let stopped: OnshapeBlockedError | undefined;
+  /** Onshape counts calls per endpoint, so one that is used up does not stop the others. */
+  const pausedUntil = new Map<string, number>();
+
+  const pause = Effect.fnUntraced(function* (endpoint: string, seconds: number) {
+    const until = (yield* Clock.currentTimeMillis) + seconds * 1000;
+    pausedUntil.set(endpoint, Math.max(until, pausedUntil.get(endpoint) ?? 0));
+  });
+
+  return {
+    /** Runs `send` unless calls are stopped, and stops them when it reports a block or a limit. */
+    guard: Effect.fnUntraced(function* <A, E, R>(endpoint: string, send: Effect.Effect<A, E, R>) {
+      if (stopped !== undefined) return yield* stopped;
+      const waitMs = (pausedUntil.get(endpoint) ?? 0) - (yield* Clock.currentTimeMillis);
+      if (waitMs > 0) {
+        return yield* new OnshapeBlockedError({
+          reason: "limited",
+          retryAfterSeconds: Math.ceil(waitMs / 1000),
+        });
+      }
+      return yield* send.pipe(
+        Effect.tapError((error) => {
+          if (!isBlocked(error)) return Effect.void;
+          // Only a limit that names its end is about one endpoint. The rest are about the account.
+          if (error.retryAfterSeconds !== undefined)
+            return pause(endpoint, error.retryAfterSeconds);
+          return Effect.sync(() => {
+            stopped = error;
+          });
+        }),
+      );
+    }),
+    /** Records an answer's `x-rate-limit-remaining`. */
+    remaining: (endpoint: string, remaining: string | null) =>
+      Number.parseInt(remaining ?? "", 10) <= 0
+        ? pause(endpoint, DEFAULT_PAUSE_SECONDS)
+        : Effect.void,
+    userActed: () => {
+      stopped = undefined;
+    },
+  };
+};
+export type OnshapeGate = ReturnType<typeof make>;
