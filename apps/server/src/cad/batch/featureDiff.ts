@@ -413,11 +413,12 @@ const isConstraint = ({ btType }: JsonObject) => btType === "BTMSketchConstraint
  */
 export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): OnshapeFeature => {
   const placeholders = Object.entries(featureIds);
+  const chosen = new Map(placeholders);
   const visit = (value: Json, key: string, isParentInConstraint: boolean): Json => {
     if (typeof value === "string") {
-      if (key === "featureId" || key === "featureIds") {
-        return placeholders.find(([placeholder]) => placeholder === value)?.[1] ?? value;
-      }
+      if (key === "featureId" || key === "featureIds") return chosen.get(value) ?? value;
+      // Most texts name no feature, and there can be hundreds of ids to look for.
+      if (!value.includes('"')) return value;
       return placeholders.reduce(
         (text, [placeholder, id]) => text.replaceAll(`"${placeholder}"`, () => `"${id}"`),
         value,
