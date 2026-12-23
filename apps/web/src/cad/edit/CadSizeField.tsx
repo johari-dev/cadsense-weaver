@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 
 import type { EditProblem } from "./cadEditing";
-import { type FeatureSize, numberLength, SIZE_LABELS, typedExpression } from "./cadFeatures";
+import { type FeatureSize, amountLength, SIZE_LABELS, typedExpression } from "./cadFeatures";
 
 /** Short marks for sizes that drawings mark the same way everywhere. */
 export const SIZE_SYMBOLS: Readonly<Record<string, string>> = { diameter: "⌀", radius: "R" };
@@ -48,8 +48,11 @@ export function CadSizeField(props: {
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
   const close = useEffectEvent(() => {
     if (problem !== null) lose(problem);
-    else if (typed !== null && typed.text.trim() !== typed.seen.trim() && queued.current === null) {
-      lose(gt`The field closed before you pressed Enter.`);
+    else if (typed !== null && typed.text.trim() !== typed.seen.trim()) {
+      const next = typedExpression(typed.text, size);
+      // A value on its way to the draft reports for itself.
+      const isQueued = "expression" in next && queued.current?.expression === next.expression;
+      if (!isQueued) lose(gt`The field closed before you pressed Enter.`);
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
@@ -67,7 +70,9 @@ export function CadSizeField(props: {
       setProblem(
         next.problem === "empty"
           ? gt`Type a size, or press Escape to keep the old one.`
-          : gt`Add a unit, such as 6 mm or 0.25 in.`,
+          : next.problem === "comma"
+            ? gt`Write this number without a comma, such as 1500 or 1.5.`
+            : gt`Add a unit, such as 6 mm or 0.25 in.`,
       );
       return;
     }
@@ -140,12 +145,14 @@ export function CadSizeField(props: {
             onFocus={(event) => {
               // Typing replaces the number and keeps its unit.
               if (typed === null)
-                event.target.setSelectionRange(0, numberLength(event.target.value));
+                event.target.setSelectionRange(0, amountLength(event.target.value));
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") void save("enter");
-              else if (event.key === "Escape" && typed !== null) {
+              if (event.key === "Enter") {
+                // Holding Enter must not answer the warning it just raised.
+                if (!event.repeat) void save("enter");
+              } else if (event.key === "Escape" && typed !== null) {
                 event.stopPropagation();
                 warned.current = false;
                 setTyped(null);

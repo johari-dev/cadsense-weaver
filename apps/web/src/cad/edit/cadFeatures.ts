@@ -324,20 +324,30 @@ export const setSize = (
   };
 };
 
-const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
+const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
 const UNIT = String.raw`(?:mm|cm|m|in|ft|yd|mil|deg|rad|(?:milli|centi)?meter|inch|foot|yard|degree|radian)`;
-const BARE_NUMBER = new RegExp(`^${NUMBER}$`, "i");
-const NUMBER_WITH_UNIT = new RegExp(String.raw`^${NUMBER}\s*\*?\s*(${UNIT})$`, "i");
-/** Arithmetic without a unit or a variable, such as `3/8`. */
-const BARE_ARITHMETIC = /^[\d.\s+\-*/()]*\d[\d.\s+\-*/()]*$/;
-/** Many languages write 2.5 as `2,5`, which an expression cannot mean in any other way. */
-const DECIMAL_COMMA = new RegExp(String.raw`^([-+]?\d+),(\d+\s*(?:\*?\s*${UNIT})?)$`, "i");
+const ARITHMETIC = new RegExp(
+  String.raw`^[\s(]*[-+]?${NUMBER}[\s)]*(?:[-+*/][\s(]*[-+]?${NUMBER}[\s)]*)*$`,
+  "i",
+);
+const BEFORE_UNIT = new RegExp(String.raw`^(.*?)\s*\*?\s*(${UNIT})$`, "i");
+const COMMA_NUMBER = new RegExp(String.raw`^([-+]?\d+),(\d+)(\s*\*?\s*${UNIT})?$`, "i");
 
-/** How much of `expression` is a leading number, or all of it when it is not a number with a unit. */
-export const numberLength = (expression: string): number =>
-  NUMBER_WITH_UNIT.test(expression)
-    ? (new RegExp(`^${NUMBER}`, "i").exec(expression)?.[0].length ?? expression.length)
-    : expression.length;
+/** A plain number, or complete arithmetic such as `3/8`, without a unit or a variable. */
+const isArithmetic = (text: string) =>
+  ARITHMETIC.test(text) && text.split("(").length === text.split(")").length;
+
+/** Splits `0.25 in` or `(3/8) in`. Null for anything whose unit is not simply at the end. */
+const splitUnit = (expression: string) => {
+  const [, amount, unit] = BEFORE_UNIT.exec(expression) ?? [];
+  return amount !== undefined && unit !== undefined && isArithmetic(amount)
+    ? { amount, unit }
+    : null;
+};
+
+/** How much of `expression` typing should replace: everything but its unit. */
+export const amountLength = (expression: string): number =>
+  splitUnit(expression)?.amount.length ?? expression.length;
 
 /** Known inputs that take a plain number. */
 const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "rho", "magnitude"]);
@@ -349,17 +359,23 @@ const UNITLESS = new Set(["instanceCount", "instanceCountTwo", "numberValue", "r
 export const typedExpression = (
   typed: string,
   size: FeatureSize,
-): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" } => {
-  const expression = typed.trim().replace(DECIMAL_COMMA, "$1.$2");
-  const old = size.expression.trim();
+): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" | "comma" } => {
+  let expression = typed.trim();
   if (expression === "") return { problem: "empty" };
-  if (!BARE_ARITHMETIC.test(expression) && !BARE_NUMBER.test(expression)) return { expression };
-  if (UNITLESS.has(size.parameterId) || BARE_NUMBER.test(old)) return { expression };
-  const unit = NUMBER_WITH_UNIT.exec(old)?.[1];
+  const [, whole, decimals, unitAfter = ""] = COMMA_NUMBER.exec(expression) ?? [];
+  if (whole !== undefined && decimals !== undefined) {
+    // `1,500` is 1500 to some people and 1.5 to others.
+    if (decimals.length === 3 && Number(whole) !== 0) return { problem: "comma" };
+    expression = `${whole}.${decimals}${unitAfter}`;
+  }
+  const old = size.expression.trim();
+  if (!isArithmetic(expression) || UNITLESS.has(size.parameterId) || isArithmetic(old)) {
+    return { expression };
+  }
+  const unit = splitUnit(old)?.unit;
   if (unit !== undefined) {
-    return {
-      expression: `${BARE_NUMBER.test(expression) ? expression : `(${expression})`} ${unit}`,
-    };
+    const isNumber = new RegExp(`^[-+]?${NUMBER}$`, "i").test(expression);
+    return { expression: `${isNumber ? expression : `(${expression})`} ${unit}` };
   }
   // Nobody can say whether an unknown input, or a variable of any type, is a length.
   return size.label === null || size.parameterId === "anyValue"

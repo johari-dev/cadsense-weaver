@@ -422,7 +422,26 @@ it("says what was not saved when its field goes away", async () => {
     .poll(() => lost().at(-1))
     .toBe("Bore Diameter was not saved. The field closed before you pressed Enter.");
 
-  // The server refuses it after the field is gone.
+  // The same, while an earlier size is still being saved.
+  await act(() => panel.server.save("user", bracket));
+  await panel.viewer.clickFace([BORE]);
+  panel.server.gate = new Promise(() => {});
+  await userEvent.keyboard("9{Enter}");
+  await userEvent.keyboard("{Control>}a{/Control}11 mm");
+  const before = lost().length;
+  await act(() =>
+    panel.server.save(
+      "agent",
+      bracket.filter(({ featureId }) => featureId !== BORE),
+    ),
+  );
+  await expect.poll(() => lost().length).toBe(before + 1);
+});
+
+it("says what was not saved when the server refuses it after its field is gone", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const lost = () => toast.mock.calls.map(([{ title }]) => title);
+  await using panel = await open();
   await panel.viewer.clickFace([BASE]);
   let letThrough = () => {};
   panel.server.gate = new Promise((resolve) => {

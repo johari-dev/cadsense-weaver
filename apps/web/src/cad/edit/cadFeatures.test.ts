@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  amountLength,
   dependentsOf,
   draftOperations,
   draftStep,
@@ -125,6 +126,14 @@ describe("sizes", () => {
     expect(typed(bore, "10 + 2")).toEqual({ expression: "(10 + 2) mm" });
     expect(typed(bore, "2,5")).toEqual({ expression: "2.5 mm" });
     expect(typed(bore, "2,5 in")).toEqual({ expression: "2.5 in" });
+    expect(typed(bore, "0,250")).toEqual({ expression: "0.250 mm" });
+    // 1500 or 1.5? Only the user knows.
+    expect(typed(bore, "1,500")).toEqual({ problem: "comma" });
+    expect(typed(bore, "1,500 mm")).toEqual({ problem: "comma" });
+    expect(typed(bore, "1e3/2")).toEqual({ expression: "(1e3/2) mm" });
+    // Unfinished text is left for Onshape to refuse, not made to look finished.
+    expect(typed(bore, "3/")).toEqual({ expression: "3/" });
+    expect(typed(bore, "(3/8")).toEqual({ expression: "(3/8" });
     expect(typed(bore, "max(1 mm, #thk)")).toEqual({ expression: "max(1 mm, #thk)" });
     const variable = (parameterId: string, expression: string) => ({
       key: parameterId,
@@ -135,6 +144,13 @@ describe("sizes", () => {
     expect(typedExpression("1.25", variable("anyValue", "0.25 in"))).toEqual({
       expression: "1.25 in",
     });
+    expect(typedExpression("0.5", variable("anyValue", "3/8 in"))).toEqual({
+      expression: "0.5 in",
+    });
+    expect(typedExpression("0.5", variable("anyValue", "(3/8) in"))).toEqual({
+      expression: "0.5 in",
+    });
+    expect(["0.25 in", "(3/8) in", "#thk + 1 mm", "12"].map(amountLength)).toEqual([4, 5, 11, 2]);
     expect(typedExpression("7", variable("numberValue", "2*PI"))).toEqual({ expression: "7" });
     expect(typed(bore, "  ")).toEqual({ problem: "empty" });
     expect(typed(named(bracket, "Base"), "12")).toEqual({ problem: "needs-unit" });
