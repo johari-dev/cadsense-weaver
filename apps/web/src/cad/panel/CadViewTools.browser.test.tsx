@@ -53,10 +53,10 @@ async function blockMadeByPlate() {
 }
 
 /** The app on a block of 80 by 60 by 30 mm, with the real viewer and the real editing layer. */
-async function openBlock(width: number) {
+async function openBlock(width: number, revision = 1) {
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread]));
-  const cad = stack.use(installFakeCad({ draft: draftOf([], 1) }));
+  const cad = stack.use(installFakeCad({ draft: draftOf([], revision) }));
   const block = await blockMadeByPlate();
   const relativeUrl = URL.createObjectURL(block);
   stack.defer(() => URL.revokeObjectURL(relativeUrl));
@@ -142,11 +142,12 @@ it.each([
   await page.screenshot({ path: `__screenshots__/cad-panel/tools-views-${label}.png` });
 });
 
+// A thread's revisions only go up, so the second run starts above where the first one ended.
 it.each([
-  ["narrow", 380],
-  ["wide", 760],
-] as const)("types a size on the model and applies it, %s", async (label, width) => {
-  await using app = await openBlock(width);
+  ["narrow", 380, 11],
+  ["wide", 760, 21],
+] as const)("types a size on the model and applies it, %s", async (label, width, revision) => {
+  await using app = await openBlock(width, revision);
   await app.lookFromTop();
   await app.clickModel();
   await expect.element(plateDepth, SLOW).toHaveFocus();
@@ -161,7 +162,7 @@ it.each([
   await button("Apply").click();
   await expect
     .poll(() => app.cad.calls)
-    .toMatchObject([{ method: "apply", input: { revision: 2 } }]);
+    .toMatchObject([{ method: "apply", input: { revision: revision + 1 } }]);
 });
 
 it("shows sizes in the unit the Part Studio uses", async () => {
