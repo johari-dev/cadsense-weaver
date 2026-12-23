@@ -303,13 +303,17 @@ it("says which features made a picked face, and which way it faces if it is flat
 
 it("highlights and measures the faces a feature made", async () => {
   using opened = await openCubes([
-    { ...THREE_CUBES[0]!, makers: [[], [], ["hole"], ["hole"]] },
+    // Three faces in a row, of which the camera sees only the last.
+    { ...THREE_CUBES[0]!, makers: [["hole"], ["hole"], ["hole"]] },
     { ...THREE_CUBES[1]!, makers: [[], [], ["other"]] },
   ]);
   const { viewer } = opened;
   viewer.select(["hole"]);
   await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
   expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("green");
+  viewer.select(["hole", "other"]);
+  await until(() => expect(hueAt(viewer, 200 + 0.03 * PIXELS_PER_METER, 150)).toBe("blue"));
+  expect(hueAt(viewer, 200, 150)).toBe("blue");
 
   // Exploding does not move the answer, which is about the assembled model.
   viewer.setExplode(0.5);
