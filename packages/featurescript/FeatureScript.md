@@ -366,7 +366,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 - `qCreatedBy` follows std's split and merge rules: a split piece is also created by the split and
   its original's creator, and a merged entity by every merged entity's creator and the merge. A cut
   isn't the creator of a face it splits, as recorded in Onshape. For its edges, and for what other
-  booleans split, that isn't recorded, so a replayed pick of them by the feature's id stops. A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
+  booleans split, that isn't recorded, so a replayed pick of them by the feature's id stops, unless
+  the feature made them anyway. So does a pick of what was merged into a face that then cut another
+  part. A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
   which follow them through operations and patterns.
 - Bezier faces can't arrive locally (STEP converts them to B-splines); a kernel-level test covers
   them.

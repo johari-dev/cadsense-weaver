@@ -63,10 +63,11 @@ export interface Entity {
    */
   readonly alsoCreatedBy?: readonly (readonly string[])[];
   /**
-   * Booleans that split it where it isn't recorded whether Onshape counts them as its creators: a
-   * cut that split an edge, a rib across a face, a pattern's copy of a slot.
+   * Operations that Onshape may count as its creators too, which isn't recorded: a boolean that
+   * split it (a cut across an edge, a rib across a face, a pattern's copy of a slot), and for a
+   * cut's wall, what was merged into the face of the part that cut it.
    */
-  readonly splitBy?: readonly (readonly string[])[];
+  readonly maybeCreatedBy?: readonly (readonly string[])[];
   readonly construction: boolean;
   readonly sketch: SketchOrigin | null;
   /** Extrude caps, for `qCapEntity`. */
@@ -565,18 +566,21 @@ export function replaceBodies(
   );
   /**
    * An entity's other creators: none, or `sources`' creators and this operation (see Entity).
-   * Also the cuts that split it, which may be others.
+   * Also those that may be: booleans that split it, and the makers of the `tools` faces and edges
+   * it goes on from, past the one that made it.
    */
   const alsoCreatedBy = (
     sources: readonly Entity[],
+    tools: readonly Entity[],
     wasSplit: boolean,
     createdBy: readonly string[],
-  ): Pick<Entity, "alsoCreatedBy" | "splitBy"> => {
+  ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy"> => {
     const type = sources[0]?.type;
     const byBoolean = wasSplit && replacement.boolean !== undefined && type !== "BODY";
     const split = wasSplit && !byBoolean;
-    const splitBy = [
-      ...sources.flatMap((source) => source.splitBy ?? []),
+    const maybeCreatedBy = [
+      ...[...sources, ...tools].flatMap((source) => source.maybeCreatedBy ?? []),
+      ...tools.flatMap((tool) => [tool.createdBy, ...(tool.alsoCreatedBy ?? [])]),
       ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
         ? [replacement.createdBy]
         : []),
@@ -597,7 +601,7 @@ export function replaceBodies(
     });
     return {
       ...(unique.length ? { alsoCreatedBy: unique } : {}),
-      ...(splitBy.length ? { splitBy } : {}),
+      ...(maybeCreatedBy.length ? { maybeCreatedBy } : {}),
     };
   };
 
@@ -733,6 +737,7 @@ export function replaceBodies(
       createdBy: bodyCreatedBy,
       ...alsoCreatedBy(
         sources,
+        [],
         sources.some((source) => splitBodies.has(source.id)),
         bodyCreatedBy,
       ),
@@ -821,6 +826,7 @@ export function replaceBodies(
           createdBy,
           ...alsoCreatedBy(
             from,
+            from.length ? [] : goesOn,
             from.some((source) => splitEntities.has(source.id)),
             createdBy,
           ),

@@ -2354,5 +2354,39 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...rib, rounded("Round_1", "0.5 mm", adjacent)]))).toMatch(
       /what Rib_2 split/,
     );
+    // Nor is it once that block cuts another part.
+    const level = (id: string) =>
+      `qParallelPlanes(qCreatedBy(makeId("${id}"), EntityType.FACE), vector(0, 0, 1), true)`;
+    const mold = [
+      ...rib,
+      rectangle("Mold_1", TOP, [-10, -10], [50, 30]),
+      extrude("Mold_2", regionsOf("Mold_1"), "30 mm", "NEW"),
+      feature("Cut_1", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Mold_2"), EntityType.BODY)'),
+      ]),
+    ];
+    expect(replay(mold).last.status, why(replay(mold))).toBe("OK");
+    const inMold = feature("On_1", "deleteFace", [written("deleteFaces", level("Rib_2"))]);
+    expect(why(replay([...mold, inMold]))).toMatch(/what Rib_2 split/);
+
+    // A bar right through a block splits its own sides and edges, which are its own either way.
+    const barred = replay([
+      ...block,
+      feature("Up_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", "3 mm"),
+      ]),
+      rectangle("Bar_1", made("DUMMY", "FACE", "Up_1/planeOp"), [15, -10], [25, 30]),
+      extrude("Bar_2", regionsOf("Bar_1"), "3 mm", "ADD", [body("Block_2", "Block_1")]),
+      rounded(
+        "Round_1",
+        "0.5 mm",
+        'qParallelEdges(qCreatedBy(makeId("Bar_2"), EntityType.EDGE), vector(0, 0, 1))',
+      ),
+    ]);
+    expect(barred.last.status, why(barred)).toBe("OK");
   });
 });

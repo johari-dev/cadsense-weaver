@@ -355,27 +355,19 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "CREATED_BY": {
       const made = madeBy("featureId");
-      if (
-        env.pick !== undefined &&
-        all(
-          ({ type: kind, splitBy }) =>
-            splitBy?.some(made) === true && (entityType === null || entityType === kind),
-        ).length
-      )
-        return env.unsupported(
-          `Whether Onshape counts what ${joined(locatedId("featureId"))} split as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
-        );
+      const wanted = (entity: Entity) => entityType === null || entity.type === entityType;
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
-      return all(
-        (entity) =>
-          [
-            entity.createdBy,
-            ...(entity.alsoCreatedBy ?? []),
-            // Outside a replay, the likeliest answer.
-            ...(env.pick === undefined ? (entity.splitBy ?? []) : []),
-          ].some(made) &&
-          (entityType === null || entity.type === entityType),
-      );
+      const its = ({ createdBy, alsoCreatedBy = [] }: Entity) =>
+        [createdBy, ...alsoCreatedBy].some(made);
+      const maybe = ({ maybeCreatedBy = [] }: Entity) => maybeCreatedBy.some(made);
+      if (env.pick === undefined)
+        // Outside a replay, the likeliest answer.
+        return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
+      if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
+        return env.unsupported(
+          `Whether Onshape counts what ${joined(locatedId("featureId"))} split, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
+        );
+      return all((entity) => wanted(entity) && its(entity));
     }
     case "SKETCH_REGION": {
       const id = joined(locatedId("featureId"));
