@@ -865,6 +865,8 @@ it("does not take an unfinished batch of another part for this one's", async () 
   await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
   await expect.element(page.getByRole("group", { name: "Model to show" })).not.toBeInTheDocument();
   await expect.element(page.getByText(/your next sync/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/open their Part Studio again/)).toBeVisible();
+  await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
   await button("Discard").click();
   const dialog = page.getByRole("alertdialog");
   await expect.element(dialog).toMatchTextContent(/may have the only copy of these changes/);

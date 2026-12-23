@@ -594,6 +594,7 @@ function OpenedPartStudio(props: {
         key={batch.batchId}
         batch={batch}
         draft={isOfOtherPart ? null : draft}
+        isOfOtherPart={isOfOtherPart}
         syncing={syncing}
         actions={actions}
         onAskForLink={props.onAskForLink}

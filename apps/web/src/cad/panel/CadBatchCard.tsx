@@ -36,6 +36,8 @@ interface BatchCardProps {
   readonly batch: CadBatch;
   /** Null while it is not known, and when the batch is of another part than the draft. */
   readonly draft: CadDraft | null;
+  /** Then its model is not to be seen here, so it cannot be merged from here. */
+  readonly isOfOtherPart: boolean;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
@@ -498,7 +500,7 @@ function ReadyToMerge(
       batch={batch}
       buttons={
         <>
-          <MergeButton {...props} canMerge={finished} />
+          {props.isOfOtherPart ? null : <MergeButton {...props} canMerge={finished} />}
           <DiscardButton batch={batch} draft={draft} actions={props.actions} label={gt`Discard`} />
         </>
       }
@@ -514,7 +516,11 @@ function ReadyToMerge(
         <T>Merging updates your main workspace.</T>
       </p>
       <BuiltOnNewerMain batch={batch} />
-      {finished ? null : (
+      {props.isOfOtherPart ? (
+        <p>
+          <T>To merge these changes, open their Part Studio again.</T>
+        </p>
+      ) : finished ? null : (
         <p role="status">
           <T>You can merge once the rebuilt model has loaded and been checked.</T>
         </p>
