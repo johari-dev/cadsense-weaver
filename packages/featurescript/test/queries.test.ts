@@ -34,6 +34,11 @@ import { numberVariable, partStudio, solidVolumes, variable } from "./partStudio
  * - The chain stops at the first tangent vertex, or crosses a sharp one.
  * - Edges that only touch the chain at a corner join it.
  *
+ * `qCapEntity(id, cap)` (std: "start/end cap vertex, edge, and face entities") and `qNonCapEntity`,
+ * the rest of them. Ways they can fail:
+ * - Without an entity type only the cap's face matches, so its edges can't be filleted.
+ * - The cap's edges and corners then count as non-cap ones.
+ *
  * `qSketchRegion(id, true)` drops regions fully inside another region. Ways it can fail:
  * - The flag is ignored, or it drops regions that only sit beside others.
  */
@@ -229,5 +234,98 @@ describe("qTangentConnectedEdges", () => {
     expect(numberVariable(run, "allTop")).toBe(8);
     // A sharp cube edge chains to nothing else.
     expect(numberVariable(run, "sharp")).toBe(1);
+  });
+});
+
+describe("qCapEntity", () => {
+  it("finds a cap's edges and corners too, and leaves them out of the rest", () => {
+    const queries = {
+      start: "qCapEntity(ex, CapType.START)",
+      either: "qCapEntity(ex, CapType.EITHER)",
+      endFaces: "qCapEntity(ex, CapType.END, EntityType.FACE)",
+      endEdges: "qCapEntity(ex, CapType.END, EntityType.EDGE)",
+      endVertices: "qCapEntity(ex, CapType.END, EntityType.VERTEX)",
+      untypedEdges: "qEntityFilter(qCapEntity(ex, CapType.END), EntityType.EDGE)",
+      sideEdges: "qNonCapEntity(ex, EntityType.EDGE)",
+      sides: "qNonCapEntity(ex)",
+    };
+    const run = studio.run([
+      {
+        body: `
+        const sketch = newSketchOnPlane(context, id + "sketch", { "sketchPlane" : XY_PLANE });
+        skRectangle(sketch, "box", { "firstCorner" : vector(0, 0) * millimeter, "secondCorner" : vector(10, 10) * millimeter });
+        skSolve(sketch);
+        const ex = id + "extrude";
+        opExtrude(context, ex, { "entities" : qSketchRegion(id + "sketch"), "direction" : Z_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 10 * millimeter });
+        ${Object.entries(queries)
+          .map(
+            ([name, query]) =>
+              `setVariable(context, "${name}", size(evaluateQuery(context, ${query})));`,
+          )
+          .join("\n")}
+        opChamfer(context, id + "chamfer", { "entities" : qEntityFilter(qCapEntity(ex, CapType.END), EntityType.EDGE), "chamferType" : ChamferType.EQUAL_OFFSETS, "width" : 1 * millimeter });`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    const counts = Object.fromEntries(
+      Object.keys(queries).map((name) => [name, numberVariable(run, name)]),
+    );
+    expect(counts).toEqual({
+      start: 1 + 4 + 4,
+      either: 2 * (1 + 4 + 4),
+      endFaces: 1,
+      endEdges: 4,
+      endVertices: 4,
+      untypedEdges: 4,
+      sideEdges: 4,
+      sides: 4 + 4,
+    });
+    // The top millimeter tapers from 10 x 10 to 8 x 8.
+    expect(solidVolumes(run)).toEqual([
+      expect.closeTo(900 + (100 + 64 + Math.sqrt(100 * 64)) / 3, 6),
+    ]);
+  });
+
+  it("leaves out edges something cut into the cap since", () => {
+    const run = studio.run([
+      {
+        body: `
+        fCuboid(context, id + "block", { "corner1" : vector(0, 0, 0) * millimeter, "corner2" : vector(20, 20, 10) * millimeter });
+        fCuboid(context, id + "tool", { "corner1" : vector(5, 5, 5) * millimeter, "corner2" : vector(15, 15, 30) * millimeter });
+        opBoolean(context, id + "cut", { "tools" : qCreatedBy(id + "tool", EntityType.BODY), "targets" : qCreatedBy(id + "block", EntityType.BODY), "operationType" : BooleanOperationType.SUBTRACTION });
+        const caps = qCapEntity(id + "block", CapType.EITHER, EntityType.EDGE);
+        setVariable(context, "caps", size(evaluateQuery(context, caps)));
+        setVariable(context, "cut", size(evaluateQuery(context, qIntersection([caps, qCreatedBy(id + "cut")]))));`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    expect(numberVariable(run, "caps")).toBe(8);
+    expect(numberVariable(run, "cut")).toBe(0);
+  });
+
+  it("keeps a cap's edge that merged with an older body's", () => {
+    const run = studio.run([
+      {
+        body: `
+        // The post's side leans in from 6 mm up, where the ledge's top meets it: one edge of both.
+        const side = newSketchOnPlane(context, id + "side", { "sketchPlane" : plane(vector(0, 10, 0) * millimeter, -Y_DIRECTION, X_DIRECTION) });
+        const corners = [vector(0, 0), vector(10, 0), vector(10, 6), vector(5, 12), vector(0, 12)];
+        for (var i = 0; i < 5; i += 1)
+            skLineSegment(side, "l" ~ i, { "start" : corners[i] * millimeter, "end" : corners[(i + 1) % 5] * millimeter });
+        skSolve(side);
+        opExtrude(context, id + "post", { "entities" : qSketchRegion(id + "side"), "direction" : -Y_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 10 * millimeter });
+        const base = newSketchOnPlane(context, id + "base", { "sketchPlane" : XY_PLANE });
+        skRectangle(base, "r", { "firstCorner" : vector(10, 0) * millimeter, "secondCorner" : vector(20, 10) * millimeter });
+        skSolve(base);
+        opExtrude(context, id + "ledge", { "entities" : qSketchRegion(id + "base"), "direction" : Z_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 6 * millimeter });
+        opBoolean(context, id + "join", { "tools" : qBodyType(qUnion([qCreatedBy(id + "post", EntityType.BODY), qCreatedBy(id + "ledge", EntityType.BODY)]), BodyType.SOLID), "operationType" : BooleanOperationType.UNION });
+        const top = qCapEntity(id + "ledge", CapType.END, EntityType.FACE);
+        setVariable(context, "around", size(evaluateQuery(context, qAdjacent(top, AdjacencyType.EDGE, EntityType.EDGE))));
+        setVariable(context, "caps", size(evaluateQuery(context, qCapEntity(id + "ledge", CapType.END, EntityType.EDGE))));`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    expect(numberVariable(run, "around")).toBe(4);
+    expect(numberVariable(run, "caps")).toBe(4);
   });
 });

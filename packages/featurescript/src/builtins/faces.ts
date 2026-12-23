@@ -1,5 +1,5 @@
 import { distance } from "../geometry/Query.ts";
-import { EdgeWalk, facesAround } from "./edges.ts";
+import { EdgeWalk } from "./edges.ts";
 import {
   addBodies,
   chainHistory,
@@ -35,7 +35,6 @@ import {
   connectedGroups,
   copyShape,
   edgePoints,
-  interiorPoint,
   mergedPlanarFaces,
   normalNear,
   offsetFace,
@@ -49,6 +48,8 @@ import {
   fillAndCut,
   shellOf,
   surfaceType,
+  interiorPoint,
+  roundness,
   tangentChain,
   type FaceChange,
 } from "./faceEdit.ts";
@@ -172,6 +173,78 @@ function projectOntoPlane(
   common.SetTools(toList(oc, [prism]));
   common.Build(new oc.Message_ProgressRange());
   return common.HasErrors() ? [] : subShapes(oc, common.Shape(), "FACE");
+}
+
+/** Whether `edge` is one of `face`'s. */
+const bounds = (oc: Oc, face: Shape, edge: Shape) =>
+  subShapes(oc, face, "EDGE").some((other) => other.IsSame(edge));
+
+/**
+ * What a full round stops at where its center face (around `inner`) ends on the face `end`: everything
+ * past a flat face square to the round, or the whole of a boss (a cylinder standing on the center
+ * face, not the rounded end of the bar itself). Others stop the run.
+ */
+function endStock(
+  call: BuiltinCall,
+  oc: Oc,
+  center: Shape,
+  end: Shape,
+  inner: Vec3,
+  direction: Vec3,
+  length: number,
+): Shape {
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(end), true);
+  const across = (d: Vec3) => d[0] * direction[0] + d[1] * direction[1] + d[2] * direction[2];
+  const kind = surfaceKind(surface);
+  if (kind === "Plane" && Math.abs(Math.abs(across(planeFacing(surface.Plane()))) - 1) < 1e-9) {
+    const plane = surface.Plane();
+    const at = xyz(plane.Location());
+    const past = Math.sign(across([at[0] - inner[0], at[1] - inner[1], at[2] - inner[2]]));
+    return new oc.BRepPrimAPI_MakePrism(
+      new oc.BRepBuilderAPI_MakeFace(plane, -length, length, -length, length).Face(),
+      new oc.gp_Vec(
+        direction[0] * past * length,
+        direction[1] * past * length,
+        direction[2] * past * length,
+      ),
+      false,
+      true,
+    ).Shape();
+  }
+  // Along the center face, out from a boss's wall is on it; out from the bar's own end is past it.
+  const over = planeOfFace(oc, center);
+  const standsOn =
+    over !== null &&
+    subShapes(oc, center, "EDGE")
+      .filter((edge) => bounds(oc, end, edge))
+      .every((edge) => {
+        const at = edgePoints(oc, edge)[1]!;
+        const { normal } = normalNear(oc, end, at);
+        const off =
+          normal[0] * over.normal[0] + normal[1] * over.normal[1] + normal[2] * over.normal[2];
+        const [x, y, z] = at.map((c, i) => c + 1e-5 * (normal[i]! - off * over.normal[i]!)) as [
+          number,
+          number,
+          number,
+        ];
+        const out = new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt(x, y, z)).Vertex();
+        return Math.abs(off) < 0.999 && distance(oc, out, center) < 1e-7;
+      });
+  const boss = kind === "Cylinder" && (roundness(oc, end)?.outward ?? 0) > 0 && standsOn;
+  if (boss && Math.abs(across(xyz(surface.Cylinder().Axis().Direction()))) < 1e-9) {
+    const cylinder = surface.Cylinder();
+    const [at, axis] = [xyz(cylinder.Location()), xyz(cylinder.Axis().Direction())];
+    const foot = at.map((c, i) => c - axis[i]! * length) as unknown as Vec3;
+    return new oc.BRepPrimAPI_MakeCylinder(
+      // The boss's own frame, so the wall the cut bares joins its face again.
+      new oc.gp_Ax2(new oc.gp_Pnt(...foot), new oc.gp_Dir(...axis), cylinder.XAxis().Direction()),
+      cylinder.Radius(),
+      2 * length,
+    ).Shape();
+  }
+  return call.unsupported(
+    "Full round fillets that end on anything but a flat face square to them or a boss are not supported locally yet.",
+  );
 }
 
 export const FACE_BUILTINS = {
@@ -891,34 +964,30 @@ export const FACE_BUILTINS = {
       return call.unsupported(
         "Full round fillets other than one flat face between two parallel planes square to it are not supported locally yet.",
       );
-    // With propagation (the default), Onshape carries the round across faces tangent to the sides.
+    // With propagation (the default), Onshape carries the round on where the edges it replaces run
+    // smoothly into others.
+    const shared = [...model.geometry.entities.values()].filter(
+      (entity) =>
+        entity.type === "EDGE" &&
+        entity.body === body.id &&
+        [side1, side2].some((side) => bounds(oc, side.shape, entity.shape)) &&
+        bounds(oc, center.shape, entity.shape),
+    );
     if (
       untag(definition.getField("tangentPropagation")) !== false &&
-      [side1, side2].some((side) => tangentChain(oc, body.shape, [side.shape]).length > 1)
+      tangentEdges(oc, model, shared).length > shared.length
     )
       return call.unsupported(
-        "Full round fillets propagating across faces tangent to the sides are not supported locally yet.",
-      );
-    // The round ends where the center face does, which is only right at flat ends square to it. At a
-    // boss, say, it would cut into the boss.
-    const capped = subShapes(oc, center.shape, "EDGE").every((edge) =>
-      facesAround(oc, body, edge).every((face) => {
-        if ([center, side1, side2].some((known) => known.shape.IsSame(face))) return true;
-        const end = planeOfFace(oc, face);
-        return (
-          end !== null &&
-          Math.abs(dot3(end.normal, a.normal)) < 1e-9 &&
-          Math.abs(dot3(end.normal, top.normal)) < 1e-9
-        );
-      }),
-    );
-    if (!capped)
-      return call.unsupported(
-        "Full round fillets that end on anything but a flat face square to them are not supported locally yet.",
+        "Full round fillets propagating along edges tangent to the center face's are not supported locally yet.",
       );
     const radius = Math.abs(along(b.origin) - along(a.origin)) / 2;
     const middle = (along(a.origin) + along(b.origin)) / 2;
     const n = top.normal;
+    // Built here, not by OpenCascade's own fillets: not managing it says nothing about Onshape.
+    const failed = () =>
+      model.exact
+        ? call.unsupported("This full round fillet can't be built locally; Onshape may build it.")
+        : regenError(call, "FILLET_FAILED");
     // The axis runs along the gap, a radius below the center face, midway between the sides.
     const direction: Vec3 = normalized([
       n[1] * a.normal[2] - n[2] * a.normal[1],
@@ -926,36 +995,82 @@ export const FACE_BUILTINS = {
       n[0] * a.normal[1] - n[1] * a.normal[0],
     ]);
     const shift = middle - along(top.origin);
-    const bounds = new oc.Bnd_Box();
-    oc.BRepBndLib.Add(body.shape, bounds, false);
-    const length = 2 * Math.sqrt(bounds.SquareExtent()) + 1e-3;
-    // Where the rod starts: on the axis, half its length back.
-    const at = (i: 0 | 1 | 2) =>
-      top.origin[i] + shift * a.normal[i] - radius * n[i] - (direction[i] * length) / 2;
-    const slab = new oc.BRepPrimAPI_MakePrism(
-      center.shape,
-      new oc.gp_Vec(-n[0] * radius, -n[1] * radius, -n[2] * radius),
-      true,
-      true,
-    ).Shape();
-    const rod = new oc.BRepPrimAPI_MakeCylinder(
-      new oc.gp_Ax2(new oc.gp_Pnt(at(0), at(1), at(2)), new oc.gp_Dir(...direction)),
+    const box = new oc.Bnd_Box();
+    oc.BRepBndLib.Add(body.shape, box, false);
+    const length = 2 * Math.sqrt(box.SquareExtent()) + 1e-3;
+    /** A point on the axis, `t` along it, raised `up` towards the center face and `over` sideways. */
+    const at = (t: number, up = 0, over = 0) =>
+      new oc.gp_Pnt(
+        ...([0, 1, 2].map(
+          (i) =>
+            top.origin[i]! +
+            (shift + over) * a.normal[i]! +
+            (up - radius) * n[i]! +
+            t * direction[i]!,
+        ) as [number, number, number]),
+      );
+    const axis = new oc.gp_Dir(...direction);
+    // What the round takes off is the corner stock above its axis, all along it, less the round
+    // itself and whatever stands at its ends: a boss's own material, or everything past a flat end.
+    const stock = new oc.BRepPrimAPI_MakeBox(
+      // Its third way, axis x normal, is down from the center face.
+      new oc.gp_Ax2(at(-length / 2, radius, -radius), axis, new oc.gp_Dir(...a.normal)),
+      2 * radius,
       radius,
       length,
     ).Shape();
+    const rod = new oc.BRepPrimAPI_MakeCylinder(
+      new oc.gp_Ax2(at(-length / 2), axis),
+      radius,
+      length,
+    ).Shape();
+    const ends = [...model.geometry.entities.values()].filter(
+      (entity) =>
+        entity.type === "FACE" &&
+        entity.body === body.id &&
+        ![center, side1, side2].some((known) => known.id === entity.id) &&
+        subShapes(oc, center.shape, "EDGE").some((edge) => bounds(oc, entity.shape, edge)),
+    );
+    // Each end has to close the whole width off: a boss narrower than the bar leaves some to round.
+    const width = [along(a.origin), along(b.origin)].toSorted((p, q) => p - q);
+    const closes = ends.every(({ shape }) => {
+      const at = subShapes(oc, center.shape, "EDGE")
+        .filter((edge) => bounds(oc, shape, edge))
+        .flatMap((edge) => edgePoints(oc, edge).map(along));
+      return [Math.min(...at), Math.max(...at)].every((p, i) => Math.abs(p - width[i]!) < 1e-7);
+    });
+    if (!closes)
+      return call.unsupported(
+        "Full round fillets that end on something narrower than the face they round are not supported locally yet.",
+      );
+    const inner = interiorPoint(oc, center.shape);
+    if (!inner) return failed();
+    const standing = ends.map((end) =>
+      endStock(call, oc, center.shape, end.shape, inner, direction, length),
+    );
     const trimmed = new oc.BRepAlgoAPI_Cut();
     trimmed.SetNonDestructive(true);
-    trimmed.SetArguments(toList(oc, [slab]));
-    trimmed.SetTools(toList(oc, [rod]));
+    trimmed.SetArguments(toList(oc, [stock]));
+    trimmed.SetTools(toList(oc, [rod, ...standing]));
     trimmed.Build(new oc.Message_ProgressRange());
-    if (trimmed.HasErrors()) return regenError(call, "FILLET_FAILED");
-    const rounded = fillAndCut(oc, body.shape, [], [trimmed.Shape()]);
+    if (trimmed.HasErrors()) return failed();
+    // Past a boss the stock goes on; only the strips on the center face, either side of where the
+    // round touches it, are the round's.
+    const reachOf = (p: Vec3) => dot3(p, direction) - dot3(top.origin, direction);
+    const probes = [0.5, -0.5].map((over) =>
+      new oc.BRepBuilderAPI_MakeVertex(at(reachOf(inner), radius, over * radius)).Vertex(),
+    );
+    const taken = subShapes(oc, trimmed.Shape(), "SOLID").filter((piece) =>
+      probes.some((probe) => distance(oc, probe, piece) < 1e-7),
+    );
+    if (taken.length !== 2) return failed();
+    const rounded = fillAndCut(oc, body.shape, [], taken);
     if (
       !rounded ||
       subShapes(oc, rounded.shape, "SOLID").length !== 1 ||
       !new oc.BRepCheck_Analyzer(rounded.shape, true, false).IsValid()
     )
-      return regenError(call, "FILLET_FAILED");
+      return failed();
     model.geometry = replaceBodies(oc, model.geometry, {
       consumed: [body.id],
       keepIds: [body.id],

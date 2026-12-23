@@ -25,8 +25,9 @@ import {
   type Oc,
   type Shape,
 } from "../geometry/occt.ts";
+import { FsFault } from "../runtime/Errors.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
-import type { ModelContext } from "../runtime/ModelContext.ts";
+import { versionOrder, type ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { chainsOf, endsOf, helixCurve, near, wireOf } from "./curves.ts";
@@ -34,12 +35,15 @@ import { edgeSpline } from "./bspline.ts";
 import { planeOf } from "./construction.ts";
 import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
 import {
+  TIGHT_TOLERANCE,
   collapseRadius,
   connectedGroups,
   edgePoints,
   fillAndCut,
   interiorPoint,
+  normalNear,
   planeAround,
+  roundness,
   seamsClear,
   shellCheck,
   shellOf,
@@ -47,12 +51,12 @@ import {
   smoothSheet,
   surfaceType,
   thickenFace,
-  TIGHT_TOLERANCE,
   touchesSeam,
 } from "./faceEdit.ts";
+import { edgeConvexity } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
-import { regenError } from "./std.ts";
+import { regenError, stdEnum } from "./std.ts";
 import { requireValid } from "./validity.ts";
 import {
   crossesItself,
@@ -109,8 +113,8 @@ export function toTrsf(call: BuiltinCall, oc: Oc, value: FsValue): InstanceType<
   return trsf;
 }
 
-/** A mate connector's `frame` moved by `trsf`, for a connector that moves with its body. */
-function movedFrame(oc: Oc, trsf: InstanceType<Oc["gp_Trsf"]>, frame: Frame): Frame {
+/** A mate connector's or sketch's `frame` moved by `trsf`. */
+export function movedFrame(oc: Oc, trsf: InstanceType<Oc["gp_Trsf"]>, frame: Frame): Frame {
   const origin = new oc.gp_Pnt(...frame.origin).Transformed(trsf);
   const axis = (direction: Frame["xAxis"]) => {
     const moved = new oc.gp_Dir(...direction).Transformed(trsf);
@@ -221,6 +225,7 @@ export function attempt<T>(call: BuiltinCall, error: string, run: () => T): T {
 function blended(
   call: BuiltinCall,
   oc: Oc,
+  model: ModelContext,
   body: Shape,
   edges: readonly Shape[],
   error: string,
@@ -228,8 +233,9 @@ function blended(
 ): { shape: Shape; history: History } {
   try {
     return make(body, edges);
-  } catch {
-    // Retried below with the seams moved.
+  } catch (error) {
+    // A stop says why itself; anything else is retried below with the seams moved.
+    if (error instanceof FsFault) throw error;
   }
   const cleared = seamsClear(oc, body, edges);
   if (cleared)
@@ -246,6 +252,9 @@ function blended(
     return call.unsupported(
       "Filleting or chamfering an edge along or ending on a cylinder's seam is not supported locally yet.",
     );
+  // Onshape manages many blends OpenCascade doesn't, so its failure says little about Onshape's.
+  if (model.exact)
+    return call.unsupported("OpenCascade can't build this fillet or chamfer; Onshape may.");
   return regenError(call, error);
 }
 
@@ -296,6 +305,64 @@ function rejectUnpropagated(
     return call.unsupported(
       "Filleting or chamfering an edge without the edges tangent to it is not supported locally yet; set tangentPropagation.",
     );
+}
+
+/**
+ * Whether two faces meet square all along `edge` and run straight from it for a chamfer's `width`.
+ * Only there is the width the same measured along the faces, as OpenCascade does, and by offsetting
+ * them, as Onshape does.
+ */
+function meetsSquare(oc: Oc, shape: Shape, edge: Shape, width: number): boolean {
+  const faces = subShapes(oc, shape, "FACE").filter((face) =>
+    subShapes(oc, face, "EDGE").some((other) => other.IsSame(edge)),
+  );
+  const [one, other] = faces;
+  if (!one || !other || faces.length > 2) return false;
+  return edgePoints(oc, edge, 9).every((point) => {
+    const [p, q] = [normalNear(oc, one, point).normal, normalNear(oc, other, point).normal];
+    // Meeting square, each face leaves the edge against the other's normal.
+    const straight = (face: Shape, normal: Vec3) => {
+      const [x, y, z] = point;
+      const [dx, dy, dz] = normal.map((c) => c * width) as [number, number, number];
+      return normalNear(oc, face, [x - dx, y - dy, z - dz]).distance < 1e-9;
+    };
+    return Math.abs(dot(p, q)) < 1e-9 && straight(one, q) && straight(other, p);
+  });
+}
+
+/**
+ * The cylinder and the flat end that meet at a whole circle, when one extrude or revolve made both;
+ * null for any other edge. On these the cylinder takes a chamfer's distance (the end does with
+ * `oppositeDirection`), as recorded from Onshape on seven of them. On other edges the recorded
+ * chamfers follow no rule found yet.
+ */
+function rimOf(
+  oc: Oc,
+  model: ModelContext,
+  body: Entity,
+  edge: Shape,
+  stop: (message: string) => never,
+): { wall: Shape; end: Shape } | null {
+  if (!oc.BRep_Tool.IsClosed(edge)) return null;
+  const faces = [...model.geometry.entities.values()].filter(
+    (entity) =>
+      entity.type === "FACE" &&
+      entity.body === body.id &&
+      subShapes(oc, entity.shape, "EDGE").some((other) => other.IsSame(edge)),
+  );
+  const of = (kind: string) =>
+    faces.find(
+      ({ shape }) => surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true)) === kind,
+    );
+  const [wall, end] = [of("Cylinder"), of("Plane")];
+  const makerOf = (face: Entity) => model.geometry.origins.get(face.id)?.[0]?.operation.join(".");
+  if (faces.length !== 2 || !wall || !end || !makerOf(wall) || makerOf(wall) !== makerOf(end))
+    return null;
+  // Seen from outside: on the two holes recorded, the end took the distance instead.
+  if ((roundness(oc, wall.shape)?.outward ?? 0) <= 0) return null;
+  // Nor the corner a shaft steps out from.
+  if (edgeConvexity(oc, body, edge, stop) !== "CONVEX") return null;
+  return { wall: wall.shape, end: end.shape };
 }
 
 /** Edges selected directly, plus the edges of selected faces. */
@@ -1190,14 +1257,33 @@ export const OPERATION_BUILTINS = {
     const origin = vector(call, axis.getField("origin"), 3, "axis.origin");
     const direction = normalized(vector(call, axis.getField("direction"), 3, "axis.direction"));
     const ax1 = new oc.gp_Ax1(new oc.gp_Pnt(...origin), new oc.gp_Dir(...direction));
-    const forward = magnitude(call, definition.getField("angleForward") ?? 0, "angleForward");
-    const back =
-      definition.getField("angleBack") === undefined
-        ? 0
-        : magnitude(call, definition.getField("angleBack"), "angleBack");
-    // Angles are normalized to [0, 2 PI), so a full revolve can arrive as 0.
-    const full = Math.abs(forward + back) < 1e-12 || Math.abs(forward + back - 2 * Math.PI) < 1e-12;
-    const total = full ? 2 * Math.PI : forward + back;
+    // Where the revolve starts and ends, as angles from the profile. std's Revolve feature gives them
+    // as bounds; `opRevolve` documents the older names.
+    for (const field of ["startBound", "endBound"])
+      if (String(untag(definition.getField(field)) ?? "BLIND") !== "BLIND")
+        return call.unsupported("Revolving up to other geometry is not supported locally yet.");
+    const angle = (...names: string[]) => {
+      const name = names.find((field) => definition.getField(field) !== undefined);
+      return name ? magnitude(call, definition.getField(name), name) : 0;
+    };
+    const from = angle("startBoundAngle", "angleBack");
+    const to = angle("endBoundAngle", "angleForward");
+    // Before two directions had one sense, std gave the start the other way round.
+    const together = stdEnum(
+      call,
+      "featurescriptversionnumber.gen.fs",
+      "FeatureScriptVersionNumber",
+      "V234_REVOLVE_TWO_DIRECTION",
+    );
+    if (from !== 0 && versionOrder(model.activeVersion) < versionOrder(together))
+      return call.unsupported(
+        "Revolves in two directions from before FeatureScript 234 are not supported locally yet.",
+      );
+    // Both are normalized to a turn, and the same angle twice is a whole one.
+    const turn = 2 * Math.PI;
+    const swept = (((to - from) % turn) + turn) % turn;
+    const full = swept < 1e-12 || turn - swept < 1e-12;
+    const total = full ? turn : swept;
     const caps = new ShapeSet<"START" | "END">(oc);
     // A profile reaching both sides of the axis would sweep through itself.
     const across = (p: Vec3) => {
@@ -1225,7 +1311,7 @@ export const OPERATION_BUILTINS = {
     if (!profiles) return regenError(call, "REVOLVE_FAILED");
     const solids = profiles.map((profile) => {
       const start = new oc.gp_Trsf();
-      start.SetRotation(ax1, -back);
+      start.SetRotation(ax1, from);
       const placed = new oc.BRepBuilderAPI_Transform(profile.face, start, true, false);
       return attempt(call, "REVOLVE_FAILED", () => {
         // Sweeping `placed` itself, not another copy of it, keeps its parts the ones it's asked about.
@@ -1286,6 +1372,7 @@ export const OPERATION_BUILTINS = {
       const result = blended(
         call,
         oc,
+        model,
         body.shape,
         bodyEdges.map((edge) => edge.shape),
         "FILLET_FAILED",
@@ -1306,20 +1393,22 @@ export const OPERATION_BUILTINS = {
     const type = String(untag(definition.getField("chamferType")) ?? "EQUAL_OFFSETS");
     if (String(untag(definition.getField("chamferMethod")) ?? "FACE_OFFSET") !== "FACE_OFFSET")
       return call.unsupported("Chamfers measured by apex range are not supported locally yet.");
-    // Which face takes width1 (or the angle) follows the kernel's edge direction, which differs
-    // between Parasolid and OpenCascade, so only distances that are equal both ways can match.
+    // Which face takes width1 (or the angle) follows Onshape's kernel, not the edge's direction, so
+    // distances must be equal both ways, except on the one kind of edge whose rule is known.
     let width: number;
+    /** The distance along the other face, when it differs. */
+    let across: number | null = null;
     if (type === "EQUAL_OFFSETS") width = magnitude(call, definition.getField("width"), "width");
     else if (type === "TWO_OFFSETS") {
       width = magnitude(call, definition.getField("width1"), "width1");
       if (Math.abs(width - magnitude(call, definition.getField("width2"), "width2")) > 1e-12)
         return call.unsupported(
-          "Chamfers with two different distances are not supported locally yet: which face takes each distance follows Parasolid's edge direction.",
+          "Chamfers with two different distances are not supported locally yet: Onshape doesn't say which face takes each.",
         );
-    } else
-      return call.unsupported(
-        `Chamfer type ${type} is not supported locally yet: which face takes the distance follows Parasolid's edge direction.`,
-      );
+    } else if (type === "OFFSET_ANGLE") {
+      width = magnitude(call, definition.getField("width"), "width");
+      across = width * Math.tan(magnitude(call, definition.getField("angle"), "angle"));
+    } else return call.unsupported(`Chamfer type ${type} is not supported locally yet.`);
     const edges = edgesOf(oc, model, resolve(call, model, oc, definition.getField("entities")));
     if (edges.length === 0) return call.fail("Nothing to chamfer.");
     rejectUnpropagated(call, oc, model, definition, edges);
@@ -1327,12 +1416,29 @@ export const OPERATION_BUILTINS = {
       const result = blended(
         call,
         oc,
+        model,
         body.shape,
         bodyEdges.map((edge) => edge.shape),
         "CHAMFER_FAILED",
         (shape, along) => {
           const chamfer = new oc.BRepFilletAPI_MakeChamfer(shape);
-          for (const edge of along) chamfer.Add(width, oc.TopoDS.Edge(edge));
+          for (const edge of along) {
+            if (across === null) {
+              if (model.exact && !meetsSquare(oc, shape, edge, width))
+                return call.unsupported(
+                  "Chamfering an edge whose faces don't meet square, or bend away from it, is not supported locally yet: Onshape offsets the faces, and OpenCascade measures along them.",
+                );
+              chamfer.Add(width, oc.TopoDS.Edge(edge));
+            } else {
+              const { wall, end } =
+                rimOf(oc, model, body, edge, call.unsupported) ??
+                call.unsupported(
+                  "Chamfering this edge by distance and angle is not supported locally yet: Onshape only says which face takes the distance where a cylinder meets the flat end the same extrude or revolve gave it.",
+                );
+              const from = untag(definition.getField("oppositeDirection")) === true ? end : wall;
+              chamfer.Add(width, across, oc.TopoDS.Edge(edge), oc.TopoDS.Face(from));
+            }
+          }
           return { shape: chamfer.Shape(), history: historyOf(oc, chamfer) };
         },
       );

@@ -7,6 +7,7 @@ import {
   replaceBodies,
   sameAttributeType,
   updateEntities,
+  type BodyType,
   type Entity,
   type EntityAttribute,
   type History,
@@ -25,8 +26,11 @@ import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { map } from "./args.ts";
 import { properties } from "./edges.ts";
+import { distance, reach } from "../geometry/Query.ts";
+import type { Vec3 } from "../geometry/Sketch.ts";
 import { piecesOf, tidied } from "./faceEdit.ts";
 import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
+import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdPlane } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
@@ -89,12 +93,87 @@ function modelExtent(oc: Oc, shapes: readonly Shape[]): number {
   );
 }
 
+/**
+ * How far `profile` goes along unit `direction` before it lands on the next of `bodies`. Only where
+ * all of it lands on a solid's flat faces square to its way at once, which leaves one answer;
+ * anywhere else the extrude would end on several surfaces, which isn't built here.
+ */
+function distanceToNext(
+  call: BuiltinCall,
+  oc: Oc,
+  bodies: readonly Entity[],
+  profile: readonly Shape[],
+  direction: Vec3,
+  throughAll: number,
+): number {
+  const shapesOf = (type: BodyType) =>
+    bodies.filter((body) => body.bodyType === type).map((body) => body.shape);
+  const solids = shapesOf("SOLID");
+  const scaledBy = (length: number) =>
+    new oc.gp_Vec(direction[0] * length, direction[1] * length, direction[2] * length);
+  const swept = (from: number, length: number) =>
+    profile.map((face) => {
+      const move = new oc.gp_Trsf();
+      move.SetTranslation(scaledBy(from));
+      const start = new oc.BRepBuilderAPI_Transform(face, move, true, false).Shape();
+      return new oc.BRepPrimAPI_MakePrism(start, scaledBy(length), false, true).Shape();
+    });
+  /** What of `path` the solids take up. */
+  const inside = (path: readonly Shape[]) => {
+    const common = new oc.BRepAlgoAPI_Common();
+    common.SetArguments(toList(oc, path));
+    common.SetTools(toList(oc, solids));
+    common.SetNonDestructive(true);
+    common.Build(new oc.Message_ProgressRange());
+    return common.HasErrors() ? [] : subShapes(oc, common.Shape(), "SOLID");
+  };
+  const sizeOf = (shapes: readonly Shape[]) =>
+    shapes.reduce(
+      (sum, shape) => sum + Math.abs(properties(oc, shape, 3, call.unsupported).Mass()),
+      0,
+    );
+  const back: Vec3 = [-direction[0], -direction[1], -direction[2]];
+  const start = -reach(oc, profile[0]!, back, call.unsupported);
+  // Faces at other heights, or slanted ones, would land at other times.
+  const level = profile.every((face) =>
+    [reach(oc, face, direction, call.unsupported), -reach(oc, face, back, call.unsupported)].every(
+      (height) => Math.abs(height - start) < 1e-9,
+    ),
+  );
+  if (!level)
+    return call.unsupported(
+      "Extruding up to the next face is only supported locally from flat faces square to it at one height.",
+    );
+  const hits = inside(swept(0, throughAll));
+  if (hits.length === 0)
+    return call.unsupported(
+      "Extruding up to the next face with nothing ahead isn't known locally.",
+    );
+  const next = Math.min(...hits.map((hit) => -reach(oc, hit, back, call.unsupported))) - start;
+  // Surfaces end an extrude too.
+  const path = swept(0, next);
+  if (shapesOf("SHEET").some((sheet) => path.some((part) => distance(oc, part, sheet) < 1e-7)))
+    return call.unsupported(
+      "Extruding up to the next face past a surface is not supported locally yet.",
+    );
+  // A thin slice just past the landing is full when the whole profile landed there.
+  const slice = swept(next, LANDING);
+  if (next < LANDING || Math.abs(sizeOf(inside(slice)) - sizeOf(slice)) > 1e-6 * sizeOf(slice))
+    return call.unsupported(
+      "Extruding up to the next face is only supported locally where the whole profile lands on flat faces square to it at once.",
+    );
+  return next;
+}
+/** The slice checked past where an extrude lands, in meters. */
+const LANDING = 1e-5;
+
 /** Signed distance for one end of an extrude. */
 function bound(
   call: BuiltinCall,
   definition: FsMap,
   end: "end" | "start",
   throughAll: number,
+  toNext: () => number,
 ): number {
   const type = String(
     untag(definition.getField(`${end}Bound`)) ?? (end === "end" ? "BLIND" : "NONE"),
@@ -103,6 +182,11 @@ function bound(
     return 0;
   if (type === "BLIND") return magnitude(call, definition.getField(`${end}Depth`), `${end}Depth`);
   if (type === "THROUGH_ALL") return throughAll;
+  if (
+    type === "UP_TO_NEXT" &&
+    !magnitude(call, definition.getField(`${end}TranslationalOffset`) ?? 0, end)
+  )
+    return toNext();
   return call.unsupported(`Extrude bound ${type} is not supported locally yet.`);
 }
 
@@ -131,14 +215,32 @@ export const GEOMETRY_BUILTINS = {
     );
     if (faces.length === 0) return call.fail("Nothing to extrude.");
     const direction = normalized(vector(call, definition.getField("direction"), 3, "direction"));
-    const throughAll = modelExtent(
-      oc,
-      ordered(model.geometry, (entity) => entity.type === "BODY").map((entity) => entity.shape),
+    // std moves the profile first: to its start offset, or to where a feature pattern puts it.
+    const given = definition.getField("transform");
+    const moved = given === undefined ? new oc.gp_Trsf() : toTrsf(call, oc, given);
+    const starts = faces.map((face) =>
+      new oc.BRepBuilderAPI_Transform(face.shape, moved, true, false).Shape(),
     );
-    const end = bound(call, definition, "end", throughAll);
+    const throughAll = modelExtent(oc, [
+      ...ordered(model.geometry, (entity) => entity.type === "BODY").map((entity) => entity.shape),
+      ...starts,
+    ]);
     // startDepth extends opposite `direction`; isStartBoundOpposite (default true) keeps that sense.
     const startSign = untag(definition.getField("isStartBoundOpposite")) === false ? -1 : 1;
-    const start = bound(call, definition, "start", throughAll) * startSign;
+    const toNext = (sign: number) => () =>
+      distanceToNext(
+        call,
+        oc,
+        ordered(
+          model.geometry,
+          (entity) => entity.type === "BODY" && !entity.construction && entity.sketch === null,
+        ),
+        starts,
+        [direction[0] * sign, direction[1] * sign, direction[2] * sign],
+        throughAll,
+      );
+    const end = bound(call, definition, "end", throughAll, toNext(1));
+    const start = bound(call, definition, "start", throughAll, toNext(-startSign)) * startSign;
     const length = end + start;
     if (Math.abs(length) < 1e-12) return call.fail("The extrude has zero depth.");
     const caps = new ShapeSet<"START" | "END">(oc);
@@ -149,7 +251,12 @@ export const GEOMETRY_BUILTINS = {
       offset.SetTranslation(
         new oc.gp_Vec(-direction[0] * start, -direction[1] * start, -direction[2] * start),
       );
-      const placed = new oc.BRepBuilderAPI_Transform(profile.face, offset, true, false);
+      const placed = new oc.BRepBuilderAPI_Transform(
+        profile.face,
+        offset.Multiplied(moved),
+        true,
+        false,
+      );
       const prism = new oc.BRepPrimAPI_MakePrism(
         placed.Shape(),
         new oc.gp_Vec(direction[0] * length, direction[1] * length, direction[2] * length),
@@ -397,7 +504,10 @@ export const GEOMETRY_BUILTINS = {
       ...[...targets, ...tools].map((body) => body.shape),
       ...(shared ? [shared.shape] : []),
     ]);
-    if (!tidy) return regenError(call, "BOOLEAN_INVALID");
+    if (!tidy)
+      return model.exact
+        ? call.unsupported("The faces this boolean leaves can't be merged locally; Onshape may.")
+        : regenError(call, "BOOLEAN_INVALID");
     const result = shared
       ? { shape: tidy.shape, history: chainHistory(shared.history, tidy.history) }
       : tidy;

@@ -21,7 +21,9 @@ import { solidVolumes } from "./partStudio.ts";
  * other; a loop drawn over a face's edge is lost; a pick takes what's left of several that fit; an
  * input that isn't what it should be breaks the other features, or runs as code; a pick follows a
  * fillet's face, a touching body or one half of a split to something that isn't what was picked; a
- * feature that stopped leaves things behind for the next.
+ * feature that stopped leaves things behind for the next; a part of a ring is
+ * patterned the other way round; a pattern's repeat, a start offset or a clockwise arc lands where the
+ * original, the sketch plane or the other half of the circle is.
  */
 
 // ------------------------------------------------------------------ writing saved picks
@@ -809,5 +811,573 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(run.features[1]!.fault?.message).toMatch(/not supported locally/);
     expect(run.features[2]!.console.join("").trim()).toBe("1");
     expect(solidVolumes(run)).toEqual([]);
+  });
+
+  // ---------------------------------------------------------------- placed by direction
+
+  /** A disc turned about the z axis, 20 mm in radius and 10 mm high, with a hole 12 mm out along x. */
+  const FRONT = made("DUMMY", "FACE", "Front/planeOp");
+  const discSketch = sketch("Disc_1", FRONT, [
+    line("axis", [0, 0], [0, 10]),
+    line("over", [0, 10], [20, 10]),
+    line("wall", [20, 10], [20, 0]),
+    line("under", [20, 0], [0, 0]),
+  ]);
+  const disc = feature("Disc_2", "revolve", [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", "NEW"),
+    wholeSketch("Disc_1"),
+    picks("axis", curve("Disc_1", "axis")),
+    flag("fullRevolve", true),
+    flag("defaultScope", false),
+  ]);
+  const discBody = made(
+    "SWEPT_BODY",
+    "BODY",
+    "Disc_2/opRevolve",
+    from(...["axis", "over", "wall", "under"].map((id) => curve("Disc_1", id))),
+  );
+  const rim = made(
+    "SWEPT_EDGE",
+    "EDGE",
+    "Disc_2/opRevolve",
+    from(curve("Disc_1", "over"), curve("Disc_1", "wall")),
+  );
+  const DISC = Math.PI * 400 * 10;
+  const holeSketch = sketch("Hole_1", TOP, [circle("hole", [12, 0], 3)]);
+  const hole = extrude("Hole_2", wholeSketch("Hole_1"), "10 mm", "REMOVE", [discBody]);
+  /** `hole` going up from the sketch, into the disc, from `offset` above it. */
+  const holeFrom = (offset: string): FeatureJson => ({
+    ...hole,
+    parameters: [
+      ...hole.parameters.filter(({ parameterId }) => parameterId !== "oppositeDirection"),
+      flag("oppositeDirection", false),
+      flag("startOffset", true),
+      choice("startOffsetBound", "StartOffsetType", "BLIND"),
+      amount("startOffsetDistance", offset),
+      flag("startOffsetOppositeDirection", false),
+    ],
+  });
+  const ring = (featureIds: readonly string[], more: readonly ParameterJson[]) =>
+    feature("Ring_1", "circularPattern", [
+      choice("patternType", "PatternType", "FEATURE"),
+      { btType: "BTMParameterFeatureList-1749", parameterId: "instanceFunction", featureIds },
+      picks("axis", rim),
+      ...more,
+    ]);
+  /** The middle of all the solids together, in millimeters. */
+  const middle = ({ run }: ReturnType<typeof replay>) => {
+    const oc = run.oc!;
+    const solids = [...run.geometry!.entities.values()]
+      .filter(({ type, bodyType }) => type === "BODY" && bodyType === "SOLID")
+      .map(({ shape }) => {
+        const props = new oc.GProp_GProps();
+        oc.BRepGProp.VolumeProperties(shape, props, 1e-9, false, false);
+        const at = props.CentreOfMass();
+        return { size: props.Mass(), at: [at.X(), at.Y(), at.Z()] };
+      });
+    const all = solids.reduce((sum, { size }) => sum + size, 0);
+    return [0, 1, 2].map(
+      (i) => (solids.reduce((sum, { size, at }) => sum + size * at[i]!, 0) / all) * 1000,
+    );
+  };
+
+  it("patterns part of a ring the way Onshape turns about a turned edge: against its axis", () => {
+    const one = Math.PI * 9 * 10;
+    for (const opposite of [false, true]) {
+      const result = replay([
+        discSketch,
+        disc,
+        holeSketch,
+        holeFrom("0 mm"),
+        ring(
+          ["Hole_2"],
+          [
+            amount("angle", "90 deg"),
+            { ...amount("instanceCount", "2"), isInteger: true },
+            flag("equalSpace", false),
+            flag("oppositeDirection", opposite),
+          ],
+        ),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      expect(result.volumes[0]).toBeCloseTo(DISC - 2 * one, 4);
+      // From x, a quarter turn about -z is at -y, so what's left leans to +y.
+      const lean = (12 * one) / (DISC - 2 * one);
+      const [x, y] = middle(result);
+      expect(x).toBeCloseTo(-lean, 6);
+      expect(y).toBeCloseTo(opposite ? -lean : lean, 6);
+    }
+  });
+
+  it("repeats whole features round a ring, start offset included", () => {
+    const result = replay([
+      discSketch,
+      disc,
+      holeSketch,
+      holeFrom("4 mm"),
+      ring(
+        ["Hole_1", "Hole_2"],
+        [
+          amount("angle", "360 deg"),
+          { ...amount("instanceCount", "4"), isInteger: true },
+          flag("equalSpace", true),
+          flag("oppositeDirection", false),
+          flag("fullFeaturePattern", true),
+        ],
+      ),
+    ]);
+    // std says so whenever a pattern repeats a sketch.
+    expect(result.last.status, why(result)).toBe("INFO");
+    // Each hole starts 4 mm up and leaves through the top.
+    const holes = 4 * Math.PI * 9 * 6;
+    expect(result.volumes[0]).toBeCloseTo(DISC - holes, 4);
+    const [x, y, z] = middle(result);
+    expect(x).toBeCloseTo(0, 6);
+    expect(y).toBeCloseTo(0, 6);
+    expect(z).toBeCloseTo((DISC * 5 - holes * 7) / (DISC - holes), 6);
+  });
+
+  it("extrudes up to the next face, and draws arcs that run clockwise", () => {
+    /** Half a disc below the x axis: a clockwise arc from (10, 0) round to (-10, 0). */
+    const half = sketch("Half_1", TOP, [
+      {
+        ...line("bow", [0, 0], [0, 0]),
+        startParam: 0,
+        endParam: Math.PI,
+        geometry: { ...circle("bow", [0, 0], 10).geometry, clockwise: true },
+      },
+      line("chord", [-10, 0], [10, 0]),
+    ]);
+    const roof = extrude("Roof_1", wholeSketch("Plate_1"), "10 mm", "NEW");
+    const raised = {
+      ...roof,
+      parameters: [
+        ...roof.parameters,
+        flag("startOffset", true),
+        choice("startOffsetBound", "StartOffsetType", "BLIND"),
+        amount("startOffsetDistance", "20 mm"),
+        flag("startOffsetOppositeDirection", false),
+      ],
+    };
+    const post = extrude("Post_1", wholeSketch("Half_1"), "1 mm", "NEW");
+    const upTo = {
+      ...post,
+      parameters: post.parameters.map((parameter) =>
+        parameter.parameterId === "endBound"
+          ? choice("endBound", "BoundingType", "UP_TO_NEXT")
+          : parameter,
+      ),
+    };
+    const result = replay([half, plateSketch, raised, upTo]);
+    expect(result.last.status, why(result)).toBe("OK");
+    const HALF = 50 * Math.PI * 20;
+    expect(result.volumes.toSorted((a, b) => a - b)[0]).toBeCloseTo(HALF, 4);
+    // The half disc's middle is 4 r / 3 pi below its chord; the plate is even about the x axis.
+    expect(middle(result)[1]).toBeCloseTo((-HALF * 40) / (3 * Math.PI) / (HALF + PLATE), 6);
+  });
+
+  it("chamfers a cylinder's rim by distance and angle, and finds the face a chamfer made", () => {
+    const post = [
+      sketch("Post_1", TOP, [circle("round", [0, 0], 10)]),
+      extrude("Post_2", wholeSketch("Post_1"), "10 mm", "NEW"),
+    ];
+    const cap = (operation: string, id: string, sketchId: string) =>
+      made("CAP_EDGE", "EDGE", operation, { ...from(curve(sketchId, id)), isStart: false });
+    const chamfer = (edge: Saved, more: readonly ParameterJson[]) =>
+      feature("Chamfer_1", "chamfer", [
+        picks("entities", edge),
+        choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+        flag("tangentPropagation", true),
+        amount("width", "2 mm"),
+        ...more,
+      ]);
+    const across = 2 * Math.tan(Math.PI / 6);
+    // The 2 mm go down the wall, or along the end when it's the other way round.
+    for (const [opposite, down, inward] of [
+      [false, 2, across],
+      [true, across, 2],
+    ] as const) {
+      const result = replay([
+        ...post,
+        chamfer(cap("Post_2/opExtrude", "round", "Post_1"), [
+          choice("chamferType", "ChamferType", "OFFSET_ANGLE"),
+          amount("angle", "30 deg"),
+          flag("oppositeDirection", opposite),
+        ]),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      expect(result.volumes[0]).toBeCloseTo(
+        1000 * Math.PI - Math.PI * down * inward * (10 - inward / 3),
+        4,
+      );
+    }
+    const edge = cap("Plate_2/opExtrude", "left", "Plate_1");
+    const slope = made("BLEND_FACE", "FACE", "Chamfer_1/opChamfer", {
+      ...from(curve("Plate_1", "left")),
+    });
+    const result = replay([
+      plateSketch,
+      plate,
+      chamfer(edge, [choice("chamferType", "ChamferType", "EQUAL_OFFSETS")]),
+      sketch("Peg_1", slope, [circle("peg", [0, 0], 0.5)]),
+      extrude("Peg_2", wholeSketch("Peg_1"), "3 mm", "NEW"),
+    ]);
+    expect(result.last.status, why(result)).toBe("OK");
+    const volumes = result.volumes.toSorted((a, b) => a - b);
+    expect(volumes[0]).toBeCloseTo(0.25 * Math.PI * 3, 6);
+    expect(volumes[1]).toBeCloseTo(PLATE - 2 * 40, 6);
+  });
+
+  it("rounds a bar's whole top up to the block it runs into", () => {
+    const bar = bodyOf("Bar_2", "Bar_1");
+    const wall = (id: string) =>
+      made("SWEPT_FACE", "FACE", "Bar_2/opExtrude", from(curve("Bar_1", id)));
+    const result = replay([
+      rectangle("Bar_1", TOP, [0, -3], [40, 3]),
+      extrude("Bar_2", wholeSketch("Bar_1"), "10 mm", "NEW"),
+      rectangle("Block_1", TOP, [40, -10], [50, 10]),
+      extrude("Block_2", wholeSketch("Block_1"), "20 mm", "ADD", [bar]),
+      feature("Round_1", "fillet", [
+        choice("filletType", "FilletType", "FULL_ROUND"),
+        picks("side1Face", wall("s1")),
+        picks("side2Face", wall("s3")),
+        picks(
+          "centerFaces",
+          made("CAP_FACE", "FACE", "Bar_2/opExtrude", { ...sides("Bar_1"), isStart: false }),
+        ),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(result.last.status, why(result)).toBe("OK");
+    expect(result.volumes).toHaveLength(1);
+    expect(result.volumes[0]).toBeCloseTo(40 * (6 * 7 + 4.5 * Math.PI) + 10 * 20 * 20, 4);
+  });
+
+  it("turns a repeated row about the ring's axis, after the row's own step", () => {
+    const list = (featureIds: readonly string[]): ParameterJson => ({
+      btType: "BTMParameterFeatureList-1749",
+      parameterId: "instanceFunction",
+      featureIds,
+    });
+    const twice = [
+      { ...amount("instanceCount", "2"), isInteger: true },
+      flag("oppositeDirection", false),
+      flag("fullFeaturePattern", true),
+    ];
+    const result = replay([
+      sketch("Ref_1", TOP, [circle("about", [0, 0], 1), line("along", [0, 50], [10, 50])]),
+      sketch("Peg_1", TOP, [circle("peg", [20, 0], 2)]),
+      extrude("Peg_2", wholeSketch("Peg_1"), "5 mm", "NEW"),
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        list(["Peg_1", "Peg_2"]),
+        picks("directionOne", curve("Ref_1", "along")),
+        amount("distance", "10 mm"),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        ...twice,
+      ]),
+      feature("Ring_1", "circularPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        list(["Peg_1", "Peg_2", "Row_1"]),
+        picks("axis", curve("Ref_1", "about")),
+        amount("angle", "90 deg"),
+        flag("equalSpace", false),
+        ...twice,
+      ]),
+    ]);
+    expect(result.last.status, why(result)).toBe("INFO");
+    expect(result.volumes).toHaveLength(4);
+    // Pegs at (20, 0), (30, 0), (0, 20) and (0, 30).
+    const [x, y] = middle(result);
+    expect(x).toBeCloseTo(12.5, 6);
+    expect(y).toBeCloseTo(12.5, 6);
+  });
+
+  it("stops where what Onshape does isn't known, instead of doing something like it", () => {
+    const set = (one: FeatureJson, ...changes: ParameterJson[]): FeatureJson => ({
+      ...one,
+      parameters: [
+        ...one.parameters.filter(
+          (old) => !changes.some((change) => change.parameterId === old.parameterId),
+        ),
+        ...changes,
+      ],
+    });
+    const arc = (
+      id: string,
+      x: number,
+      radius: number,
+      [from, to]: [number, number],
+      more = {},
+    ) => ({
+      ...line(id, [0, 0], [0, 0]),
+      startParam: from,
+      endParam: to,
+      geometry: { ...circle(id, [x, 0], radius).geometry, ...more },
+    });
+    const about = (axis: Saved) =>
+      feature("Ring_1", "circularPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["Peg_2"],
+        },
+        picks("axis", axis),
+        amount("angle", "90 deg"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("equalSpace", false),
+        flag("oppositeDirection", false),
+      ]);
+    const peg = [
+      sketch("Peg_1", TOP, [circle("peg", [30, 0], 2)]),
+      extrude("Peg_2", wholeSketch("Peg_1"), "5 mm", "NEW"),
+    ];
+
+    // A clockwise arc's own axis.
+    const bow = sketch("Bow_1", TOP, [arc("bow", 0, 10, [0, Math.PI], { clockwise: true })]);
+    expect(why(replay([bow, ...peg, about(curve("Bow_1", "bow"))]))).toMatch(/isn't known locally/);
+
+    // A bore the profile already had, on a tube another extrude added to.
+    const tube = sketch("Tube_1", TOP, [circle("in", [0, 0], 5), circle("out", [0, 0], 8)]);
+    const ringOnly = made("IMPRINT", "FACE", "Tube_1/imprint", {
+      disambiguationData: [
+        {
+          disambiguationType: "TOPOLOGY",
+          entities: (
+            [
+              ["out", 1],
+              ["in", -1],
+            ] as const
+          ).map(([id, side]) => [
+            made("IMPRINT", "EDGE", "Tube_1/imprint", { derivedFrom: curve("Tube_1", id) }),
+            side,
+          ]),
+        },
+      ],
+    });
+    const tubeBody = made(
+      "SWEPT_BODY",
+      "BODY",
+      "Tube_2/opExtrude",
+      from(curve("Tube_1", "in"), curve("Tube_1", "out")),
+    );
+    const bored = replay([
+      tube,
+      extrude("Tube_2", picks("entities", ringOnly), "20 mm", "NEW"),
+      rectangle("Lug_1", TOP, [6, -2], [15, 2]),
+      extrude("Lug_2", wholeSketch("Lug_1"), "5 mm", "ADD", [tubeBody]),
+      ...peg,
+      about(made("SWEPT_FACE", "FACE", "Tube_2/opExtrude", from(curve("Tube_1", "in")))),
+    ]);
+    expect(why(bored)).toMatch(/isn't known locally/);
+
+    // A bar whose own end is round: that isn't a boss for its full round to stop at.
+    const turn = Math.asin(3 / 8);
+    const end = 32 + 8 * Math.cos(turn);
+    const wall = (id: string) =>
+      made("SWEPT_FACE", "FACE", "Bar_2/opExtrude", from(curve("Bar_1", id)));
+    const barTop = { ...sides("Bar_1"), isStart: false };
+    const bar = replay([
+      sketch("Bar_1", TOP, [
+        line("s1", [0, -3], [end, -3]),
+        arc("s2", 32, 8, [-turn, turn]),
+        line("s3", [end, 3], [0, 3]),
+        line("s4", [0, 3], [0, -3]),
+      ]),
+      extrude("Bar_2", wholeSketch("Bar_1"), "10 mm", "NEW"),
+      feature("Round_1", "fillet", [
+        choice("filletType", "FilletType", "FULL_ROUND"),
+        picks("side1Face", wall("s1")),
+        picks("side2Face", wall("s3")),
+        picks("centerFaces", made("CAP_FACE", "FACE", "Bar_2/opExtrude", barTop)),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(why(bar)).toMatch(/Full round fillets that end on anything but/);
+
+    // A surface at z = 10 on the way to a solid at z = 20.
+    const low = [
+      rectangle("Low_1", TOP, [-15, -15], [15, 15]),
+      extrude("Low_2", wholeSketch("Low_1"), "10 mm", "NEW"),
+    ];
+    const lowTop = { ...sides("Low_1"), isStart: false };
+    const past = replay([
+      ...low,
+      feature("Skin_1", "offsetSurface", [
+        picks("surfacesAndFaces", made("CAP_FACE", "FACE", "Low_2/opExtrude", lowTop)),
+        amount("offset", "0 mm"),
+        flag("oppositeDirection", false),
+      ]),
+      feature("Delete_1", "deleteBodies", [picks("entities", bodyOf("Low_2", "Low_1"))]),
+      rectangle("Roof_1", TOP, [-20, -20], [20, 20]),
+      set(
+        extrude("Roof_2", wholeSketch("Roof_1"), "10 mm", "NEW"),
+        flag("startOffset", true),
+        choice("startOffsetBound", "StartOffsetType", "BLIND"),
+        amount("startOffsetDistance", "20 mm"),
+        flag("startOffsetOppositeDirection", false),
+      ),
+      sketch("Post_1", TOP, [circle("post", [0, 0], 5)]),
+      set(
+        extrude("Post_2", wholeSketch("Post_1"), "1 mm", "NEW"),
+        choice("endBound", "BoundingType", "UP_TO_NEXT"),
+      ),
+    ]);
+    expect(why(past)).toMatch(/past a surface/);
+
+    // Tops at two heights under a thick roof would land at different times.
+    const tops = replay([
+      rectangle("One_1", TOP, [-20, -5], [-10, 5]),
+      extrude("One_2", wholeSketch("One_1"), "5 mm", "NEW"),
+      rectangle("Two_1", TOP, [10, -5], [20, 5]),
+      extrude("Two_2", wholeSketch("Two_1"), "10 mm", "NEW"),
+      rectangle("Roof_1", TOP, [-30, -30], [30, 30]),
+      set(
+        extrude("Roof_2", wholeSketch("Roof_1"), "20 mm", "NEW"),
+        flag("startOffset", true),
+        choice("startOffsetBound", "StartOffsetType", "BLIND"),
+        amount("startOffsetDistance", "20 mm"),
+        flag("startOffsetOppositeDirection", false),
+      ),
+      set(
+        extrude(
+          "Both_1",
+          picks(
+            "entities",
+            ...["One", "Two"].map((name) =>
+              made("CAP_FACE", "FACE", `${name}_2/opExtrude`, {
+                ...sides(`${name}_1`),
+                isStart: false,
+              }),
+            ),
+          ),
+          "1 mm",
+          "NEW",
+        ),
+        choice("endBound", "BoundingType", "UP_TO_NEXT"),
+      ),
+    ]);
+    expect(why(tops)).toMatch(/at one height/);
+
+    // Half a disc standing on the bar: past its flat side there is still bar to round.
+    const straight = [
+      rectangle("Rail_1", TOP, [0, -3], [40, 3]),
+      extrude("Rail_2", wholeSketch("Rail_1"), "10 mm", "NEW"),
+    ];
+    const railSide = (id: string) =>
+      made("SWEPT_FACE", "FACE", "Rail_2/opExtrude", from(curve("Rail_1", id)));
+    const railTop = { ...sides("Rail_1"), isStart: false };
+    const stood = replay([
+      ...straight,
+      sketch("Knob_1", TOP, [
+        arc("bow", 20, 2, [Math.PI / 2, (3 * Math.PI) / 2]),
+        line("flat", [20, -2], [20, 2]),
+      ]),
+      extrude("Knob_2", wholeSketch("Knob_1"), "15 mm", "ADD", [bodyOf("Rail_2", "Rail_1")]),
+      feature("Round_1", "fillet", [
+        choice("filletType", "FilletType", "FULL_ROUND"),
+        picks("side1Face", railSide("s1")),
+        picks("side2Face", railSide("s3")),
+        picks("centerFaces", made("CAP_FACE", "FACE", "Rail_2/opExtrude", railTop)),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(why(stood)).toMatch(/narrower than the face/);
+
+    // The floor of a hole: only rims seen from outside are recorded.
+    const floor = replay([
+      rectangle("Slab_1", TOP, [-20, -20], [20, 20]),
+      extrude("Slab_2", wholeSketch("Slab_1"), "20 mm", "NEW"),
+      sketch("Well_1", TOP, [circle("well", [0, 0], 5)]),
+      set(
+        extrude("Well_2", wholeSketch("Well_1"), "30 mm", "REMOVE", [bodyOf("Slab_2", "Slab_1")]),
+        flag("oppositeDirection", false),
+        flag("startOffset", true),
+        choice("startOffsetBound", "StartOffsetType", "BLIND"),
+        amount("startOffsetDistance", "8 mm"),
+        flag("startOffsetOppositeDirection", false),
+      ),
+      feature("Chamfer_1", "chamfer", [
+        picks(
+          "entities",
+          made("CAP_EDGE", "EDGE", "Well_2/opExtrude", {
+            ...from(curve("Well_1", "well")),
+            isStart: true,
+          }),
+        ),
+        choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+        choice("chamferType", "ChamferType", "OFFSET_ANGLE"),
+        amount("width", "2 mm"),
+        amount("angle", "30 deg"),
+        flag("oppositeDirection", false),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(why(floor)).toMatch(/by distance and angle is not supported locally/);
+
+    // Nor the corner a shaft steps out from.
+    const shaft = replay([
+      sketch("Shaft_1", FRONT, [
+        line("middle", [0, 0], [0, 30]),
+        line("top", [0, 30], [6, 30]),
+        line("neck", [6, 30], [6, 10]),
+        line("step", [6, 10], [12, 10]),
+        line("side", [12, 10], [12, 0]),
+        line("foot", [12, 0], [0, 0]),
+      ]),
+      feature("Shaft_2", "revolve", [
+        ...disc.parameters.filter(
+          ({ parameterId }) => parameterId !== "entities" && parameterId !== "axis",
+        ),
+        wholeSketch("Shaft_1"),
+        picks("axis", curve("Shaft_1", "middle")),
+      ]),
+      feature("Chamfer_1", "chamfer", [
+        picks(
+          "entities",
+          made(
+            "SWEPT_EDGE",
+            "EDGE",
+            "Shaft_2/opRevolve",
+            from(curve("Shaft_1", "neck"), curve("Shaft_1", "step")),
+          ),
+        ),
+        choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+        choice("chamferType", "ChamferType", "OFFSET_ANGLE"),
+        amount("width", "2 mm"),
+        amount("angle", "30 deg"),
+        flag("oppositeDirection", false),
+        flag("tangentPropagation", true),
+      ]),
+    ]);
+    expect(why(shaft)).toMatch(/by distance and angle is not supported locally/);
+
+    // A part of a turn about a solid's straight edge: which way that runs isn't recorded.
+    const turned = replay([
+      ...low,
+      sketch("Rod_1", TOP, [circle("rod", [0, -30], 2)]),
+      feature("Rod_2", "revolve", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        wholeSketch("Rod_1"),
+        picks(
+          "axis",
+          made("CAP_EDGE", "EDGE", "Low_2/opExtrude", {
+            ...from(curve("Low_1", "s1")),
+            isStart: true,
+          }),
+        ),
+        flag("fullRevolve", false),
+        choice("endBound", "RevolveBoundingType", "BLIND"),
+        amount("angle", "60 deg"),
+        flag("oppositeDirection", false),
+        flag("symmetric", false),
+        flag("defaultScope", false),
+      ]),
+    ]);
+    expect(why(turned)).toMatch(/this straight edge isn't known locally/);
   });
 });

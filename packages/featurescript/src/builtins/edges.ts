@@ -389,7 +389,7 @@ export function edgeJoint(
 }
 
 /** Areas, volumes and their moments are integrated to this relative accuracy where needed. */
-const PROPERTY_ACCURACY = 1e-12;
+export const PROPERTY_ACCURACY = 1e-12;
 /** Surfaces, and boundary curves in their parameter plane, that fixed-order integration gets exact. */
 const FIXED_ORDER_SURFACES = new Set<SurfaceKind>(["Plane", "Cylinder", "Cone", "Sphere", "Torus"]);
 const FIXED_ORDER_BOUNDARIES = new Set<CurveKind>(["Line", "Circle", "Ellipse"]);

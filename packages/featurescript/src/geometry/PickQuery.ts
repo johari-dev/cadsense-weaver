@@ -2,7 +2,7 @@ import { stateAfter, stateBefore } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { ordered, type Entity, type EntityType, type GeometryState, type Origin } from "./Model.ts";
 import { evaluateQuery, type QueryEnv } from "./Query.ts";
-import { subShapes, xyz, type Oc, type Shape } from "./occt.ts";
+import { curveKind, subShapes, xyz, type Oc, type Shape } from "./occt.ts";
 
 type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
 
@@ -12,7 +12,8 @@ type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
  * (`SWEPT_FACE`), and what from (the sketch curves, or the entities before the operation).
  *
  * Here an entity's way of being made is its `Origin`, and `GeometryState.continued` says what became
- * of it since. A pick must come out as exactly one entity. When none or several fit, or it says
+ * of it since. A pick must come out as exactly one entity (or the pieces of one, see
+ * `isOneEdge`). When none or several fit, or it says
  * something about the entity this doesn't understand, the run stops: the nearest candidate could be
  * the wrong face.
  */
@@ -26,7 +27,7 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
   const made = madeAs(env, query);
   // Several made alike are ambiguous even when one is left: the picked one may be the one that's
   // gone. A piece of something else made isn't another one.
-  const since = stateAfter(env.state, parts(query));
+  const since = stateAfter(env.state, parts(env, query));
   const separate = made.filter(
     (id) => !made.some((other) => other !== id && descends(env.state, id, other, since)),
   );
@@ -34,12 +35,15 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
   for (const id of separate)
     for (const entity of becameOf(env.state, id, since)) now.set(entity.id, entity);
   const count = Math.max(now.size, separate.length > 1 ? separate.length : 0);
-  return count === 1 ? [...now.values()] : uncertain(env, query, count);
+  const allThere = separate.every((id) => becameOf(env.state, id, since).length > 0);
+  return count === 1 || (allThere && isOneEdge(env, [...now.values()]))
+    ? [...now.values()]
+    : uncertain(env, query, count);
 }
 
 const uncertain = (env: QueryEnv, query: FsMap, count: number): never =>
   env.unsupported(
-    `A saved pick (${describe(query)}) fits ${count === 0 ? "nothing" : `${count} entities`} in the local model, so it can't be resolved with certainty.`,
+    `A saved pick (${describe(env, query)}) fits ${count === 0 ? "nothing" : `${count} entities`} in the local model, so it can't be resolved with certainty.`,
   );
 
 /** The fields read here, by query type, besides the ones every pick has. */
@@ -56,6 +60,9 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
   INTERSECT: ["disambiguationData", "derivedFrom"],
   COPY: ["disambiguationData", "derivedFrom", "instanceName"],
   SPLIT: ["disambiguationData", "derivedFrom"],
+  BLEND_FACE: ["disambiguationData"],
+  BLEND_EDGE: ["blendedFrom", "blendedInto"],
+  MERGE: ["derivedFrom", "fromTools"],
 };
 const COMMON_FIELDS = ["entityType", "historyType", "operationId", "queryType", "savedPick"];
 /** Stops at a pick that says something about its entity this doesn't read. */
@@ -70,8 +77,66 @@ function checkFields(env: QueryEnv, query: FsMap): void {
     : [];
   if (unread.length || text(query, "historyType") !== "CREATION")
     env.unsupported(
-      `A saved pick (${describe(query)}) told apart by ${unread.join(" and ") || "its history"} is not supported locally yet.`,
+      `A saved pick (${describe(env, query)}) told apart by ${unread.join(" and ") || "its history"} is not supported locally yet.`,
     );
+}
+
+/**
+ * Whether `edges` are one edge in Onshape: pieces of one circle, each running on into the next where
+ * nothing else meets them. OpenCascade cuts a circle where its parameter wraps; Onshape's kernel
+ * doesn't.
+ */
+function isOneEdge({ oc, state }: QueryEnv, edges: readonly Entity[]): boolean {
+  const [first] = edges;
+  if (first?.type !== "EDGE" || edges.some((edge) => edge.body !== first.body)) return false;
+  const circles = edges.map((edge) => {
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge.shape));
+    if (curveKind(curve) !== "Circle") return null;
+    const circle = curve.Circle();
+    const [center, axis] = [xyz(circle.Location()), xyz(circle.Axis().Direction())];
+    return { center, axis, radius: circle.Radius() };
+  });
+  const [one] = circles;
+  const same = (a: readonly number[], b: readonly number[]) =>
+    Math.hypot(...a.map((c, i) => c - b[i]!)) < 1e-9;
+  if (
+    !circles.every(
+      (circle) =>
+        one &&
+        circle &&
+        same(circle.center, one.center) &&
+        Math.abs(circle.radius - one.radius) < 1e-9 &&
+        (same(circle.axis, one.axis) ||
+          same(
+            circle.axis,
+            one.axis.map((c) => -c),
+          )),
+    )
+  )
+    return false;
+  const around = ordered(state, (edge) => edge.type === "EDGE" && edge.body === first.body).map(
+    (edge) => ({ edge, corners: subShapes(oc, edge.shape, "VERTEX") }),
+  );
+  /** The one edge that `edge` runs on into at `corner`, if only the two meet there. */
+  const next = (edge: Entity, corner: Shape) => {
+    const others = around.filter(
+      (other) => other.edge.id !== edge.id && other.corners.some((c) => c.IsSame(corner)),
+    );
+    return others.length === 1 ? others[0]!.edge.id : null;
+  };
+  const wanted = new Set(edges.map((edge) => edge.id));
+  const reached = new Set([first.id]);
+  const queue = [first];
+  while (queue.length) {
+    const edge = queue.pop()!;
+    for (const corner of subShapes(oc, edge.shape, "VERTEX")) {
+      const id = next(edge, corner);
+      if (id === null || !wanted.has(id) || reached.has(id)) continue;
+      reached.add(id);
+      queue.push(state.entities.get(id)!);
+    }
+  }
+  return reached.size === wanted.size;
 }
 
 const text = (query: FsMap, field: string): string => String(untag(query.getField(field)));
@@ -80,16 +145,18 @@ const typeOf = (query: FsMap) => text(query, "entityType") as EntityType;
  * The operation's id here. Onshape makes entities under the id an operation was given plus the
  * operation's own name (`opExtrude`, `planeOp`), which picks include and std's ids don't.
  */
-const parts = (query: FsMap) => {
-  const id = (untag(query.getField("operationId")) as FsArray).map((part) => String(untag(part)));
+const parts = (env: QueryEnv, query: FsMap) => {
+  const id = env.locate(
+    (untag(query.getField("operationId")) as FsArray).map((part) => String(untag(part))),
+  );
   return /^(op[A-Z]\w*|planeOp|pointOp)$/.test(id.at(-1) ?? "") ? id.slice(0, -1) : id;
 };
 const list = (value: FsValue): readonly FsValue[] => {
   const items = untag(value);
   return Array.isArray(items) ? items : items === undefined ? [] : [items];
 };
-const describe = (query: FsMap) =>
-  `${text(query, "queryType")} ${typeOf(query)} of ${parts(query).join(".")}`;
+const describe = (env: QueryEnv, query: FsMap) =>
+  `${text(query, "queryType")} ${typeOf(query)} of ${parts(env, query).join(".")}`;
 const mapOf = (env: QueryEnv, value: FsValue): FsMap => {
   const map = untag(value);
   return map instanceof FsMap ? map : env.unsupported("A saved pick holds something unexpected.");
@@ -112,7 +179,7 @@ function disambiguation(env: QueryEnv, query: FsMap): Disambiguation {
     else if (type === "TOPOLOGY") touching.push(...list(data.getField("entities")));
     else
       return env.unsupported(
-        `A saved pick (${describe(query)}) told apart by ${type} is not supported locally yet.`,
+        `A saved pick (${describe(env, query)}) told apart by ${type} is not supported locally yet.`,
       );
   }
   return { originals, touching };
@@ -125,12 +192,16 @@ function originKind(env: QueryEnv, query: FsMap): Origin["kind"] | null {
     case "SWEPT_FACE":
     case "SWEPT_EDGE":
       return "SWEPT";
+    case "BLEND_FACE":
+      return "BLEND";
     case "CAP_FACE":
     case "CAP_EDGE":
     case "CAP_VERTEX": {
       const isStart = untag(query.getField("isStart"));
       if (typeof isStart !== "boolean")
-        return env.unsupported(`A saved pick (${describe(query)}) doesn't say which end it's on.`);
+        return env.unsupported(
+          `A saved pick (${describe(env, query)}) doesn't say which end it's on.`,
+        );
       return isStart ? "START" : "END";
     }
     default:
@@ -160,7 +231,9 @@ const named = (env: QueryEnv, query: FsMap, items: readonly FsValue[]): Entity[]
     const found = evaluateQuery(env, item);
     return found.length
       ? found
-      : env.unsupported(`A saved pick (${describe(query)}) refers to something that isn't there.`);
+      : env.unsupported(
+          `A saved pick (${describe(env, query)}) refers to something that isn't there.`,
+        );
   });
 const idsOf = (entities: readonly Entity[]) => entities.map((entity) => entity.id);
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
@@ -181,13 +254,13 @@ const madeBy = (state: GeometryState, operation: string, kind: Origin["kind"], t
 function madeAs(env: QueryEnv, query: FsMap): string[] {
   const kind = text(query, "queryType");
   const type = typeOf(query);
-  const operation = parts(query).join(".");
+  const operation = parts(env, query).join(".");
   const origin = originKind(env, query);
   if (origin) {
     const { originals, touching } = disambiguation(env, query);
     if (touching.length)
       return env.unsupported(
-        `A saved pick (${describe(query)}) told apart by what it touches is not supported locally yet.`,
+        `A saved pick (${describe(env, query)}) told apart by what it touches is not supported locally yet.`,
       );
     const made = madeBy(env.state, operation, origin, type);
     if (!originals) return made;
@@ -212,6 +285,10 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
     case "COPY":
     case "SPLIT":
       return copied(env, query);
+    case "MERGE":
+      return merged(env, query);
+    case "BLEND_EDGE":
+      return blendEdge(env, query);
     case "INTERSECT":
       // A sketch's curves cross at its regions' corners; elsewhere it's an edge between faces.
       return type === "VERTEX" && operation.endsWith(".imprint")
@@ -219,7 +296,7 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
         : between(env, query);
     default:
       return env.unsupported(
-        `A saved pick made by ${kind} (${describe(query)}) is not supported locally yet.`,
+        `A saved pick made by ${kind} (${describe(env, query)}) is not supported locally yet.`,
       );
   }
 }
@@ -261,12 +338,12 @@ const becameOf = (state: GeometryState, id: string, since?: GeometryState): Enti
 
 /** The model just before and just after a pick's operation ran. */
 function around(env: QueryEnv, query: FsMap): { before: QueryEnv; after: QueryEnv } {
-  const id = parts(query);
+  const id = parts(env, query);
   const [before, after] = [stateBefore(env.state, id), stateAfter(env.state, id)];
   return before && after
     ? { before: { ...env, state: before }, after: { ...env, state: after } }
     : env.unsupported(
-        `A saved pick (${describe(query)}) names an operation that didn't run in the local model.`,
+        `A saved pick (${describe(env, query)}) names an operation that didn't run in the local model.`,
       );
 }
 
@@ -277,11 +354,13 @@ function around(env: QueryEnv, query: FsMap): { before: QueryEnv; after: QueryEn
 function inner(env: QueryEnv, query: FsMap, item: FsValue): Entity {
   const { before, after } = around(env, query);
   const held = mapOf(env, item);
-  const same = parts(held).join(".") === parts(query).join(".");
+  const same = parts(env, held).join(".") === parts(env, query).join(".");
   const [found, ...others] = evaluateQuery(same ? after : before, held);
   return found && !others.length
     ? found
-    : env.unsupported(`A saved pick (${describe(query)}) refers to something that isn't there.`);
+    : env.unsupported(
+        `A saved pick (${describe(env, query)}) refers to something that isn't there.`,
+      );
 }
 
 /** The model on either side of an operation. */
@@ -313,7 +392,7 @@ function touchingAll(env: QueryEnv, query: FsMap, ids: readonly string[]): strin
   const { originals, touching } = disambiguation(env, query);
   if (originals)
     return env.unsupported(
-      `A saved pick (${describe(query)}) told apart by what it came from is not supported locally yet.`,
+      `A saved pick (${describe(env, query)}) told apart by what it came from is not supported locally yet.`,
     );
   if (touching.length === 0) return [...ids];
   const step = around(env, query);
@@ -333,7 +412,7 @@ function copied(env: QueryEnv, query: FsMap): string[] {
   const { after } = step;
   const seed = inner(env, query, query.getField("derivedFrom"));
   const name = query.getField("instanceName");
-  const instance = [...parts(query), String(untag(name))].join(".");
+  const instance = [...parts(env, query), String(untag(name))].join(".");
   const isCopy = (id: string) =>
     (after.state.origins.get(id) ?? []).some(
       (origin) =>
@@ -359,11 +438,11 @@ function between(env: QueryEnv, query: FsMap): string[] {
   const sides = list(query.getField("derivedFrom"));
   if (typeOf(query) !== "EDGE" || sides.length !== 2)
     return env.unsupported(
-      `A saved pick (${describe(query)}) of more than an edge between two faces is not supported locally yet.`,
+      `A saved pick (${describe(env, query)}) of more than an edge between two faces is not supported locally yet.`,
     );
   const step = around(env, query);
   const { after } = step;
-  const operation = parts(query).join(".");
+  const operation = parts(env, query).join(".");
   const [p, q] = [inner(env, query, sides[0]), inner(env, query, sides[1])];
   const made = madeBy(after.state, operation, "INTERSECT", "EDGE").filter((id) => {
     const [a, b] = after.state.origins
@@ -377,26 +456,85 @@ function between(env: QueryEnv, query: FsMap): string[] {
   return touchingAll(env, query, made);
 }
 
+/** `MERGE`: what several entities, of a boolean's targets and tools, became together. */
+function merged(env: QueryEnv, query: FsMap): string[] {
+  const step = around(env, query);
+  const { before, after } = step;
+  const parents = [
+    ...list(query.getField("derivedFrom")),
+    ...list(query.getField("fromTools")),
+  ].map((item) => inner(env, query, item));
+  if (parents.length < 2)
+    return env.unsupported(
+      `A saved pick (${describe(env, query)}) of one entity merged isn't known.`,
+    );
+  return touchingAll(
+    env,
+    query,
+    ordered(
+      after.state,
+      (entity) =>
+        entity.type === typeOf(query) &&
+        parents.every((parent) => cameFrom(step, entity.id, parent)) &&
+        // Something else merged in too would make it another entity than the one named.
+        parentsOf(after.state, entity.id, before.state).every((id) =>
+          parents.some((parent) => parent.id === id),
+        ),
+    ).map((entity) => entity.id),
+  );
+}
+
+/** `BLEND_EDGE`: where the face a fillet or chamfer put in place of an edge meets another face. */
+function blendEdge(env: QueryEnv, query: FsMap): string[] {
+  const step = around(env, query);
+  const { after } = step;
+  const operation = parts(env, query).join(".");
+  const edges = list(query.getField("blendedFrom"))
+    .map((item) => inner(env, query, item))
+    .filter((entity) => entity.type === "EDGE");
+  const [into, ...others] = list(query.getField("blendedInto")).map((item) =>
+    inner(env, query, item),
+  );
+  const [edge] = edges;
+  if (!edge || edges.length > 1 || into?.type !== "FACE" || others.length)
+    return env.unsupported(
+      `A saved pick (${describe(env, query)}) of anything but one edge's blend meeting one face is not supported locally yet.`,
+    );
+  const blends = new Set(
+    madeBy(after.state, operation, "BLEND", "FACE").filter((id) =>
+      after.state.origins.get(id)!.some((origin) => origin.from.includes(edge.id)),
+    ),
+  );
+  const made = madeBy(after.state, operation, "INTERSECT", "EDGE").filter((id) => {
+    const [a, b] = after.state.origins.get(id)!.at(-1)!.from as [string, string];
+    const meets = (one: string, other: string) => blends.has(one) && cameFrom(step, other, into);
+    return meets(a, b) || meets(b, a);
+  });
+  return touchingAll(env, query, made);
+}
+
 /**
  * `IMPRINT`: a region of a sketch, or an edge of one. A region is told apart by the edges along it,
  * each with 1 when the region is on the left of its curve (as drawn) or -1 on the right; an edge by
  * the curve it's a piece of and the vertices it starts (-1) or ends (1) at.
  */
 function imprinted(env: QueryEnv, query: FsMap): string[] {
-  const operation = parts(query);
+  const operation = parts(env, query);
   if (operation.at(-1) !== "imprint")
-    return env.unsupported(`A saved pick (${describe(query)}) is not supported locally yet.`);
+    return env.unsupported(`A saved pick (${describe(env, query)}) is not supported locally yet.`);
   const sketch = operation.slice(0, -1).join(".");
   const { originals, touching } = disambiguation(env, query);
   if (originals)
     return env.unsupported(
-      `A saved pick (${describe(query)}) of a region by its curves is not supported locally yet.`,
+      `A saved pick (${describe(env, query)}) of a region by its curves is not supported locally yet.`,
     );
   const sided = touching.map((item) => {
     const [entity, sense] = list(item);
     const side = untag(sense);
     if (side !== 1 && side !== -1)
-      return env.unsupported(`A saved pick (${describe(query)}) without sides can't be resolved.`);
+      return env.unsupported(
+        `A saved pick (${describe(env, query)}) without sides can't be resolved.`,
+      );
     const held = mapOf(env, entity);
     checkFields(env, held);
     return { made: madeAs(env, held), curves: curvesOf(env, held), side };
@@ -404,12 +542,18 @@ function imprinted(env: QueryEnv, query: FsMap): string[] {
   const candidates = madeBy(env.state, sketch, "IMPRINT", typeOf(query)).flatMap(
     (id) => env.state.entities.get(id) ?? [],
   );
+  // Which side of a clockwise arc counts as its left isn't known.
+  const along = sided.flatMap(({ made }) => [...rootsOf(env.state, made)]);
+  if (along.some((id) => env.state.entities.get(id)?.sketch?.clockwise))
+    return env.unsupported(
+      `A saved pick (${describe(env, query)}) beside a clockwise arc is not supported locally yet.`,
+    );
   const shapesOf = (ids: readonly string[]) =>
     ids.flatMap((id) => env.state.entities.get(id)?.shape ?? []);
   if (typeOf(query) === "FACE") {
     if (sided.length === 0 || query.getField("derivedFrom") !== undefined)
       return env.unsupported(
-        `A saved pick (${describe(query)}) that doesn't name its region by its edges is not supported locally yet.`,
+        `A saved pick (${describe(env, query)}) that doesn't name its region by its edges is not supported locally yet.`,
       );
     return candidates
       .filter((region) =>
@@ -437,7 +581,7 @@ function imprinted(env: QueryEnv, query: FsMap): string[] {
   if (typeOf(query) !== "EDGE") {
     if (sided.length)
       return env.unsupported(
-        `A saved pick (${describe(query)}) told apart by what it touches is not supported locally yet.`,
+        `A saved pick (${describe(env, query)}) told apart by what it touches is not supported locally yet.`,
       );
     return made.map((entity) => entity.id);
   }

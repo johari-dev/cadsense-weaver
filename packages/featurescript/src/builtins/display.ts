@@ -60,7 +60,13 @@ function displayed(
     if (!model.oc) return { entities: [] };
     return {
       entities: evaluateQuery(
-        { oc: model.oc, state: model.geometry, fail: skip, unsupported: skip },
+        {
+          oc: model.oc,
+          state: model.geometry,
+          fail: skip,
+          unsupported: skip,
+          locate: (id) => model.locate(id),
+        },
         query,
       ),
     };

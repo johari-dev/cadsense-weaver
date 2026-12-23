@@ -22,6 +22,7 @@ import {
   type SurfaceKind,
 } from "../geometry/occt.ts";
 import { distance } from "../geometry/Query.ts";
+import { PROPERTY_ACCURACY } from "./edges.ts";
 
 /**
  * Shape-level direct editing on OpenCascade: deleting, offsetting, moving and replacing faces of a
@@ -261,7 +262,7 @@ export function compoundOf(oc: Oc, shapes: readonly Shape[]): Shape {
  * A cylinder's or sphere's radius at `face`, and +1 when the face's outward normal points away from
  * its axis or center (convex) or -1 when toward it; null for other surfaces.
  */
-function roundness(oc: Oc, face: Shape): { radius: number; outward: 1 | -1 } | null {
+export function roundness(oc: Oc, face: Shape): { radius: number; outward: 1 | -1 } | null {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
   const type = surfaceKind(surface);
   if (type !== "Cylinder" && type !== "Sphere") return null;
@@ -806,6 +807,7 @@ export function tidied(
     ),
     ...keep(raw, rawHistory),
   ].filter((shape) => present.has(shape));
+  const valid = (shape: Shape) => new oc.BRepCheck_Analyzer(shape, true, false).IsValid();
   let done: { shape: Shape; history: History } | null;
   if (kept.length === 0) {
     algorithm.SimplifyResult(true, true, 1e-9);
@@ -813,6 +815,12 @@ export function tidied(
   } else {
     const unified = unifyKeeping(oc, raw, kept);
     done = unified && { shape: unified.shape, history: chainHistory(rawHistory, unified.history) };
+  }
+  const broken = done !== null && !valid(done.shape);
+  if (done && valid(raw) && (broken || (!kept.length && redundancies(oc, done.shape).length))) {
+    const merged = mergeAcrossStarts(oc, raw, kept);
+    if (merged) done = { shape: merged.shape, history: chainHistory(rawHistory, merged.history) };
+    else if (broken) done = null;
   }
   const seated = done && seatSeams(oc, done.shape, inputs);
   return seated && done
@@ -927,8 +935,11 @@ function redundancies(oc: Oc, shape: Shape): Shape[] {
         seams.set(edge, true);
     }
   }
+  // An edge along a cylinder's start is closed on it even where it has another face beside it.
   const edges = subShapes(oc, shape, "EDGE").filter(
-    (edge) => !seams.has(edge) && !oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge)),
+    (edge) =>
+      !(seams.has(edge) && incidence.get(edge)?.length === 1) &&
+      !oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge)),
   );
   const split = edges.filter((edge) => {
     const [a, b, more] = incidence.get(edge) ?? [];
@@ -1226,17 +1237,35 @@ function moveSeam(
 }
 
 /**
+ * Whether two solids that should be one shape have its volume. The quick integral depends on how
+ * curved faces are cut up (a few parts in a million), so one that disagrees is measured accurately.
+ * Then it may still differ by where OpenCascade redrew approximate curves, up to 6e-7 where measured.
+ */
+function sameVolume(oc: Oc, a: Shape, b: Shape): boolean {
+  const close = (p: number, q: number, within: number) => Math.abs(p - q) <= within * Math.abs(q);
+  if (close(volumeOf(oc, a), volumeOf(oc, b), 1e-9)) return true;
+  const [p, q] = [a, b].map((solid) => {
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.VolumeProperties(solid, props, PROPERTY_ACCURACY, false, false);
+    return props.Mass();
+  }) as [number, number];
+  return close(p, q, 2e-6);
+}
+
+/**
  * `solid` with each cylinder `face`'s seam moved to run through its `through` point (off the
  * axis), and the history; null when OpenCascade can't. A general fuse with copies of the faces
  * whose parameters start there gives each face its copy's surface (the first arguments win where
  * faces coincide), and UnifySameDomain rejoins the pieces with the seams where those surfaces
  * start. Each copy is trimmed to its face, so it can't cut through material elsewhere on the
- * cylinder.
+ * cylinder. `keep` names edges and vertices not to merge across; by default, the splits the solid
+ * already has.
  */
 function moveSeams(
   oc: Oc,
   solid: Shape,
   moves: readonly { face: Shape; through: Vec3 }[],
+  keep: readonly Shape[] = redundancies(oc, solid),
 ): { shape: Shape; history: History } | null {
   if (shapeKind(solid) !== "SOLID") return null;
   try {
@@ -1282,17 +1311,100 @@ function moveSeams(
     const present = new ShapeSet<true>(oc);
     for (const kind of ["EDGE", "VERTEX"] as const)
       for (const shape of subShapes(oc, raw, kind)) present.set(shape, true);
-    const kept = redundancies(oc, solid)
+    const kept = keep
       .flatMap((shape) => imagesOf(rawHistory, shape))
       .filter((shape) => present.has(shape));
     const unified = unifyKeeping(oc, raw, kept);
     if (!unified || !new oc.BRepCheck_Analyzer(unified.shape, true, false).IsValid()) return null;
-    if (Math.abs(volumeOf(oc, unified.shape) - volumeOf(oc, solid)) > 1e-9 * volumeOf(oc, solid))
-      return null;
+    if (!sameVolume(oc, unified.shape, solid)) return null;
     return { shape: unified.shape, history: chainHistory(rawHistory, unified.history) };
   } catch {
     return null;
   }
+}
+
+/**
+ * `shape` (one solid) with its same-surface faces merged, for where OpenCascade's merge comes back
+ * broken or leaves pieces: a cylinder split along the line where its parameter starts. The split
+ * cylinders first start somewhere else: in the middle of the widest stretch their edges leave clear
+ * (whole circles don't mind), or failing that at one of their corners. Null when nothing works.
+ */
+function mergeAcrossStarts(
+  oc: Oc,
+  shape: Shape,
+  keep: readonly Shape[],
+): { shape: Shape; history: History } | null {
+  const [solid, ...others] = subShapes(oc, shape, "SOLID");
+  if (!solid || others.length) return null;
+  const cylinders = subShapes(oc, solid, "FACE").filter(
+    (face) => surfaceType(oc, face) === "Cylinder",
+  );
+  const starts = cylinders.flatMap((face) => {
+    const pieces = cylinders.filter((other) => sameSurface(oc, face, other));
+    if (pieces.length < 2) return [];
+    const open = pieces.flatMap((piece) => {
+      const seams = faceSeams(oc, piece);
+      return subShapes(oc, piece, "EDGE").filter(
+        (edge) => !seams.has(edge) && !oc.BRep_Tool.IsClosed(edge),
+      );
+    });
+    return [{ face, clear: clearSide(oc, pieces[0]!, open), corners: cornersOf(oc, open) }];
+  });
+  if (starts.length === 0) return null;
+  const tries = 1 + Math.max(...starts.map(({ clear, corners }) => (clear ? 0 : corners.length)));
+  for (let i = 0; i < Math.min(tries, START_TRIES); i++) {
+    const moves = starts.flatMap(({ face, clear, corners }) => {
+      const through = clear ?? corners[i % Math.max(corners.length, 1)];
+      return through ? [{ face, through }] : [];
+    });
+    const moved = moveSeams(oc, solid, moves, keep);
+    if (moved && (keep.length || redundancies(oc, moved.shape).length === 0)) return moved;
+  }
+  return null;
+}
+/** Corners tried as a new start before giving up; each costs a boolean. */
+const START_TRIES = 8;
+
+/** Where the ends of `edges` are, each point once. */
+function cornersOf(oc: Oc, edges: readonly Shape[]): Vec3[] {
+  const corners: Vec3[] = [];
+  for (const vertex of edges.flatMap((edge) => subShapes(oc, edge, "VERTEX"))) {
+    const at = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
+    if (!corners.some((corner) => Math.hypot(...sub(corner, at)) < 1e-7)) corners.push(at);
+  }
+  return corners;
+}
+
+/**
+ * A point on cylinder `face`'s surface in the middle of the widest angle none of `edges` reaches;
+ * null when they go all the way round.
+ */
+function clearSide(oc: Oc, face: Shape, edges: readonly Shape[]): Vec3 | null {
+  const cylinder = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true).Cylinder();
+  const position = cylinder.Position();
+  const [at, x, y] = [
+    xyz(position.Location()),
+    xyz(position.XDirection()),
+    xyz(position.YDirection()),
+  ];
+  const turns = edges
+    .flatMap((edge) => edgePoints(oc, edge, 33))
+    .map((point) => {
+      const out = sub(point, at);
+      return Math.atan2(dot(out, y), dot(out, x));
+    })
+    .sort((p, q) => p - q);
+  const gaps = turns.map((turn, i) => ({
+    from: turn,
+    size: (turns[i + 1] ?? turns[0]! + 2 * Math.PI) - turn,
+  }));
+  const widest = gaps.toSorted((p, q) => q.size - p.size)[0];
+  // Points along an edge are up to 1/32 of a turn apart, so a stretch must be wider to be clear.
+  if (!widest || widest.size < Math.PI / 8) return null;
+  const middle = widest.from + widest.size / 2;
+  return [0, 1, 2].map(
+    (i) => at[i]! + cylinder.Radius() * (Math.cos(middle) * x[i]! + Math.sin(middle) * y[i]!),
+  ) as unknown as Vec3;
 }
 
 /**

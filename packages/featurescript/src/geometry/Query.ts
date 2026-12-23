@@ -31,6 +31,8 @@ export interface QueryEnv {
   readonly fail: (message: string) => never;
   /** A query type this runtime doesn't evaluate yet; stops the run. */
   readonly unsupported: (message: string) => never;
+  /** The feature an id means where the query is asked (see `ModelContext.locate`). */
+  readonly locate: (id: readonly string[]) => readonly string[];
 }
 
 /** Field of a query map, untagged. */
@@ -127,6 +129,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const type = text(map.getField("queryType"));
   const all = (filter: (entity: Entity) => boolean) => ordered(env.state, filter);
   const sub = (name = "subquery") => evaluateQuery(env, map.getField(name));
+  const locatedId = (name: string) => env.locate(idOf(map.getField(name)));
   const entityType = text(map.getField("entityType")) as EntityType | null;
   const ofType = (entities: readonly Entity[]) =>
     entityType ? entities.filter((entity) => entity.type === entityType) : [...entities];
@@ -154,7 +157,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       return entity ? [entity] : [];
     }
     case "CREATED_BY": {
-      const id = joined(idOf(map.getField("featureId")));
+      const id = joined(locatedId("featureId"));
       // Split pieces and merged entities have several creators (Entity.alsoCreatedBy).
       return all(
         (entity) =>
@@ -165,7 +168,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       );
     }
     case "SKETCH_REGION": {
-      const id = joined(idOf(map.getField("featureId")));
+      const id = joined(locatedId("featureId"));
       const regions = all(
         (entity) =>
           entity.type === "FACE" &&
@@ -182,7 +185,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     case "SWEPT_FACE": {
       // makeQuery(extrudeId, "SWEPT_FACE", FACE): the side faces an extrude swept, every face it
       // made but its caps (std's drafted extrude drafts these).
-      const id = joined(idOf(map.getField("operationId")));
+      const id = joined(locatedId("operationId"));
       return all(
         (entity) =>
           entity.type === "FACE" &&
@@ -193,7 +196,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     }
     case "IMPRINT": {
       // makeQuery(sketchId + "imprint", "IMPRINT", FACE): the regions a sketch imprints.
-      const id = joined(idOf(map.getField("operationId")));
+      const id = joined(locatedId("operationId"));
       const sketchId = id.endsWith(".imprint") ? id.slice(0, -".imprint".length) : id;
       return all(
         (entity) =>
@@ -277,7 +280,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       return sub().filter((entity) => geometryType(env.oc, entity) === want);
     }
     case "CAP_ENTITY": {
-      const id = joined(idOf(map.getField("featureId")));
+      const id = joined(locatedId("featureId"));
       const capType = text(map.getField("capType"));
       const caps = all(
         (entity) =>
@@ -286,17 +289,24 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
           continues(joined(entity.createdBy), id) &&
           (capType === "EITHER" || entity.cap === capType),
       );
-      if (entityType === null || entityType === "FACE") return caps;
-      const members = new Set<string>();
-      const capShapes = caps.map((cap) => cap.shape);
-      return all((entity) => {
-        if (entity.type !== entityType || members.has(entity.id)) return false;
-        return capShapes.some(
-          (cap) =>
-            distance(env.oc, cap, entity.shape) < CONTAINS_TOLERANCE &&
-            contains(env.oc, cap, entity.shape),
-        );
-      });
+      // std: "start/end cap vertex, edge, and face entities", all of them when no type is given.
+      const parts = new ShapeSet<true>(env.oc);
+      for (const cap of caps)
+        for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
+          for (const part of subShapes(env.oc, cap.shape, kind)) parts.set(part, true);
+      const bodies = new Set(caps.map((cap) => cap.body));
+      return ofType(
+        all(
+          // "Created by featureId", if with others it merged with: not what was cut into a cap since.
+          (entity) =>
+            entity.type !== "BODY" &&
+            bodies.has(entity.body) &&
+            parts.has(entity.shape) &&
+            [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some((creator) =>
+              continues(joined(creator), id),
+            ),
+        ),
+      );
     }
     case "EDGE_ADJACENT":
     case "VERTEX_ADJACENT": {
@@ -324,7 +334,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       // makeQuery(operationId, "SKETCH_ENTITY", type, { sketchEntityId }): one named sketch entity,
       // by the sketch's id or by the operation that made it (std's `sketchId + "wireOp"`). Where
       // a sketch's wire body is created by the sketch id itself, its wire operation still names it.
-      const operation = joined(idOf(map.getField("operationId")));
+      const operation = joined(locatedId("operationId"));
       const entityId = text(map.getField("sketchEntityId"));
       return all((entity) => {
         if (entity.sketch?.entityId !== entityId) return false;
@@ -701,7 +711,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     }
     case "PATTERN_INSTANCES": {
       // opPattern creates each instance's entities by its id plus the instance name.
-      const id = idOf(map.getField("featureId"));
+      const id = locatedId("featureId");
       const names = (untag(map.getField("instanceNames")) as FsArray).map((name) =>
         String(untag(name)),
       );
@@ -779,7 +789,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     case "OP_HOLE_FACE":
     case "OP_HOLE_PROFILE": {
       // The faces or profile entities opHole named, optionally by face name and identity entity.
-      const id = joined(idOf(map.getField("featureId")));
+      const id = joined(locatedId("featureId"));
       const kind = type === "OP_HOLE_FACE" ? "HOLE_FACE" : "HOLE_PROFILE";
       const name = untag(map.getField("name")) === undefined ? null : text(map.getField("name"));
       const identities =
@@ -2118,19 +2128,4 @@ function unitVector(value: FsValue, normalize = true): [number, number, number] 
   const [x, y, z] = (untag(value) as FsArray).map((c) => Number(untag(c)));
   const length = normalize ? Math.hypot(x!, y!, z!) || 1 : 1;
   return [x! / length, y! / length, z! / length];
-}
-
-/** True when `part` is one of `whole`'s sub-shapes (an edge or vertex of a face). */
-function contains(oc: Oc, whole: Shape, part: Shape): boolean {
-  const kind = String(part.ShapeType()).replace("TopAbs_", "");
-  for (
-    const explorer = new oc.TopExp_Explorer(
-      whole,
-      oc.TopAbs_ShapeEnum[`TopAbs_${kind}` as "TopAbs_EDGE"],
-    );
-    explorer.More();
-    explorer.Next()
-  )
-    if (explorer.Current().IsSame(part)) return true;
-  return false;
 }

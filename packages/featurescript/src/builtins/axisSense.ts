@@ -1,0 +1,188 @@
+import type { Entity, GeometryState, Origin } from "../geometry/Model.ts";
+import { curveKind, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import type { Vec3 } from "../geometry/Sketch.ts";
+import { stateAfter, stateBefore, type ModelContext } from "../runtime/ModelContext.ts";
+import { FsMap, untag } from "../runtime/Value.ts";
+import type { BuiltinCall } from "../runtime/Interpreter.ts";
+import { coneOf } from "./edges.ts";
+import { interiorPoint, normalNear } from "./faceEdit.ts";
+import { normalized, vector } from "./geometryArgs.ts";
+
+/**
+ * Which way Onshape takes the axis of a round edge or face. It decides which way a circular pattern
+ * turns, so a part of a ring lands on the wrong side when it's off. Onshape doesn't document it; the
+ * rules here fit 56 recorded axes (16 ways of making a round shape), and anything they don't cover
+ * is null:
+ *
+ * - a sketch's circle: the sketch's normal; an extrude's rims: the profile edge's;
+ * - a revolve's rims: against the axis it turned about;
+ * - where a boolean took an extruded or turned wall through another body's flat face, joining the two
+ *   or cutting with the wall's: the wall's profile edge's, or along the axis it turned about;
+ * - an edge a fillet or chamfer made: the edge's it replaced;
+ * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut.
+ */
+export function axisSense(
+  call: BuiltinCall,
+  oc: Oc,
+  model: ModelContext,
+  entity: Entity,
+): Vec3 | null {
+  if (model.hasMovedBodies()) return null;
+  const state = model.geometry;
+  if (entity.type === "EDGE") return edgeSense(call, oc, state, model, entity.id);
+  if (entity.type !== "FACE") return null;
+  return faceSense(call, oc, state, model, entity);
+}
+
+const negated = ([x, y, z]: Vec3): Vec3 => [-x, -y, -z];
+
+/** The direction an operation was given, by its definition's field; null when it's gone. */
+function givenDirection(
+  call: BuiltinCall,
+  model: ModelContext,
+  origin: Origin,
+  builtin: string,
+  field: "axis" | "direction",
+): Vec3 | null {
+  // A pattern instance is moved after it's made, so what it was given isn't where it points.
+  if (model.isPatternInstance(origin.operation)) return null;
+  const record = model.operation(origin.operation);
+  if (record?.builtin !== builtin) return null;
+  const definition = untag(record.definition);
+  const value = definition instanceof FsMap ? untag(definition.getField(field)) : undefined;
+  const direction =
+    field === "axis" && value instanceof FsMap ? untag(value.getField("direction")) : value;
+  return direction === undefined ? null : normalized(vector(call, direction, 3, field));
+}
+
+function edgeSense(
+  call: BuiltinCall,
+  oc: Oc,
+  state: GeometryState,
+  model: ModelContext,
+  id: string,
+): Vec3 | null {
+  const origin = state.origins.get(id)?.at(-1);
+  if (!origin) {
+    // A sketch's own curve is drawn about the sketch's normal.
+    const entity = state.entities.get(id);
+    if (entity?.type !== "EDGE" || typeof entity.sketch?.entityId !== "string") return null;
+    if (entity.sketch.clockwise) return null;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
+    return curveKind(curve) === "Circle" ? xyz(curve.Circle().Axis().Direction()) : null;
+  }
+  const [from, other] = origin.from;
+  switch (origin.kind) {
+    case "IMPRINT":
+      return other === undefined && from ? edgeSense(call, oc, state, model, from) : null;
+    case "START":
+    case "END":
+      // A revolve turned its ends' rims away from the profile's edge.
+      return from &&
+        model.operation(origin.operation)?.builtin === "opExtrude" &&
+        !model.isPatternInstance(origin.operation)
+        ? edgeSense(call, oc, state, model, from)
+        : null;
+    case "SWEPT": {
+      const axis = givenDirection(call, model, origin, "opRevolve", "axis");
+      return axis && negated(axis);
+    }
+    case "INTERSECT": {
+      const sides = origin.from.map((face) => state.origins.get(face)?.[0]);
+      const blend = sides.find((side) => side?.kind === "BLEND");
+      if (blend)
+        // Only as the fillet or chamfer left it, not where something cut its face since.
+        return blend.from.length === 1 && blend.operation.join(".") === origin.operation.join(".")
+          ? edgeSense(call, oc, state, model, blend.from[0]!)
+          : null;
+      // Only a wall through another body's flat face: either's when joined, the tool's in a cut.
+      const walls = origin.from.filter((face) => isRound(oc, state.entities.get(face)));
+      const [wall] = walls;
+      const through = origin.from.find((face) => face !== wall);
+      if (!wall || walls.length > 1 || !through) return null;
+      const [before, after] = [
+        stateBefore(state, origin.operation),
+        stateAfter(state, origin.operation),
+      ];
+      if (!before || !after) return null;
+      const [mine, theirs] = [earlier(state, wall, before), earlier(state, through, before)];
+      const flat =
+        theirs && surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(theirs.shape), true));
+      if (!mine || !theirs || flat !== "Plane") return null;
+      const definition = untag(model.operation(origin.operation)?.definition);
+      const operation =
+        definition instanceof FsMap ? untag(definition.getField("operationType")) : undefined;
+      const took =
+        operation === "UNION" || (operation === "SUBTRACTION" && !after.entities.has(mine.body));
+      if (mine.body === theirs.body || !took) return null;
+      const made = state.origins.get(wall)?.[0];
+      if (made?.kind !== "SWEPT") return null;
+      const turned = givenDirection(call, model, made, "opRevolve", "axis");
+      if (turned) return turned;
+      const [profile, more] = made.from;
+      return profile &&
+        more === undefined &&
+        model.operation(made.operation)?.builtin === "opExtrude" &&
+        !model.isPatternInstance(made.operation)
+        ? edgeSense(call, oc, state, model, profile)
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+const isRound = (oc: Oc, face: Entity | undefined) =>
+  face !== undefined &&
+  ["Cylinder", "Cone"].includes(
+    surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true)),
+  );
+
+function faceSense(
+  call: BuiltinCall,
+  oc: Oc,
+  state: GeometryState,
+  model: ModelContext,
+  face: Entity,
+): Vec3 | null {
+  const origin = state.origins.get(face.id)?.[0];
+  if (!origin || (origin.kind !== "SWEPT" && origin.kind !== "BLEND")) return null;
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
+  const kind = surfaceKind(surface);
+  const cone = kind === "Cone" ? coneOf(oc, face.shape) : null;
+  const uncut =
+    cone?.z ??
+    ((direction) => direction && negated(direction))(
+      kind === "Cylinder" ? givenDirection(call, model, origin, "opExtrude", "direction") : null,
+    );
+  const made = stateAfter(state, origin.operation);
+  const whole = made && earlier(state, face.id, made);
+  if (!uncut || !whole) return null;
+  const at = cone?.apex ?? xyz(surface.Cylinder().Location());
+  /** Whether the face is seen from outside, as a post's is; null when that can't be told. */
+  const outside = (shape: Shape): boolean | null => {
+    const inside = interiorPoint(oc, shape);
+    if (!inside) return null;
+    const along = inside.reduce((sum, c, i) => sum + (c - at[i]!) * uncut[i]!, 0);
+    const { normal } = normalNear(oc, shape, inside);
+    return normal.reduce((sum, n, i) => sum + n * (inside[i]! - at[i]! - along * uncut[i]!), 0) > 0;
+  };
+  // A hole is only known where a cut turned a post's wall round, not where the profile had it.
+  const [then, now] = [outside(whole.shape), outside(face.shape)];
+  return then !== true || now === null ? null : now ? uncut : negated(uncut);
+}
+
+/** The entity of `then`, an earlier state, that face or edge `id` is or came from. */
+function earlier(state: GeometryState, id: string, then: GeometryState): Entity | null {
+  const seen = new Set<string>();
+  const queue = [id];
+  while (queue.length) {
+    const next = queue.shift()!;
+    const found = then.entities.get(next);
+    if (found) return found;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    queue.push(...(state.continued.get(next) ?? []));
+  }
+  return null;
+}

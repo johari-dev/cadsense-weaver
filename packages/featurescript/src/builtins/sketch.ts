@@ -27,6 +27,7 @@ import {
   sections,
   type Drawn,
 } from "./sketchReferences.ts";
+import { movedFrame, toTrsf } from "./operations.ts";
 import { regenError, stdPlane } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -52,6 +53,14 @@ const sketchPlane = (call: BuiltinCall, plane: FsValue): SketchPlane => {
     normal: normalized(vector(call, p.getField("normal"), 3, "sketchPlane.normal")),
     x: normalized(vector(call, p.getField("x"), 3, "sketchPlane.x")),
   };
+};
+const movedPlane = (
+  oc: Oc,
+  move: ReturnType<typeof toTrsf>,
+  { origin, normal, x }: SketchPlane,
+): SketchPlane => {
+  const moved = movedFrame(oc, move, { origin, xAxis: x, zAxis: normal });
+  return { origin: moved.origin, normal: moved.zAxis, x: moved.xAxis };
 };
 
 /**
@@ -280,6 +289,10 @@ function externalRef(
   drawn: SketchRef | null,
 ): SketchRef {
   const oc = model.oc!;
+  if (sketch.repeated)
+    return call.unsupported(
+      "Repeating a sketch held to outside geometry in a pattern is not supported locally yet.",
+    );
   const [entity, ...others] = resolve(call, model, oc, query);
   if (!entity) return regenError(call, "SKETCH_MISSING_ENTITY");
   if (others.length)
@@ -421,10 +434,26 @@ export const SKETCH_BUILTINS = {
       return call.unsupported(
         "Sketching on a face query is not supported locally yet; pass a Plane (e.g. from evPlane).",
       );
-    const sketch = new Sketch(idOf(id), sketchPlane(call, plane));
+    // A feature pattern repeats sketches too, in the order they were drawn among the features.
+    model.noteStart(id);
+    const drawnOn = sketchPlane(call, plane);
     const on = definition.getField("planeReference");
-    if (on !== undefined && untag(definition.getField("disableImprinting")) !== true)
-      sketch.outline = outlineOf(oc, model, resolve(call, model, oc, on));
+    const outline =
+      on !== undefined && untag(definition.getField("disableImprinting")) !== true
+        ? outlineOf(oc, model, resolve(call, model, oc, on))
+        : new Map<string, Shape>();
+    // A feature pattern draws its repeats on the original's plane, for this to move into place.
+    const given = definition.getField("transform");
+    const repeated = given !== undefined && model.patternInstances.length > 0;
+    const move = repeated ? toTrsf(call, oc, given) : null;
+    if (move && (move.IsNegative() || outline.size))
+      return call.unsupported(
+        "Repeating a sketch in a mirror, or one drawn on a part's face, is not supported locally yet.",
+      );
+    const sketch = new Sketch(idOf(id), move ? movedPlane(oc, move, drawnOn) : drawnOn, {
+      outline,
+      repeated,
+    });
     return new FsBuiltin<SketchHandle>({ sketch, model });
   },
   isSketch: ([value]) =>
@@ -441,12 +470,15 @@ export const SKETCH_BUILTINS = {
     radius: optional(call, value, "radius", 0),
   })),
   skArc: sketchEntity((call, value) =>
-    arcThrough(
-      call,
-      vector(call, value.getField("start"), 2, "start"),
-      vector(call, value.getField("mid"), 2, "mid"),
-      vector(call, value.getField("end"), 2, "end"),
-    ),
+    // Drawn empty, for an initial guess to place, like other entities (see `position`).
+    ["start", "mid", "end"].every((field) => value.getField(field) === undefined)
+      ? { kind: "arc", center: [0, 0], radius: 0, start: [0, 0], end: [0, 0] }
+      : arcThrough(
+          call,
+          vector(call, value.getField("start"), 2, "start"),
+          vector(call, value.getField("mid"), 2, "mid"),
+          vector(call, value.getField("end"), 2, "end"),
+        ),
   ),
   skPoint: sketchEntity((call, value) => ({
     kind: "point",
@@ -489,6 +521,12 @@ export const SKETCH_BUILTINS = {
           number(call, n, `initial guess[${i}]`),
         ),
       );
+    // Placed at once where it can be: constraints added after read what's drawn.
+    for (const [i, entity] of target.entities.entries()) {
+      const numbers = target.guesses.get(entity.id);
+      const placed = numbers ? withGuess(entity, numbers) : entity;
+      if (typeof placed !== "string") target.entities[i] = placed;
+    }
     return undefined;
   },
   skConstraint: ([sketch, id, value], call) => {

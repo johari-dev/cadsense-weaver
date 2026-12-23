@@ -1,7 +1,7 @@
 import { startsWith } from "../geometry/Model.ts";
 import type { Oc } from "../geometry/occt.ts";
 import type { BuiltinImpl } from "../runtime/Interpreter.ts";
-import { ModelContext } from "../runtime/ModelContext.ts";
+import { ModelContext, type PatternInstance, type Placement } from "../runtime/ModelContext.ts";
 import {
   equals,
   formatValue,
@@ -11,8 +11,8 @@ import {
   untag,
   type FsValue,
 } from "../runtime/Value.ts";
-import { context, map, string } from "./args.ts";
-import { idOf, kernel, resolve } from "./geometryArgs.ts";
+import { array, context, map, string } from "./args.ts";
+import { idOf, kernel, resolve, vector } from "./geometryArgs.ts";
 import { stdEnum, stdTagged } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -34,17 +34,51 @@ const plainStatus = (status: FsMap) =>
       ),
   );
 
-const IDENTITY_TRANSFORM = FsMap.fromEntries([
-  [
-    "linear",
-    [
-      [1, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ],
+const UNMOVED: Placement = {
+  linear: [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
   ],
-  ["translation", [0, 0, 0]],
-]);
+  translation: [0, 0, 0],
+};
+type Triple = readonly [number, number, number];
+const turned = (linear: readonly Triple[], v: Triple) =>
+  linear.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]) as [number, number, number];
+const transposed = (linear: readonly Triple[]) =>
+  [0, 1, 2].map((j) => linear.map((row) => row[j]!) as [number, number, number]);
+
+/** `inner`, then `outer`. */
+const after = (outer: Placement, inner: Placement): Placement => ({
+  // A product's rows: each of the outer's, through the inner's columns.
+  linear: outer.linear.map((row) => turned(transposed(inner.linear), row)),
+  translation: turned(outer.linear, inner.translation).map((c, i) => c + outer.translation[i]!) as [
+    number,
+    number,
+    number,
+  ],
+});
+/** Undoes a pattern's transform: a turn, a shift or a mirror, whose inverse is its transpose. */
+const undone = ({ linear, translation }: Placement): Placement => {
+  const back = transposed(linear);
+  return {
+    linear: back,
+    translation: turned(back, translation).map((c) => -c) as [number, number, number],
+  };
+};
+/**
+ * Where the instances put things together, given outermost first. An inner pattern's direction or
+ * axis is the original's (std takes the outer transform off it), so its transform comes first.
+ */
+const composed = (instances: readonly PatternInstance[]): Placement =>
+  instances.reduce<Placement>((outer, { transform }) => after(outer, transform), UNMOVED);
+
+/** A transform as the raw map std reads. */
+const asMap = ({ linear, translation }: Placement): FsMap =>
+  FsMap.fromEntries([
+    ["linear", linear],
+    ["translation", translation],
+  ]);
 
 /** Builtins that only feed Onshape's UI (highlights, dimension labels); display.ts handles error entities and manipulators. Locally they do nothing. */
 const UI_ONLY = [
@@ -57,8 +91,6 @@ const UI_ONLY = [
   "addDebugEntities",
   "addAuxiliaryEntities",
   "addReferenceCSysFrame",
-  "setFeaturePatternInstanceData",
-  "unsetFeaturePatternInstanceData",
   "setPatternData",
   "startTimer",
   "printTimer",
@@ -224,7 +256,7 @@ export const contextBuiltins = (oc: Oc | null) =>
         );
       return undefined;
     },
-    isInFeaturePattern: () => false,
+    isInFeaturePattern: ([ctx], call) => context(call, ctx).patternInstances.length > 0,
     isInSheetMetalFeature: () => false,
     // Parameter tolerances only exist in Onshape's feature dialog; locally no parameter is tolerant.
     getTolerantParameterIds: () => FsMap.empty,
@@ -233,9 +265,51 @@ export const contextBuiltins = (oc: Oc | null) =>
         ["toleranceType", stdEnum(call, "toleranceTypes.fs", "ToleranceType", "NONE")],
         ["usePrecisionOverride", false],
       ]),
-    // Outside a feature pattern, both pattern transforms are the identity.
-    getFullPatternTransform: () => IDENTITY_TRANSFORM,
-    getRemainderPatternTransform: () => IDENTITY_TRANSFORM,
+    // std's feature patterns run the features again per instance, each under its own id with its
+    // transform on a stack that the features read to place themselves.
+    setFeaturePatternInstanceData: ([ctx, id, value], call) => {
+      const transform = map(
+        call,
+        map(call, value, "definition").getField("transform"),
+        "transform",
+      );
+      const row = (item: FsValue) => vector(call, item, 3, "transform.linear");
+      context(call, ctx).enterPatternInstance({
+        id: idOf(id),
+        transform: {
+          linear: array(call, transform.getField("linear"), "transform.linear").map(row),
+          translation: vector(call, transform.getField("translation"), 3, "transform.translation"),
+        },
+      });
+      return undefined;
+    },
+    unsetFeaturePatternInstanceData: ([ctx, id], call) => {
+      context(call, ctx).leavePatternInstance(idOf(id));
+      return undefined;
+    },
+    getFullPatternTransform: ([ctx], call) => asMap(composed(context(call, ctx).patternInstances)),
+    // What takes a reference from where it is to where the innermost instance wants it: all the
+    // transforms, after undoing those of the deepest instance that made one and the ones around it.
+    getRemainderPatternTransform: ([ctx, value], call) => {
+      const model = context(call, ctx);
+      const instances = model.patternInstances;
+      if (instances.length === 0 || !model.oc) return asMap(UNMOVED);
+      const references = resolve(
+        call,
+        model,
+        model.oc,
+        map(call, value, "definition").getField("references"),
+      );
+      const deepest = instances.findLastIndex(({ id }) =>
+        references.some((entity) => startsWith(entity.createdBy, id)),
+      );
+      // Nothing left to do, without rounding: std tells that apart exactly.
+      if (deepest === instances.length - 1) return asMap(UNMOVED);
+      const full = composed(instances);
+      return asMap(
+        deepest < 0 ? full : after(full, undone(composed(instances.slice(0, deepest + 1)))),
+      );
+    },
 
     print: ([text], call) => {
       call.interpreter.console.push(string(call, text, "value"));

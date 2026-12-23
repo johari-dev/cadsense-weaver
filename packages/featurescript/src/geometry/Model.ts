@@ -25,6 +25,8 @@ export interface SketchOrigin {
   readonly sketchId: readonly string[];
   /** The sketch entity id (`"hole0"`), or null for regions. */
   readonly entityId: string | null;
+  /** An arc drawn clockwise, whose curve runs the other way from the edge here. */
+  readonly clockwise?: boolean;
 }
 
 /**
@@ -71,12 +73,13 @@ export interface Entity {
  * - `SWEPT`: swept from a profile's face (a body), edge (a face) or vertex (an edge);
  * - `START`, `END`: a copy of the profile's face, edge or vertex on the first or last cap;
  * - `IMPRINT`: part of a sketch's regions, cut from sketch curves;
- * - `COPY`: a pattern's copy of another entity, its seed;
  * - `INTERSECT`: an edge between two faces that didn't meet before: a new one, or one between faces
- *   of different bodies.
+ *   of different bodies;
+ * - `COPY`: a pattern's copy of another entity, its seed;
+ * - `BLEND`: a face put in place of an edge (a fillet's or chamfer's) or a corner.
  */
 export interface Origin {
-  readonly kind: "SWEPT" | "START" | "END" | "IMPRINT" | "INTERSECT" | "COPY";
+  readonly kind: "SWEPT" | "START" | "END" | "IMPRINT" | "INTERSECT" | "BLEND" | "COPY";
   readonly type: EntityType;
   /** The operation's id. */
   readonly operation: readonly string[];
@@ -657,6 +660,18 @@ export function replaceBodies(
           madeAs.set(id, [
             ...(madeAs.get(id) ?? []),
             { kind: "COPY", type, operation: replacement.createdBy, from: copied },
+          ]);
+        const replaced = link
+          ? []
+          : (origins.get(shape) ?? []).filter((old) => old.type !== "FACE");
+        if (type === "FACE" && replaced.length)
+          madeAs.set(id, [
+            {
+              kind: "BLEND",
+              type,
+              operation: replacement.createdBy,
+              from: replaced.map((old) => old.id),
+            },
           ]);
         const [one, other, ...more] = (type === "EDGE" && facesAlong.get(shape)) || [];
         const newlyMet = !link || (one?.from && other?.from && one.from.body !== other.from.body);

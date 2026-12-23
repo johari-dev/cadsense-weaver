@@ -55,7 +55,13 @@ export const transient = (call: BuiltinCall, entity: Entity) =>
 
 export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue): Entity[] =>
   evaluateQuery(
-    { oc, state: model.geometry, fail: call.fail, unsupported: call.unsupported },
+    {
+      oc,
+      state: model.geometry,
+      fail: call.fail,
+      unsupported: call.unsupported,
+      locate: (id) => model.locate(id),
+    },
     query,
   );
 
