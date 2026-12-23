@@ -24,7 +24,7 @@ import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import type { CadViewer } from "../viewer/cadViewerTypes";
-import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
+import { CadBatchCard, MayBeInMain, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -588,6 +588,11 @@ function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
   return (
     <p role="status" className="sr-only">
       {batch === null ? null : title(batch)}
+      {batch?.mayBeInMain && batch.state._tag !== "discarded" ? (
+        <>
+          . <MayBeInMain />
+        </>
+      ) : null}
     </p>
   );
 }

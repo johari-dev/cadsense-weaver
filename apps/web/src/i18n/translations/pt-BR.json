@@ -2527,9 +2527,21 @@
   "cd33b0af2c76ed06": "O resultado do Onshape não corresponde ao seu rascunho",
   "9a8257288a0492f3": "O Onshape omitiu parte da resposta",
   "e9a79dddb8b1c0b2": "Uma seleção não aponta mais para nada",
-  "50c9c58a16e62511": "Não foi possível reconstruir as alterações",
-  "774362878616028a": ["Não foi possível reconstruir ", ["name"]],
-  "3048e6f34e67028e": ["Não foi possível reconstruir ", ["count"], " recursos"],
+  "7683681c6a90a6d1": "As alterações não funcionam no Onshape",
+  "1ff880aa9a0aabc3": [["name"], " não funciona no Onshape"],
+  "5140c4d22efd080d": [["count"], " recursos não funcionam no Onshape"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["mais ", ["count"], " recurso afetado"],
+        "other": ["mais ", ["count"], " recursos afetados"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " não funciona no Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " problemas, ", ["more"]],
   "f61eb3c3e9e442a9": "O Part Studio não está mais vazio",
   "3b875e4979a798c4": "As alterações não foram aplicadas",
   "e611e51dc36f7a0d": "Não foi possível verificar as alterações",
@@ -2556,9 +2568,21 @@
   "7cd4d149de5bcd39": "Descartado, mas verifique o Onshape",
   "3cbc97f9fabbdbea": "Descartado",
   "86915327e6ba860b": "Criar uma ramificação temporária",
+  "0234b76f8b489b51": "Alterações enviadas",
   "e5f63f225c4e0bb1": ["Enviar alterações, ", ["sent"], " de ", ["total"]],
   "df93f8f56248b1f3": "Reconstruir todos os recursos",
   "d988300118aca95b": "Recursos com problemas",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["mais ", ["count"], " quebrou por causa dele"],
+        "other": ["mais ", ["count"], " quebraram por causa dele"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Outros recursos que quebraram por causa deles: ", ["count"], "."],
   "3fc5c982f4e884b2": "Excluir a ramificação temporária?",
   "b7c7035b1f232b87": "Voltar ao seu rascunho?",
   "c5decd09c081c4a1": "O Weaver primeiro verifica se a mesclagem chegou ao Onshape. Se chegou, ela permanece lá. Se não, ou se o Weaver não conseguir saber, a ramificação temporária é excluída e seu rascunho mantém as alterações.",
@@ -2581,8 +2605,8 @@
   "b1b9bdf047f19a96": "Todos que podem abrir este documento verão estas alterações.",
   "351e448945b7d9a3": "Excluir ramificação temporária",
   "01221f0f8bc33c79": "Voltar ao rascunho",
-  "db319a6f2f0a5ac9": [
-    "Estes recursos não puderam ser reconstruídos no Onshape após as alterações do rascunho: ",
+  "0711163e540a8ace": [
+    "Estes recursos não funcionam no Onshape após as alterações do rascunho: ",
     ["names"],
     ". Descubra o motivo e corrija o rascunho."
   ],
@@ -2603,6 +2627,7 @@
   "f615a29453a4740b": "Verificar e continuar",
   "2d83267f45347171": "O Weaver não conseguiu confirmar o que aconteceu com uma mesclagem anterior. Algumas destas alterações podem já estar no seu espaço de trabalho principal.",
   "d5dd03e1977ecd1b": "Isto não altera seu espaço de trabalho principal.",
+  "e41de63ca35cac79": "Apenas um aviso.",
   "ad9dca0eaba4e32b": "O Onshape já tinha esse problema antes desta verificação.",
   "220dd709fd1254db": "O Onshape não informou o motivo.",
   "38a0133bac4562ca": "Outra alteração do rascunho causou isso.",
@@ -4099,6 +4124,7 @@
   "82f82f25845710d1": "O que está na ramificação temporária não é o que seu rascunho pedia. Volte ao seu rascunho e aplique de novo.",
   "299449490d352e88": "O Weaver não conseguiu ler a que algumas seleções se referem. Isso acontece de vez em quando.",
   "9151bed6f7e799cf": "Um recurso que você alterou usa uma face ou aresta que o Onshape não encontra. Volte ao seu rascunho e selecione-a de novo.",
+  "48690f9a3cc87e66": "Corrija estes primeiro. O que quebrou por causa deles talvez volte a funcionar.",
   "d31e8bf6d3330003": [
     "O Onshape não informou o motivo (código ",
     {
