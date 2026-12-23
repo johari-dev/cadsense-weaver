@@ -1,0 +1,114 @@
+import type { CadBatch, CadDraft, CadOperation, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as CadBatches from "../batch/CadBatches.ts";
+import { sameJson } from "../mirror/featureList.ts";
+import * as CadModels from "../models/CadModels.ts";
+
+/** The last shape Onshape built for a thread, and how it differs from the thread's draft. */
+export interface LatestShape {
+  readonly modelId: string;
+  readonly source: "synced" | "branch";
+  /** Draft changes it does not have, as the draft has them now. */
+  readonly missing: ReadonlyArray<CadOperation>;
+  /** Changes it does have. Empty for a synced shape, which is what the draft is compared with. */
+  readonly included: ReadonlyArray<CadOperation>;
+  /** Changes it has and the draft has since dropped or made differently. */
+  readonly outdated: ReadonlyArray<CadOperation>;
+  /** Anything else that makes it differ from what the draft says. */
+  readonly doubts: ReadonlyArray<string>;
+  /** A feature's id in this shape. Onshape gives an added feature another id than the draft's. */
+  readonly idInShape: (featureId: string) => string;
+}
+
+/**
+ * The branch's version as Onshape checked it, while a merge would still bring it in. After a merge or
+ * a discard the branch no longer stands for anything, though its model can linger.
+ */
+const checkedVersion = ({ state, checkedBranch }: CadBatch) =>
+  state._tag === "discarded" || state._tag.startsWith("merged") ? null : checkedBranch;
+
+/** What the branch's checked shape no longer says for sure. */
+const branchDoubts = ({ state, checkedAgainst }: CadBatch, draft: CadDraft) => [
+  ...(state._tag === "applying" || state._tag === "checking"
+    ? ["The branch is being worked on again now, and this is its shape from before that."]
+    : []),
+  ...(state._tag === "merging" || state._tag === "interrupted"
+    ? ["A merge of this branch was sent and its result is not known, so main may have it already."]
+    : []),
+  ...(state._tag === "failed"
+    ? ["The last attempt with this branch failed, so it may have changed or be gone since."]
+    : []),
+  // Apply starts the branch from main as it is then, not as it was at the last sync.
+  ...(checkedAgainst === draft.manifest.source.microversionId
+    ? []
+    : ["The branch started from another version of main than this draft, so more may differ."]),
+];
+
+export const latestShape = Effect.fn("cad.latestShape")(function* (
+  threadId: ThreadId,
+  draft: CadDraft,
+) {
+  const models = yield* CadModels.CadModels;
+  const batches = yield* CadBatches.CadBatches;
+  const batch = Option.getOrNull(yield* batches.latest({ threadId }).pipe(Stream.runHead));
+  const { source } = draft.manifest;
+  // An import can bring another Part Studio while the last one's branch is still open.
+  const isOfDraft =
+    batch?.plan.source.documentId === source.documentId &&
+    batch.plan.source.elementId === source.elementId;
+  const checked = batch && isOfDraft ? checkedVersion(batch) : null;
+  // Saved files that the draft refused hold edits that nothing else here can list.
+  const refused = draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem];
+
+  if (batch && checked !== null) {
+    const branch = yield* models
+      .read({ threadId, source: { _tag: "batch", batchId: batch.batchId } })
+      .pipe(
+        Effect.catchTags({
+          CadRequestError: (error) =>
+            error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
+        }),
+      );
+    if (branch?.microversionId === checked) {
+      const { operations } = batch.plan;
+      const has = (list: ReadonlyArray<CadOperation>, wanted: CadOperation) =>
+        list.some((one) => sameJson(one, wanted));
+      return {
+        modelId: branch.modelId,
+        source: "branch",
+        missing: draft.operations.filter((one) => !has(operations, one)),
+        included: operations,
+        outdated: operations.filter((one) => !has(draft.operations, one)),
+        doubts: [...refused, ...branchDoubts(batch, draft)],
+        idInShape: (featureId) =>
+          Object.entries(batch.featureIds).find(
+            ([placeholder]) => placeholder === featureId,
+          )?.[1] ?? featureId,
+      } satisfies LatestShape;
+    }
+  }
+
+  const synced = yield* models.read({ threadId, source: { _tag: "synced" } });
+  return {
+    modelId: synced.modelId,
+    source: "synced",
+    missing: draft.operations,
+    included: [],
+    outdated: [],
+    doubts: [
+      ...refused,
+      ...(synced.microversionId === source.microversionId
+        ? []
+        : ["This shape and the feature list are from different versions of the Part Studio."]),
+      ...(checked === null
+        ? []
+        : [
+            "Onshape also checked these changes on a temporary branch, but that shape is not here.",
+          ]),
+    ],
+    idInShape: (featureId) => featureId,
+  } satisfies LatestShape;
+});

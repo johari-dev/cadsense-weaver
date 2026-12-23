@@ -44,6 +44,7 @@ export * from "./cadDocument.ts";
 export * from "./cadLocalRebuild.ts";
 export * from "./cadModel.ts";
 export * from "./cadOnshape.ts";
+export * from "./cadPicture.ts";
 export * from "./cadRpc.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";
