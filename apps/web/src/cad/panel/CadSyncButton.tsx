@@ -15,8 +15,16 @@ export function CadSyncButton(props: {
   readonly actions: CadActions;
   /** When it was last synced, null where that does not matter. */
   readonly syncedAt: string | null;
-  /** The draft that was merged. Nothing is lost with it, unless the merge was `mixed` with other edits. */
-  readonly merged?: { readonly revision: number; readonly mixed: boolean };
+  /**
+   * The draft that was merged. Even then main may not have all of it any more: someone can restore or
+   * edit it afterwards. `mixed` means it may never have had, and `savedMeanwhile` that the reason is
+   * known to be someone else's save.
+   */
+  readonly merged?: {
+    readonly revision: number;
+    readonly mixed: boolean;
+    readonly savedMeanwhile: boolean;
+  };
   /** There are edits to the working files that are not in the draft. */
   readonly unreadableEdits: boolean;
 }) {
@@ -31,10 +39,7 @@ export function CadSyncButton(props: {
   const time = synced.status === "relative" ? synced.label : null;
 
   const onClick = () => {
-    if (!props.unreadableEdits) {
-      if (count === 0) return void actions.sync();
-      if (merged && !merged.mixed && !editedSinceMerge) return void actions.sync(draft.revision);
-    }
+    if (count === 0 && !props.unreadableEdits) return void actions.sync();
     setAsked({ revision: draft.revision, count });
     setOpen(true);
   };
@@ -73,11 +78,11 @@ export function CadSyncButton(props: {
           open={open}
           onOpenChange={setOpen}
           title={
-            merged?.mixed
+            merged && (merged.mixed || !editedSinceMerge)
               ? gt`Replace your draft with what is in Onshape?`
               : editedSinceMerge
                 ? gt`Drop your newer changes and sync?`
-                : asked.count === 0 || merged
+                : asked.count === 0
                   ? gt`Drop your edits and sync?`
                   : gt`${plural(
                       { count: asked.count },
@@ -88,21 +93,29 @@ export function CadSyncButton(props: {
                     )}`
           }
           description={[
-            merged?.mixed
-              ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
-              : editedSinceMerge
-                ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
-                : merged
-                  ? gt`The merged changes are safe in Onshape.`
-                  : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
+            merged?.mixed && !merged.savedMeanwhile
+              ? gt`Onshape may not have your version of everything you merged. Your draft still has it, and syncing drops it.`
+              : merged?.mixed
+                ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
+                : editedSinceMerge
+                  ? gt`Your changes were merged into Onshape. Everything you or an agent changed in the draft since you applied is lost.`
+                  : merged
+                    ? gt`Your changes were merged into Onshape. If someone has restored or changed it since, syncing may drop them from your draft.`
+                    : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
             ...(merged?.mixed && editedSinceMerge
               ? [gt`Changes made to the draft since you applied are lost too.`]
               : []),
             ...(props.unreadableEdits
-              ? [gt`Edits to the working files that could not be read are lost too.`]
+              ? [
+                  merged && !merged.mixed && !editedSinceMerge
+                    ? gt`Edits to the working files that could not be read are lost.`
+                    : gt`Edits to the working files that could not be read are lost too.`,
+                ]
               : []),
           ].join(" ")}
-          confirmLabel={gt`Drop changes and sync`}
+          confirmLabel={
+            merged && !editedSinceMerge ? gt`Replace draft and sync` : gt`Drop changes and sync`
+          }
           variant="destructive"
           onConfirm={() => void actions.sync(asked.revision)}
         />

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { cadPanelSlots } from "./slots";
 
 const isCadError = Schema.is(CadError);
 
@@ -20,8 +21,13 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-feature":
       return resolve(msg("This edit is for a feature the draft no longer has."));
     case "invalid-edit":
-    case "reordered":
       return resolve(msg("This edit does not fit the draft's features."));
+    case "reordered":
+      return resolve(
+        msg(
+          "The draft moves a feature, which Weaver cannot apply. Move it back, or delete it and add a new one.",
+        ),
+      );
     case "unknown-version":
       return resolve(msg("That version of the draft is no longer available."));
     case "main-keeps-changing":
@@ -35,10 +41,19 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "batch-in-progress":
       return resolve(msg("Merge or discard the changes you already applied first."));
     case "batch-not-ready":
-    case "batch-changed":
-    case "already-merged":
-    case "edited-since-merge":
       return resolve(msg("These changes have moved on, so this can no longer be done."));
+    case "batch-changed":
+      return resolve(
+        msg("These changes have moved on since you last saw them. Look again before you decide."),
+      );
+    case "already-merged":
+      return resolve(msg("These changes were already merged. Sync before you apply again."));
+    case "edited-since-merge":
+      return resolve(
+        msg(
+          "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
+        ),
+      );
   }
 }
 
@@ -55,12 +70,21 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
         msg("This Part Studio was opened with another Onshape account. Sign in with that one."),
       );
     case "OnshapeBlockedError":
-      if (error.reason === "blocked") return resolve(msg("Onshape blocked this request."));
-      return error.retryAfterSeconds === undefined
-        ? resolve(msg("Onshape is limiting requests. Try again later."))
-        : resolve(
-            msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
-          );
+      if (error.reason === "limited" && error.retryAfterSeconds !== undefined) {
+        return resolve(
+          msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
+        );
+      }
+      return `${resolve(
+        error.reason === "blocked"
+          ? msg("Onshape blocked Weaver's request.")
+          : msg("Onshape is not taking more requests right now."),
+      )} ${resolve(
+        // Opening it anywhere but in the desktop app does not let Weaver send requests again.
+        cadPanelSlots.signIn === null
+          ? msg("Open Onshape from Weaver's desktop app, then try again.")
+          : msg("Open Onshape, then try again."),
+      )}`;
     case "OnshapeVersionMismatchError":
       return resolve(
         msg("Onshape has changed and this app does not support it yet. Update the app."),
@@ -71,6 +95,15 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
       return resolve(msg("Weaver could not reach Onshape. Check your connection."));
   }
 }
+
+/**
+ * The user has to open Onshape before it takes requests again: after a block, and after a limit that
+ * does not say when it ends. A limit that does ends on its own.
+ */
+export const needsOnshapeOpened = (error: unknown): boolean =>
+  isCadError(error) &&
+  error._tag === "OnshapeBlockedError" &&
+  (error.reason === "blocked" || error.retryAfterSeconds === undefined);
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

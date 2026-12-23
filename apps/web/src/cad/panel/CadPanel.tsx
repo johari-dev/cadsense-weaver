@@ -26,8 +26,16 @@ import { CadBatchCard, useBatchTitle } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
-import { dismissalOf, locksDraft, modelRevision, openingSource, shownBatch } from "./cadStage";
+import {
+  dismissalOf,
+  hasBranches,
+  locksDraft,
+  modelRevision,
+  openingSource,
+  shownBatch,
+} from "./cadStage";
 import { CadSyncButton } from "./CadSyncButton";
+import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
@@ -242,9 +250,12 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
   const { failed } = props.actions;
   if (failed === null) return null;
   return (
-    <p id={props.id} role="alert" className="text-destructive-foreground">
-      {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
-    </p>
+    <>
+      <p id={props.id} role="alert" className="text-destructive-foreground">
+        {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
+      </p>
+      <OpenOnshapeButton error={failed.error} />
+    </>
   );
 }
 
@@ -268,10 +279,15 @@ function OpenedPartStudio(props: {
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
   const messages = useMessages();
-  const session = useOnshapeSession(threadRef).data?._tag;
-  const signedOut = session === "signed-out";
+  const session = useOnshapeSession(threadRef).data;
+  const signedOut = session?._tag === "signed-out";
+  const user = session?._tag === "signed-in" ? session.accountId : session?._tag;
   const latest = batchQuery.data;
-  const actions = useCadActions(threadRef, `${session}:${latest?.batchId}:${latest?.state._tag}`);
+  const actions = useCadActions(
+    threadRef,
+    `${user}:${latest?.batchId}:${latest?.state._tag}`,
+    latest && hasBranches(latest) ? `${user}:${latest.batchId}` : undefined,
+  );
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
@@ -385,8 +401,9 @@ function OpenedPartStudio(props: {
           </div>
         ) : null}
       </div>
-      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 *:pointer-events-auto @xl:contents">
-        <div className="flex max-w-full flex-col items-center gap-2 @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
+      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @xl:contents">
+        {/* Only what is in it takes clicks: its margins lie over the editing toolbar. */}
+        <div className="flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @xl:absolute @xl:bottom-2.5 @xl:left-1/2 @xl:-translate-x-1/2">
           <ModelNote phase={phase} source={source} />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
@@ -402,7 +419,7 @@ function OpenedPartStudio(props: {
           ) : null}
         </div>
         {batch === null ? null : (
-          <div className="flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
+          <div className="pointer-events-auto flex min-h-0 w-full @xl:absolute @xl:top-2.5 @xl:right-2.5 @xl:max-h-[calc(100%-1.25rem)] @xl:w-auto">
             <CadBatchCard
               key={batch.batchId}
               batch={batch}
@@ -570,7 +587,7 @@ function VersionSwitch(props: {
         role="status"
         className={shown === "batch" ? "text-warning-foreground" : "text-muted-foreground"}
       >
-        {shown === "batch" ? <T>Not merged yet</T> : <T>As last synced</T>}
+        {shown === "batch" ? <T>On the temporary branch</T> : <T>As last synced</T>}
       </span>
     </div>
   );

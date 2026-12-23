@@ -18,14 +18,22 @@ interface ActionState {
     readonly action: CadAction;
     readonly error: unknown;
     readonly situation: string;
+    readonly branches: string | undefined;
   } | null;
 }
 
 /**
  * The panel's calls to Onshape. Call these from a click and nowhere else. A failure is forgotten once
  * `situation` is no longer what it was at the click, because it no longer says what stands in the way.
+ * A failed discard stays while there are branches to delete: the server may settle a lost merge first,
+ * which changes the batch's state, and then fail to delete the branch.
  */
-export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situation: string) {
+export function useCadActions(
+  { environmentId, threadId }: ScopedThreadRef,
+  situation: string,
+  /** Names the batch whose temporary branches are still there, for the user signed in now. */
+  branches?: string,
+) {
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
@@ -43,14 +51,22 @@ export function useCadActions({ environmentId, threadId }: ScopedThreadRef, situ
       // A lost connection says nothing about the result. The status streams do, once it is back.
       failed:
         result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
-          ? { action, error: squashAtomCommandFailure(result), situation }
+          ? { action, error: squashAtomCommandFailure(result), situation, branches }
           : null,
     });
   };
 
+  const { failed } = state;
+  const stillApplies =
+    failed?.action === "discard" && failed.branches !== undefined
+      ? failed.branches === branches
+      : failed?.situation === situation;
+  // Forgotten for good, or it would be back when the user signs in again.
+  if (failed !== null && !stillApplies) setState({ ...state, failed: null });
+
   return {
     pending: state.pending,
-    failed: state.failed?.situation === situation ? state.failed : null,
+    failed: stillApplies ? failed : null,
     importPartStudio: (url: string) =>
       run("import", importPartStudio({ environmentId, input: { threadId, url } })),
     /** `discardRevision` is the draft whose changes the user agreed to lose. */
