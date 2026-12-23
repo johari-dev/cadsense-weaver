@@ -54,9 +54,6 @@ const SETTLE_TIME = "400 millis";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
-/** Or the unedited part cannot be built to its end, because the worker ends at this feature. */
-type Verdict = Comparison | { readonly result: "ended"; readonly featureId: OnshapeFeatureId };
-
 interface Rebuilding {
   /** Its own, because another thread may be building before this one's is stored. */
   readonly modelPath: string;
@@ -66,7 +63,8 @@ interface Rebuilding {
     readonly features: Features;
     /** Null before it was tried. */
     readonly verdict: {
-      readonly comparison: Verdict;
+      /** Null when the worker ended before it could say. */
+      readonly comparison: Comparison | null;
       /** Onshape's shape and the sketch text it was made with. Another sync can bring others. */
       readonly madeWith: string;
     } | null;
@@ -114,35 +112,20 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
   crashed: "The rebuild on this computer stopped working here.",
 };
 
-/** Whether the draft got past this feature of the base, built from the same features before it. */
-const isBuiltAsInBase = (
-  { baseFeatures, workingFeatures }: CadDraft,
-  states: ReadonlyArray<CadLocalFeature>,
-  featureId: OnshapeFeatureId,
-) => {
-  const end = baseFeatures.findIndex((feature) => feature.featureId === featureId) + 1;
-  return (
-    states[end - 1]?.status !== "NOT_BUILT" &&
-    sameFeatureJson(baseFeatures.slice(0, end), workingFeatures.slice(0, end))
-  );
-};
+const NOT_COMPARED =
+  "Without your changes, this computer could not build the whole part and compare it with Onshape's. So no shape is shown.";
 
-/** Why no shape of a thread's part can be shown, whatever its edits, or null. */
-const distrust = (comparison: Verdict | undefined): CadLocalStop | null => {
+/** Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. */
+const withoutShape = (comparison: Comparison | null, stop: CadLocalStop | null): CadLocalStop => {
   if (comparison?.result === "differs")
     return {
       featureId: null,
       reason: "differs-from-onshape",
       message: `Without your changes, this computer does not build the part as Onshape does: ${comparison.how}. So no shape is shown.`,
     };
-  if (comparison?.result === "failed")
-    return {
-      featureId: null,
-      reason: "crashed",
-      message:
-        "This computer could not compare the part with Onshape's shape of it. So no shape is shown.",
-    };
-  return null;
+  if (stop === null) return { featureId: null, reason: "not-compared", message: NOT_COMPARED };
+  const message = /[.!?]$/.test(stop.message) ? stop.message : `${stop.message}.`;
+  return { ...stop, message: `${message} ${NOT_COMPARED}` };
 };
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
@@ -185,21 +168,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly sketchText: BuildRequest["sketchText"];
   }
 
-  /** Builds the unedited part and compares it with Onshape's shape. */
+  /** Builds the unedited part and compares it with Onshape's shape. Null when the worker ended. */
   const compareBase = Effect.fn("CadLocalRebuilds.compareBase")(function* (
     { threadId, ...rest }: ToBuild,
     onshape: NonNullable<BuildRequest["onshape"]>,
-  ): Effect.fn.Return<Verdict> {
+  ): Effect.fn.Return<Comparison | null> {
     const request = { ...rest, draft: threadId, onshape };
     const first = yield* builder.build(request);
-    // A crash can be chance. Without the comparison, a wrong shape could be shown.
+    // A crash can be chance.
     const last =
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
-    if (last.type === "built") return last.comparison;
-    const { featureId } = last;
-    const isSameEnd = first.type === "ended" && first.featureId === featureId && !first.isBuilt;
-    // Without a feature that ends it, the part might be built the next time, and be wrong.
-    return featureId !== null && isSameEnd ? { result: "ended", featureId } : { result: "failed" };
+    return last.type === "built" ? last.comparison : null;
   });
 
   /** Builds `features`, and once more without the feature that ended the worker, if one did. */
@@ -256,10 +235,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const onshapePath = yield* models.onshapeShape(threadId);
     const madeWith = `${onshapePath ?? "no shape"} ${textPath ?? "no text"}`;
     const known = entry.base?.verdict;
-    // A comparison that went wrong may work the next time.
-    const isSettled = known?.madeWith === madeWith && known.comparison.result !== "failed";
-    if (!isSettled && baseFeatures.length > 0) {
-      const comparison = yield* compareBase(
+    let comparison: Comparison | null;
+    if (baseFeatures.length === 0) {
+      // Nothing is built from no features, here as in Onshape. A part started here begins like this.
+      comparison = { result: onshapePath === null ? "same" : "not-compared" };
+    } else if (known?.madeWith === madeWith) {
+      comparison = known.comparison;
+    } else {
+      // An older shape was compared with something else.
+      yield* SubscriptionRef.update(entry.state, (state) => ({ ...state, result: null }));
+      comparison = yield* compareBase(
         {
           threadId,
           modelPath,
@@ -284,19 +269,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ),
     });
 
-    let comparison = entry.base?.verdict?.comparison;
-    // Then what ended the unedited part was chance, and it can be compared the next time.
+    const states = new Map(built.features.map(({ featureId, status }) => [featureId, status]));
+    // The draft got past every feature of the base, so the base may be built the next time.
     if (
-      comparison?.result === "ended" &&
-      isBuiltAsInBase(draft, built.features, comparison.featureId)
-    ) {
-      comparison = { result: "failed" };
-      entry.base = { features: baseFeatures, verdict: { comparison, madeWith } };
-    }
-    const stop = distrust(comparison) ?? built.stop;
-    const modelId = stop === built.stop ? built.modelId : null;
-    /** Without a feature to blame, nothing of it is shown. */
-    const isShapeKnown = stop === null || stop.featureId !== null;
+      comparison === null &&
+      baseFeatures.every(({ featureId }) => states.get(featureId) !== "NOT_BUILT")
+    )
+      entry.base = { features: baseFeatures, verdict: null };
+
+    // Only a part that is known to be built here as in Onshape has a shape to show.
+    const isTrusted = comparison?.result === "same";
+    const stop = isTrusted ? built.stop : withoutShape(comparison, built.stop);
+    const modelId = isTrusted ? built.modelId : null;
+    /** Without a feature to blame, every change is left out, unless it was built all the same. */
+    const isShapeKnown = stop === null || stop.featureId !== null || stop.reason === "not-compared";
     const inShape = new Set(
       built.features.flatMap(({ featureId, status }) =>
         status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],

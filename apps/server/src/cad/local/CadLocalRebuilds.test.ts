@@ -6,7 +6,7 @@ import {
   type CadOperation,
   CadRequestError,
   OnshapeFeature,
-  type OnshapeFeatureId,
+  OnshapeFeatureId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -95,12 +95,12 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     if (name === "Someone's feature" && !isCured) while (true);
   }
   if (crash !== undefined) {
-    if (crash === "drawn") send({ type: "drawing", id, isComplete: true });
+    if (crash === "drawn") send({ type: "drawing", id });
     process.exit(3);
   }
   fs.writeFileSync(modelPath, "shape");
   const built = features.map(({ featureId }) => ({ featureId, status: "OK", message: null, parameterId: null }));
-  send({ type: "built", id, features: built, stop: null, reused: 0, modelId: "shape", comparison: onshapePath === null ? { result: "not-compared" } : { result: "differs", how: "it does" }, memoryBytes: 1 });
+  send({ type: "built", id, features: built, stop: null, reused: 0, modelId: "shape", comparison: onshape === null ? { result: "not-compared" } : onshapePath === null ? { result: "same" } : { result: "differs", how: "it does" }, memoryBytes: 1 });
 }
 `;
 
@@ -539,7 +539,7 @@ it.live("W6 text that cannot be read counts as none", () =>
       yield* world.haveText("<html>");
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
-      assert.isTrue(result.hasModel);
+      assert.isFalse(result.hasModel);
     }),
   ),
 );
@@ -564,7 +564,7 @@ it.live.each(["drawn early", "early drawn", "early early", "loading loading", "l
         const world = yield* startWorld([[mine, plate]], { puppet: true });
         yield* world.onshapeHasText(crashes);
         const failed = yield* world.rebuild();
-        assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
+        assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
         assert.isFalse(failed.hasModel);
 
         yield* world.edit(mine, [thickness("20 mm")]);
@@ -581,9 +581,9 @@ it.live.each(["early early", "loading loading"])(
         const world = yield* startWorld([[mine, plate]], { puppet: true });
         yield* world.onshapeHasText(crashes);
         yield* world.edit(mine, [addLast(custom("stuck"), plate.at(-1)!.featureId)]);
-        const failed = yield* world.rebuild();
-        assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
-        assert.isFalse(failed.hasModel);
+        const early = yield* world.rebuild();
+        assert.deepInclude(early.stop, { featureId: OnshapeFeatureId.make("stuck") });
+        assert.isFalse(early.hasModel);
 
         yield* world.edit(mine, [thickness("20 mm")]);
         assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
@@ -591,22 +591,8 @@ it.live.each(["early early", "loading loading"])(
     ),
 );
 
-it.live("P1 an edit that cures an unedited feature that never ends brings the shape", () =>
-  run(
-    Effect.gen(function* () {
-      const world = yield* startWorld([[mine, [...plate, custom("stuck")]]], { puppet: true });
-      const file = yield* world.onshapeHasText("");
-      yield* world.edit(mine, [thickness("20 mm")]);
-      assert.deepInclude((yield* world.rebuild()).stop, { reason: "out-of-time" });
-      yield* world.edit(mine, [thickness("21 mm")]);
-      assert.deepInclude(yield* world.rebuild(), { stop: null, hasModel: true });
-      assert.strictEqual(yield* world.timesCompared(file), 1);
-    }),
-  ),
-);
-
 it.live(
-  "P1 S2 an unedited feature that never ends is tried once, and the part shows without it",
+  "P1 S2 W3 a part whose own feature never ends shows no shape, and is not tried in vain",
   () =>
     run(
       Effect.gen(function* () {
@@ -615,13 +601,25 @@ it.live(
         const file = yield* world.onshapeHasText("");
         for (const size of ["20 mm", "25 mm"]) {
           yield* world.edit(mine, [thickness(size)]);
-          const early = yield* world.rebuild();
-          assert.deepInclude(early.stop, { featureId: stuck.featureId, reason: "out-of-time" });
-          assert.isTrue(early.hasModel);
+          const { stop, hasModel, leftOut } = yield* world.rebuild();
+          assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
+          assert.match(stop!.message, /could not build the whole part and compare/);
+          // What was built is still said, without a shape of it.
+          assert.deepInclude({ hasModel, leftOut }, { hasModel: false, leftOut: [] });
         }
-        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: stuck.featureId }]);
-        assert.deepInclude(yield* world.rebuild(), { stop: null, hasModel: true, leftOut: [] });
         assert.strictEqual(yield* world.timesCompared(file), 1);
+
+        // Neither an edit that cures it nor its end makes the part itself comparable.
+        const cures: ReadonlyArray<CadOperation> = [
+          thickness("21 mm"),
+          { _tag: "delete-feature", featureId: stuck.featureId },
+        ];
+        for (const cure of cures) {
+          yield* world.edit(mine, [cure]);
+          const { stop, hasModel } = yield* world.rebuild();
+          assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
+          assert.isFalse(hasModel);
+        }
       }),
     ),
 );
@@ -637,7 +635,7 @@ it.live("W3 a part that could not be compared for lack of text is compared once 
       yield* world.onshapeHas(other);
       const early = yield* world.rebuild();
       assert.deepInclude(early.stop, { featureId: holePoint.featureId });
-      assert.isTrue(early.hasModel);
+      assert.isFalse(early.hasModel);
 
       yield* world.haveText(textOf(borePoint));
       yield* world.edit(mine, [thickness("20 mm")]);
@@ -749,7 +747,7 @@ it.live("W3 shows nothing when the comparison itself fails, and tries it again",
       const fs = yield* FileSystem.FileSystem;
       const file = yield* world.onshapeHasText("not a model");
       const failed = yield* world.rebuild();
-      assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
+      assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
       assert.isFalse(failed.hasModel);
 
       yield* fs.writeFile(file, Buffer.from(world.saved.get(other)!.bytes, "base64"));

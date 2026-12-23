@@ -29,6 +29,8 @@ export const CadLocalStop = Schema.Struct({
     "failed",
     /** Without the draft's edits, the part does not come out as Onshape has it. So there is no shape. */
     "differs-from-onshape",
+    /** Without the draft's edits, the part could not be compared with Onshape's. So there is no shape. */
+    "not-compared",
     "out-of-time",
     "out-of-memory",
     "crashed",
@@ -53,7 +55,7 @@ export const CadLocalResult = Schema.Struct({
    * The draft's changes that the shape does not show. An added or edited feature is one of them when
    * it is not in the shape. A deleted one has no place in the draft, so its place before the edits
    * counts: it is one of them when a feature that stood before it is still in the draft and not in
-   * the shape. With `differs-from-onshape`, it is every change.
+   * the shape. With `differs-from-onshape`, it is every change. With `not-compared`, all were built.
    */
   leftOut: Schema.Array(
     Schema.Struct({
@@ -64,7 +66,8 @@ export const CadLocalResult = Schema.Struct({
   ),
   /**
    * Whether `readModel` has the shape, as `{ _tag: "local", draftRevision }`. It holds everything up
-   * to the stop. False when nothing solid came out, or when the shape could not be trusted.
+   * to the stop. False when nothing solid came out, or when the part without the
+   * draft's edits was not found to be the same as Onshape's.
    */
   hasModel: Schema.Boolean,
 }).check(
@@ -84,7 +87,8 @@ export const CadLocalResult = Schema.Struct({
         "Something is missing from the shape, so there must be a stop."
       );
     }
-    if (stop.reason === "differs-from-onshape" && hasModel) return "This shape cannot be trusted.";
+    if ((stop.reason === "differs-from-onshape" || stop.reason === "not-compared") && hasModel)
+      return "This shape cannot be trusted.";
     if (stop.featureId === null) return true;
     const last = features[end - 1];
     return (

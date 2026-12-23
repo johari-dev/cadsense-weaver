@@ -123,7 +123,7 @@ export const makeBuilder = (
   on: {
     readonly onFeature: (featureId: OnshapeFeatureId) => void;
     /** After the last feature, before the model file is made. */
-    readonly onDrawing: (isComplete: boolean) => void;
+    readonly onDrawing: () => void;
   },
 ) => {
   let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
@@ -172,7 +172,7 @@ export const makeBuilder = (
         }
       : null;
     const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
-    on.onDrawing(stop === null);
+    on.onDrawing();
     const model = modelOf(
       rebuild,
       (featureId) => names.get(featureId as OnshapeFeatureId) ?? "Part",

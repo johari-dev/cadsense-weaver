@@ -32,7 +32,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   send({ type: "feature", id, featureId: "A" });
   send({ type: "feature", id, featureId: "B" });
   if (draft === "hangs") while (true);
-  if (draft === "hangs while drawing") { send({ type: "drawing", id, isComplete: true }); while (true); }
+  if (draft === "hangs while drawing") { send({ type: "drawing", id }); while (true); }
   if (draft === "crashes") process.exit(3);
   if (draft === "fills up") { process.stderr.write("JavaScript heap out of memory"); process.exit(134); }
   send({ type: "built", id: id - 1, features: [], stop: null, reused: 99, modelId: null, memoryBytes: 1 });
@@ -100,7 +100,6 @@ it.live("P1 S2 U1 names the feature that never ends, and builds the next draft",
         type: "ended",
         reason: "out-of-time",
         featureId: id("B"),
-        isBuilt: false,
       });
       assert.strictEqual((yield* build("fine")).type, "built");
     }),
@@ -111,7 +110,7 @@ it.live("P3 U1 a worker that dies or runs out of memory says so, and the next on
   run(
     Effect.gen(function* () {
       const { build } = yield* setUp({ puppet: true });
-      const ended = { type: "ended", featureId: id("B"), isBuilt: false } as const;
+      const ended = { type: "ended", featureId: id("B") } as const;
       assert.deepEqual(yield* build("crashes"), { ...ended, reason: "crashed" });
       assert.deepEqual(yield* build("fills up"), { ...ended, reason: "out-of-memory" });
       assert.strictEqual((yield* build("fine")).type, "built");
@@ -180,7 +179,6 @@ it.live("S2 trouble with the model file is not blamed on the last feature", () =
         type: "ended",
         reason: "out-of-time",
         featureId: null,
-        isBuilt: true,
       });
     }),
   ),

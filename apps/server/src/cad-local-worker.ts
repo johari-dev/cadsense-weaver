@@ -46,22 +46,16 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
 };
 
 let id = 0;
-let isComplete = false;
 const build = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
-  onDrawing: (isAll) => {
-    isComplete = isAll;
-    send({ type: "drawing", id, isComplete });
-  },
+  onDrawing: () => send({ type: "drawing", id }),
 });
 
 const compare = (
   { onshape }: BuildRequest,
   { stop, model }: Pick<BuiltDraft, "stop" | "model">,
 ): Comparison => {
-  if (onshape === null || !isComplete) return { result: "not-compared" };
-  // All of it was built, but it cannot be drawn.
-  if (stop !== null) return { result: "failed" };
+  if (onshape === null || stop !== null) return { result: "not-compared" };
   const how = shapeDifference(
     model,
     onshape.path === null ? null : NodeFS.readFileSync(onshape.path),

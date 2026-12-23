@@ -16,12 +16,9 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
   readonly onshape: { readonly path: string | null } | null;
 }
 
-/**
- * The shape against Onshape's. `not-compared` also when the build stopped early, because then it is
- * only a part of Onshape's. `failed` when all of it was built, and the comparison went wrong.
- */
+/** The shape against Onshape's. Only one that was built and drawn to its end is compared. */
 export type Comparison =
-  | { readonly result: "same" | "not-compared" | "failed" }
+  | { readonly result: "same" | "not-compared" }
   | { readonly result: "differs"; readonly how: string };
 
 /** One line of JSON from the worker on stdout. */
@@ -31,7 +28,7 @@ export type BuildAnswer =
   /** Sent before a feature runs, because a feature that never ends cannot say so itself. */
   | { readonly type: "feature"; readonly id: number; readonly featureId: OnshapeFeatureId }
   /** The features are done, and the model file and the comparison are next. */
-  | { readonly type: "drawing"; readonly id: number; readonly isComplete: boolean }
+  | { readonly type: "drawing"; readonly id: number }
   | ({
       readonly type: "built";
       readonly id: number;

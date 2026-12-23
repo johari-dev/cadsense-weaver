@@ -24,6 +24,7 @@ const ADVICE = {
     "If there is none, it is a limit of this computer and Onshape may build it: leave the feature as it is and tell the user.",
   ],
   "differs-from-onshape": ["This says nothing about your changes."],
+  "not-compared": ["The draft itself was built to its end on this computer."],
   "out-of-time": ["Onshape may still build it."],
   "out-of-memory": ["Onshape may still build it."],
   crashed: ["Onshape may still build it."],
@@ -54,7 +55,7 @@ const describeRebuild = (
     const verb =
       stop.reason === "failed" ? "failed" : stop.reason === "not-supported" ? "stopped" : "ended";
     const happened =
-      stop.reason === "differs-from-onshape"
+      stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
     return [happened, ...ADVICE[stop.reason]];
