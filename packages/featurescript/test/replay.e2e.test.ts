@@ -2245,6 +2245,28 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(facesBy(slotted, "A_2")).toBe(7);
     // Its own end, and the four faces that run on into the block's.
     expect(facesBy([...slotted, ...flush], "B_2")).toBe(5);
+    // A boss sketched on the block's bottom plane and drawn through it: its bottom lies in the
+    // block's, whichever of the two comes first.
+    const pin = (id: string) => sketch(id, TOP, [circle("boss", [10, 10], 5)]);
+    const through = [
+      ...block,
+      pin("Boss_1"),
+      extrude("Boss_2", regionsOf("Boss_1"), "13 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+      ]),
+    ];
+    expect(facesBy(through, "Boss_2")).toBe(2);
+    expect(facesBy(through, "Block_2")).toBe(6);
+    const pinFirst = [
+      pin("Boss_1"),
+      extrude("Boss_2", regionsOf("Boss_1"), "13 mm", "NEW"),
+      block[0]!,
+      extrude("Block_2", regionsOf("Block_1"), "10 mm", "ADD", [
+        made("SWEPT_BODY", "BODY", "Boss_2/opExtrude", from(curve("Boss_1", "boss"))),
+      ]),
+    ];
+    expect(facesBy(pinFirst, "Boss_2")).toBe(2);
+    expect(facesBy(pinFirst, "Block_2")).toBe(6);
     // Its side and its top, not the face it stands on.
     expect(facesBy([...block, ...boss], "Boss_2")).toBe(2);
     expect(facesBy([...block, ...boss], "Block_2")).toBe(6);

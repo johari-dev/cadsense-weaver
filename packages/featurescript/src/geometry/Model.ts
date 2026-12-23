@@ -141,6 +141,12 @@ function flatNormal(oc: Oc, face: Shape): readonly [number, number, number] | nu
   return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
 }
 
+const areaOf = (oc: Oc, face: Shape): number => {
+  const properties = new oc.GProp_GProps();
+  oc.BRepGProp.SurfaceProperties(face, properties, false, false);
+  return Math.abs(properties.Mass());
+};
+
 export const emptyGeometry: GeometryState = {
   entities: new Map(),
   next: 1,
@@ -590,19 +596,46 @@ export function replaceBodies(
     const cameFrom = (shape: Shape, entity: Entity) => {
       if (present.has(shape)) origins.set(shape, [...(origins.get(shape) ?? []), entity]);
     };
+    // Histories give faces without the way they face in the result.
+    const asFacing = new ShapeSet<Shape>(oc);
+    for (const face of faces) asFacing.set(face, face);
     /**
      * Whether a flat face can go on as `shape`. One that stood against another part's face is gone
      * once they're joined, though OpenCascade says it became the face around it. A cut's walls and
      * floor face the other way from the tool's.
      */
     const facesOn = (shape: Shape, source: Entity) => {
-      const face = source.type === "FACE" ? faces.find((one) => one.IsSame(shape)) : undefined;
+      if (source.type !== "FACE" || shape.IsSame(source.shape)) return true;
+      const face = asFacing.get(shape);
       if (!face) return true;
       const [a, b] = [flatNormal(oc, face), flatNormal(oc, source.shape)];
       if (!a || !b) return true;
       const tool = replacement.pieceOf !== undefined && !kept(source.body);
       return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0 !== tool;
     };
+    /**
+     * Flat faces that add nothing where parts are joined: they lie within a larger one that goes on
+     * just as it was, like the bottom of a boss that runs through its plate. As recorded in Onshape,
+     * their feature isn't the larger face's creator.
+     */
+    const within = new Set<string>();
+    if (replacement.pieceOf === undefined && replacement.consumed.length > 1) {
+      const joined = new ShapeSet<Entity[]>(oc);
+      for (const entity of old)
+        if (entity.type === "FACE") {
+          const modified = replacement.history.modified(entity.shape);
+          for (const shape of modified.length ? modified : [entity.shape])
+            if (present.has(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
+        }
+      for (const face of faces) {
+        const sources = joined.get(face) ?? [];
+        if (sources.length < 2 || !flatNormal(oc, face)) continue;
+        const whole = areaOf(oc, face);
+        const areas = sources.map((source) => areaOf(oc, source.shape) / whole);
+        if (!areas.some((area) => Math.abs(area - 1) < 1e-9)) continue;
+        sources.forEach((source, i) => areas[i]! < 1 - 1e-9 && within.add(source.id));
+      }
+    }
     // New sub-shape -> the old entities it continues (itself or modified, not generated).
     const continues = new ShapeSet<Entity[]>(oc);
     const carryOn = (shape: Shape, entity: Entity) => {
@@ -624,7 +657,7 @@ export function replaceBodies(
           present.has(shape) && !allModified.slice(0, i).some((before) => before.IsSame(shape)),
       );
       for (const shape of modified.length ? modified : [entity.shape]) {
-        if (!facesOn(shape, entity)) continue;
+        if (within.has(entity.id) || !facesOn(shape, entity)) continue;
         cameFrom(shape, entity);
         carryOn(shape, entity);
       }
@@ -634,7 +667,7 @@ export function replaceBodies(
       if (modified.length === 0 && present.has(entity.shape) && !assigned.has(entity.shape))
         assigned.set(entity.shape, { id: entity.id, from: entity });
       for (const shape of modified)
-        if (!assigned.has(shape))
+        if (!assigned.has(shape) && !within.has(entity.id) && facesOn(shape, entity))
           assigned.set(shape, { id: allModified.length === 1 ? entity.id : null, from: entity });
     }
     // The body keeps the id of the target it mostly came from. Wire and point bodies (mate
