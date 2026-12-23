@@ -294,10 +294,16 @@ export class ModelContext {
     return found;
   }
   /** See `QueryEnv.namedOperation`. Only replayed features' picks come from Onshape. */
-  namedOperation(id: readonly string[]): readonly string[] | null {
+  namedOperation(
+    id: readonly string[],
+  ): { readonly id: readonly string[]; readonly alone: boolean } | null {
     const operation = id.slice(0, -1);
     const record = this.exact ? this.operation(operation) : undefined;
-    return record !== undefined && record.builtin === id.at(-1) ? operation : null;
+    if (record === undefined || record.builtin !== id.at(-1)) return null;
+    const ofFeature = [...this.state.operations.values()].filter(
+      (other) => other.id[0] === operation[0],
+    );
+    return { id: operation, alone: ofFeature.length === 1 };
   }
 
   private find(token: number | null, id: FsValue): number | undefined {

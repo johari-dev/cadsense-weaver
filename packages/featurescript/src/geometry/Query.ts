@@ -1,7 +1,15 @@
 import { evaluatePick } from "./PickQuery.ts";
 import { coneOf, edgeConvexity, edgeJoint, isReversed, properties } from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
-import { equals, FsMap, FsTagged, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
+import {
+  equals,
+  formatValue,
+  FsMap,
+  FsTagged,
+  untag,
+  type FsArray,
+  type FsValue,
+} from "../runtime/Value.ts";
 import {
   ordered,
   topology,
@@ -37,15 +45,22 @@ export interface QueryEnv {
   readonly locate: (id: readonly string[]) => readonly string[];
   /**
    * The operation an id names by its own name too, as Onshape files what an operation made:
-   * `Plate` for `makeId("Plate") + "opExtrude"`. Null when it's an id like any other.
+   * `Plate` for `makeId("Plate") + "opExtrude"`. `alone` when its feature ran no other one. Null
+   * when it's an id like any other.
    */
-  readonly namedOperation?: (id: readonly string[]) => readonly string[] | null;
+  readonly namedOperation?: (
+    id: readonly string[],
+  ) => { readonly id: readonly string[]; readonly alone: boolean } | null;
   /**
    * Told whether a replayed feature's pick, by its input, found anything. One that never did stops
-   * the feature: built without it, the feature would be another one than Onshape's.
+   * the feature: built without it, the feature would be another one than Onshape's. `key` tells it
+   * from others the message would name alike.
    */
-  readonly picked?: (pick: string, found: boolean) => void;
-  /** The replayed pick being evaluated: every part of it that names something must find it too. */
+  readonly picked?: (pick: string, found: boolean, key?: string) => void;
+  /**
+   * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
+   * feature's id, must find something too.
+   */
   readonly pick?: string;
 }
 
@@ -186,7 +201,12 @@ const BY_ID = new Set([
   "SKETCH_REGION",
   "SKETCH_ENTITY",
   "IMPRINT",
+  "PATTERN_INSTANCES",
+  "OP_HOLE_FACE",
+  "OP_HOLE_PROFILE",
 ]);
+/** Query types that may leave nothing of what they're given. */
+const LEAVE_OUT = new Set(["SUBTRACTION", "INTERSECTION"]);
 
 /**
  * Entities a std query (a map tagged `Query`) resolves to. std leaves the order open except for
@@ -209,7 +229,16 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     if (map.getField("disambiguationData") !== undefined)
       return env.unsupported("A pick that tells what it names apart this way isn't read locally.");
     const id = idOf(map.getField("featureId") ?? map.getField("operationId"));
-    env.picked?.(`${env.pick}, ${type} of ${joined(id)}`, found.length > 0);
+    // A cut right through or a full turn has no ends, and std's `qNonCapEntity` takes them away.
+    const endless =
+      type === "CAP_ENTITY" &&
+      ordered(env.state, (entity) => continues(joined(entity.createdBy), joined(env.locate(id))))
+        .length > 0;
+    env.picked?.(
+      `${env.pick}, ${type} of ${joined(id)}`,
+      found.length > 0 || endless,
+      `${env.pick} ${formatValue(map)}`,
+    );
   }
   return found;
 }
@@ -227,10 +256,14 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
   const madeBy = (name: string) => {
     const id = locatedId(name);
     const operation = env.namedOperation?.(id);
-    // An operation's own name leaves out what others of its feature made, such as its boolean.
-    return operation
-      ? (creator: readonly string[]) => joined(creator) === joined(operation)
-      : (creator: readonly string[]) => continues(joined(creator), joined(id));
+    // An extrude's boolean makes some of its edges again. Which of the two Onshape says made them
+    // isn't known.
+    if (operation && !operation.alone)
+      return env.unsupported(
+        `What Onshape finds for ${joined(id)} isn't known, as its feature ran other operations too. Use the feature's id alone.`,
+      );
+    const from = joined(operation?.id ?? id);
+    return (creator: readonly string[]) => continues(joined(creator), from);
   };
 
   switch (type) {
@@ -351,8 +384,11 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // std: qUnion "is guaranteed to preserve order"; an entity keeps its first place.
       return unique(
         (untag(map.getField("subqueries")) as FsArray).flatMap((q, i) => {
-          const found = evaluateQuery(env, q);
-          if (env.pick !== undefined) env.picked?.(`${env.pick}, part ${i + 1}`, found.length > 0);
+          if (env.pick === undefined) return evaluateQuery(env, q);
+          const pick = `${env.pick}, part ${i + 1}`;
+          const found = evaluateQuery({ ...env, pick }, q);
+          const kind = text((untag(q) as FsMap).getField("queryType"));
+          if (kind === null || !LEAVE_OUT.has(kind)) env.picked?.(pick, found.length > 0);
           return found;
         }),
       );

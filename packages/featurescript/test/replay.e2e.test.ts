@@ -1846,8 +1846,8 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ]);
     expect(wires.last.status, why(wires)).toBe("OK");
 
-    // A cut's extrude made the rim it starts at. Its boolean made the one where it comes out.
-    const through = (operation: string, radius = 0.5) =>
+    // Once its feature ran a boolean too, whose edges are whose isn't known.
+    const through = (operation: string, kind = "CREATED_BY") =>
       replay([
         ...block,
         sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
@@ -1859,18 +1859,20 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         ),
         rounded(
           "Round_1",
-          `${radius} mm`,
-          `qGeometry(qCreatedBy(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`,
+          "0.5 mm",
+          kind === "CREATED_BY"
+            ? `qGeometry(qCreatedBy(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`
+            : `qGeometry(qNonCapEntity(makeId("Cut_2")${operation}, EntityType.EDGE), GeometryType.CIRCLE)`,
         ),
       ]);
-    const faces = (operation: string) => {
-      const result = through(operation);
-      expect(result.last.status, why(result)).toBe("OK");
-      return result.faces;
-    };
-    expect(faces("")).toBe(9);
-    expect(faces(' + "boolean"')).toBe(8);
-    expect(faces(' + "opExtrude"')).toBe(8);
+    // A cut right through has no ends, which is no reason to stop.
+    for (const kind of ["CREATED_BY", "NON_CAP"]) {
+      const rims = through("", kind);
+      expect(rims.last.status, why(rims)).toBe("OK");
+      expect(rims.faces).toBe(9);
+    }
+    for (const operation of [' + "opExtrude"', ' + "boolean" + "opBoolean"'])
+      expect(why(through(operation))).toMatch(/Use the feature's id alone/);
   });
 
   it("stops at a pick that finds nothing, instead of building on the others", () => {
@@ -1883,7 +1885,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     // Nor may one part of a pick go missing, wherever it is.
     for (const pick of [`qUnion([${upright}, ${gone}])`, `qSubtraction(${upright}, ${gone})`]) {
       const part = replay([...block, rounded("Round_1", "3 mm", pick)]);
-      expect(part.last.fault?.message).toMatch(/"entities 1, CREATED_BY of Gone_1" finds nothing/);
+      expect(part.last.fault?.message).toMatch(/"entities 1(, part 2)?, CREATED_BY of Gone_1" finds nothing/);
     }
     const none = `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(1, 1, 1))`;
     const parallel = replay([
@@ -1891,6 +1893,39 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       rounded("Round_1", "3 mm", `qUnion([${upright}, ${none}])`),
     ]);
     expect(parallel.last.fault?.message).toMatch(/"entities 1, part 2" finds nothing/);
+    // One that was found doesn't stand for another like it further in.
+    const along = (axis: string) =>
+      `qParallelEdges(qCreatedBy(makeId("Block_2"), EntityType.EDGE), vector(${axis}))`;
+    const inner = `qUnion([${along("0, 0, 1")}, ${along("1, 1, 1")}])`;
+    expect(
+      why(
+        replay([
+          ...block,
+          rounded(
+            "Round_1",
+            "1 mm",
+            `qUnion([${along("1, 0, 0")}, ${along("0, 1, 0")}, ${inner}])`,
+          ),
+        ]),
+      ),
+    ).toMatch(/"entities 1, part 3, part 2" finds nothing/);
+    // What a pick leaves out may leave nothing of some members.
+    const either = replay([
+      ...block,
+      rounded(
+        "Round_1",
+        "1 mm",
+        `qSymmetricDifference(${along("0, 0, 1")}, qFarthestAlong(${along("0, 0, 1")}, vector(1, 1, 0)))`,
+      ),
+    ]);
+    expect(either.last.status, why(either)).toBe("OK");
+    expect(either.volumes[0]).toBeCloseTo(8000 - 3 * 10 * off(1), 6);
+    // Holes and copies are named by id too.
+    const holes = replay([
+      ...block,
+      rounded("Round_1", "1 mm", `qSubtraction(${upright}, qOpHoleFace(makeId("Gone_1")))`),
+    ]);
+    expect(why(holes)).toMatch(/OP_HOLE_FACE of Gone_1" finds nothing/);
     // So does one in a list input, whose other items found theirs.
     const profiles = (...queries: string[]) =>
       replay([
