@@ -191,6 +191,24 @@ const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
 const lost = { mergedInto: null, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
 
+const broken = (id: string, name: string, fields: Parameters<typeof problem>[0] = {}) =>
+  problem({ featureId: OnshapeFeatureId.make(id), name, ...fields });
+/** Two causes, what they broke, and something that was broken before, as the server sorts them. */
+const CAUSES_FIRST = [
+  broken("old", "Old sketch", { brokenBefore: true }),
+  broken("roller", "Roller", { reason: "The sketch is not closed.", operationIndex: 0 }),
+  broken("key", "Shaft key", { reason: "The face it sat on is gone.", operationIndex: 1 }),
+  ...Array.from({ length: 29 }, (_, index) =>
+    broken(`bolt-${index}`, `Bolt ${index}`, {
+      reason: 'Not sent, because it needs "Roller".',
+      causedBy: OnshapeFeatureId.make("roller"),
+    }),
+  ),
+  // Onshape allows a feature without a name, and the server asks for reasons of first causes only.
+  broken("FNoName", " ", { causedBy: OnshapeFeatureId.make("key"), reason: null }),
+  broken("slot", "Slot", { status: "WARNING", reason: "This slot is thin." }),
+];
+
 /** What the user reads for each reason the server stopped. */
 const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], string> = {
   "rolled-back": "Move it to the end of the feature list in Onshape",
@@ -371,8 +389,14 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
     {
       show: failed({ _tag: "rebuild-failed", problems: [problem()] }),
-      says: "Bore lead-in did not rebuild",
+      says: "Bore lead-in does not work in Onshape",
       next: "Back to draft",
+    },
+    {
+      name: "failed-with-consequences",
+      show: failed({ _tag: "rebuild-failed", problems: CAUSES_FIRST }),
+      says: "2 problems, 30 more features affected",
+      next: "Ask agent",
     },
     {
       name: "failed-refused",
@@ -1142,6 +1166,8 @@ it("keeps saying that main may hold an earlier merge, in every state until it is
   using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }, unsettled));
   await using _app = await openPanel(WIDE);
   const warning = /could not confirm what became of an earlier merge/;
+  // The first one is the announcement for screen readers.
+  const shown = page.getByText(warning).last();
   const states: ReadonlyArray<CadBatchState> = [
     { _tag: "applying", appliedOperations: 1 },
     { _tag: "checking" },
@@ -1153,18 +1179,21 @@ it("keeps saying that main may hold an earlier merge, in every state until it is
   ];
   for (const state of states) {
     await act(() => cad.set({ batch: batchOf(state, unsettled) }));
-    await expect.element(page.getByText(warning)).toBeVisible();
+    await expect.element(shown).toBeVisible();
   }
   await page.getByRole("region", { name: "Ready to merge" }).screenshot({
     path: "__screenshots__/cad-panel/ready-maybe-in-main.png",
   });
+  await expect
+    .element(page.getByRole("status").filter({ hasText: /^Ready to merge\. Weaver could not/ }))
+    .toBeInTheDocument();
   // Merging again is the moment it matters most.
   await button("Merge 3 changes").click();
-  await expect.element(page.getByRole("alertdialog")).toMatchTextContent(warning);
+  await expect.element(page.getByRole("alertdialog")).toHaveAccessibleDescription(warning);
   await cancelWithEnter();
 
   await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
-  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
+  await expect.element(shown).not.toBeInTheDocument();
   // A discarded batch has its own words for it.
   await act(() =>
     cad.set({
@@ -1174,8 +1203,107 @@ it("keeps saying that main may hold an earlier merge, in every state until it is
   await expect
     .element(page.getByRole("region", { name: "Discarded, but check Onshape" }))
     .toBeVisible();
-  await expect.element(page.getByText(warning)).not.toBeInTheDocument();
+  await expect.element(shown).not.toBeInTheDocument();
   expect(cad.calls).toEqual([]);
+});
+
+it("says what to fix first, and keeps what broke because of it together", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(failed({ _tag: "rebuild-failed", problems: CAUSES_FIRST }));
+  await using _app = await openPanel(WIDE);
+  const list = page.getByRole("list", { name: "Features with problems" });
+  const top = () =>
+    [...list.element().children].map((item) => item.querySelector("span")?.textContent);
+  await expect.element(list).toBeVisible();
+  expect(top()).toEqual(["Roller", "Shaft key", "Slot", "Old sketch"]);
+  await expect.element(list).toMatchTextContent(/Slot Only a warning\. This slot is thin\./);
+  await expect.element(list).toMatchTextContent(/Roller The sketch is not closed\./);
+  await expect.element(page.getByText("Bolt 28")).not.toBeVisible();
+  await page.getByText("29 more broke because of it: Roller").click();
+  await expect.element(page.getByText("Bolt 28")).toBeVisible();
+  await expect.element(list).toMatchTextContent(/Bolt 28 Not sent, because it needs "Roller"\./);
+  await page.getByText("1 more broke because of it: Shaft key").click();
+  await expect.element(page.getByText("FNoName")).toBeVisible();
+
+  // The agent gets the causes, not a list of 32 names to start anywhere in.
+  await button("Ask agent").click();
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toMatchTextContent(
+      /after the draft's changes: Roller, Shaft key\..*broke because of them: 30\./,
+    );
+
+  // One cause can take many with it, also in main after a merge.
+  const roller = CAUSES_FIRST.filter(
+    ({ featureId, causedBy }) => featureId === "roller" || causedBy === "roller",
+  );
+  await act(() => cad.set(failed({ _tag: "rebuild-failed", problems: roller })));
+  await expect
+    .element(
+      page.getByRole("region", {
+        name: "Roller does not work in Onshape, 29 more features affected",
+      }),
+    )
+    .toBeVisible();
+  await act(() =>
+    cad.set({
+      ...during({ _tag: "merged-broken", ...merge, problems: roller }, cleared),
+      draft: synced,
+    }),
+  );
+  await button("Ask agent").click();
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toMatchTextContent(/main workspace: Roller\. .*broke because of them: 29\./);
+
+  // Whatever the server says about causes, no problem may drop out.
+  const circle = [
+    broken("a", "Loop A", { causedBy: OnshapeFeatureId.make("b") }),
+    broken("b", "Loop B", { causedBy: OnshapeFeatureId.make("a") }),
+    broken("c", "Lost cause", { causedBy: OnshapeFeatureId.make("old") }),
+    broken("old", "Old sketch", { brokenBefore: true }),
+  ];
+  await act(() => cad.set(failed({ _tag: "rebuild-failed", problems: circle })));
+  await expect.poll(top).toEqual(["Loop A", "Loop B", "Lost cause", "Old sketch"]);
+
+  // The contract allows two entries for one feature. It is still one to fix.
+  const moved = [
+    broken("a", "Moved", { reason: "Not deleted.", operationIndex: 0 }),
+    broken("a", "Moved", { reason: "Not added.", operationIndex: 1 }),
+    broken("b", "On it", { causedBy: OnshapeFeatureId.make("a"), reason: null }),
+  ];
+  await act(() => cad.set(failed({ _tag: "rebuild-failed", problems: moved })));
+  await expect.poll(top).toEqual(["Moved", "Moved"]);
+  await expect
+    .element(
+      page.getByRole("region", { name: "Moved does not work in Onshape, 1 more feature affected" }),
+    )
+    .toMatchTextContent(/Not deleted\. *1 more broke because of it.*Not added\./);
+  await expect.element(page.getByText("1 more broke because of it: Moved")).toHaveLength(1);
+});
+
+it("shows how far a large send is", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const sending = (count: number, appliedOperations: number) => {
+    const batch = batchOf({ _tag: "applying", appliedOperations });
+    const operations = Array.from({ length: count }, () => CHANGES[0]!);
+    return { draft, batch: { ...batch, plan: { ...batch.plan, operations } } };
+  };
+  using cad = installFakeCad(sending(318, 214));
+  await using _app = await openPanel(WIDE);
+  const bar = page.getByRole("progressbar", { name: "Changes sent" });
+  await expect.element(bar).toHaveAttribute("aria-valuenow", "214");
+  await expect.element(page.getByText("Send changes, 214 of 318")).toBeVisible();
+  await page.getByRole("region", { name: "Checking in Onshape" }).screenshot({
+    path: "__screenshots__/cad-panel/sending-large.png",
+  });
+  await act(() => cad.set(sending(318, 318)));
+  await expect.element(bar).toHaveAttribute("aria-valuenow", "318");
+  // Three changes are through before a bar could say anything.
+  await act(() => cad.set(sending(3, 1)));
+  await expect.element(bar).not.toBeInTheDocument();
 });
 
 it("claims nothing about main that nobody knows, after a merge whose answer was lost", async () => {

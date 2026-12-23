@@ -23,9 +23,11 @@ import {
 } from "./cadCamera";
 import {
   describeCorners,
+  faceOutline,
   featureBounds,
   findEntities,
   partCorners,
+  partCrossings,
   pickModel,
   readCadModel,
   type CadHit,
@@ -368,6 +370,15 @@ function answer(message: CadViewerCall) {
       const output = shown && featureBounds(shown.model.geometry, message.input.featureId);
       return post({ type: "answer", call, output });
     }
+    case "crossings": {
+      const { partId, rays } = message.input;
+      const output = shown && partCrossings(shown.model.geometry, partId, rays);
+      return post({ type: "answer", call, output });
+    }
+    case "outlineOf": {
+      const output = shown && faceOutline(shown.model.geometry, message.input.faceId);
+      return post({ type: "answer", call, output });
+    }
     case "capture": {
       // A picture that `show` has yet to draw is not the current one.
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
@@ -377,7 +388,7 @@ function answer(message: CadViewerCall) {
       renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size);
       const captured = createImageBitmap(canvas);
       // Put the live picture back in the same task, so the one without highlights never shows.
-      if (highlights.hovered || highlights.selected.length > 0)
+      if (highlights.hovered || highlights.selected.length > 0 || highlights.hint)
         renderer.draw(shown.model, shown, size);
       if (suspended) renderer.freeTargets();
       return void captured.then(
@@ -488,6 +499,9 @@ function receive(message: CadViewerMessage) {
           selected: findEntities(shown.model.geometry, message.ids),
         },
       };
+      return requestFrame();
+    case "hint":
+      shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
       return requestFrame();
     case "explode":
       shown = { ...shown, explode: message.amount };

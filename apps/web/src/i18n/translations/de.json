@@ -2528,9 +2528,21 @@
   "cd33b0af2c76ed06": "Das Ergebnis in Onshape passt nicht zu deinem Entwurf",
   "9a8257288a0492f3": "Onshape hat einen Teil der Antwort weggelassen",
   "e9a79dddb8b1c0b2": "Eine Auswahl verweist auf nichts mehr",
-  "50c9c58a16e62511": "Die Änderungen ließen sich nicht neu aufbauen",
-  "774362878616028a": [["name"], " ließ sich nicht neu aufbauen"],
-  "3048e6f34e67028e": [["count"], " Features ließen sich nicht neu aufbauen"],
+  "7683681c6a90a6d1": "Die Änderungen funktionieren in Onshape nicht",
+  "1ff880aa9a0aabc3": [["name"], " funktioniert in Onshape nicht"],
+  "5140c4d22efd080d": [["count"], " Features funktionieren in Onshape nicht"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteres Feature betroffen"],
+        "other": [["count"], " weitere Features betroffen"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " funktioniert in Onshape nicht, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " Probleme, ", ["more"]],
   "f61eb3c3e9e442a9": "Das Part Studio ist nicht mehr leer",
   "3b875e4979a798c4": "Die Änderungen wurden nicht angewendet",
   "e611e51dc36f7a0d": "Die Änderungen konnten nicht geprüft werden",
@@ -2557,9 +2569,21 @@
   "7cd4d149de5bcd39": "Verworfen, aber prüfe Onshape",
   "3cbc97f9fabbdbea": "Verworfen",
   "86915327e6ba860b": "Temporären Branch erstellen",
+  "0234b76f8b489b51": "Gesendete Änderungen",
   "e5f63f225c4e0bb1": ["Änderungen senden, ", ["sent"], " von ", ["total"]],
   "df93f8f56248b1f3": "Alle Features neu aufbauen",
   "d988300118aca95b": "Features mit Problemen",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteres ist deswegen defekt"],
+        "other": [["count"], " weitere sind deswegen defekt"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Weitere Features, die deswegen defekt sind: ", ["count"], "."],
   "3fc5c982f4e884b2": "Temporären Branch löschen?",
   "b7c7035b1f232b87": "Zurück zu deinem Entwurf?",
   "8c5be9d8395cde9c": "Weaver prüft zuerst, ob die Zusammenführung in Onshape angekommen ist. Wenn ja, bleibt sie dort. Wenn nicht oder wenn Weaver es nicht erkennen kann, wird der temporäre Branch gelöscht.",
@@ -2585,8 +2609,8 @@
   "b1b9bdf047f19a96": "Alle, die dieses Dokument öffnen können, sehen diese Änderungen.",
   "351e448945b7d9a3": "Temporären Branch löschen",
   "01221f0f8bc33c79": "Zurück zum Entwurf",
-  "db319a6f2f0a5ac9": [
-    "Diese Features ließen sich in Onshape nach den Änderungen des Entwurfs nicht neu aufbauen: ",
+  "0711163e540a8ace": [
+    "Diese Features funktionieren nach den Änderungen des Entwurfs in Onshape nicht: ",
     ["names"],
     ". Finde heraus, warum, und korrigiere den Entwurf."
   ],
@@ -2608,6 +2632,7 @@
   "f615a29453a4740b": "Prüfen und fortfahren",
   "2d83267f45347171": "Weaver konnte nicht feststellen, was aus einer früheren Zusammenführung geworden ist. Einige dieser Änderungen sind vielleicht schon in deinem Hauptarbeitsbereich.",
   "d5dd03e1977ecd1b": "Das ändert deinen Hauptarbeitsbereich nicht.",
+  "e41de63ca35cac79": "Nur eine Warnung.",
   "ad9dca0eaba4e32b": "Dieses Problem gab es in Onshape schon vor dieser Prüfung.",
   "220dd709fd1254db": "Onshape hat keinen Grund genannt.",
   "38a0133bac4562ca": "Eine andere Änderung im Entwurf hat das verursacht.",
@@ -4117,6 +4142,7 @@
   "82f82f25845710d1": "Der Inhalt des temporären Branches entspricht nicht dem, was dein Entwurf verlangt. Geh zurück zu deinem Entwurf und wende ihn erneut an.",
   "299449490d352e88": "Weaver konnte nicht lesen, worauf sich einige Auswahlen beziehen. Das kommt ab und zu vor.",
   "9151bed6f7e799cf": "Ein von dir geändertes Feature verwendet eine Fläche oder Kante, die Onshape nicht findet. Geh zurück zu deinem Entwurf und wähle sie erneut aus.",
+  "48690f9a3cc87e66": "Behebe diese zuerst. Was ihretwegen defekt ist, funktioniert danach vielleicht wieder.",
   "d31e8bf6d3330003": [
     "Onshape hat keinen Grund genannt (Code ",
     {

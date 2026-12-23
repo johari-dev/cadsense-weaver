@@ -134,6 +134,24 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
 
 const MODEL_BYTES = 1_000;
 
+/**
+ * Watches every frame until `phase`, and returns each picture seen on the way. Counts frames and not
+ * time, because each step takes a few frames and a slow machine draws only a few a second.
+ */
+async function watchUntil(
+  phase: CadModelState["phase"],
+  states: ReadonlyArray<CadModelState["phase"]>,
+  seen: () => Color | null,
+) {
+  const pictures = [seen()];
+  for (let frames = 0; states.at(-1) !== phase; frames += 1) {
+    if (frames > 300) throw new Error(`Still ${states.at(-1)}, not ${phase}.`);
+    await frame();
+    pictures.push(seen());
+  }
+  return pictures.filter((picture, index) => index === 0 || picture !== pictures[index - 1]);
+}
+
 /** What a person sees in a panel now. */
 function seenIn(host: HTMLElement): Color | null {
   const top = [...host.children]
@@ -163,6 +181,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
   let holdDownloads: Promise<void> = Promise.resolve();
+  let answersAtOnce = false;
   const createStore = () =>
     createCadModelStore({
       createViewer: async () => {
@@ -171,7 +190,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         return fake.viewer;
       },
       readModel: async ({ threadId }, source) => {
-        await frame();
+        if (!answersAtOnce) await frame();
         const color = models.get(source._tag === "batch" ? `${threadId}:batch` : threadId);
         if (!color) return null;
         return { modelId: color, byteLength: MODEL_BYTES, source } as CadModelFile;
@@ -227,16 +246,17 @@ async function setUp(options: { readonly limit?: number } = {}) {
       opened.show(source, revision);
     },
     /** A second panel in the page, as a popped-out thread has. */
-    openBeside: (id: string) => {
-      const beside = document.createElement("div");
+    openBeside: (id: string, page = document) => {
+      const beside = page.createElement("div");
       beside.style.cssText = host.style.cssText;
-      document.body.append(beside);
+      page.body.append(beside);
       const phases: Array<CadModelState["phase"]> = [];
       const model = store.open(thread(id), beside, ({ phase }) => phases.push(phase));
       model.show(synced, "1");
+      const seen = () => seenIn(beside);
       return {
-        phases,
-        seen: () => seenIn(beside),
+        until: (phase: CadModelState["phase"]) => watchUntil(phase, phases, seen),
+        seen,
         close: () => {
           model.close();
           beside.remove();
@@ -245,21 +265,14 @@ async function setUp(options: { readonly limit?: number } = {}) {
     },
     show: (source: CadModelSource, revision = "1") => opened!.show(source, revision),
     close: () => opened!.close(),
+    /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
+    answerAtOnce: () => void (answersAtOnce = true),
     holdDownloads: () => {
       let release = () => {};
       holdDownloads = new Promise((resolve) => (release = resolve));
       return release;
     },
-    /** Watches every frame until `phase`, and returns each picture seen on the way. */
-    until: async (phase: CadModelState["phase"]) => {
-      const pictures = [seen()];
-      for (let frames = 0; states.at(-1) !== phase; frames += 1) {
-        if (frames > 300) throw new Error(`Still ${states.at(-1)}, not ${phase}.`);
-        await frame();
-        pictures.push(seen());
-      }
-      return pictures.filter((picture, index) => index === 0 || picture !== pictures[index - 1]);
-    },
+    until: (phase: CadModelState["phase"]) => watchUntil(phase, states, seen),
     /** Long enough for a capture to reach the database. */
     saved: async () => {
       for (let frames = 0; frames < 12; frames += 1) await frame();
@@ -390,7 +403,7 @@ it("keeps the view when the switch that dropped the shown model is interrupted",
   app.fake.orbit(3);
   const release = app.holdDownloads();
   app.show(batch);
-  await vi.waitFor(() => expect(app.fake.viewer.camera()).toBe(null));
+  while (app.fake.viewer.camera() !== null) await frame();
   app.show(batch, "2");
   release();
   await app.until("live");
@@ -547,7 +560,7 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   const popout = app.openBeside("b");
   // At once, because what is told `live` gets picked and measured.
   expect(app.states.at(-1)).toBe("still");
-  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  await popout.until("live");
   expect([app.seen(), popout.seen()]).toEqual(["red", "blue"]);
   // A sync meanwhile: its old still is no longer current.
   app.models.set("a", "green");
@@ -571,7 +584,7 @@ it("comes back at the last view after another panel had the viewer", async () =>
   app.fake.orbit(5);
   await app.saved();
   const popout = app.openBeside("b");
-  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  await popout.until("live");
   popout.close();
   await app.until("live");
   expect(app.fake.viewer.camera()).toEqual(view(5));
@@ -583,7 +596,7 @@ it("keeps saying a thread has no model while another panel has the viewer", asyn
   app.open("a");
   await app.until("empty");
   const popout = app.openBeside("b");
-  await vi.waitFor(() => expect(popout.phases.at(-1)).toBe("live"));
+  await popout.until("live");
   expect(app.states.at(-1)).toBe("empty");
   popout.close();
 });
@@ -678,3 +691,57 @@ it("keeps a view chosen while loading when the turned model is dropped after the
   expect([...app.fake.loaded.keys()]).toEqual(["green"]);
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(5) });
 });
+
+it.each([
+  ["both models fit on the graphics card", 10, false],
+  ["showing one drops the other", 1, false],
+  // It comes back with the picture it had, so it has to paint the switch first as well.
+  ["the window is minimized", 10, true],
+])(
+  "leaves the canvas alone until the page has painted the switch, when %s",
+  async (_, models, hidden) => {
+    await using app = await setUp({ limit: MODEL_BYTES * models });
+    app.models.set("a", "red").set("b", "blue");
+    for (const id of ["a", "b"]) {
+      app.open(id);
+      await app.until("live");
+      await app.saved();
+    }
+    const [shows, loaded] = [app.fake.shows.length, [...app.fake.loaded.keys()]];
+    app.answerAtOnce();
+    using _hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    app.open("a");
+    // Everything the store can do while the page is too busy to paint, and while it starts to.
+    for (const moment of [Promise.resolve(), frame()]) {
+      await moment;
+      for (let steps = 0; steps < 200; steps += 1) await Promise.resolve();
+      expect(app.fake.shows.length).toBe(shows);
+      expect([...app.fake.loaded.keys()]).toEqual(loaded);
+    }
+    expect(await app.until("live")).toEqual(["red"]);
+  },
+);
+
+it.each(["then its window", "because its window closes"])(
+  "gives the viewer back when a popped-out thread closes, %s",
+  async (order) => {
+    await using app = await setUp();
+    app.models.set("a", "red").set("b", "blue");
+    app.open("a");
+    await app.until("live");
+    const child = window.open("about:blank", "", "popup")!;
+    using stack = new DisposableStack();
+    stack.defer(() => child.close());
+    const popout = app.openBeside("b", child.document);
+    await popout.until("live");
+    // A closing window draws no more frames, and the store waits for one before it draws again.
+    if (order === "then its window") popout.close();
+    else child.addEventListener("pagehide", () => popout.close());
+    child.close();
+    await vi.waitFor(() => expect(child.closed).toBe(true));
+    await app.until("live");
+    // Not by its picture: the fake's plain 2D canvas, unlike the real one, is lost with the window.
+    expect(app.fake.shows.at(-1)?.modelId).toBe("red");
+    expect(app.fake.viewer.canvas.parentElement).toBe(app.host);
+  },
+);

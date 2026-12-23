@@ -2684,9 +2684,23 @@
   "cd33b0af2c76ed06": "Wynik w Onshape nie zgadza się z wersją roboczą",
   "9a8257288a0492f3": "Onshape pominął część odpowiedzi",
   "e9a79dddb8b1c0b2": "Wybór nie wskazuje już na nic",
-  "50c9c58a16e62511": "Zmian nie udało się przebudować",
-  "774362878616028a": ["Nie udało się przebudować: ", ["name"]],
-  "3048e6f34e67028e": ["Nieprzebudowane operacje: ", ["count"]],
+  "7683681c6a90a6d1": "Zmiany nie działają w Onshape",
+  "1ff880aa9a0aabc3": [["name"], " nie działa w Onshape"],
+  "5140c4d22efd080d": ["Niedziałające operacje w Onshape: ", ["count"]],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " kolejne operacje dotknięte"],
+        "many": [["count"], " kolejnych operacji dotkniętych"],
+        "one": [["count"], " kolejna operacja dotknięta"],
+        "other": [["count"], " kolejnej operacji dotkniętych"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " nie działa w Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": ["Problemy: ", ["count"], ", ", ["more"]],
   "f61eb3c3e9e442a9": "Part Studio nie jest już puste",
   "3b875e4979a798c4": "Zmiany nie zostały zastosowane",
   "e611e51dc36f7a0d": "Nie udało się sprawdzić zmian",
@@ -2715,9 +2729,23 @@
   "7cd4d149de5bcd39": "Odrzucono, ale sprawdź Onshape",
   "3cbc97f9fabbdbea": "Odrzucono",
   "86915327e6ba860b": "Utwórz tymczasową gałąź",
+  "0234b76f8b489b51": "Wysłane zmiany",
   "e5f63f225c4e0bb1": ["Wyślij zmiany, ", ["sent"], " z ", ["total"]],
   "df93f8f56248b1f3": "Przebuduj wszystkie operacje",
   "d988300118aca95b": "Operacje z problemami",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " kolejne nie działają z tego powodu"],
+        "many": [["count"], " kolejnych nie działa z tego powodu"],
+        "one": [["count"], " kolejna nie działa z tego powodu"],
+        "other": [["count"], " kolejnej nie działa z tego powodu"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Inne operacje, które przez nie nie działają: ", ["count"], "."],
   "3fc5c982f4e884b2": "Usunąć tymczasową gałąź?",
   "b7c7035b1f232b87": "Wrócić do wersji roboczej?",
   "8c5be9d8395cde9c": "Weaver najpierw sprawdza, czy scalenie dotarło do Onshape. Jeśli tak, pozostaje tam. Jeśli nie albo jeśli Weaver nie może tego ustalić, tymczasowa gałąź zostanie usunięta.",
@@ -2745,10 +2773,10 @@
   "b1b9bdf047f19a96": "Te zmiany zobaczą wszyscy, którzy mogą otworzyć ten dokument.",
   "351e448945b7d9a3": "Usuń tymczasową gałąź",
   "01221f0f8bc33c79": "Wróć do wersji roboczej",
-  "db319a6f2f0a5ac9": [
-    "Po zmianach z wersji roboczej tych operacji nie udało się przebudować w Onshape: ",
+  "0711163e540a8ace": [
+    "Po zmianach w szkicu te operacje nie działają w Onshape: ",
     ["names"],
-    ". Znajdź przyczynę i popraw wersję roboczą."
+    ". Ustal dlaczego i popraw szkic."
   ],
   "aeab7d9dfc90cf04": "Onshape może też mieć nowsze zmiany, których wersja robocza jeszcze nie zawiera.",
   "54aa046892677e0e": "Spróbuj ponownie",
@@ -2768,6 +2796,7 @@
   "f615a29453a4740b": "Sprawdź i kontynuuj",
   "2d83267f45347171": "Weaver nie mógł potwierdzić, co się stało z wcześniejszym scalaniem. Niektóre z tych zmian mogą już być w głównym obszarze roboczym.",
   "d5dd03e1977ecd1b": "To nie zmienia głównego obszaru roboczego.",
+  "e41de63ca35cac79": "Tylko ostrzeżenie.",
   "ad9dca0eaba4e32b": "Ten problem istniał w Onshape już przed tym sprawdzeniem.",
   "220dd709fd1254db": "Onshape nie podał przyczyny.",
   "38a0133bac4562ca": "Spowodowała to inna zmiana w wersji roboczej.",
@@ -4333,6 +4362,7 @@
   "82f82f25845710d1": "Zawartość tymczasowej gałęzi nie jest tym, czego wymagała wersja robocza. Wróć do wersji roboczej i zastosuj ponownie.",
   "299449490d352e88": "Weaver nie mógł odczytać, do czego odnoszą się niektóre wybory. To się czasem zdarza.",
   "9151bed6f7e799cf": "Zmieniona operacja używa ściany lub krawędzi, której Onshape nie może znaleźć. Wróć do wersji roboczej i wybierz ją ponownie.",
+  "48690f9a3cc87e66": "Najpierw napraw te. To, co się przez nie zepsuło, może wtedy znów zadziałać.",
   "d31e8bf6d3330003": [
     "Onshape nie podał przyczyny (kod ",
     {

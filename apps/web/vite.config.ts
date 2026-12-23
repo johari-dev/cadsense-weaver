@@ -112,6 +112,7 @@ const browserTestProject = {
       "parse5",
       "entities",
       "dompurify",
+      "earcut",
       "jszip",
       "pdfjs-dist",
       "sql.js",

@@ -14,6 +14,11 @@ export const add = (a: Vec3, b: Vec3, scale = 1): Vec3 => [
   a[2] + b[2] * scale,
 ];
 export const subtract = (a: Vec3, b: Vec3) => add(a, b, -1);
+export const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
 
 export const STANDARD_VIEWS: Record<CadStandardView, Pick<CadCamera, "azimuth" | "elevation">> = {
   front: { azimuth: -QUARTER_TURN, elevation: 0 },

@@ -2506,9 +2506,21 @@
   "cd33b0af2c76ed06": "El resultado de Onshape no coincide con tu borrador",
   "9a8257288a0492f3": "Onshape omitió parte de su respuesta",
   "e9a79dddb8b1c0b2": "Una selección ya no apunta a nada",
-  "50c9c58a16e62511": "Los cambios no se pudieron reconstruir",
-  "774362878616028a": [["name"], " no se pudo reconstruir"],
-  "3048e6f34e67028e": [["count"], " operaciones no se pudieron reconstruir"],
+  "7683681c6a90a6d1": "Los cambios no funcionan en Onshape",
+  "1ff880aa9a0aabc3": [["name"], " no funciona en Onshape"],
+  "5140c4d22efd080d": [["count"], " operaciones no funcionan en Onshape"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " operación más afectada"],
+        "other": [["count"], " operaciones más afectadas"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " no funciona en Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " problemas, ", ["more"]],
   "f61eb3c3e9e442a9": "El Part Studio ya no está vacío",
   "3b875e4979a798c4": "Los cambios no se aplicaron",
   "e611e51dc36f7a0d": "No se pudieron comprobar los cambios",
@@ -2535,9 +2547,21 @@
   "7cd4d149de5bcd39": "Descartado, pero revisa Onshape",
   "3cbc97f9fabbdbea": "Descartado",
   "86915327e6ba860b": "Crear una rama temporal",
+  "0234b76f8b489b51": "Cambios enviados",
   "e5f63f225c4e0bb1": ["Enviar cambios, ", ["sent"], " de ", ["total"]],
   "df93f8f56248b1f3": "Reconstruir todas las operaciones",
   "d988300118aca95b": "Operaciones con problemas",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " más falló por su causa"],
+        "other": [["count"], " más fallaron por su causa"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Otras operaciones que fallaron por su causa: ", ["count"], "."],
   "3fc5c982f4e884b2": "¿Eliminar la rama temporal?",
   "b7c7035b1f232b87": "¿Volver a tu borrador?",
   "8c5be9d8395cde9c": "Weaver comprueba primero si la fusión llegó a Onshape. Si llegó, permanece allí. Si no, o si Weaver no puede saberlo, se elimina la rama temporal.",
@@ -2563,8 +2587,8 @@
   "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
   "351e448945b7d9a3": "Eliminar rama temporal",
   "01221f0f8bc33c79": "Volver al borrador",
-  "db319a6f2f0a5ac9": [
-    "Estas operaciones no se pudieron reconstruir en Onshape tras los cambios del borrador: ",
+  "0711163e540a8ace": [
+    "Estas operaciones no funcionan en Onshape tras los cambios del borrador: ",
     ["names"],
     ". Averigua por qué y corrige el borrador."
   ],
@@ -2586,6 +2610,7 @@
   "f615a29453a4740b": "Comprobar y continuar",
   "2d83267f45347171": "Weaver no pudo confirmar qué pasó con una fusión anterior. Es posible que algunos de estos cambios ya estén en tu espacio de trabajo principal.",
   "d5dd03e1977ecd1b": "Esto no cambia tu espacio de trabajo principal.",
+  "e41de63ca35cac79": "Solo una advertencia.",
   "ad9dca0eaba4e32b": "Onshape ya tenía este problema antes de esta comprobación.",
   "220dd709fd1254db": "Onshape no dio ningún motivo.",
   "38a0133bac4562ca": "Lo causó otro cambio del borrador.",
@@ -4082,6 +4107,7 @@
   "82f82f25845710d1": "Lo que hay en la rama temporal no es lo que pedía tu borrador. Vuelve a tu borrador y aplícalo de nuevo.",
   "299449490d352e88": "Weaver no pudo leer a qué se refieren algunas selecciones. Esto pasa de vez en cuando.",
   "9151bed6f7e799cf": "Una operación que cambiaste usa una cara o arista que Onshape no encuentra. Vuelve a tu borrador y selecciónala de nuevo.",
+  "48690f9a3cc87e66": "Corrige estos primero. Lo que falló por su causa quizá vuelva a funcionar.",
   "d31e8bf6d3330003": [
     "Onshape no dio ningún motivo (código ",
     {

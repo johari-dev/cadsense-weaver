@@ -2511,9 +2511,21 @@
   "cd33b0af2c76ed06": "Le résultat d'Onshape ne correspond pas à votre brouillon",
   "9a8257288a0492f3": "Onshape a omis une partie de sa réponse",
   "e9a79dddb8b1c0b2": "Une sélection ne désigne plus rien",
-  "50c9c58a16e62511": "Les modifications n'ont pas pu être reconstruites",
-  "774362878616028a": [["name"], " n'a pas pu être reconstruit"],
-  "3048e6f34e67028e": [["count"], " fonctions n'ont pas pu être reconstruites"],
+  "7683681c6a90a6d1": "Les modifications ne fonctionnent pas dans Onshape",
+  "1ff880aa9a0aabc3": [["name"], " ne fonctionne pas dans Onshape"],
+  "5140c4d22efd080d": [["count"], " fonctions ne fonctionnent pas dans Onshape"],
+  "95ad21bf9cff07dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre fonction touchée"],
+        "other": [["count"], " autres fonctions touchées"]
+      }
+    ]
+  ],
+  "c3fd6c7544ce614e": [["name"], " ne fonctionne pas dans Onshape, ", ["more"]],
+  "046c1c0ccfd70e39": [["count"], " problèmes, ", ["more"]],
   "f61eb3c3e9e442a9": "Le Part Studio n'est plus vide",
   "3b875e4979a798c4": "Les modifications n'ont pas été appliquées",
   "e611e51dc36f7a0d": "Les modifications n'ont pas pu être vérifiées",
@@ -2540,9 +2552,21 @@
   "7cd4d149de5bcd39": "Abandonné, mais vérifiez Onshape",
   "3cbc97f9fabbdbea": "Abandonné",
   "86915327e6ba860b": "Créer une branche temporaire",
+  "0234b76f8b489b51": "Modifications envoyées",
   "e5f63f225c4e0bb1": ["Envoyer les modifications, ", ["sent"], " sur ", ["total"]],
   "df93f8f56248b1f3": "Reconstruire toutes les fonctions",
   "d988300118aca95b": "Fonctions avec problèmes",
+  "b2dd2461a0256116": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre en erreur à cause d'elle"],
+        "other": [["count"], " autres en erreur à cause d'elle"]
+      }
+    ]
+  ],
+  "0d494bf97c2838c0": ["Autres fonctions en erreur à cause d'elles : ", ["count"], "."],
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
   "b7c7035b1f232b87": "Revenir à votre brouillon ?",
   "8c5be9d8395cde9c": "Weaver vérifie d'abord si la fusion est arrivée dans Onshape. Si oui, elle y reste. Sinon, ou si Weaver ne peut pas le savoir, la branche temporaire est supprimée.",
@@ -2568,8 +2592,8 @@
   "b1b9bdf047f19a96": "Toutes les personnes qui peuvent ouvrir ce document verront ces modifications.",
   "351e448945b7d9a3": "Supprimer la branche temporaire",
   "01221f0f8bc33c79": "Revenir au brouillon",
-  "db319a6f2f0a5ac9": [
-    "Ces fonctions n'ont pas pu être reconstruites dans Onshape après les modifications du brouillon : ",
+  "0711163e540a8ace": [
+    "Ces fonctions ne fonctionnent pas dans Onshape après les modifications du brouillon : ",
     ["names"],
     ". Trouve pourquoi et corrige le brouillon."
   ],
@@ -2591,6 +2615,7 @@
   "f615a29453a4740b": "Vérifier et continuer",
   "2d83267f45347171": "Weaver n'a pas pu confirmer ce qu'est devenue une fusion précédente. Certaines de ces modifications sont peut-être déjà dans votre espace de travail principal.",
   "d5dd03e1977ecd1b": "Cela ne modifie pas votre espace de travail principal.",
+  "e41de63ca35cac79": "Un simple avertissement.",
   "ad9dca0eaba4e32b": "Onshape avait déjà ce problème avant cette vérification.",
   "220dd709fd1254db": "Onshape n'a pas donné de raison.",
   "38a0133bac4562ca": "Une autre modification du brouillon en est la cause.",
@@ -4104,6 +4129,7 @@
   "82f82f25845710d1": "Le contenu de la branche temporaire n'est pas ce que demandait votre brouillon. Revenez à votre brouillon et appliquez à nouveau.",
   "299449490d352e88": "Weaver n'a pas pu lire ce que désignent certaines sélections. Cela arrive de temps en temps.",
   "9151bed6f7e799cf": "Une fonction que vous avez modifiée utilise une face ou une arête introuvable dans Onshape. Revenez à votre brouillon et sélectionnez-la à nouveau.",
+  "48690f9a3cc87e66": "Corrigez d'abord ceux-ci. Ce qui est en erreur à cause d'eux refonctionnera peut-être ensuite.",
   "d31e8bf6d3330003": [
     "Onshape n'a pas donné de raison (code ",
     {
