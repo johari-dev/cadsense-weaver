@@ -13,6 +13,7 @@ import {
 import {
   curveKind,
   planeFacing,
+  shapeKind,
   ShapeSet,
   subShapes,
   surfaceKind,
@@ -22,6 +23,7 @@ import {
   type Shape,
   type SurfaceKind,
 } from "./occt.ts";
+import type { Vec3 } from "./Sketch.ts";
 
 /** What `evaluateQuery` needs besides the query: the kernel, the geometry, and how to fail. */
 export interface QueryEnv {
@@ -81,14 +83,59 @@ function geometryType(oc: Oc, entity: Entity): string | null {
   return null;
 }
 
-/** Distance between two shapes. */
+/**
+ * OpenCascade gives distance 0 to a shape inside a solid, but only deeper than this, in meters:
+ * nearer the solid's faces it gives the distance to them.
+ */
+const NOTICED_INSIDE = 1e-3;
+
+/**
+ * A point of one of two shapes that don't touch, `apart` meters from each other's faces, when that
+ * shape is inside the other, a solid. Null when neither is, or it's too deep to have been missed.
+ */
+export function insideOther(oc: Oc, a: Shape, b: Shape, apart: number): Vec3 | null {
+  if (apart <= CONTAINS_TOLERANCE || apart > NOTICED_INSIDE * 1.01) return null;
+  for (const [solid, held] of [
+    [b, a],
+    [a, b],
+  ] as const) {
+    // Nothing of it reaches the solid's faces, so all of it is on the side one corner is.
+    const [corner] = subShapes(oc, held, "VERTEX");
+    if (shapeKind(solid) !== "SOLID" || !corner) continue;
+    const at = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(corner));
+    const extrema = new oc.BRepExtrema_DistShapeShape();
+    extrema.LoadS1(corner);
+    extrema.LoadS2(solid);
+    extrema.Perform(new oc.Message_ProgressRange());
+    if (!extrema.IsDone() || extrema.NbSolution() === 0) continue;
+    const depth = extrema.Value();
+    if (depth === 0) return xyz(at);
+    // A short line near the corner, on the way from the nearest face, is in the solid or isn't. It
+    // starts a little off, where OpenCascade doesn't take it for lying on the faces.
+    const length = Math.max(depth / 4, 1e-6);
+    const [p, q] = [xyz(at), xyz(extrema.PointOnShape2(1))];
+    const off = (by: number) => {
+      const [x, y, z] = p.map((c, i) => c + ((c - q[i]!) / depth) * by) as [number, number, number];
+      return new oc.gp_Pnt(x, y, z);
+    };
+    const line = new oc.BRepBuilderAPI_MakeEdge(off(length), off(2 * length)).Edge();
+    const common = new oc.BRepAlgoAPI_Common(line, solid, new oc.Message_ProgressRange());
+    const within = new oc.GProp_GProps();
+    oc.BRepGProp.LinearProperties(common.Shape(), within, false, false);
+    if (within.Mass() > length / 2) return p;
+  }
+  return null;
+}
+
+/** Distance between two shapes; 0 where one is inside the other, a solid. */
 export function distance(oc: Oc, a: Shape, b: Shape): number {
   // The constructor overloads take an enum this build doesn't bind; load and perform instead.
   const extrema = new oc.BRepExtrema_DistShapeShape();
   extrema.LoadS1(a);
   extrema.LoadS2(b);
   extrema.Perform(new oc.Message_ProgressRange());
-  return extrema.IsDone() ? extrema.Value() : Number.POSITIVE_INFINITY;
+  if (!extrema.IsDone()) return Number.POSITIVE_INFINITY;
+  return insideOther(oc, a, b, extrema.Value()) ? 0 : extrema.Value();
 }
 
 const CONTAINS_TOLERANCE = 1e-7;
@@ -978,6 +1025,8 @@ const halves = (box: Box, k: number): Box[] => {
     [(lo + hi) / 2, hi],
   ].map(([from, to]) => box.map((end, i) => (i === 2 * k ? from! : i === 2 * k + 1 ? to! : end)));
 };
+/** How much a spline's control points must rise, step by step, to count as rising, in meters. */
+const STEADY_STEP = 1e-12;
 /** How many pieces a loose bound may split into to get a finite bound on each. */
 const LOOSE_PIECES = 64;
 
@@ -1015,7 +1064,8 @@ function highest(
     const at = value(box);
     if (at > best()) found = { value: at, box };
   };
-  sample(start);
+  // A piece bounded by minus infinity has no peak inside; its middle is no candidate.
+  if (Number.isFinite(open[0]!.top)) sample(start);
   for (let steps = 0; ; steps++) {
     let index = 0;
     for (let i = 1; i < open.length; i++) if (open[i]!.top > open[index]!.top) index = i;
@@ -1026,8 +1076,8 @@ function highest(
       return stop();
     open.splice(index, 1);
     for (const box of halves(piece.box, k)) {
-      sample(box);
       const next = bound(box);
+      if (Number.isFinite(next.top)) sample(box);
       if (next.top > best() + EXTREME_GAP) open.push({ box, ...next });
     }
   }
@@ -1466,6 +1516,7 @@ function faceReach(
     const [um, vm] = [(bounds.UMin + bounds.UMax) / 2, (bounds.VMin + bounds.VMax) / 2];
     if (!near(xyz(spline.Value(um, vm)), point(um, vm)))
       return stop(`A ${kind} face didn't convert to a B-spline with its own parameters.`);
+    const rational = spline.IsURational() || spline.IsVRational();
     // The piece's control net along d: its top, and whether it varies more along u than v (a
     // piece is split across the way it varies, so a ridge isn't cut into slivers along its length).
     return search(([u1, u2, v1, v2]) => {
@@ -1488,6 +1539,17 @@ function faceReach(
         ...Array.from({ length: nv }, (_, j) => spread(at.map((row) => row[j]!))),
       );
       const alongV = Math.max(...at.map(spread));
+      // Rising all the way along one parameter, a piece peaks on its border. Only the face's own
+      // edges bound what counts here, and they're measured apart.
+      const steady = (rows: readonly (readonly number[])[]) =>
+        [1, -1].some((way) =>
+          rows.every((row) =>
+            row.every((x, i) => i === 0 || way * (x - row[i - 1]!) > STEADY_STEP),
+          ),
+        );
+      const columns = Array.from({ length: nv }, (_, j) => at.map((row) => row[j]!));
+      if (tight && !rational && (steady(at) || steady(columns)))
+        return { top: Number.NEGATIVE_INFINITY, split: 0 };
       return { top: Math.max(...at.flat()), split: alongU >= alongV ? 0 : 1 };
     });
   }

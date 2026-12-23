@@ -8,7 +8,8 @@ import { numberVariable, partStudio, solidVolumes, variable } from "./partStudio
  * `qContainsPoint` (std: "all entities ... containing a specified point"). Onshape's FeatureScript
  * lead on the forum: a body query matches "if the point is inside (or on the boundary of) the
  * body". Faces, edges and vertices match only points on them. Ways it can fail:
- * - A solid's interior point misses the body, or matches its faces.
+ * - A solid's interior point misses the body, or matches its faces; near a face OpenCascade doesn't
+ *   notice it's inside, and it takes the distance to the face, for `evDistance` too.
  * - A point on an edge or at a vertex misses some of the faces or edges that meet there.
  * - A point just outside matches.
  *
@@ -83,6 +84,61 @@ describe("qContainsPoint", () => {
       vertex: [1, 3, 3, 1],
       outside: [0, 0, 0, 0],
     });
+  });
+});
+
+describe("points inside a solid", () => {
+  // OpenCascade only notices a point is inside from 1 mm down.
+  it("counts points near faces, in thin parts and beside a hole, and none in the hole", () => {
+    const points = {
+      deep: [4, 6, 5],
+      offMiddle: [3, 4, 2],
+      nearTop: [4, 6, 9.9],
+      nearSide: [0.05, 6, 5],
+      nearCorner: [0.3, 0.3, 0.3],
+      besideHole: [12.95, 10, 5],
+      inHole: [13.05, 10, 5],
+      holeMiddle: [15, 10, 5],
+      justOutside: [4, 6, 10.05],
+    } as const;
+    const at = (p: readonly number[]) => `vector(${p.join(", ")}) * millimeter`;
+    const run = studio.run([
+      {
+        body: `
+        fCuboid(context, id + "block", { "corner1" : vector(0, 0, 0) * millimeter, "corner2" : vector(30, 20, 10) * millimeter });
+        fCylinder(context, id + "hole", { "bottomCenter" : vector(15, 10, -1) * millimeter, "topCenter" : vector(15, 10, 11) * millimeter, "radius" : 2 * millimeter });
+        opBoolean(context, id + "cut", { "tools" : qCreatedBy(id + "hole", EntityType.BODY), "targets" : qCreatedBy(id + "block", EntityType.BODY), "operationType" : BooleanOperationType.SUBTRACTION });
+        const block = qCreatedBy(id + "block", EntityType.BODY);
+        const inside = function(p) { return size(evaluateQuery(context, qContainsPoint(block, p))); };
+        const within = function(p) { return size(evaluateQuery(context, qWithinRadius(block, p, 0.02 * millimeter))); };
+        const gap = function(p) { return evDistance(context, { "side0" : block, "side1" : p }).distance / millimeter; };
+        setVariable(context, "points", [${Object.values(points)
+          .map((p) => `[inside(${at(p)}), within(${at(p)}), gap(${at(p)})]`)
+          .join(", ")}]);
+        fCuboid(context, id + "thin", { "corner1" : vector(50, 0, 0) * millimeter, "corner2" : vector(60, 10, 0.5) * millimeter });
+        setVariable(context, "thin", size(evaluateQuery(context, qContainsPoint(qCreatedBy(id + "thin", EntityType.BODY), vector(53, 2, 0.1) * millimeter))));
+        fCuboid(context, id + "pin", { "corner1" : vector(1, 1, 9) * millimeter, "corner2" : vector(2, 2, 9.8) * millimeter });
+        setVariable(context, "pin", evDistance(context, { "side0" : block, "side1" : qCreatedBy(id + "pin", EntityType.BODY) }).distance / millimeter);`,
+      },
+    ]);
+    expect(run.features[0]?.status, run.features[0]?.fault?.message).toBe("OK");
+    const rows = (untag(variable(run, "points")) as readonly FsValue[]).map((row) =>
+      (untag(row) as readonly FsValue[]).map((value) => Number(untag(value))),
+    );
+    expect(Object.fromEntries(Object.keys(points).map((name, i) => [name, rows[i]]))).toEqual({
+      deep: [1, 1, 0],
+      offMiddle: [1, 1, 0],
+      nearTop: [1, 1, 0],
+      nearSide: [1, 1, 0],
+      nearCorner: [1, 1, 0],
+      besideHole: [1, 1, 0],
+      inHole: [0, 0, expect.closeTo(0.05, 9)],
+      holeMiddle: [0, 0, expect.closeTo(2, 9)],
+      justOutside: [0, 0, expect.closeTo(0.05, 9)],
+    });
+    expect(numberVariable(run, "thin")).toBe(1);
+    // A whole body inside another, nowhere 1 mm from its faces.
+    expect(numberVariable(run, "pin")).toBe(0);
   });
 });
 

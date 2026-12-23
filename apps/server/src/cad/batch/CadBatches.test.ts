@@ -245,6 +245,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     })),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
+  let beforeSyncReads = () => {};
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
   const clicks = { merge: 0, discard: 0 };
@@ -287,11 +288,16 @@ const startWorld = Effect.fn("startWorld")(function* (
         readHistory: () => Effect.succeed([]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
         readDraft: () => Effect.sync(() => draft),
-        sync: ({ discardRevision }) =>
+        sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
             yield* Queue.offer(syncs, discardRevision);
             if (discardRevision !== draft.revision) {
               return yield* new CadRequestError({ reason: "draft-changed" });
+            }
+            beforeSyncReads();
+            const mainNow = onshape.main().microversion;
+            if (expectedMicroversionId !== undefined && expectedMicroversionId !== mainNow) {
+              return yield* new CadRequestError({ reason: "main-keeps-changing" });
             }
             importMain(draft.revision + 1);
             onshape.events.push("Weaver: refreshes the draft from main");
@@ -462,6 +468,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** The rebuilt shape the panel would show. */
     shape: () => shape,
     shapesSaved,
+    /** What someone else does after the merge was checked, and before the sync reads main. */
+    beforeSync: (act: () => void) => {
+      beforeSyncReads = act;
+    },
     breakModels: (how: "fail" | "die") => {
       modelsFail = how;
     },
@@ -1501,7 +1511,7 @@ const finish = Effect.fn("finish")(function* (world: World) {
 });
 
 /** Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. */
-const CALLS = 17;
+const CALLS = 18;
 const cutOffs = [
   ["its answer is lost", "answer", false],
   ["it never arrives", "request", false],
@@ -1573,14 +1583,14 @@ scenario("the plain path makes the number of calls the scenarios above cut off",
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 19, () => undefined],
+  ["a batch that merges", 20, () => undefined],
   [
     "a batch that conflicts",
-    5,
+    6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 19 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 20 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -1597,7 +1607,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 19) {
+          if (saveCount === 20) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -2416,6 +2426,23 @@ scenario(
     }),
 );
 
+scenario("L4 main is restored right after its check, and the draft and its branch stay", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const before = onshape.main().studio.features;
+    world.change(everyKind);
+    const draft = world.draft();
+    world.beforeSync(() =>
+      onshape.edit(onshape.mainId, "restores the version before the merge", () => before),
+    );
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.draft(), draft);
+    assert.strictEqual(onshape.branches().length, 1, "the only copy of the changes in Onshape");
+    yield* world.discard;
+    assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
 scenario("L9 R12 drafts that cannot be applied are refused before Onshape hears of them", (world) =>
   Effect.gen(function* () {
     assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
@@ -2424,6 +2451,157 @@ scenario("L9 R12 drafts that cannot be applied are refused before Onshape hears 
     assert.strictEqual(yield* reasonOf(world.applyRevision(1)), "draft-changed");
     assert.strictEqual(world.onshape.calls.length, 0);
     assert.isNull(yield* world.read);
+  }),
+);
+
+// Requests that arrive twice
+
+scenario("R10 a branch that is made twice leaves none behind after a merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isCreateBranch, twice: true });
+    yield* world.apply;
+    const { branchWorkspaceId, replacedBranchIds } = yield* world.settled;
+    assert.strictEqual(onshape.branches().length, 2);
+    assert.sameMembers(
+      [branchWorkspaceId, ...replacedBranchIds],
+      onshape.branches().map(({ id }) => id),
+    );
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
+    assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
+for (const cutOff of ["request", "answer"] as const) {
+  scenario(`R10 M5 made twice, the lookup's ${cutOff} is lost, and a namesake appears`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(everyKind);
+      onshape.interfere({ on: isCreateBranch, twice: true });
+      onshape.interfere({
+        on: (call) => call.method === "GET" && call.path.endsWith("/workspaces"),
+        lose: cutOff,
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      yield* world.apply;
+      const { branchWorkspaceId } = yield* world.settled;
+      const theirs = onshape.addWorkspace(onshape.workspace(branchWorkspaceId!)!.name);
+      yield* world.discard;
+      assert.deepEqual(onshape.branches(), [theirs]);
+    }),
+  );
+}
+
+/** Main moves twice, branch 3 is never made, and a cut-off Discard leaves only branch 2 behind. */
+const leaveOldBranch = Effect.fn("leaveOldBranch")(function* (world: World) {
+  const { onshape } = world;
+  world.change(everyKind);
+  yield* world.apply;
+  yield* world.settled;
+  onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm"));
+  yield* world.merge;
+  const second = (yield* world.settled).branchWorkspaceId!;
+  onshape.edit(onshape.mainId, "Fillet to 7 mm", setValue("Fillet", "radius", "7 mm"));
+  onshape.interfere({ on: isCreateBranch, lose: "request" });
+  yield* world.merge;
+  yield* world.settled;
+  let deletes = 0;
+  onshape.interfere({ on: (call) => isDeleteBranch(call) && ++deletes === 2, lose: "request" });
+  yield* Effect.flip(world.discard);
+  assert.deepEqual(
+    onshape.branches().map(({ id }) => id),
+    [second],
+  );
+  return second;
+});
+
+scenario("M12 M5 an older branch with the same name is not taken for a new one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const second = yield* leaveOldBranch(world);
+    onshape.edit(second, "keeps working", setValue("Fillet", "radius", "8 mm"));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(
+      onshape.branches().map(({ id }) => id),
+      [second],
+      "the edited branch was deleted without a click",
+    );
+  }),
+);
+
+scenario("R4 an older branch is not taken for main, so no merge is made up", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* leaveOldBranch(world);
+    onshape.interfere({ on: isCreateBranch, lose: "request" });
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+scenario("M12 a second copy that someone worked on is kept after the merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isCreateBranch, twice: true });
+    onshape.interfere({
+      on: (call) => call.method === "GET" && call.path.endsWith("/workspaces"),
+      lose: "request",
+    });
+    yield* world.apply;
+    const { branchWorkspaceId } = yield* world.settled;
+    const twin = onshape.branches().find(({ id }) => id !== branchWorkspaceId)!;
+    onshape.edit(twin.id, "works on the copy", setValue("Boss", "depth", "9 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    assert.deepEqual(
+      onshape.branches().map(({ id }) => id),
+      [twin.id],
+    );
+  }),
+);
+
+scenario("R9 a delete that arrives twice counts as done", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isDeleteFeature, twice: true });
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
+  }),
+);
+
+scenario("R1 a new feature that arrives twice is caught", (world) =>
+  Effect.gen(function* () {
+    world.change(everyKind);
+    world.onshape.interfere({ on: isAdd, twice: true });
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "unexpected-result" },
+    });
+  }),
+);
+
+scenario("M6 a merge that arrives twice is reported as not fully checked", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({ on: isMerge, twice: true });
+    const { state } = yield* applyAndMerge(world);
+    assert.isTrue(state._tag === "merged" && state.unchecked);
+    assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
   }),
 );
 
@@ -2464,7 +2642,9 @@ for (const [title, prepare] of [
       assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
       assert.isNull(world.shape());
       yield* world.merge;
-      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.landed;
+      yield* world.refreshed;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged");
     }),
   );
 }

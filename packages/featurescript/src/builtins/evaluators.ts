@@ -3,7 +3,7 @@ import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
-import { faceRegion, filletRadius, onFace, reach } from "../geometry/Query.ts";
+import { faceRegion, filletRadius, insideOther, onFace, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   planeFacing,
@@ -502,6 +502,8 @@ function closestPair(
   extrema.Perform(new oc.Message_ProgressRange());
   if (!extrema.IsDone() || extrema.NbSolution() === 0)
     return call.unsupported("evDistance couldn't measure between these locally.");
+  const inside = insideOther(oc, shapeA, shapeB, extrema.Value());
+  if (inside) return { distance: 0, points: [inside, inside] };
   return {
     distance: extrema.Value(),
     points: [xyz(extrema.PointOnShape1(1)), xyz(extrema.PointOnShape2(1))],
@@ -733,6 +735,9 @@ export const EVALUATOR_BUILTINS = {
       return call.unsupported(
         "Which way Onshape takes this straight edge isn't known locally; what turns about it or runs along it could go the wrong way.",
       );
+    // A line's axis starts in its middle, as a recorded plane turned about one shows.
+    if (!entity.frame && isStraight(input.oc, entity))
+      return stdLine(call, edgeTangent(input.oc, entity.shape, 0.5).point, direction);
     if (!isRoundOnSolid(input.oc, entity) && !entity.sketch?.clockwise)
       return stdLine(call, origin, direction);
     const sense = axisSense(call, input.oc, input.model, entity);

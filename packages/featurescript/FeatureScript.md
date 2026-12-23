@@ -59,8 +59,10 @@ custom feature's preview takes the likeliest answer: a round edge's axis whose d
 rule covers (`axisSense.ts`; it decides which way a pattern turns), a solid's straight edge as an axis
 or direction, a chamfer
 where faces don't meet square or bend away from the edge (Onshape offsets the faces, OpenCascade
-measures along them), and a blend OpenCascade can't build. Two solids match within these limits: volume 0.001%, or 0.1 um over the whole surface; area
-0.001%, each face 0.02%; faces' middles and the bounding box 5 um.
+measures along them; a whole loop, such as a hole's mouth in a cylinder, is built by offsetting where
+that works, `offsetChamfer.ts`), and a blend OpenCascade can't build. Two solids match within these limits: volume 0.001%, or 0.1 um over the whole surface; area
+0.001%, each face 0.02%; faces' middles and the bounding box 5 um. A face Onshape has as a spline may be 0.1%
+off in area: it fits those through a few exact points, and recorded chamfers stray up to 4.3 um between.
 
 ## Layout
 
