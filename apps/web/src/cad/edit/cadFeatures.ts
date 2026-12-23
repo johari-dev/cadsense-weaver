@@ -340,9 +340,11 @@ const splitUnit = (expression: string) => {
     : null;
 };
 
+/** What a variable can be called. */
+const NAME = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
 const TOKEN = new RegExp(
-  String.raw`\s*(?:(?<number>${NUMBER})|(?<unit>${UNIT}(?!\w))|(?<value>#\w+|PI(?!\w))|(?<open>[a-z]\w*\s*\(|\()|(?<other>[-+*/^%),]))\s*`,
-  "iy",
+  String.raw`\s*(?:(?<number>${NUMBER})|(?<unit>${UNIT}(?!\w))|(?<value>#${NAME}|PI(?!\w))|(?<open>[a-z]\w*\s*\(|\()|(?<other>[-+*/^%),]))\s*`,
+  "iuy",
 );
 
 /**
@@ -459,7 +461,7 @@ export const variablesOf = (
 };
 
 const usedVariables = (expression: string) =>
-  Array.from(expression.matchAll(/#([\p{L}_][\p{L}\p{N}_]*)/gu), ([, name]) => name!);
+  Array.from(expression.matchAll(new RegExp(`#(${NAME})`, "gu")), ([, name]) => name!);
 
 /** The first variable in `expression` that neither `above` nor anything outside the draft defines. */
 export const undefinedVariable = (

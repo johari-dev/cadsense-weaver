@@ -175,6 +175,7 @@ describe("sizes", () => {
       "9*mm",
       "2 * (#a + 1 mm)",
       "#thk + 9 mm",
+      "#größe + 1 mm",
       "sqrt(#a ^ 2 + #b ^ 2)",
       "max(1 mm, #a)",
       "2*PI",

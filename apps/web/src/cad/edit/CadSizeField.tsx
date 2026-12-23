@@ -6,11 +6,14 @@ import { cn } from "~/lib/utils";
 import type { EditProblem } from "./cadEditing";
 import { type FeatureSize, isReadable, SIZE_LABELS, typedExpression } from "./cadFeatures";
 
-/** What to ask before saving `value`, null when it reads as a size. */
-export const doubtAbout = (gt: ReturnType<typeof useGT>, value: string): string | null =>
-  isReadable(value)
+/** What to ask before saving sizes that do not read as such, null when there are none. */
+export const doubtAbout = (
+  gt: ReturnType<typeof useGT>,
+  doubtful: ReadonlyArray<string>,
+): string | null =>
+  doubtful.length === 0
     ? null
-    : gt`Onshape may not understand ${{ value }}. Press Enter to save it anyway.`;
+    : gt`Onshape may not understand ${{ value: doubtful.join(", ") }}. Press Enter to save it anyway.`;
 
 /** Short marks for sizes that drawings mark the same way everywhere. */
 export const SIZE_SYMBOLS: Readonly<Record<string, string>> = { diameter: "⌀", radius: "R" };
@@ -40,7 +43,7 @@ export function CadSizeField(props: {
   const queued = useRef<{ readonly expression: string } | null>(null);
   /** Set while the field warns that the size changed. Only Enter may then replace it. */
   const warned = useRef(false);
-  /** The text the field asked about. Only Enter may then save it. */
+  /** The text the field is asking about. Only Enter may then save it. */
   const doubted = useRef<string | null>(null);
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
@@ -55,7 +58,8 @@ export function CadSizeField(props: {
   const lose = (reason: string) =>
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
   const close = useEffectEvent(() => {
-    if (problem !== null) lose(problem);
+    if (doubted.current !== null) lose(gt`The field closed before you pressed Enter.`);
+    else if (problem !== null) lose(problem);
     else if (
       typed !== null &&
       (queued.current !== null || typed.text.trim() !== typed.seen.trim())
@@ -90,7 +94,7 @@ export function CadSizeField(props: {
     const { expression } = next;
     // Enter and leaving the field both save.
     if (queued.current?.expression === expression) return;
-    const doubt = doubtAbout(gt, expression);
+    const doubt = doubtAbout(gt, isReadable(expression) ? [] : [expression]);
     if (doubt !== null && (by === "blur" || doubted.current !== expression)) {
       doubted.current = expression;
       setProblem(doubt);
@@ -105,6 +109,7 @@ export function CadSizeField(props: {
       return;
     }
     warned.current = false;
+    doubted.current = null;
     setProblem(null);
     const expected = queued.current?.expression ?? size.expression;
     const mine = { expression };
@@ -114,7 +119,11 @@ export function CadSizeField(props: {
     if (queued.current !== mine) return;
     queued.current = null;
     if (failure !== null && input.current === null) return lose(failure);
-    setProblem(failure);
+    // What the field says about text typed since stays, unless there is something worse to say.
+    if (failure !== null || input.current?.value === typed.text) {
+      doubted.current = null;
+      setProblem(failure);
+    }
     // Anything typed since is newer, and starts from the value just saved.
     if (failure === null) {
       setTyped((now) =>
@@ -157,6 +166,7 @@ export function CadSizeField(props: {
             onBlur={() => void save("blur")}
             onChange={(event) => {
               warned.current = false;
+              doubted.current = null;
               setTyped({ text: event.target.value, seen: typed?.seen ?? size.expression });
               setProblem(null);
             }}
@@ -172,6 +182,7 @@ export function CadSizeField(props: {
               } else if (event.key === "Escape" && typed !== null) {
                 event.stopPropagation();
                 warned.current = false;
+                doubted.current = null;
                 setTyped(null);
                 setProblem(null);
               }

@@ -8,7 +8,13 @@ import {
 import { randomUUID } from "~/lib/utils";
 
 import type { CadEditPick } from "./cadEditing";
-import { type SizeLabel, sizesOf, typedExpression, undefinedVariable } from "./cadFeatures";
+import {
+  isReadable,
+  type SizeLabel,
+  sizesOf,
+  typedExpression,
+  undefinedVariable,
+} from "./cadFeatures";
 import {
   newChamfer,
   newExtrude,
@@ -158,6 +164,13 @@ const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
 
 const readSize = (text: string) =>
   typedExpression(text, { key: "", label: "length", parameterId: "", expression: "" });
+
+/** The sizes of `tool` that do not read as sizes, as they would be saved. */
+export const doubtfulSizes = (tool: FeatureTool): ReadonlyArray<string> =>
+  [tool.size, ...(tool.kind === "hole" && !tool.through ? [tool.depth] : [])].flatMap((text) => {
+    const read = readSize(text);
+    return "expression" in read && !isReadable(read.expression) ? [read.expression] : [];
+  });
 
 const SIZE_PROBLEMS = { empty: "size", "needs-unit": "size-unit", comma: "comma" } as const;
 const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "comma" } as const;

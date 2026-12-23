@@ -280,7 +280,7 @@ it("types a size on the clicked face, keeps its unit and marks the shape as old"
   await panel.viewer.clickFace([BORE]);
   const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
   await expect.element(size).toHaveFocus();
-  // The number alone is selected, so typing replaces it and keeps the unit.
+  // All of it is selected, so typing replaces it. A bare number gets the unit back.
   await userEvent.keyboard("9.5{Enter}");
   await expect.element(size).toHaveValue("9.5 mm");
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9.5 mm");
@@ -382,6 +382,65 @@ it("asks before it saves something that does not read as a size", async () => {
   expect(addedNames(panel.server)).toEqual([]);
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => addedNames(panel.server)).toEqual(["Fillet 1"]);
+});
+
+it("keeps its question about a doubtful size until an Enter answers it", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  await using panel = await open();
+  const saved = () => expressionIn(panel.server.features, BORE, "holeDiameterV3");
+  const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  const doubt = panel.screen.getByText(/^Onshape may not understand/);
+  // A save from before that finishes now is no answer.
+  const letThrough = holdSaves(panel.server);
+  await panel.viewer.clickFace([BORE]);
+  await userEvent.keyboard("9 mm{Enter}");
+  await userEvent.keyboard("{Control>}a{/Control}9 mm mm{Enter}");
+  await expect.element(doubt).toBeVisible();
+  letThrough();
+  await expect.poll(saved).toBe("9 mm");
+  await expect
+    .element(panel.screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }))
+    .toBeVisible();
+  await expect.element(doubt).toBeVisible();
+  // Nor is an answer kept for the same text typed anew.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(doubt).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}a{/Control}9 mm mm{Enter}");
+  await expect.element(doubt).toBeVisible();
+  expect(saved()).toBe("9 mm");
+  // Once the field is gone, there is no Enter to press.
+  await panel.viewer.click(null);
+  await expect.element(size).not.toBeInTheDocument();
+  expect(toast.mock.calls.map(([{ title }]) => title)).toEqual([
+    "Bore Diameter was not saved. The field closed before you pressed Enter.",
+  ]);
+});
+
+it("asks about every doubtful size of a new feature, and about no ordinary one", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ normal: [0, 0, 1] });
+  await screen.getByRole("button", { name: "Blind" }).click();
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm mm");
+  await screen.getByRole("textbox", { name: "Depth" }).fill("4 in in");
+  // Holding Enter must not answer the question it just raised.
+  await userEvent.keyboard("{Enter>3/}");
+  const doubt = "Onshape may not understand 5 mm mm, 4 in in. Press Enter to save it anyway.";
+  await expect.element(screen.getByText(doubt)).toBeVisible();
+  expect(server.features).toEqual(bracket);
+  await userEvent.keyboard("{Escape}");
+
+  await screen.getByRole("button", { name: "Add fillet" }).click();
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  const radius = screen.getByRole("textbox", { name: "Radius" });
+  await radius.fill("1,500 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/without a comma/);
+  await radius.fill("1,5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addedNames(server)).toEqual(["Fillet 1"]);
+  expect(JSON.stringify(server.features.at(-1))).toContain('"1.5 mm"');
 });
 
 it("replaces a size the agent changed only after Enter confirms it", async () => {

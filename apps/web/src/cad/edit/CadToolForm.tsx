@@ -123,6 +123,8 @@ export function CadToolForm(props: {
       className="flex max-w-80 flex-col items-start gap-1.5"
       noValidate
       onKeyDown={(event) => {
+        // Holding Enter must not answer the question it just raised.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
         if (event.key !== "Escape") return;
         event.stopPropagation();
         props.onCancel();
