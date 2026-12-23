@@ -107,7 +107,7 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, and features that use a deleted one. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
+    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, and sketch dimensions that point the wrong way. Run it when your edits are done and fix what it finds. It cannot tell whether Onshape will rebuild the part. Then summarize the changes in your reply and say the user can click Apply. Only the user can apply, so never say a change is applied or rebuilt.",
   success: Schema.Struct({
     revision: NonNegativeInt,
     changes: Lines,

@@ -24,7 +24,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { parseExpression } from "./expression.ts";
+import { lengthOf, parseExpression } from "./expression.ts";
 import { inputsOf } from "./feature.ts";
 import { importParts } from "./localCopies.testkit.ts";
 import { packedPick, plate, plateIds, plateSketch } from "./plate.testkit.ts";
@@ -1018,6 +1018,235 @@ live("does not report another revision's changes as its own", () =>
     expect(saved.warning).toContain("Saved, but not checked");
   }),
 );
+
+const text = (parameterId: string, value: string) => ({
+  btType: "BTMParameterString-149",
+  parameterId,
+  value,
+});
+const choice = (parameterId: string, value: string) => ({
+  btType: "BTMParameterEnum-145",
+  parameterId,
+  value,
+});
+/** A sketch the way an agent writes one. Its points are in millimeters. */
+const drawing = (
+  featureId: string,
+  points: Readonly<Record<string, readonly [number, number]>>,
+  constraints: ReadonlyArray<object> = [],
+  plane = "Top",
+) => ({
+  featureId,
+  featureType: "newSketch",
+  name: featureId,
+  parameters: [query("sketchPlane", `query=qCreatedBy(makeId("${plane}"), EntityType.FACE);`)],
+  entities: Object.entries(points).map(([entityId, [x, y]]) => ({
+    btType: "BTMSketchCurve-4",
+    entityId,
+    centerId: `${entityId}.center`,
+    geometry: {
+      btType: "BTCurveGeometryCircle-115",
+      radius: 0.005,
+      xCenter: x / 1000,
+      yCenter: y / 1000,
+      xDir: 1,
+      yDir: 0,
+    },
+  })),
+  constraints,
+});
+const dimension = (
+  entityId: string,
+  from: string,
+  to: string,
+  direction: "HORIZONTAL" | "VERTICAL",
+  alignment: string | null,
+  length: string,
+) => ({
+  btType: "BTMSketchConstraint-2",
+  entityId,
+  constraintType: "DISTANCE",
+  parameters: [
+    ...[from, to].map((end, index) =>
+      end.startsWith("query=")
+        ? query(index === 0 ? "externalFirst" : "externalSecond", end)
+        : text(index === 0 ? "localFirst" : "localSecond", end),
+    ),
+    choice("direction", direction),
+    ...(alignment === null ? [] : [choice("alignment", alignment)]),
+    quantity("length", length),
+  ],
+});
+const originPoint = 'query=qCreatedBy(makeId("Origin"), EntityType.VERTEX);';
+const pointOf = (sketch: string, point: string) =>
+  `query=sketchEntityQuery(makeId("${sketch}"), EntityType.VERTEX, "${point}");`;
+const onlyPointOf = (sketch: string) =>
+  `query=qBodyType(qCreatedBy(makeId("${sketch}"), EntityType.VERTEX), BodyType.POINT);`;
+const lengthVariable = (name: string, expression: string) => ({
+  featureId: `variable-${name}`,
+  featureType: "assignVariable",
+  name: `#${name}`,
+  parameters: [
+    choice("mode", "ASSIGNED"),
+    choice("variableType", "LENGTH"),
+    text("name", name),
+    quantity("lengthValue", expression),
+  ],
+});
+
+live("finds dimensions that would put a hole on the other side, and says how to turn them", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        lengthVariable("gap", "20 mm"),
+        drawing("bearing", { hole: [50, 30] }),
+        drawing("pockets", { a: [30, 20], b: [70, 45] }, [
+          dimension(
+            "fromNamed",
+            pointOf("bearing", "hole.center"),
+            "a.center",
+            "HORIZONTAL",
+            "ALIGNED",
+            "#gap",
+          ),
+          dimension("fromOnly", onlyPointOf("bearing"), "a.center", "VERTICAL", "ALIGNED", "1 cm"),
+          dimension(
+            "toNamed",
+            "b.center",
+            pointOf("bearing", "hole.center"),
+            "HORIZONTAL",
+            "ALIGNED",
+            "#gap / 2 + 10 mm",
+          ),
+          dimension("inside", "a.center", "b.center", "VERTICAL", "ANTI_ALIGNED", "25 mm"),
+          dimension("fromOrigin", originPoint, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "30 mm"),
+        ]),
+      ].map((feature) => ({ action: "add", feature })),
+    });
+    expect(problems.map(({ input }) => input)).toEqual([
+      "fromNamed.alignment",
+      "fromOnly.alignment",
+      "toNamed.alignment",
+      "inside.alignment",
+      "fromOrigin.alignment",
+    ]);
+    expect(problems[0]).toMatchObject({
+      feature: "pockets",
+      problem:
+        "This dimension points the wrong way. Its second point is drawn 20 mm left of the first, but ALIGNED puts it 20 mm right of it, and Onshape follows the dimension.",
+      fix: "Set alignment to ANTI_ALIGNED. If the dimension is right, move the drawn point.",
+    });
+    expect((yield* agent.call("cad_check")).problems).toEqual(problems);
+
+    // Doing what the fix says clears all of them.
+    const turned = yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [
+        {
+          action: "update",
+          featureId: "pockets",
+          changes: {
+            constraints: problems.map(({ input, fix }) => ({
+              entityId: input.split(".")[0],
+              parameters: [
+                { parameterId: "alignment", value: /to (\w+)/.exec(fix)?.[1] ?? "none" },
+              ],
+            })),
+          },
+        },
+      ],
+    });
+    expect(turned.problems).toEqual([]);
+  }),
+);
+
+live("leaves dimensions alone that are right, or that it cannot be sure about", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([
+      drawing("drawnInOnshape", { hole: [20, 10] }, [
+        dimension("across", originPoint, "hole.center", "HORIZONTAL", "ALIGNED", "20 mm"),
+      ]),
+    ]);
+    const near = pointOf("bearing", "hole.center");
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        ...[
+          drawing("bearing", { hole: [50, 30] }),
+          drawing("twoHoles", { one: [50, 30], two: [80, 30] }),
+          drawing("onFront", { hole: [50, 30] }, [], "Front"),
+          drawing("pockets", { a: [30, 20], b: [50, 45] }, [
+            dimension("right", near, "a.center", "HORIZONTAL", "ANTI_ALIGNED", "20 mm"),
+            dimension("rightBack", "a.center", near, "HORIZONTAL", "ALIGNED", "20 mm"),
+            // The bearing was drawn before something moved it, so the drawing says nothing.
+            dimension("outOfDate", near, "a.center", "HORIZONTAL", "ALIGNED", "4 mm"),
+            dimension("negative", near, "a.center", "HORIZONTAL", "ALIGNED", "-20 mm"),
+            dimension("zero", near, "b.center", "HORIZONTAL", "ALIGNED", "0 mm"),
+            dimension("unknown", near, "a.center", "HORIZONTAL", "ALIGNED", "max(20 mm, 1 mm)"),
+            dimension("noAlignment", near, "a.center", "HORIZONTAL", null, "20 mm"),
+            dimension(
+              "whichHole",
+              onlyPointOf("twoHoles"),
+              "a.center",
+              "HORIZONTAL",
+              "ALIGNED",
+              "20 mm",
+            ),
+            dimension(
+              "otherPlane",
+              pointOf("onFront", "hole.center"),
+              "a.center",
+              "HORIZONTAL",
+              "ALIGNED",
+              "20 mm",
+            ),
+          ]),
+        ].map((feature) => ({ action: "add", feature })),
+        // The way to move a hole to the other side.
+        {
+          action: "update",
+          featureId: "drawnInOnshape",
+          changes: {
+            constraints: [
+              {
+                entityId: "across",
+                parameters: [{ parameterId: "alignment", value: "ANTI_ALIGNED" }],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(problems).toEqual([]);
+  }),
+);
+
+it("works out plain lengths, and nothing it is not sure about", () => {
+  const variables = new Map([["width", 0.05]]);
+  for (const [text, meters] of [
+    ["25 mm", 0.025],
+    ["-(#width - 1 cm) / 2", -0.02],
+    ["2 in / 2 + 0.4 in", 0.03556],
+    ["9.5*mm", 0.0095],
+    ["(3/4) in", 0.01905],
+  ] as const)
+    expect(lengthOf(text, variables), text).toBeCloseTo(meters, 9);
+  for (const text of [
+    "",
+    "20",
+    "#gone",
+    "1 1/2 in",
+    "3 ft 2 in",
+    "1/2 in",
+    "30 deg",
+    "2 mm * 3 mm",
+    "sqrt(4) mm",
+    "5 mm)",
+  ])
+    expect(lengthOf(text, variables), text).toBeNull();
+});
 
 it("reads number fields the way Onshape does", () => {
   for (const good of [

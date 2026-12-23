@@ -5,6 +5,7 @@ import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { parseExpression } from "./expression.ts";
 import { allInputs, inputsOf, isObject, type JsonObject } from "./feature.ts";
 import { incompleteInputs, type InputProblem, newProblems, rulesFor } from "./requiredInputs.ts";
+import { backwardsDimensions } from "./sketchDimensions.ts";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
@@ -233,11 +234,14 @@ export const checkDraft = (draft: CadDraft) => {
     ...working.keys(),
   ]);
   return {
-    problems: newProblems(
-      problemsIn(draft.baseFeatures, draft),
-      problemsIn(draft.workingFeatures, draft),
-      ({ featureId }) => featureId,
-    ),
+    problems: [
+      ...newProblems(
+        problemsIn(draft.baseFeatures, draft),
+        problemsIn(draft.workingFeatures, draft),
+        ({ featureId }) => featureId,
+      ),
+      ...backwardsDimensions(draft).filter(({ featureId }) => edited.has(featureId)),
+    ],
     /** Edited features whose required inputs are unknown: custom features and a few of Onshape's own. */
     withoutRules: draft.workingFeatures.filter(
       (feature) => edited.has(feature.featureId) && !rulesFor(feature),
