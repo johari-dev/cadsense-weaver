@@ -1,6 +1,6 @@
-import { projectPoint } from "./cadCamera";
+import { add, projectPoint } from "./cadCamera";
 import type { CadViewerCalls, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
-import { CadViewerError, type CadViewer, type CadViewerFailure } from "./cadViewerTypes";
+import { CadViewerError, type CadViewer, type CadViewerFailure, type Vec3 } from "./cadViewerTypes";
 
 /** Pointer movement, in CSS pixels, that turns a click into a drag. */
 const CLICK_SLOP = 4;
@@ -40,6 +40,7 @@ export function createCadViewer(): CadViewer {
   send({ type: "start", canvas: offscreen }, [offscreen]);
 
   let drawn: Extract<CadViewerReply, { type: "drawn" }> | null = null;
+  let partOffsets: ReadonlyMap<string, Vec3> = new Map();
   const viewChange = createListeners<[]>();
   const settled = createListeners<[]>();
   const lost = createListeners<[]>();
@@ -88,6 +89,7 @@ export function createCadViewer(): CadViewer {
         return void pending.delete(data.call);
       case "drawn":
         drawn = data;
+        partOffsets = data.partOffsets ?? partOffsets;
         return viewChange.emit();
       case "blank":
         drawn = null;
@@ -173,6 +175,7 @@ export function createCadViewer(): CadViewer {
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => void (await call("show", { modelId, camera })),
     camera: () => drawn && drawn.camera,
+    pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
@@ -194,10 +197,14 @@ export function createCadViewer(): CadViewer {
     select: (ids) => send({ type: "select", ids }),
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
-    project: (point) =>
-      drawn && !drawn.exploded
-        ? projectPoint(drawn.camera, point, drawn.width, drawn.height)
-        : null,
+    project: (point, partId) => {
+      if (!drawn) return null;
+      const { camera, explode, width, height } = drawn;
+      if (partId === undefined)
+        return explode > 0 ? null : projectPoint(camera, point, width, height);
+      const offset = partOffsets.get(partId);
+      return offset ? projectPoint(camera, add(point, offset, explode), width, height) : null;
+    },
     onViewChange: viewChange.subscribe,
     onCameraSettled: settled.subscribe,
     onHover: hover.subscribe,

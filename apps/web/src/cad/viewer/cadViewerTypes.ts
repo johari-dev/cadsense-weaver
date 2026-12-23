@@ -35,6 +35,11 @@ export interface CadPick {
   readonly featureIds: ReadonlyArray<string>;
 }
 
+/** A face or edge found by `pickInside`. */
+export type CadFound = Pick<CadPick, "id" | "partId" | "featureIds"> & {
+  readonly kind: "face" | "edge";
+};
+
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
   /** One pick measures itself, two measure between them. */
@@ -122,6 +127,15 @@ export interface CadViewer {
    */
   select(ids: ReadonlyArray<string>): void;
   /**
+   * Every face and edge that is at least partly in sight inside a closed outline on the canvas, in CSS
+   * pixels from its top left corner. Whatever the outline goes around counts, however often. A
+   * face smaller than a pixel or an edge with only a few in sight can be missed, and an edge can be
+   * listed from behind a sheet thinner than about two.
+   */
+  pickInside(
+    outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
+  ): Promise<ReadonlyArray<CadFound>>;
+  /**
    * The box around the faces a feature made, as the model is assembled. Null if it made none, or
    * no model is shown. Asks the model given to the last `show` that did not fail, so await `show` first.
    * Curved faces are as wide as their triangles.
@@ -134,9 +148,11 @@ export interface CadViewer {
 
   /**
    * Where a point of the assembled model was in the last picture drawn, in CSS pixels from the
-   * canvas's top left corner. Null behind the camera, while exploded, and before the first picture.
+   * canvas's top left corner. With a part's id the point moves with that part while exploded, and is
+   * null if the model has no such part. Without one it is null while exploded. Also null behind the
+   * camera, before the first picture, and after the model on screen is released.
    */
-  project(point: Vec3): { readonly x: number; readonly y: number } | null;
+  project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
   /** The camera came to rest after the user or `setView` moved it. */

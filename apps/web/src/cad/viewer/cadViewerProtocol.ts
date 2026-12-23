@@ -1,5 +1,6 @@
 import type {
   CadCamera,
+  CadFound,
   CadMeasurement,
   CadPick,
   CadPickMode,
@@ -12,6 +13,10 @@ import type {
 export interface CadViewerCalls {
   load: { input: { modelId: string; bytes: ArrayBuffer }; output: { gpuBytes: number } };
   show: { input: { modelId: string; camera: CadCamera | "current" | null }; output: null };
+  pickInside: {
+    input: { outline: ReadonlyArray<{ x: number; y: number }> };
+    output: ReadonlyArray<CadFound>;
+  };
   boundsOf: { input: { featureId: string }; output: { min: Vec3; max: Vec3 } | null };
   capture: { input: null; output: { image: ImageBitmap; camera: CadCamera } | null };
 }
@@ -49,7 +54,15 @@ export type CadViewerReply =
   | { type: "answer"; call: number; output: CadViewerCalls[keyof CadViewerCalls]["output"] }
   | { type: "failure"; call: number; reason: CadViewerFailure; detail: string }
   /** The picture now on the canvas, whose size is in CSS pixels. */
-  | { type: "drawn"; camera: CadCamera; exploded: boolean; width: number; height: number }
+  | {
+      type: "drawn";
+      camera: CadCamera;
+      explode: number;
+      width: number;
+      height: number;
+      /** How far each part moves when fully exploded, by id. Null if the model is still the same. */
+      partOffsets: ReadonlyMap<string, Vec3> | null;
+    }
   /** The canvas shows nothing. */
   | { type: "blank" }
   | { type: "settled" }

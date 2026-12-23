@@ -1,7 +1,13 @@
 import type { CadMesh, CadModelHeader, CadPart } from "@t3tools/contracts";
 
 import { add, dot, subtract } from "./cadCamera";
-import { CadViewerError, type CadPick, type CadPickMode, type Vec3 } from "./cadViewerTypes";
+import {
+  CadViewerError,
+  type CadFound,
+  type CadPick,
+  type CadPickMode,
+  type Vec3,
+} from "./cadViewerTypes";
 
 /** "CADM" read as a little-endian integer. */
 const MAGIC = 0x4d444143;
@@ -311,13 +317,8 @@ export function pickModel(
   if (view.mode === "part")
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
-  let [low, high] = [0, faces.count - 1];
-  while (low < high) {
-    const half = (low + high) >> 1;
-    if (geometry.faceEnds[faces.start + half]! > surface.triangle * 3) high = half;
-    else low = half + 1;
-  }
-  return answer({ kind: "face", part: surface.part, index: low }, surface.depth);
+  const index = runOf(geometry.faceEnds, faces, surface.triangle * 3);
+  return answer({ kind: "face", part: surface.part, index }, surface.depth);
 }
 
 /** Where a ray enters a box grown by `pad`, if it does so before `far`. */
@@ -546,4 +547,83 @@ function flatNormal(geometry: CadGeometry, meshIndex: number, face: number): Vec
     if (Math.hypot(...subtract(stored(corner), first)) > NORMAL_ROUNDING) normal = null;
   flatNormals.set(key, normal);
   return normal;
+}
+
+/** For each part, how many pixels show each corner of its mesh. */
+type Corners = ReadonlyArray<{
+  readonly part: number;
+  readonly corners: ReadonlyMap<number, number>;
+}>;
+
+/** Hidden edges end at corners that are in sight, so a few pixels do not make an edge count. */
+const EDGE_PIXELS = 4;
+
+/**
+ * The faces and edges that corners of the parts' meshes belong to, in the file's order. Edges come
+ * from several looks at the same picture, and one look is enough to count.
+ */
+export function describeCorners(
+  geometry: CadGeometry,
+  { faces, edges }: { readonly faces: Corners; readonly edges: ReadonlyArray<Corners> },
+): Array<CadFound> {
+  const { parts, meshes } = geometry.header;
+  /** Which face each corner of a mesh is in. Faces never share corners. */
+  const faceOf = new Map<number, Uint32Array>();
+  const facesOf = (meshIndex: number) => {
+    let owners = faceOf.get(meshIndex);
+    if (!owners) {
+      const mesh = meshes[meshIndex]!;
+      owners = new Uint32Array(mesh.positions.count / 3);
+      let i = 0;
+      for (let face = 0; face < mesh.faces.count; face++)
+        for (const end = geometry.faceEnds[mesh.faces.start + face]!; i < end; i++)
+          owners[geometry.indices[mesh.indices.start + i]!] = face;
+      faceOf.set(meshIndex, owners);
+    }
+    return owners;
+  };
+  const found = parts.map(() => ({ faces: new Set<number>(), edges: new Set<number>() }));
+  for (const { part, corners } of faces) {
+    const owners = facesOf(parts[part]!.mesh);
+    for (const corner of corners.keys()) found[part]!.faces.add(owners[corner]!);
+  }
+  for (const { part, corners } of edges.flat()) {
+    const mesh = meshes[parts[part]!.mesh]!;
+    const pixels = new Map<number, number>();
+    for (const [corner, count] of corners) {
+      const edge = runOf(geometry.edgeEnds, mesh.edges, corner);
+      const total = (pixels.get(edge) ?? 0) + count;
+      pixels.set(edge, total);
+      if (total >= EDGE_PIXELS) found[part]!.edges.add(edge);
+    }
+  }
+  const inOrder = (indices: Iterable<number>) => [...indices].sort((a, b) => a - b);
+  return found.flatMap((inPart, index) => {
+    const { partId, faceIds, faceFeatureIds, edgeIds } = parts[index]!;
+    return [
+      ...inOrder(inPart.faces).map((face) => ({
+        kind: "face" as const,
+        id: faceIds[face]!,
+        partId,
+        featureIds: faceFeatureIds[face]!,
+      })),
+      ...inOrder(inPart.edges).map((edge) => ({
+        kind: "edge" as const,
+        id: edgeIds[edge]!,
+        partId,
+        featureIds: [],
+      })),
+    ];
+  });
+}
+
+/** Which of a mesh's faces or edges a place in its indices or points is in, given where each ends. */
+function runOf(ends: Uint32Array, run: CadMesh["faces"], place: number) {
+  let [low, high] = [0, run.count - 1];
+  while (low < high) {
+    const half = (low + high) >> 1;
+    if (ends[run.start + half]! > place) high = half;
+    else low = half + 1;
+  }
+  return low;
 }

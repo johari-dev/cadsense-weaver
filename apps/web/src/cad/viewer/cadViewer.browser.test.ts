@@ -45,10 +45,14 @@ const CIRCLE = EDGES.length;
 /**
  * A model file in which every part is the same 10 mm cube, so they are all instances of one mesh.
  * Each cube also has a circular edge of radius 3 mm on its top face. With `bent`, a cube has two
- * faces of three sides each instead of six flat ones.
+ * faces of three sides each instead of six flat ones. `depth` is how far it reaches along Y.
  */
-function cubes(parts: ReadonlyArray<TestPart>, bent = false): ArrayBuffer {
-  const place = (corner: number) => CORNERS[corner]!.map((v) => (v - 0.5) * 0.01);
+function cubes(
+  parts: ReadonlyArray<TestPart>,
+  { bent = false, depth = 0.01 }: { bent?: boolean; depth?: number } = {},
+): ArrayBuffer {
+  const size = [0.01, depth, 0.01];
+  const place = (corner: number) => CORNERS[corner]!.map((v, axis) => (v - 0.5) * size[axis]!);
   const positions = SIDES.flatMap((side) => side.flatMap(place));
   const normals = SIDES.flatMap((_, side) => {
     const normal = [0, 0, 0, 0];
@@ -295,7 +299,7 @@ it("says which features made a picked face, and which way it faces if it is flat
   viewer.setPickMode("part");
   expect(await pickAt(210, 145)).toMatchObject({ kind: "part", featureIds: [], normal: null });
 
-  await viewer.load("bent", cubes(THREE_CUBES.slice(0, 1), true));
+  await viewer.load("bent", cubes(THREE_CUBES.slice(0, 1), { bent: true }));
   await viewer.show("bent", FRONT_CAMERA);
   viewer.setPickMode("geometry");
   expect(await pickAt(210, 145)).toMatchObject({ kind: "face", id: "near-face0", normal: null });
@@ -331,6 +335,227 @@ it("highlights and measures the faces a feature made", async () => {
   expect(await viewer.boundsOf("hole")).toBeNull();
 });
 
+it("finds every face and edge in sight inside an outline, and nothing hidden", async () => {
+  const see: CadColor = [230, 230, 60, 120];
+  using opened = await openCubes([
+    { ...THREE_CUBES[0]!, makers: [[], [], ["extrude"]] },
+    { ...THREE_CUBES[1]!, paint: [{ face: FRONT!, color: BLUE }] },
+    // Right behind the first cube, so out of sight, and one beside it behind see-through material.
+    { id: "hidden", at: [0, 0.03, 0], color: BLUE },
+    { id: "window", at: [-0.03, 0, 0], color: see },
+    { id: "through", at: [-0.034, 0.03, 0], color: RED },
+  ]);
+  const { viewer } = opened;
+  const box = (x: number, y: number, width: number, height: number) => [
+    { x, y },
+    { x: x + width, y },
+    { x: x + width, y: y + height },
+    { x, y: y + height },
+  ];
+  const idsIn = async (outline: ReadonlyArray<{ x: number; y: number }>) =>
+    (await viewer.pickInside(outline)).map(({ id }) => id);
+
+  // Well inside the first cube's front.
+  expect(await viewer.pickInside(box(190, 140, 20, 20))).toEqual([
+    { kind: "face", id: `near-face${FRONT}`, partId: "near", featureIds: ["extrude"] },
+  ]);
+  // Its whole front, with the four edges around it. The cube behind it stays out.
+  const front = await viewer.pickInside(box(165, 115, 70, 70));
+  expect(front.filter(({ kind }) => kind === "face").map(({ id }) => id)).toEqual([
+    `near-face${FRONT}`,
+  ]);
+  const around = EDGES.flatMap(([a, b], edge) =>
+    CORNERS[a!]![1] === 0 && CORNERS[b!]![1] === 0 ? [`near-edge${edge}`] : [],
+  );
+  expect(front.filter(({ kind }) => kind === "edge").map(({ id }) => id)).toEqual(around);
+
+  // The second cube shares the mesh, has a painted front and shows a sliver of its left side.
+  const beside = 0.03 * PIXELS_PER_METER;
+  expect(await idsIn(box(190 + beside, 140, 20, 20))).toEqual([`beside-face${FRONT}`]);
+  expect(await idsIn(box(160 + beside, 140, 50, 20))).toContain(`beside-face${LEFT}`);
+
+  // From an angle, the hidden sides and edges stay out, even where they meet the outline.
+  await viewer.show("cubes", { ...FRONT_CAMERA, azimuth: -1.1, elevation: 0.5 });
+  const corner = (await viewer.pickInside(box(0, 0, 400, 300))).filter(
+    ({ partId }) => partId === "near",
+  );
+  expect(corner.filter(({ kind }) => kind === "face").map(({ id }) => id)).toEqual(
+    [RIGHT, FRONT, TOP].map((side) => `near-face${side}`),
+  );
+  const behind = EDGES.flatMap(([a, b], edge) =>
+    // The back left bottom corner is the one out of sight, with the edges that end there.
+    a === 2 || b === 2 ? [`near-edge${edge}`] : [],
+  );
+  expect(corner.filter(({ id }) => behind.includes(id))).toEqual([]);
+  expect(corner.filter(({ kind }) => kind === "edge")).toHaveLength(EDGES.length - 3 + 1);
+  await viewer.show("cubes", FRONT_CAMERA);
+
+  // Two cubes that touch share the edges between them.
+  const pair = [THREE_CUBES[0]!, { id: "touching", at: [0.01, 0, 0] as const, color: GREEN }];
+  await viewer.load("pair", cubes(pair));
+  await viewer.show("pair", FRONT_CAMERA);
+  const joint = (await viewer.pickInside(box(225, 130, 10, 40))).flatMap(({ kind, id }) =>
+    kind === "edge" ? [id] : [],
+  );
+  const [ofFirst, ofSecond] = [
+    [1, 5],
+    [0, 4],
+  ].map(([from, to]) => EDGES.findIndex(([a, b]) => a === from && b === to));
+  expect(joint).toContain(`near-edge${ofFirst}`);
+  expect(joint).toContain(`touching-edge${ofSecond}`);
+  await viewer.show("cubes", FRONT_CAMERA);
+
+  // See-through material and what is behind it are both in sight.
+  const through = await idsIn(box(5, 130, 40, 40));
+  expect(through).toContain(`window-face${FRONT}`);
+  expect(through).toContain(`through-face${FRONT}`);
+
+  // A U around the first cube, from the second to the see-through one, does not reach it.
+  const around1 = [
+    { x: 20, y: 100 },
+    { x: 380, y: 100 },
+    { x: 380, y: 200 },
+    { x: 300, y: 200 },
+    { x: 300, y: 110 },
+    { x: 100, y: 110 },
+    { x: 100, y: 200 },
+    { x: 20, y: 200 },
+  ];
+  const partsAround = new Set((await viewer.pickInside(around1)).map(({ partId }) => partId));
+  expect(partsAround).toEqual(new Set(["beside", "window", "through"]));
+
+  expect(await idsIn(box(60, 10, 40, 40))).toEqual([]);
+  expect(await idsIn(box(-500, -500, 100, 100))).toEqual([]);
+  expect(await idsIn([])).toEqual([]);
+
+  // It looks at the picture on the canvas, also while exploded or suspended.
+  viewer.setExplode(0.5);
+  await until(() => expect(viewer.project([0, 0, 0])).toBeNull());
+  viewer.suspend();
+  expect(await idsIn(box(0, 0, 400, 300))).toContain(`near-face${FRONT}`);
+  viewer.resume();
+  viewer.release("cubes");
+  expect(await idsIn(box(0, 0, 400, 300))).toEqual([]);
+});
+
+it("does not see a block's edges through the thin sheet in front of it", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const box = [
+    { x: 190, y: 140 },
+    { x: 212, y: 140 },
+    { x: 212, y: 160 },
+    { x: 190, y: 160 },
+  ];
+  // Thinner than a pixel, which is 0.17 mm wide there. Whether an edge that close to the sheet's own
+  // is found depends on which side of a pixel's center it falls, so a new size needs new numbers.
+  for (const [depth, turn] of [
+    [0.00006, 0],
+    [0.0001, Math.PI / 4],
+  ] as const) {
+    const parts = [
+      { id: "sheet", at: [0, 0, 0] as const, color: RED },
+      { id: "block", at: [0.005, depth, 0] as const, color: GREEN },
+    ];
+    await viewer.load(`sheet ${depth}`, cubes(parts, { depth }));
+    await viewer.show(`sheet ${depth}`, {
+      ...FRONT_CAMERA,
+      target: [0, 0, 0],
+      azimuth: FRONT_CAMERA.azimuth + turn,
+    });
+    const found = await viewer.pickInside(box);
+    expect(found.map(({ id }) => id)).toEqual([`sheet-face${FRONT}`]);
+  }
+});
+
+it("finds every edge in sight close up on a small part far from the origin", async () => {
+  const at = [0.5, 0.3, 0.6] as const;
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load(
+    "far",
+    cubes([
+      { id: "far", at: [-0.5, -0.4, -0.5], color: BLUE },
+      { id: "small", at, color: RED },
+    ]),
+  );
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  // From above each corner in turn, where only the three edges at the opposite corner are hidden.
+  for (const quarter of [0, 1, 2, 3])
+    for (const turn of [0.4, 0.8, 1.2]) {
+      const azimuth = quarter * (Math.PI / 2) + turn;
+      await viewer.show("far", { target: at, azimuth, elevation: 0.5, distance: 0.05 });
+      const opposite = CORNERS.findIndex(
+        ([x, y, z]) => x === +(Math.cos(azimuth) < 0) && y === +(Math.sin(azimuth) < 0) && z === 0,
+      );
+      const inSight = EDGES.flatMap((edge, i) =>
+        edge.includes(opposite) ? [] : [`small-edge${i}`],
+      );
+      const found = (await viewer.pickInside(all)).map(({ id }) => id);
+      expect(inSight.filter((id) => !found.includes(id))).toEqual([]);
+    }
+});
+
+it("lists an edge for both of the parts that share it, close up and far from the origin", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const at = [0.222538, -0.166251, -0.203969] as const;
+  const next = [at[0] + 0.01, at[1], at[2]] as const;
+  const parts = [
+    { id: "a", at, color: RED },
+    { id: "b", at: next, color: GREEN },
+    { id: "low", at: [-0.5, -0.5, -0.5] as const, color: BLUE },
+    { id: "high", at: [0.5, 0.5, 0.5] as const, color: BLUE },
+  ];
+  await viewer.load("touching", cubes(parts));
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  // Both edges at the bottom of the joint that run toward the eye or up, on either cube.
+  const twins = (part: string, side: 0 | 1) =>
+    EDGES.flatMap(([a, b], i) =>
+      [a, b].every((corner) => (corner! & 1) === side) && (a! & b! & 2 || !((a! | b!) & 4))
+        ? [`${part}-edge${i}`]
+        : [],
+    );
+  const elevation = -0.65;
+  // Also with the camera's target well in front of them, where depth is less precise.
+  for (const [closer, distance] of [
+    [0, 0.05],
+    [0.03, 0.01],
+  ] as const)
+    for (let azimuth = 0.7; azimuth < 1.05; azimuth += 0.04) {
+      const across = closer * Math.cos(elevation);
+      await viewer.show("touching", {
+        target: [
+          at[0] + 0.005 + across * Math.cos(azimuth),
+          at[1] + across * Math.sin(azimuth),
+          at[2] + closer * Math.sin(elevation),
+        ],
+        azimuth,
+        elevation,
+        distance,
+      });
+      const found = (await viewer.pickInside(all)).map(({ id }) => id);
+      expect(found).toEqual(expect.arrayContaining([...twins("a", 1), ...twins("b", 0)]));
+    }
+});
+
+it("copes with a scribble that crosses every row thousands of times", async () => {
+  using opened = await openCubes();
+  const scribble = Array.from({ length: 3000 }, (_, i) => ({ x: i * 0.132, y: i % 2 ? 299 : 1 }));
+  const found = await opened.viewer.pickInside(scribble);
+  expect(found.map(({ id }) => id)).toContain(`near-face${FRONT}`);
+});
+
 it("has no place for points while exploded, and says when that changes", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
@@ -342,6 +567,36 @@ it("has no place for points while exploded, and says when that changes", async (
     await until(() => expect(changed).toHaveBeenCalled());
     expect(viewer.project([0, 0, 0]) === null).toBe(amount > 0);
   }
+});
+
+it("follows a part's points while exploded, also into another version", async () => {
+  const pair = THREE_CUBES.slice(0, 2);
+  using opened = await openCubes(pair);
+  const { viewer } = opened;
+  // The middle of its front, which is where the camera's scale holds.
+  const front = [0, -0.005, 0] as const;
+  expect(viewer.project(front, "near")).toEqual(viewer.project(front));
+  expect(viewer.project(front, "gone")).toBeNull();
+
+  viewer.setExplode(0.3);
+  await until(() => expect(viewer.project([0, 0, 0])).toBeNull());
+  // 15 mm from the center of the pair, plus a share of the pair's size.
+  const moved = 0.3 * (0.8 * 0.015 + 0.2 * Math.hypot(0.04, 0.01, 0.01));
+  const { x, y } = viewer.project(front, "near")!;
+  expect(x).toBeCloseTo(200 - moved * PIXELS_PER_METER, 3);
+  expect(y).toBeCloseTo(150, 3);
+  await until(() => expect(hueAt(viewer, x, y)).toBe("red"));
+
+  // Two parts traded ids, so the same camera and explode give another answer.
+  const traded = pair.map((part, index) => ({ ...part, id: pair[1 - index]!.id }));
+  await viewer.load("traded", cubes(traded));
+  const changed = vi.fn<() => void>();
+  viewer.onViewChange(changed);
+  await viewer.show("traded", "current");
+  expect(changed).toHaveBeenCalledOnce();
+  expect(viewer.project([0, 0, 0], "near")!.x).toBeGreaterThan(200);
+  viewer.release("traded");
+  await until(() => expect(viewer.project([0, 0, 0], "near")).toBeNull());
 });
 
 it("reports what the pointer enters and leaves", async () => {

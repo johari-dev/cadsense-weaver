@@ -6,6 +6,7 @@ export const CONTACT_SIZE = 1024;
 
 const HEAD = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler2DShadow;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -172,6 +173,27 @@ void main() {
 in float strength;
 out vec4 result;
 void main() { result = vec4(toSrgb(${color(look.edges.color)}), strength * ${float(look.edges.opacity)}); }`,
+    ],
+    /** Which part and which corner of its mesh every pixel shows, both counted from one. */
+    numbers: [
+      `${HEAD}${PART}
+/** Of the first part in this draw. */
+uniform int firstPart;
+uniform vec3 eye;
+/** How many times to bring the depth forward. The place stays, so that every pass rounds it alike. */
+uniform float nudges;
+/** How far each time, but at least three steps of a 24-bit depth buffer. */
+uniform float rounding;
+flat out uvec2 number;
+void main() {
+  gl_Position = viewProjection * vec4(placed() - eye, 1.0);
+  gl_Position.z -= nudges * max(rounding, 3.0 * exp2(-23.0) * gl_Position.w);
+  number = uvec2(firstPart + gl_InstanceID, gl_VertexID) + 1u;
+}`,
+      `${HEAD}
+flat in uvec2 number;
+out uvec2 result;
+void main() { result = number; }`,
     ],
     lines: [
       `${HEAD}
