@@ -233,5 +233,7 @@ export function readSavedPick(packed: string): SavedValue {
 
   const pick = value();
   if (at !== source.length) fail("more text than one value");
+  // Written back, a pick that was understood comes out exactly as it was saved.
+  if (writeSavedPick(pick) !== `%${source}`) fail("text Onshape would write another way");
   return pick;
 }
