@@ -38,6 +38,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
+import { lacksIds } from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -197,6 +198,8 @@ const make = Effect.gen(function* () {
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
+    /** The version whose model is stored already. Its shape cannot have changed, and asking costs a lot. */
+    readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
     const { threadId, studio, discardRevision } = input;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
@@ -231,8 +234,10 @@ const make = Effect.gen(function* () {
     });
     yield* nextDraft(input.opened);
 
+    const keepsShape = input.shapeKnownAt === microversionId;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
-    const geometry = features.length === 0 ? null : yield* reads.geometry(microversionId);
+    const geometry =
+      keepsShape || features.length === 0 ? null : yield* reads.geometry(microversionId);
     const faceFeatureIds =
       geometry === null
         ? new Map<string, never>()
@@ -241,9 +246,7 @@ const make = Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, history } = yield* nextDraft(latest);
-      if (geometry === null) {
-        yield* models.dropSynced({ threadId });
-      } else {
+      if (geometry !== null) {
         yield* models.save({
           threadId,
           source: { _tag: "synced" },
@@ -251,6 +254,8 @@ const make = Effect.gen(function* () {
           ...geometry,
           faceFeatureIds: faceFeatureIds ?? new Map(),
         });
+      } else if (!keepsShape) {
+        yield* models.dropSynced({ threadId });
       }
       yield* copies.save(
         threadId,
@@ -262,12 +267,15 @@ const make = Effect.gen(function* () {
             source: { ...studio, microversionId },
             accountId: input.accountId,
             ...list,
+            ...(lacksIds(features) ? { idsMissing: true } : {}),
             syncedAt,
           },
           baseFeatures,
           workingFeatures,
           variableTables,
-          faceMakersKnown: faceFeatureIds !== null,
+          faceMakersKnown: keepsShape
+            ? (latest?.faceMakersKnown ?? false)
+            : faceFeatureIds !== null,
         },
         { author: "user", history },
       );
@@ -338,7 +346,7 @@ const make = Effect.gen(function* () {
       const { accountId } = opened.manifest;
       const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
       yield* requireMain(current, expectedMicroversionId);
-      if (current !== microversionId)
+      if (current !== microversionId || opened.manifest.idsMissing)
         return yield* replaceCopy({
           threadId,
           studio,
@@ -347,6 +355,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
+          shapeKnownAt: microversionId,
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- starts Electron processes and prepares their folders
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -21,13 +22,21 @@ const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const folders: Array<string> = [];
 const logs: Array<string> = [];
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as NodeNet.AddressInfo;
-      server.close(() => resolve(port));
-    });
+/**
+ * A free port that systems do not hand out by themselves (Linux starts at 32768, macOS at 49152), since
+ * a busy one would soon give it to someone else. Electron listens on it only a moment later.
+ */
+const freePort = async (): Promise<number> => {
+  const port = NodeCrypto.randomInt(20_000, 32_000);
+  const isFree = await new Promise<boolean>((resolve, reject) => {
+    const server = NodeNet.createServer();
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(false) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
+  return isFree ? port : freePort();
+};
 
 /** A user's computer: one browser profile, and one Onshape that remembers its sign-ins. */
 const makeComputer = async () => {

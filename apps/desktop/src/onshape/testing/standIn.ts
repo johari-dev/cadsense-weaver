@@ -201,7 +201,13 @@ export const start = async (options: {
     },
   );
   const listen = () =>
-    new Promise<void>((resolve) => server.listen(options.port, "127.0.0.1", resolve));
+    new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.port, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
   await listen();
 
   return {

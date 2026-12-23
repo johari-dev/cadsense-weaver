@@ -75,6 +75,11 @@ export const CadManifest = Schema.Struct({
   libraryVersion: Schema.Int,
   /** Shows which features were already failing before any edit. */
   featureStatuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
+  /**
+   * Onshape's list came without any ids, as it sometimes does. So the base may still show what a sketch was
+   * attached to before, and a sync reads main again although its version is the same.
+   */
+  idsMissing: Schema.optionalKey(Schema.Literal(true)),
   syncedAt: IsoDateTime,
 });
 export type CadManifest = typeof CadManifest.Type;

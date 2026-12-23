@@ -4177,6 +4177,63 @@
   "2641e96ead74fb75": "Synchronisé",
   "92d7e58218ba8458": "Sur la branche temporaire",
   "d4e5d648a4dd8fae": "Tel que synchronisé",
+  "5ce0a9e744bc0d05": "Formes",
+  "561cb97be847181e": "Onshape",
+  "07666d7c51844529": "Principal",
+  "2924c027ab8ca81d": "Principal, d'Onshape",
+  "b33170f529f000d0": "Cet ordinateur",
+  "22f257d19888e1d5": "Actuel",
+  "37b39a68244cb4ed": "Actuel, de cet ordinateur",
+  "289cfba8e660964f": "Sans vos dernières modifications",
+  "3d08eca2d7d43f67": "Incomplet",
+  "419f0d628cf40808": "Branche",
+  "cd57cd90108802af": "Branche, d'Onshape",
+  "2d185cc11c991d67": "Afficher les formes",
+  "970d874e015d16d4": "Masquer les formes",
+  "e3ab2e2511c53475": "Envoi",
+  "851798a4c85015c2": "Vérification",
+  "47ec6adb824e5a49": "Inconnu",
+  "d9fb5f81e4193e31": "Non envoyé",
+  "ef196b88665d0acc": "Construction de la forme avec vos modifications",
+  "5522011431d59715": "Aucun solide à afficher",
+  "44c7316361d0f52c": "Votre brouillon ne contient aucune pièce solide, il n'y a donc pas de forme avec vos modifications.",
+  "e3322339261f2414": [
+    "Vos modifications non affichées : ",
+    ["names"],
+    " et ",
+    ["count"],
+    " de plus."
+  ],
+  "b9cbc6a994f1468b": ["Vos modifications non affichées : ", ["names"], "."],
+  "edd8f3260c329af3": "Onshape pourra peut-être quand même construire ce qui manque ici.",
+  "a0eb78605adc58d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonction ne peut pas être affichée ici"],
+        "other": [["count"], " fonctions ne peuvent pas être affichées ici"]
+      }
+    ]
+  ],
+  "6b379747af34ddfc": "Cet ordinateur ne peut pas afficher vos modifications",
+  "5d9e5761a8da788b": "Sans vos modifications",
+  "2db5e9a83c7753e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonction non affichée"],
+        "other": [["count"], " fonctions non affichées"]
+      }
+    ]
+  ],
+  "149b33fa80f1ec9b": "Sur la branche temporaire",
+  "2e1718311bb9aea9": "Non vérifié par Onshape",
+  "0774304ed5b088ed": "Tel que synchronisé",
+  "e217dbc4deaaabfe": "Formes",
+  "367a5ea266971759": "Sur cet ordinateur",
+  "6b44e6302dbc5271": "D'Onshape",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
   "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
@@ -7522,6 +7579,7 @@
     ". Appuyez sur Entrée pour l'enregistrer quand même."
   ],
   "63613a091a55e2c2": ["Faces : ", ["faces"], ", arêtes : ", ["edges"]],
+  "897fe02ebc799aa1": "Sur cet ordinateur, non vérifié par Onshape",
   "86396432ecc049a1": ["Sélection CAO, ", ["label"]],
   "57faa420cdd886d2": [["count"], " de plus non inclus"],
   "e82fc266117d7a3c": "Tracez un contour autour d'une partie du modèle.",
@@ -7529,6 +7587,7 @@
   "6062abc8cfbbfce1": "Recherche dans la zone",
   "31b63608686316e5": "Impossible de lire cette zone. Tracez-la à nouveau.",
   "238f1adf78fffe0b": "Rien ici. Tracez un contour autour d'une partie du modèle.",
+  "a00fc679fdb5331f": "Cet outil a besoin d'une forme d'Onshape. Choisissez Principal dans la rangée des formes pour l'utiliser.",
   "2119d95acf97a4ee": "Si la zone de chat vous pose une question, répondez-y d'abord. Sinon, réessayez.",
   "f4cf3266f32f703b": "Poser une question à ce sujet",
   "50379224b3ec6447": "Poser une question sur la zone entourée",
@@ -7536,6 +7595,10 @@
   "5f35021e1c9329ed": "Que faut-il changer ici ?",
   "73d3bd417103914d": "Entourer une zone pour poser une question",
   "2c6d90db4a0cd599": "Arête",
+  "c2412deb990b9f1f": "La forme affichée date peut-être d'avant vos dernières modifications.",
+  "0f566e6ac5f4978e": "Cet ordinateur ne peut pas afficher cette modification. Onshape ne l'a pas encore vérifiée.",
+  "61de1d716de36d86": "Cet ordinateur ne peut pas afficher cette fonction.",
+  "4fe6c79e85ce94cb": "Cette fonction n'a pas pu être construite sur cet ordinateur.",
   "fb467e9bb0361669": ["La nouvelle fonction n'a pas été enregistrée. ", ["reason"]],
   "fa13284ae5a66891": "Zone entourée",
   "6bcf2e97107cda93": "Arête",

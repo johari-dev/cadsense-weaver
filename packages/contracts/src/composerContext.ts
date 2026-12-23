@@ -152,6 +152,19 @@ export const CadContextRecord = Schema.Struct({
   ),
   faceIds: CadPickedIds,
   edgeIds: CadPickedIds,
+  /**
+   * Set when it was picked on this computer's own rebuild of the draft (see `CadLocalResult`). There
+   * are no face or edge ids then, because Onshape does not know them.
+   */
+  localShape: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      /** The draft had later edits when it was picked. */
+      isOlder: Schema.Boolean,
+      /** How many of the draft's features the shape does not have. */
+      missing: NonNegativeInt,
+    }),
+  ),
   /** How many picked features, faces and edges did not fit above. */
   leftOut: NonNegativeInt,
 });

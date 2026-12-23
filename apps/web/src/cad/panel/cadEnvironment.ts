@@ -34,6 +34,11 @@ export const cadEnvironment = {
     label: "environment-data:cad:batch",
     tag: CAD_WS_METHODS.subscribeBatch,
   }),
+  /** Fails with `CadNotAvailableError` where the server cannot rebuild a draft itself. */
+  localRebuild: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:local-rebuild",
+    tag: CAD_WS_METHODS.subscribeLocalRebuild,
+  }),
   draft: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:draft",
     tag: CAD_WS_METHODS.readDraft,

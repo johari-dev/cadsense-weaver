@@ -135,6 +135,40 @@ export function createCadModelStore(input: CadModelStoreInput) {
   };
 
   /**
+   * Reports the small picture of a model now and after each capture, until the returned function is
+   * called. Null unless the server has said that the picture is of this very model. Never asks the
+   * viewer for anything. The receiver closes the picture.
+   */
+  const watchTile = (
+    thread: ScopedThreadRef,
+    source: CadModelSource,
+    revision: string,
+    onTile: (tile: ImageBitmap | null) => void,
+  ) => {
+    const key = stillKey(thread, source);
+    const isAnswered = () => known.get(key)?.version === versionOf(source, revision);
+    let latest: symbol | null = null;
+    const report = async () => {
+      const turn = (latest = Symbol());
+      if (!isAnswered() && (await stills.getTile(key)) !== null) {
+        // Without an answer there is no picture, and the next capture brings one.
+        await ask(thread, source, revision).catch(() => {});
+      }
+      const last = await stills.getTile(key);
+      const isCurrent = isAnswered() && last !== null && last.modelId === known.get(key)?.modelId;
+      const tile = isCurrent ? await createImageBitmap(last.tile).catch(() => null) : null;
+      if (turn === latest) onTile(tile);
+      else tile?.close();
+    };
+    const stopWatching = stills.watch(key, () => void report());
+    void report();
+    return () => {
+      latest = null;
+      stopWatching();
+    };
+  };
+
+  /**
    * Shows a thread's models in `host`, which must be positioned, until `close`. A thread can be open
    * only once at a time, because its still is one element.
    */
@@ -335,5 +369,5 @@ export function createCadModelStore(input: CadModelStoreInput) {
   /** Creates the viewer before it is needed, because its first picture has to wait for its setup. */
   const warmUp = async () => void (await getViewer());
 
-  return { warmUp, prepare, open };
+  return { warmUp, prepare, watchTile, open };
 }

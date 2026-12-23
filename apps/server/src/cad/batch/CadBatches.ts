@@ -65,6 +65,7 @@ import {
   needsNodeIds,
   orderAfter,
   planSteps,
+  restsOnIds,
   sameFeaturesButForIds,
   toSend,
 } from "./featureDiff.ts";
@@ -1108,7 +1109,14 @@ const make = Effect.gen(function* () {
     const planned = stepsOf(job.saved, baseFeatures);
     // A copy synced without ids cannot tell a missing pick from one it simply left out. And a sync
     // that finds only new node ids keeps the old ones, which some updates are checked against.
+    const touched = new Set(
+      planned.steps.flatMap((step) => {
+        if (step._tag === "add") return [];
+        return [step._tag === "update" ? step.to.featureId : step.featureId];
+      }),
+    );
     const isUnsure =
+      baseFeatures.some((one) => touched.has(one.featureId) && restsOnIds(one)) ||
       planned.unreadable.length > 0 ||
       (planned.hasMissingPick && lacksIds(baseFeatures)) ||
       planned.steps.some(needsNodeIds);

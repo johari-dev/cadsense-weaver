@@ -1,4 +1,9 @@
-import { type CadContextRecord, type CadDraft, OnshapeFeatureId } from "@t3tools/contracts";
+import {
+  type CadContextRecord,
+  type CadDraft,
+  type CadLocalResult,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -6,6 +11,7 @@ import {
 
 import { randomUUID } from "~/lib/utils";
 
+import { missingFeatures } from "../panel/cadStage";
 import type { CadEditFound } from "./cadEditing";
 
 /** The most a record holds, from its schema in contracts. */
@@ -22,11 +28,17 @@ export interface CadSelected {
   readonly featureIds: ReadonlyArray<string>;
 }
 
-/** The chat's record of a selection. It is the only way an agent learns what the user pointed at. */
+/**
+ * The chat's record of a selection. It is the only way an agent learns what the user pointed at.
+ * `local` is this computer's rebuild when that is on screen. Onshape does not know its faces and
+ * edges, so their ids are left out and the record says which shape it was.
+ */
 export function cadContextRecord(
-  { label, found, featureIds }: CadSelected,
+  { label, found: picked, featureIds }: CadSelected,
   draft: CadDraft,
+  local: CadLocalResult | null,
 ): CadContextRecord {
+  const found = local === null ? picked : [];
   const wanted = new Set(featureIds);
   // The draft's own name and order first. A feature it deletes still made faces on the old model.
   const known = [...draft.workingFeatures, ...draft.baseFeatures].filter(({ featureId }) =>
@@ -60,6 +72,15 @@ export function cadContextRecord(
     })),
     faceIds: kept.faceIds,
     edgeIds: kept.edgeIds,
+    ...(local !== null && picked.length > 0
+      ? {
+          localShape: {
+            draftRevision: local.draftRevision,
+            isOlder: local.draftRevision < draft.revision,
+            missing: missingFeatures(local).length,
+          },
+        }
+      : {}),
     leftOut:
       features.length -
       kept.features.length +
