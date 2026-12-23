@@ -146,5 +146,5 @@ const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>) => {
     indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
     faceEnds: ends(6),
   };
-  return writeModelFile([body], new Map(), { partColors: {}, faceFeatureIds: {} });
+  return writeModelFile([body], new Map(), { partColors: {}, solidParts: {}, faceFeatureIds: {} });
 };

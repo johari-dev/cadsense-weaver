@@ -142,6 +142,8 @@ function transformOf(
 /** What the geometry does not say, by part id and by face id. */
 export interface ModelDetails {
   readonly partColors: Readonly<Record<string, CadColor>>;
+  /** Whether each part is a solid and not a surface. Unknown parts are left out. */
+  readonly solidParts: Readonly<Record<string, boolean>>;
   readonly faceFeatureIds: Readonly<Record<string, ReadonlyArray<OnshapeFeatureId>>>;
 }
 
@@ -149,7 +151,7 @@ export interface ModelDetails {
 export function writeModelFile(
   bodies: ReadonlyArray<TessellatedBody>,
   edges: ReadonlyMap<string, TessellatedEdges>,
-  { partColors, faceFeatureIds }: ModelDetails,
+  { partColors, solidParts, faceFeatureIds }: ModelDetails,
 ): Uint8Array {
   const parts: Array<CadPart> = [];
   const meshes: Array<SharedMesh> = [];
@@ -183,12 +185,14 @@ export function writeModelFile(
       : bodyEdges.ids;
 
     const { color, isPainted } = colorsOf(body, partColors[body.id]);
+    const isSolid = solidParts[body.id];
     parts.push({
       partId: body.id,
       name: body.name,
       mesh: shared.mesh,
       transform: transformOf(shared.center, match?.placement ?? UNMOVED),
       color,
+      ...(isSolid !== undefined && { isSolid }),
       faceColors: faces.flatMap((entry, face) =>
         isPainted(entry.color) ? [{ face, color: entry.color }] : [],
       ),

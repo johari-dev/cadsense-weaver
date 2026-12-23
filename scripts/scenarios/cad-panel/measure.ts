@@ -218,7 +218,9 @@ try {
   const hash = (value: string | Uint8Array) =>
     NodeCrypto.createHash("sha256").update(value).digest("hex");
   const { bodies, edges } = robotBodies();
-  const robot = addCopies(writeModelFile(bodies, edges, { partColors: {}, faceFeatureIds: {} }));
+  const robot = addCopies(
+    writeModelFile(bodies, edges, { partColors: {}, solidParts: {}, faceFeatureIds: {} }),
+  );
   const models = NodePath.join(home.data, "userdata/cad-models");
   for (const [index, title] of ["Robot one", "Robot two"].entries()) {
     // Padding makes it another file, as another thread's model would be.

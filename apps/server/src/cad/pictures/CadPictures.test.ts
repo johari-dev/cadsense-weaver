@@ -92,7 +92,7 @@ const trianglesFile = () =>
         { ids: [`${id}E`], points: [...corners, corners[0]!].flat(), ends: [4] },
       ]),
     ),
-    { partColors: {}, faceFeatureIds: {} },
+    { partColors: {}, solidParts: {}, faceFeatureIds: {} },
   );
 
 function modelOf(raw: ReturnType<typeof syntheticTessellation>, folder: string) {
@@ -105,6 +105,7 @@ function modelOf(raw: ReturnType<typeof syntheticTessellation>, folder: string) 
   const green = raw.faces.bodies.find(({ id }) => id === "G");
   return writeModelFile(readFaces(faces), readEdges(edges), {
     partColors: {},
+    solidParts: {},
     faceFeatureIds: Object.fromEntries(
       (green?.faces ?? []).map(({ id }) => [id, [OnshapeFeatureId.make("F1")]]),
     ),
@@ -120,7 +121,11 @@ const world = Effect.fn("world")(function* ({
   const modelFile = (id: string) => cadModelPath(path, config.stateDir, id);
   NodeFS.mkdirSync(NodePath.dirname(modelFile(MODEL)), { recursive: true });
   const { bodies, edges } = robotBodies(3);
-  const file = writeModelFile(bodies, edges, { partColors: {}, faceFeatureIds: {} });
+  const file = writeModelFile(bodies, edges, {
+    partColors: {},
+    solidParts: {},
+    faceFeatureIds: {},
+  });
   NodeFS.writeFileSync(modelFile(MODEL), file);
   NodeFS.writeFileSync(modelFile(DAMAGED), file.subarray(0, 5_000));
   NodeFS.writeFileSync(modelFile(PLATES), modelOf(SIDE_BY_SIDE, config.stateDir));
