@@ -5,6 +5,7 @@ import {
   type CadBatchInput,
   type CadModelSource,
   type CadReadModelInput,
+  type OnshapeFeatureId,
   type OnshapeMicroversionId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -27,6 +28,8 @@ export class CadModels extends Context.Service<
       readonly microversionId: OnshapeMicroversionId;
       readonly faces: unknown;
       readonly edges: unknown;
+      /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
+      readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
     }) => Effect.Effect<CadModelFile, CadLocalError>;
     /** Drops a merged or discarded batch's model. Does nothing when it has none. */
     readonly dropBatch: (input: CadBatchInput) => Effect.Effect<void, CadLocalError>;

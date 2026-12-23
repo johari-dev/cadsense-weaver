@@ -71,6 +71,29 @@ describe("CAD contracts", () => {
     expect(accepts({ route: "read", method: "DELETE" })).toBe(false);
   });
 
+  it("lets the read route POST only to evaluate FeatureScript", () => {
+    const id = accountId;
+    const studio = `/partstudios/d/${id}/w/${id}/e/${id}`;
+    const accepts = (path: string, method = "POST") =>
+      Exit.isSuccess(decodeCall({ route: "read", method, path, body: { script: "" } }));
+
+    expect(accepts(`${studio}/featurescript`)).toBe(true);
+    expect(accepts(`/partstudios/d/${id}/m/${id}/e/${id}/featurescript`)).toBe(true);
+    for (const path of [
+      `${studio}/features`,
+      `${studio}/features/updates`,
+      `${studio}/featurescript/x`,
+      `${studio}/featurescript\n`,
+      `${studio}/features/../featurescript`,
+      `/x${studio}/featurescript`,
+      `/partstudios/d/${id}/x/${id}/e/${id}/featurescript`,
+      `/documents/${id}/workspaces/${id}/merge`,
+    ]) {
+      expect(accepts(path), path).toBe(false);
+    }
+    expect(accepts(`${studio}/featurescript`, "DELETE")).toBe(false);
+  });
+
   it("only accepts paths below the API root", () => {
     const accepts = (path: string) =>
       Exit.isSuccess(decodeCall({ route: "read", method: "GET", path }));

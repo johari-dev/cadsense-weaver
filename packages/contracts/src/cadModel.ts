@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatchId } from "./cadBatch.ts";
-import { OnshapeMicroversionId } from "./cadDocument.ts";
+import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
 const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 const Bounds = Schema.Struct({ min: Vector3, max: Vector3 });
@@ -48,6 +48,11 @@ export const CadPart = Schema.Struct({
    */
   faceIds: Schema.Array(Schema.String),
   edgeIds: Schema.Array(Schema.String),
+  /**
+   * For each face in `faceIds` order, the features that made it, earliest first; empty when unknown.
+   * Made, not last changed: a fillet or cut claims only its new faces, and a copy names its pattern.
+   */
+  faceFeatureIds: Schema.Array(Schema.Array(OnshapeFeatureId)),
 });
 export type CadPart = typeof CadPart.Type;
 
