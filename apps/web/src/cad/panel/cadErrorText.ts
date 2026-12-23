@@ -64,6 +64,8 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
       return resolve(
         msg("Onshape has changed and this app does not support it yet. Update the app."),
       );
+    case "OnshapeTooLargeError":
+      return resolve(msg("This Part Studio is too large for Weaver to load."));
     case "OnshapeUnavailableError":
       return resolve(msg("Weaver could not reach Onshape. Check your connection."));
   }

@@ -3914,6 +3914,7 @@
   "041b87d934c17361": "Onshape 正在限制请求。请稍后再试。",
   "4576155d41be55a0": ["Onshape 正在限制请求。请在 ", ["minutes"], " 分钟后重试。"],
   "09095266e0bbf81e": "Onshape 已有变化，此应用尚不支持。请更新应用。",
+  "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver 无法连接 Onshape。请检查网络连接。",
   "0f6d03b1323bca27": "出了点问题。请重试。",
   "4f612bf1873cfdc6": "正在重试…",
