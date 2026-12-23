@@ -2,6 +2,7 @@ import type { Entity } from "../geometry/Model.ts";
 import { distance } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  commonOf,
   curveKind,
   subShapes,
   xyz,
@@ -149,11 +150,7 @@ function clash(call: BuiltinCall, oc: Oc, tool: Entity, target: Entity): string 
   // `outer` is a solid; `other` is the other side, of any dimension.
   const [outer, other] = toolDimension === 3 ? [tool, target] : [target, tool];
   const otherDimension = dimension(other);
-  const common = new oc.BRepAlgoAPI_Common(
-    outer.shape,
-    other.shape,
-    new oc.Message_ProgressRange(),
-  );
+  const common = commonOf(oc, outer.shape, other.shape);
   if (common.HasErrors())
     return call.unsupported("evCollision couldn't intersect these bodies locally.");
   const inside = measure(call, oc, common.Shape(), otherDimension);

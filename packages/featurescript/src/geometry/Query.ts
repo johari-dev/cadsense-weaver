@@ -19,6 +19,8 @@ import {
   type GeometryState,
 } from "./Model.ts";
 import {
+  commonOf,
+  runOn,
   curveKind,
   planeFacing,
   shapeKind,
@@ -152,7 +154,7 @@ export function insideOther(oc: Oc, a: Shape, b: Shape, apart: number): Vec3 | n
       return new oc.gp_Pnt(x, y, z);
     };
     const line = new oc.BRepBuilderAPI_MakeEdge(off(length), off(2 * length)).Edge();
-    const common = new oc.BRepAlgoAPI_Common(line, solid, new oc.Message_ProgressRange());
+    const common = commonOf(oc, line, solid);
     const within = new oc.GProp_GProps();
     oc.BRepGProp.LinearProperties(common.Shape(), within, false, false);
     if (within.Mass() > length / 2) return p;
@@ -2333,7 +2335,7 @@ function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Enti
       regions.slice(1).map((region) => region.shape),
     ),
   );
-  fuse.Build(new oc.Message_ProgressRange());
+  runOn(oc, fuse);
   const unified = new oc.ShapeUpgrade_UnifySameDomain(fuse.Shape(), true, true, false);
   unified.Build();
   const boundary = new oc.TopoDS_Compound();

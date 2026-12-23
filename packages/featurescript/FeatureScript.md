@@ -54,6 +54,13 @@ the wrong one. Resolved so far: default and construction planes, sketch regions,
 sides, caps, edges and corners, boolean copies, merges, split pieces and new edges, the faces and
 edges fillets and chamfers leave, and pattern copies.
 
+A list that's edited over and over goes through one studio, `runtime.partStudio()`: its `rebuild`
+keeps every feature before the first changed one from the last time (`replay/PartStudio.ts`). That
+only works because no operation changes a shape it was given, so run booleans through `runOn`,
+`commonOf` or `sectionOf` (`geometry/occt.ts`). A process that rebuilds for hours has to be replaced
+now and then: OpenCascade's memory (`runtime.memoryBytes()`) grows by about 1 MB per feature run and
+isn't given back.
+
 While replaying (`ModelContext.exact`), what isn't known to match Onshape stops the feature, where a
 custom feature's preview takes the likeliest answer: a round edge's axis whose direction no recorded
 rule covers (`axisSense.ts`; it decides which way a pattern turns), a solid's straight edge as an axis

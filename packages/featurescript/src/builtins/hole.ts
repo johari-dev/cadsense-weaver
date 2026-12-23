@@ -9,6 +9,8 @@ import {
 import { distance } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  commonOf,
+  runOn,
   fromList,
   ShapeSet,
   subShapes,
@@ -145,7 +147,7 @@ function passages(oc: Oc, body: Shape, axis: Axis, radius: number, reach: number
     radius,
     2 * reach,
   ).Shape();
-  const common = new oc.BRepAlgoAPI_Common(local, cylinder, new oc.Message_ProgressRange());
+  const common = commonOf(oc, local, cylinder);
   if (common.HasErrors()) return [];
   const found: Passage[] = [];
   for (const piece of subShapes(oc, common.Shape(), "SOLID")) {
@@ -657,7 +659,7 @@ export const HOLE_BUILTINS = {
         tools.map(({ tool }) => tool.solid),
       ),
     );
-    cut.Build(new oc.Message_ProgressRange());
+    runOn(oc, cut);
     if (cut.HasErrors()) return regenError(call, "HOLE_CUT_FAIL");
     const history = historyOf(oc, cut);
     const solids = subShapes(oc, cut.Shape(), "SOLID").map((solid) =>

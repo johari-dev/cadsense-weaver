@@ -1,6 +1,6 @@
 import type { Entity } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
-import { subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import { sectionOf, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { BuiltinImpl } from "../runtime/Interpreter.ts";
 import { FsMap, untag } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
@@ -25,7 +25,7 @@ function closest(oc: Oc, point: Vec3, shape: Shape) {
 
 /** Where a ray meets one face: points on the line within OpenCascade's tolerance, by section. */
 function hits(oc: Oc, face: Shape, ray: Shape): Vec3[] {
-  const section = new oc.BRepAlgoAPI_Section(face, ray, true);
+  const section = sectionOf(oc, face, ray);
   if (section.HasErrors()) return [];
   return subShapes(oc, section.Shape(), "VERTEX").map((vertex) =>
     xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))),

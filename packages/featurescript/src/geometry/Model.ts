@@ -173,6 +173,15 @@ export function historyOf(
 }
 
 /**
+ * A copy of `shape`, without its mesh, for a kernel call that changes the shape it's given: earlier
+ * states of the geometry share that one.
+ */
+export function copyOf(oc: Oc, shape: Shape): { shape: Shape; history: History } {
+  const copy = new oc.BRepBuilderAPI_Transform(shape, new oc.gp_Trsf(), true, false);
+  return { shape: copy.Shape(), history: historyOf(oc, copy) };
+}
+
+/**
  * The faces, edges and vertices Onshape would report for `shape`: no seam edges, and no vertices that
  * only sit on closed edges (a full circle has none in Parasolid). A seam is an edge closed on the one
  * face that uses it; where a cut left another face on it too (a half-lap across a pin's seam),

@@ -420,6 +420,8 @@ export interface ReplayFeature {
   readonly name: string;
   readonly featureType: string;
   readonly unreplayable: string | null;
+  /** Its function in the module: everything of the feature that decides what it makes. */
+  readonly source: string;
 }
 
 /**
@@ -434,42 +436,50 @@ export function featureListModule(
   isEnum: (name: string) => boolean,
   references: SketchReferences = new Map(),
 ): { readonly source: string; readonly features: readonly ReplayFeature[] } {
-  const functions: string[] = [];
   const current = (parameters: readonly ParameterJson[]) =>
     parameters.filter(
       (parameter) => kindOf(parameter) !== "ParameterEnum" || isEnum(parameter.enumName ?? ""),
     );
-  const features = list.features
-    .filter((feature) => !feature.suppressed)
-    .map((feature): ReplayFeature => {
-      const { featureId, name, featureType } = feature;
-      const written = (body: string) =>
-        `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
-      let body: string;
-      let problem: string | null = null;
-      try {
-        if (feature.namespace) unreplayable("A custom feature from another document");
-        const run = (one: FeatureJson): string =>
-          [
-            ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
-            kindOf(one) === "Sketch"
-              ? sketchBody(one, references)
-              : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId)});`,
-          ].join("\n    ");
-        body = run(feature);
-        // A syntax error stops this feature; in the module it would stop them all.
-        const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
-        if (diagnostics.length) unreplayable("An input written this way");
-      } catch (error) {
-        if (!(error instanceof UnreplayableError)) throw error;
-        problem = error.message;
-        body = `throw ${literal(problem)};`;
-      }
-      functions.push(written(body));
-      return { featureId, name, featureType, unreplayable: problem };
-    });
+  const running = list.features.filter((feature) => !feature.suppressed);
+  const named = new Map<string, number>();
+  for (const { featureId } of running)
+    named.set(functionName(featureId), (named.get(functionName(featureId)) ?? 0) + 1);
+  const features = running.map((feature): ReplayFeature => {
+    const { featureId, name, featureType } = feature;
+    const written = (body: string) =>
+      `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
+    let body: string;
+    let problem: string | null = null;
+    try {
+      if (feature.namespace) unreplayable("A custom feature from another document");
+      // Neither function could be called, and which one others mean isn't certain.
+      if (named.get(functionName(featureId))! > 1)
+        unreplayable(`An id two features have (${literal(featureId)})`);
+      const run = (one: FeatureJson): string =>
+        [
+          ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
+          kindOf(one) === "Sketch"
+            ? sketchBody(one, references)
+            : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId)});`,
+        ].join("\n    ");
+      body = run(feature);
+      // A syntax error stops this feature; in the module it would stop them all.
+      const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
+      if (diagnostics.length) unreplayable("An input written this way");
+    } catch (error) {
+      if (!(error instanceof UnreplayableError)) throw error;
+      problem = error.message;
+      body = `throw ${literal(problem)};`;
+    }
+    // One function for both of two features with one id, which stops either.
+    const again = running.findIndex(
+      (one) => functionName(one.featureId) === functionName(featureId),
+    );
+    const source = running[again] === feature ? written(body) : "";
+    return { featureId, name, featureType, unreplayable: problem, source };
+  });
   return {
-    source: `${HEADER}${functions.join("\n\n")}\n`,
+    source: `${HEADER}${features.map((feature) => feature.source).join("\n\n")}\n`,
     features,
   };
 }
