@@ -56,13 +56,15 @@ import {
   countMoves,
   diffFeatures,
   findMismatch,
+  findsSomethingElse,
   findUnstored,
   holdsPlan,
   insertionIndex,
   lacksIds,
   lostPicks,
+  mayBeIgnored,
+  mayUndo,
   planBar,
-  needsNodeIds,
   orderAfter,
   planSteps,
   restsOnIds,
@@ -509,6 +511,48 @@ const withFirstCauses = (
   return problems
     .map((problem) => ({ ...problem, causedBy: causes.get(problem.featureId) ?? null }))
     .toSorted((left, right) => rank(left) - rank(right));
+};
+
+/** What only a person can judge, said before they merge. */
+const findDoubts = (
+  saved: SavedBatch,
+  start: Features,
+  now: Features,
+): ReadonlyArray<CadFeatureProblem> => {
+  const { batch, baseFeatures, answers = {} } = saved;
+  const before = new Map(start.map((feature) => [feature.featureId, feature]));
+  const synced = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
+  const doubt = (feature: OnshapeFeature, operationIndex: number | null, reason: string) => {
+    const { featureId, name, featureType } = feature;
+    const problem = { featureId, name, featureType, operationIndex, reason };
+    return { ...problem, status: "WARNING", parameterId: null, brokenBefore: false } as const;
+  };
+  const isMainUnread = lacksIds(start);
+  const written = appliedSteps(saved, start).flatMap((step) => {
+    if (step._tag === "add") return [];
+    const to = step._tag === "update" ? step.to : null;
+    const featureId = step._tag === "update" ? step.to.featureId : step.featureId;
+    const [base, main, answer] = [synced.get(featureId), before.get(featureId), answers[featureId]];
+    if (base === undefined || main === undefined) return [];
+    const isIgnored = step._tag === "update" && answer !== undefined && mayBeIgnored(step, answer);
+    const reasons = [
+      ...(isIgnored ? ["Onshape may not have taken this change."] : []),
+      ...(mayUndo(base, main, to, isMainUnread)
+        ? ["Someone may have changed what this was attached to."]
+        : []),
+    ];
+    return reasons.length === 0
+      ? []
+      : [doubt(answer ?? main, step.operationIndex, reasons.join(" "))];
+  });
+  const touched = new Set([...Object.keys(answers), ...Object.values(batch.featureIds)]);
+  const leftAlone = now.flatMap((feature) => {
+    const old = touched.has(feature.featureId) ? undefined : before.get(feature.featureId);
+    return old !== undefined && findsSomethingElse(old, feature)
+      ? [doubt(feature, null, "What it is attached to may have changed.")]
+      : [];
+  });
+  return [...written, ...leftAlone];
 };
 
 const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
@@ -1073,7 +1117,6 @@ const make = Effect.gen(function* () {
     job: Job,
     branchId: OnshapeWorkspaceId,
     start: Features,
-
     alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
   ) {
     yield* job.setState({ _tag: "checking" });
@@ -1092,10 +1135,22 @@ const make = Effect.gen(function* () {
     if (problems.some(blocks)) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
+    // One entry for each feature. The doubt is what is new, so it leads.
+    const others = new Map(problems.map((problem) => [problem.featureId, problem]));
+    const doubts = findDoubts(saved, start, now.features).map((doubt) => {
+      const other = others.get(doubt.featureId);
+      if (other === undefined) return doubt;
+      others.delete(doubt.featureId);
+      const also = other.brokenBefore
+        ? "It already had a problem before."
+        : "Onshape also warns about it, without a reason.";
+      return { ...doubt, reason: `${doubt.reason} ${also}` };
+    });
+    const warnings = [...doubts, ...others.values()];
     yield* saveShape(job, branchId, microversionId);
     yield* job.set({
-      ...withState(job.saved, { _tag: "ready-to-merge", problems }),
-      checked: { microversionId, features: now.features, problems },
+      ...withState(job.saved, { _tag: "ready-to-merge", problems: warnings }),
+      checked: { microversionId, features: now.features, problems: warnings },
     });
   });
 
@@ -1107,8 +1162,7 @@ const make = Effect.gen(function* () {
     const { batch, baseFeatures } = job.saved;
     const isMainAsSynced = batch.checkedAgainst === batch.plan.source.microversionId;
     const planned = stepsOf(job.saved, baseFeatures);
-    // A copy synced without ids cannot tell a missing pick from one it simply left out. And a sync
-    // that finds only new node ids keeps the old ones, which some updates are checked against.
+    // A copy synced without ids cannot tell a missing pick from one it simply left out.
     const touched = new Set(
       planned.steps.flatMap((step) => {
         if (step._tag === "add") return [];
@@ -1118,8 +1172,7 @@ const make = Effect.gen(function* () {
     const isUnsure =
       baseFeatures.some((one) => touched.has(one.featureId) && restsOnIds(one)) ||
       planned.unreadable.length > 0 ||
-      (planned.hasMissingPick && lacksIds(baseFeatures)) ||
-      planned.steps.some(needsNodeIds);
+      (planned.hasMissingPick && lacksIds(baseFeatures));
     if (isMainAsSynced && !isUnsure) {
       yield* job.set({ ...job.saved, start: baseFeatures });
       return baseFeatures;
@@ -1173,7 +1226,9 @@ const make = Effect.gen(function* () {
     if (conflicts.length > 0) return yield* job.setState({ _tag: "conflicted", conflicts });
     if (hasMissingPick) return yield* stopped("pick-missing");
     if (unreadable.length > 0) {
-      yield* job.set({ ...job.saved, start: null });
+      // Steps are only on the branch when an older version of Weaver accepted this list.
+      const isOnBranch = job.saved.landedSteps > 0;
+      yield* job.set(isOnBranch ? startedOver(job.saved) : { ...job.saved, start: null });
       return yield* stopped("picks-unreadable");
     }
 

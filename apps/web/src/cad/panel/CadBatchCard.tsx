@@ -282,8 +282,10 @@ function ProblemReason({
   return (
     <>
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
-      {/* On main it may as well be what someone else saved. */}
-      {problem.operationIndex === null && !merged ? (
+      {/* On main it may as well be what someone else saved. Weaver's own warnings say what they know. */}
+      {problem.operationIndex === null &&
+      !merged &&
+      (problem.status !== "WARNING" || problem.reason === null) ? (
         <T>Another change in the draft caused it.</T>
       ) : null}
     </>
