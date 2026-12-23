@@ -17,6 +17,7 @@ import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { setAppearanceMode } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { draftOf, installFakeCad, MOVED, SYNCED } from "../../../test/fakeCad";
@@ -34,7 +35,7 @@ import blockUrl from "./fixtures/block.cadm?url";
 
 // Failures these guard against: the panel is told a model is live while another is on screen, so it
 // labels and measures the wrong one; a thread's text appears without its model's picture, or with
-// another thread's.
+// another thread's; the view stands out from the panel, in the theme it was opened in or another.
 
 type Color = "red" | "green" | "blue";
 const PAINT = { red: [230, 20, 20, 255], green: [20, 200, 20, 255], blue: [20, 40, 230, 255] };
@@ -101,7 +102,7 @@ const SLOW = { timeout: 20_000 };
 
 const socket = installFakeSocket();
 // One world for the whole file: the app keeps its connection and caches between tests.
-const THREADS = ["cad-live", "cad-first", "cad-second", "cad-again"].map((name) =>
+const THREADS = ["cad-live", "cad-first", "cad-second", "cad-again", "cad-themes"].map((name) =>
   threadWithHistory(name, 1),
 );
 
@@ -238,4 +239,85 @@ it("shows the model once the server is back when the panel opened without it", a
   await vi.waitFor(() => expect(phases.at(-1)).toBe("live"), SLOW);
   expect(phases).not.toContain("failed");
   expect(seen()).toBe("green");
+});
+
+/** The colors a person sees across the CAD panel, above the model's shadow, and its own background. */
+async function acrossPanel() {
+  const panel = document.querySelector<HTMLElement>(`section[aria-label^="CAD"]`)!;
+  const { base64 } = await page.screenshot({ element: panel, base64: true });
+  const picture = await createImageBitmap(
+    await (await fetch(`data:image/png;base64,${base64}`)).blob(),
+  );
+  const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+  context.fillStyle = getComputedStyle(panel).backgroundColor;
+  context.fillRect(0, 0, 1, 1);
+  const background = context.getImageData(0, 0, 1, 1).data.join();
+  context.drawImage(picture, 0, 0);
+  const { data } = context.getImageData(0, Math.round(picture.height * 0.35), picture.width, 1);
+  const row = Array.from({ length: picture.width }, (_, x) => data.slice(x * 4, x * 4 + 4));
+  return { background, row };
+}
+
+/** Everything left of the model must be the panel's own color, up to the model's edge. */
+async function expectBlended() {
+  const { background, row } = await acrossPanel();
+  const edge = row.findIndex((color) => color.join() !== background);
+  const [red, green] = row[Math.round(row.length / 2)]!;
+  expect(red! - green!).toBeGreaterThan(60);
+  expect(edge).toBeGreaterThan(10);
+  // Where the panel's color ends, the red block starts, with nothing in between.
+  const [firstRed, firstGreen] = row[edge + 4]!;
+  expect(firstRed! - firstGreen!).toBeGreaterThan(60);
+  return background;
+}
+
+it("shows the panel itself around the model, live or still, also after the theme changes", async () => {
+  await using app = await openApp("cad-themes");
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => void setAppearanceMode("dark"));
+  const phases: Array<CadModelPhase> = [];
+  using _slot = listen(({ threadRef }, phase) => {
+    if (threadRef.threadId === "cad-themes") phases.push(phase);
+  });
+  const thread = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("cad-themes"));
+  // With its border, an even width inside. The still is centered, so an odd one puts it half a pixel off.
+  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(thread)}`, "541");
+  const before = await savedStills();
+  app.models.set("cad-themes", "red").set("cad-second", "blue");
+  await act(() => void setAppearanceMode("dark"));
+  await app.show();
+  await vi.waitFor(() => expect(phases.at(-1)).toBe("live"), SLOW);
+  await vi.waitFor(async () => expect(await savedStills()).toBeGreaterThan(before), SLOW);
+  const dark = await expectBlended();
+  await act(() => void setAppearanceMode("light"));
+  const light = await expectBlended();
+  expect(light).not.toBe(dark);
+
+  // Another panel takes the only viewer, as a popped-out thread does, and leaves this one its still.
+  const live = await acrossPanel();
+  const container = document.createElement("div");
+  container.style.cssText = "position:fixed;left:0;bottom:0;width:120px;height:120px";
+  document.body.append(container);
+  const other = (
+    <CadModelView
+      threadRef={scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("cad-second"))}
+      visible
+      source={{ _tag: "synced" }}
+      revision={SYNCED}
+    >
+      {() => null}
+    </CadModelView>
+  );
+  stack.use(await render(other, { container, router: false }));
+  await vi.waitFor(() => expect(phases.at(-1)).toBe("still"), SLOW);
+  const still = await acrossPanel();
+  // One picture takes the place of the other without a visible change.
+  const difference = still.row.map((color, x) =>
+    Math.max(...color.map((channel, i) => Math.abs(channel - live.row[x]![i]!))),
+  );
+  expect(Math.max(...difference)).toBeLessThanOrEqual(2);
+  expect(await expectBlended()).toBe(light);
+  await act(() => void setAppearanceMode("dark"));
+  expect(await expectBlended()).toBe(dark);
+  expect(phases.at(-1)).toBe("still");
 });
