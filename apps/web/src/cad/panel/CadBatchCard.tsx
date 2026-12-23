@@ -328,18 +328,34 @@ function DiscardButton(props: {
 const hasNewerChanges = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.revision !== batch.plan.draftRevision;
 
-/** A batch is fixed when the user applies, while the draft stays open to an agent and to other windows. */
-function LaterEdits({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
-  return hasNewerChanges(batch, draft) ? (
+const NewerChanges = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
+  hasNewerChanges(batch, draft) ? (
     <p className="text-warning-foreground">
       <T>Your draft has newer changes that are not part of this.</T>
     </p>
+  ) : null;
+
+/** A batch is fixed when the user applies, while an agent or another window can still edit the draft. */
+const LaterEdits = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
+  hasNewerChanges(batch, draft) ? (
+    <NewerChanges batch={batch} draft={draft} />
   ) : (
     <p>
       <T>Edits made to the draft now will not be part of this.</T>
     </p>
   );
-}
+
+/** Also what the user sees when a merge starts the check over, because someone saved to main. */
+const BuiltOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
+  batch.checkedAgainst === null ||
+  batch.checkedAgainst === batch.plan.source.microversionId ? null : (
+    <p className="text-foreground">
+      <T>
+        Onshape has changed since you last synced, so your changes were put on its current version.
+        Look it over before you merge.
+      </T>
+    </p>
+  );
 
 const NewerLeftOut = () => (
   <T>
@@ -545,6 +561,7 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <MainUnchanged /> <T>You can discard these changes when this finishes.</T>
           </p>
+          <BuiltOnNewerMain batch={batch} />
           <ApplySteps batch={batch} />
           <LaterEdits batch={batch} draft={draft} />
           {notices}
@@ -608,6 +625,7 @@ export function CadBatchCard(props: BatchCardProps) {
             )}{" "}
             <T>Merging updates your main workspace.</T>
           </p>
+          <BuiltOnNewerMain batch={batch} />
           <ProblemList problems={state.problems} />
           {hasNewerChanges(batch, draft) ? (
             <p className="text-warning-foreground">
@@ -625,7 +643,7 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>This cannot be cancelled.</T>
           </p>
-          <LaterEdits batch={batch} draft={draft} />
+          <NewerChanges batch={batch} draft={draft} />
           {notices}
         </Card>
       );
@@ -717,7 +735,7 @@ export function CadBatchCard(props: BatchCardProps) {
               else.
             </T>
           </p>
-          <LaterEdits batch={batch} draft={draft} />
+          <NewerChanges batch={batch} draft={draft} />
           {notices}
         </Card>
       ) : (

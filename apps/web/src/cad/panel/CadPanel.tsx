@@ -356,7 +356,7 @@ function OpenedPartStudio(props: {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value.workingFeatures : null;
           }}
-          readOnly={batch !== null && locksDraft(batch, draft)}
+          readOnly={batch !== null && (actions.pending === "merge" || locksDraft(batch, draft))}
           toolbar={batch === null && !isLoading(phase)}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
@@ -570,7 +570,7 @@ function VersionSwitch(props: {
         role="status"
         className={shown === "batch" ? "text-warning-foreground" : "text-muted-foreground"}
       >
-        {shown === "batch" ? <T>Not merged yet</T> : <T>Without your changes</T>}
+        {shown === "batch" ? <T>Not merged yet</T> : <T>As last synced</T>}
       </span>
     </div>
   );

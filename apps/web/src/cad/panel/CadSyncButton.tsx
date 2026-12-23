@@ -77,7 +77,7 @@ export function CadSyncButton(props: {
               ? gt`Replace your draft with what is in Onshape?`
               : editedSinceMerge
                 ? gt`Drop your newer changes and sync?`
-                : asked.count === 0
+                : asked.count === 0 || merged
                   ? gt`Drop your edits and sync?`
                   : gt`${plural(
                       { count: asked.count },
@@ -92,7 +92,9 @@ export function CadSyncButton(props: {
               ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
               : editedSinceMerge
                 ? gt`The merged changes are safe in Onshape. Everything you or an agent changed in the draft since you applied is lost.`
-                : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
+                : merged
+                  ? gt`The merged changes are safe in Onshape.`
+                  : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
             ...(merged?.mixed && editedSinceMerge
               ? [gt`Changes made to the draft since you applied are lost too.`]
               : []),

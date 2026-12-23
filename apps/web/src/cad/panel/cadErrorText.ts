@@ -55,7 +55,7 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
       return error.retryAfterSeconds === undefined
         ? resolve(msg("Onshape is limiting requests. Try again later."))
         : resolve(
-            msg`Onshape is limiting requests. Try again in ${{ minutes: Math.ceil(error.retryAfterSeconds / 60) }} min.`,
+            msg`Onshape is limiting requests. Try again in ${{ minutes: Math.max(1, Math.ceil(error.retryAfterSeconds / 60)) }} min.`,
           );
     case "OnshapeVersionMismatchError":
       return resolve(

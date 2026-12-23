@@ -220,6 +220,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Merge 3 changes",
     },
     {
+      name: "ready-on-newer-main",
+      show: during({ _tag: "ready-to-merge", problems: [] }, { checkedAgainst: MOVED }),
+      says: "your changes were put on its current version.",
+      next: "Merge 3 changes",
+    },
+    {
       name: "ready-with-warning",
       show: during({
         _tag: "ready-to-merge",
@@ -721,6 +727,7 @@ it("does not call a merge failed when only its answer was lost", async () => {
   await button("Merge 3 changes").click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Merge 3 changes" }).click();
   await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
   await act(() => socket.drop());
   await expect.element(button("Merge 3 changes")).toBeEnabled();
   await expect.element(page.getByText(/Could not merge/)).not.toBeInTheDocument();
