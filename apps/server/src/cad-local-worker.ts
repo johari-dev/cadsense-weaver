@@ -9,7 +9,7 @@ import * as NodeURL from "node:url";
 
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
-import { makeBuilder } from "./cad/local/buildDraft.ts";
+import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
 import { shapeDifference } from "./cad/local/shapeDifference.ts";
 import type { BuildAnswer, BuildRequest, Comparison } from "./cad/local/workerMessages.ts";
@@ -46,17 +46,22 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
 };
 
 let id = 0;
+let isComplete = false;
 const build = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
-  onDrawing: (isComplete) => send({ type: "drawing", id, isComplete }),
+  onDrawing: (isAll) => {
+    isComplete = isAll;
+    send({ type: "drawing", id, isComplete });
+  },
 });
 
 const compare = (
   { onshape }: BuildRequest,
-  isComplete: boolean,
-  model: Uint8Array | null,
+  { stop, model }: Pick<BuiltDraft, "stop" | "model">,
 ): Comparison => {
   if (onshape === null || !isComplete) return { result: "not-compared" };
+  // All of it was built, but it cannot be drawn.
+  if (stop !== null) return { result: "failed" };
   const how = shapeDifference(
     model,
     onshape.path === null ? null : NodeFS.readFileSync(onshape.path),
@@ -80,7 +85,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     id,
     ...built,
     modelId,
-    comparison: compare(request, built.stop === null, model),
+    comparison: compare(request, { stop: built.stop, model }),
     memoryBytes: runtime.memoryBytes(),
   });
 }

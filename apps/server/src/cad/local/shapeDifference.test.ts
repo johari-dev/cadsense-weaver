@@ -9,8 +9,9 @@ import { makeBuilder } from "./buildDraft.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 
 // Failures these guard against: a hole or fillet of another size passes, or one of the right size in
-// another place, also on a long part; a wrong part hides behind others; the same shape is refused; a file read from disk,
-// which is a view into a larger buffer, is misread.
+// another place, also on a long part; a wrong part hides behind others; the same shape is refused,
+// also with many faces that are nearly alike; a file read from disk, which is a view into a larger
+// buffer, is misread.
 
 const decodeFeatures = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)));
 const text = JSON.stringify(recorded.features);
@@ -74,33 +75,76 @@ it("is as strict on a long part, and finds a row of equal fins in any order", as
 
   // Thirty fins of half a millimeter, as close together, on a long bar.
   const comb = (order: ReadonlyArray<number>) =>
-    writeModelFile(
-      [bodyOf(order.map((fin) => ({ id: `F${fin}`, at: fin * 0.001, length: 0.8 })))],
-      new Map(),
-      { partColors: {}, faceFeatureIds: {} },
+    fileOf(
+      order.map((fin) => {
+        const [near, far] = [fin * 0.001, fin * 0.001 + 0.0005];
+        return [
+          [
+            [0, near, 0],
+            [0.8, near, 0],
+            [0.8, far, 0],
+            [0, far, 0],
+          ],
+        ];
+      }),
     );
   const inOrder = Array.from({ length: 30 }, (_, fin) => fin);
   const shuffled = inOrder.map((fin) => (fin * 7) % 30);
   assert.isNull(shapeDifference(comb(shuffled), comb(inOrder)));
 });
 
-/** One body of flat strips, each a face of half a millimeter by `length`. */
-const bodyOf = (
-  strips: ReadonlyArray<{ readonly id: string; readonly at: number; readonly length: number }>,
-) => ({
-  id: "comb",
-  name: "Comb",
-  faces: strips.map(({ id }) => ({ id, color: [255, 255, 255, 255] as const })),
-  positions: strips.flatMap(({ at, length }) =>
-    [
-      [0, at, 0],
-      [length, at, 0],
-      [length, at + 0.0005, 0],
-      [0, at + 0.0005, 0],
-    ].flat(),
-  ),
-  normals: strips.flatMap(() => [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
-  faceVertexEnds: strips.map((_, index) => (index + 1) * 4),
-  indices: strips.flatMap((_, index) => [0, 1, 2, 0, 2, 3].map((corner) => index * 4 + corner)),
-  faceEnds: strips.map((_, index) => (index + 1) * 6),
+it("accepts walls around one axis, whose middles are the same, in any mesh and order", () => {
+  /** Upright round walls, 4 mm high, each drawn with this many flat sides. */
+  const walls = (radii: ReadonlyArray<number>, sides: number) =>
+    fileOf(
+      radii.map((radius) =>
+        Array.from({ length: sides }, (_, side) => {
+          const [from, to] = [side, side + 1].map((at) => {
+            const angle = (at / sides) * 2 * Math.PI;
+            return [radius * Math.cos(angle), radius * Math.sin(angle)] as const;
+          }) as [readonly [number, number], readonly [number, number]];
+          return [
+            [...from, 0],
+            [...to, 0],
+            [...to, 0.004],
+            [...from, 0.004],
+          ];
+        }),
+      ),
+    );
+  for (const [inner, step] of [
+    [0.03, 0.0005],
+    [0.05, 0.001],
+    [0.1, 0.002],
+  ] as const) {
+    const radii = Array.from({ length: 16 }, (_, wall) => inner + wall * step);
+    for (const order of [radii, radii.toReversed(), radii.map((_, at) => radii[(at * 7) % 16]!)]) {
+      assert.isNull(shapeDifference(walls(order, 64), walls(radii, 48)));
+      assert.isNull(shapeDifference(walls(radii, 48), walls(order, 64)));
+    }
+    // One wall too wide, and nobody can stand in for it.
+    const wrong = radii.with(15, radii[15]! * 1.03);
+    assert.isString(shapeDifference(walls(wrong, 64), walls(radii, 48)));
+  }
 });
+
+type Quad = ReadonlyArray<ReadonlyArray<number>>;
+/** A model file with one body, whose faces are drawn with these quads. */
+const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>) => {
+  const quads = faces.flat();
+  const ends = (perQuad: number) => {
+    let end = 0;
+    return faces.map((face) => (end += face.length * perQuad));
+  };
+  const body = {
+    id: "body",
+    name: "Body",
+    faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
+    positions: quads.flat(2),
+    normals: quads.flatMap(() => [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    faceVertexEnds: ends(4),
+    indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
+    faceEnds: ends(6),
+  };
+  return writeModelFile([body], new Map(), { partColors: {}, faceFeatureIds: {} });
+};

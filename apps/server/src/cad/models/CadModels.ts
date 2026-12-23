@@ -84,10 +84,8 @@ export class CadModels extends Context.Service<
       readonly modelId: string;
     }) => Effect.Effect<void, CadLocalError>;
     readonly dropLocal: (threadId: ThreadId) => Effect.Effect<void, CadLocalError>;
-    /** Onshape's own shape as last synced. Its `path` is null when Onshape has nothing to draw. */
-    readonly onshapeShape: (
-      threadId: ThreadId,
-    ) => Effect.Effect<{ readonly path: string | null } | null, CadLocalError>;
+    /** The file of Onshape's own shape as last synced. Null when Onshape has nothing to draw. */
+    readonly onshapeShape: (threadId: ThreadId) => Effect.Effect<string | null, CadLocalError>;
     /** Call when a batch is merged or discarded, and before it rebuilds on a new branch. Does nothing without a model. */
     readonly dropBatch: (input: CadBatchInput) => Effect.Effect<void, CadLocalError>;
   }
@@ -336,8 +334,9 @@ const make = Effect.gen(function* () {
     );
 
   const dropSynced = Effect.fn("CadModels.dropSynced")(function* ({ threadId }: CadThreadInput) {
-    // Written also without a model before, because that Onshape has none is worth knowing.
-    yield* update(threadId, (models) => ({ ...models, synced: null })).pipe(files.withPermit);
+    yield* update(threadId, (models) =>
+      models.synced === null ? models : { ...models, synced: null },
+    ).pipe(files.withPermit);
     yield* cleanUp;
   }, Effect.catch(dropFailed));
 
@@ -384,7 +383,7 @@ const make = Effect.gen(function* () {
     const recordPath = yield* threadPath(threadId);
     if (!(yield* fs.exists(recordPath))) return null;
     const { synced } = yield* readThreadModels(recordPath);
-    return { path: synced && modelPath(synced.modelId) };
+    return synced && modelPath(synced.modelId);
   }, Effect.catch(localFailed));
 
   const read = Effect.fn("CadModels.read")(

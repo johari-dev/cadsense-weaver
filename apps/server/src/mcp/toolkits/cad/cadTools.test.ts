@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -116,7 +117,7 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               dropSynced: () => Effect.void,
               saveLocal: () => Effect.void,
               dropLocal: () => Effect.void,
-              onshapeShape: () => Effect.succeed(null),
+              onshapeShape: yield* makeOnshapeShape(mirror),
             }),
           ),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),

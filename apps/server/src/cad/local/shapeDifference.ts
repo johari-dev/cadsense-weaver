@@ -73,31 +73,44 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
   );
 };
 
-/** Whether each face of one part has a face of the other that is as large and in the same place. */
-const isSamePart = (ours: Part, theirs: Part) => {
-  if (ours.length !== theirs.length) return false;
-  const left = new Set(ours);
-  for (const face of theirs) {
-    if (face.area <= AREA_SQUARE_METERS) continue;
-    const area = AREA_SQUARE_METERS + AREA_SHARE * face.area;
-    let nearest: Face | undefined;
-    // The nearest, because in a row of equal faces the first that fits can be the next one's.
-    let within = LENGTH_METERS + LENGTH_SHARE * face.size;
-    for (const other of left) {
-      if (Math.abs(other.area - face.area) > area) continue;
-      const away = distance(other.middle, face.middle);
-      if (away > within) continue;
-      nearest = other;
-      within = away;
-    }
-    // One mesh can have a triangle for a sliver where the other has none.
-    if (nearest === undefined && face.area <= 10 * AREA_SQUARE_METERS)
-      nearest = [...left].find((other) => other.area === 0);
-    if (nearest === undefined) return false;
-    left.delete(nearest);
-  }
-  return [...left].every(({ area }) => area <= 10 * AREA_SQUARE_METERS);
+/**
+ * Gives each one it is called with an item of its own that fits, moving earlier ones to another where
+ * that makes room. False when there is none. So neither the order nor rounding decides who gets one.
+ */
+const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => boolean) => {
+  const holders = new Map<A, A>();
+  const fitting = new Map<A, ReadonlyArray<A>>();
+  const place = (one: A, tried: Set<A>): boolean => {
+    const choices = fitting.get(one) ?? items.filter((item) => fits(item, one));
+    fitting.set(one, choices);
+    const given =
+      choices.find((item) => !holders.has(item)) ??
+      choices.find((item) => {
+        if (tried.has(item)) return false;
+        tried.add(item);
+        return place(holders.get(item)!, tried);
+      });
+    if (given === undefined) return false;
+    holders.set(given, one);
+    return true;
+  };
+  return (one: A) => place(one, new Set());
 };
+
+/** Whether two faces are as large and in the same place, as far as their meshes can tell. */
+const isSameFace = (ours: Face, theirs: Face) => {
+  // One mesh can have a triangle for a sliver where the other has none.
+  const [tiny, sliver] = [AREA_SQUARE_METERS, 10 * AREA_SQUARE_METERS];
+  if (theirs.area <= tiny) return ours.area <= sliver;
+  if (ours.area === 0) return theirs.area <= sliver;
+  return (
+    Math.abs(ours.area - theirs.area) <= AREA_SQUARE_METERS + AREA_SHARE * theirs.area &&
+    distance(ours.middle, theirs.middle) <= LENGTH_METERS + LENGTH_SHARE * theirs.size
+  );
+};
+
+const isSamePart = (ours: Part, theirs: Part) =>
+  ours.length === theirs.length && theirs.every(makePairing(ours, isSameFace));
 
 /**
  * What tells the shape built here from Onshape's shape of the same features, or null when nothing
@@ -111,11 +124,8 @@ export const shapeDifference = (
     file === null ? [] : measureModel(file),
   ) as [ReadonlyArray<Part>, ReadonlyArray<Part>];
   if (ours.length !== theirs.length) return `it has ${ours.length} parts, not ${theirs.length}`;
-  const left = new Set(ours);
-  const different = theirs.filter((part) => {
-    for (const other of left) if (isSamePart(other, part)) return !left.delete(other);
-    return true;
-  });
+  const hasTwin = makePairing(ours, isSamePart);
+  const different = theirs.filter((part) => !hasTwin(part));
   if (different.length === 0) return null;
   return theirs.length === 1
     ? "a face has another size or place"

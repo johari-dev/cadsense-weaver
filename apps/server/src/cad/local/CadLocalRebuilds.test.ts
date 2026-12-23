@@ -29,6 +29,7 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
+import { makeOnshapeShape } from "./onshapeShape.testkit.ts";
 
 // The titles name the failures they guard against, from the lane's list: W shows a wrong shape, S says
 // something untrue, D touches the draft or Onshape, P harms the computer, U leaves someone stuck.
@@ -74,7 +75,8 @@ const addLast = (feature: OnshapeFeature, after: OnshapeFeatureId): CadOperation
 
 /**
  * Builds all it is given, and hangs at the feature "Someone's feature". Finds that Onshape's shape
- * differs, but crashes instead the first time it is asked to compare.
+ * differs. But first it crashes once for each word in Onshape's file: after everything was built for
+ * "drawn", before that for any other.
  */
 const PUPPET = `
 import * as fs from "node:fs";
@@ -87,8 +89,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     send({ type: "feature", id, featureId });
     if (name === "Someone's feature") while (true);
   }
-  if (onshapePath !== null && !fs.existsSync(onshapePath + ".crashed")) {
-    fs.writeFileSync(onshapePath + ".crashed", "");
+  const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
+  if (crash !== undefined) {
+    fs.writeFileSync(onshapePath, later.join(" "));
+    if (crash === "drawn") send({ type: "drawing", id, isComplete: true });
     process.exit(3);
   }
   fs.writeFileSync(modelPath, "shape");
@@ -115,8 +119,10 @@ const startWorld = Effect.fn("startWorld")(function* (
   /** What each thread's local model is, as its bytes. */
   const saved = new Map<ThreadId, { readonly revision: number; readonly bytes: string }>();
   let beforeSave: Effect.Effect<void> = Effect.void;
-  let onshape: { readonly path: string | null } | null = null;
-  let textPath: string | null = null;
+  const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
+  /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
+  let onshape: string | null | undefined = puppet ? null : undefined;
+  let text: { readonly path: string; readonly content: string } | null = null;
   const stateDir = path.join(folder, "state");
   if (brokenState) {
     yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });
@@ -130,7 +136,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
           ...copies.mirror,
-          sketchText: () => Effect.sync(() => textPath),
+          sketchText: () => Effect.sync(() => text && text.path),
         }),
       ),
       Layer.provide(
@@ -139,7 +145,12 @@ const startWorld = Effect.fn("startWorld")(function* (
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
-          onshapeShape: () => Effect.sync(() => onshape),
+          onshapeShape: (threadId) =>
+            Effect.suspend(() =>
+              onshape === undefined
+                ? asBuiltHere(threadId, text && text.content)
+                : Effect.succeed(onshape),
+            ),
           dropLocal: (threadId) => Effect.sync(() => void saved.delete(threadId)),
           saveLocal: ({ threadId, draftRevision, modelPath }) =>
             Effect.suspend(() => beforeSave).pipe(
@@ -172,19 +183,19 @@ const startWorld = Effect.fn("startWorld")(function* (
     onshapeHas: Effect.fn("onshapeHas")(function* (threadId: ThreadId) {
       // Named after its content, as the real ones are.
       const file = path.join(folder, `onshape-${threadId}.cadm`);
-      onshape = { path: file };
+      onshape = file;
       yield* fs.writeFile(file, Buffer.from(saved.get(threadId)!.bytes, "base64"));
     }),
     /** Gives Onshape a model file with this in it, and says where it is. */
     onshapeHasText: Effect.fn("onshapeHasText")(function* (text: string) {
       const file = path.join(folder, "onshape-text.cadm");
-      onshape = { path: file };
+      onshape = file;
       yield* fs.writeFileString(file, text);
       return file;
     }),
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
-      onshape = { path: null };
+      onshape = null;
     },
     /** Runs before each model is stored. */
     beforeSave: (effect: Effect.Effect<void>) => {
@@ -192,9 +203,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     stateDir,
     /** From now on there is this text of what sketches refer to. */
-    haveText: Effect.fn("haveText")(function* (text: string) {
-      textPath = path.join(folder, "text.json");
-      yield* fs.writeFileString(textPath, text);
+    haveText: Effect.fn("haveText")(function* (content: string) {
+      text = { path: path.join(folder, "text.json"), content };
+      yield* fs.writeFileString(text.path, content);
     }),
     until: (threadId: ThreadId, isSo: (state: CadLocalRebuild) => boolean) =>
       rebuilds
@@ -506,20 +517,30 @@ it.live("W6 text that cannot be read counts as none", () =>
 it.live("W3 a crash during the comparison does not let a wrong shape through", () =>
   run(
     Effect.gen(function* () {
-      const world = yield* startWorld(
-        [
-          [mine, plate],
-          [other, plate],
-        ],
-        { puppet: true },
-      );
-      yield* world.rebuild(other);
-      yield* world.onshapeHas(other);
+      const world = yield* startWorld([[mine, plate]], { puppet: true });
+      yield* world.onshapeHasText("early");
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
       assert.isFalse(result.hasModel);
     }),
   ),
+);
+
+it.live.each(["drawn early", "early drawn", "early early"])(
+  "W3 a worker that crashes twice (%s) shows nothing, and it is tried again",
+  (crashes) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld([[mine, plate]], { puppet: true });
+        yield* world.onshapeHasText(crashes);
+        const failed = yield* world.rebuild();
+        assert.deepInclude(failed.stop, { featureId: null, reason: "crashed" });
+        assert.isFalse(failed.hasModel);
+
+        yield* world.edit(mine, [thickness("20 mm")]);
+        assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
+      }),
+    ),
 );
 
 it.live("W3 a part that could not be compared for lack of text is compared once it has it", () =>
