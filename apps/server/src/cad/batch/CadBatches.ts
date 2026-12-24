@@ -1572,6 +1572,8 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
     }
+    // Before it counts as looked at, so that a failed read can be tried again.
+    const hasValues = yield* hasValuesInMain(job);
     const { problems, isBlocked } = yield* findProblems(job, job.mainId, main);
     yield* job.setState(
       problems.some(blocks)
@@ -1582,15 +1584,7 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
-    if (isBlocked || !hasReferences || !isAllInMain(job.saved, main.features)) return false;
-    // The merge is done either way. Without an answer the draft just stays.
-    return yield* hasValuesInMain(job).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not look for the draft's values in main.", { error }).pipe(
-          Effect.as(false),
-        ),
-      ),
-    );
+    return !isBlocked && hasReferences && hasValues && isAllInMain(job.saved, main.features);
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
