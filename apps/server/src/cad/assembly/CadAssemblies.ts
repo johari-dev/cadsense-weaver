@@ -327,16 +327,12 @@ const make = Effect.gen(function* () {
     );
     const { saved } = opened;
     if (saved === null || staysAsItIs(saved)) return;
-    const { assembly, revision, robot } = saved;
+    const { assembly, revision } = saved;
     const own = saved.shapes.map(({ modelId }) => modelId);
     const isWhole = !isMissingShapes(saved);
-    const wanted = [revision, own, extra, pieces.map(({ path, shape }) => [path, shape])];
-    if (sameJson(opened.drawn, wanted)) {
-      // The last sources can have had nothing to draw.
-      if (isWhole && robot !== null)
-        yield* changeSaved(threadId, opened, { robot: { ...robot, isWhole } });
-      return;
-    }
+    // Whether it is whole counts too: the store keeps more shapes as long as it is not.
+    const wanted = [revision, isWhole, own, extra, pieces.map(({ path, shape }) => [path, shape])];
+    if (sameJson(opened.drawn, wanted)) return;
     yield* models.saveAssembly({
       threadId,
       pieces: [
