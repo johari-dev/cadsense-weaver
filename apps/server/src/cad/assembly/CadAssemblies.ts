@@ -1,6 +1,7 @@
 import {
   CadAssembly,
-  type CadAssemblyStatus,
+  type CadAssemblyModelFile,
+  CadAssemblyStatus,
   type CadError,
   type CadLocalError,
   CadRequestError,
@@ -14,10 +15,10 @@ import {
   type CadThreadInput,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as RcMap from "effect/RcMap";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -58,7 +60,6 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<void, CadError>;
     /** Reads it again as it is in the workspace now, and every shape that is not here yet. */
     readonly sync: (input: CadThreadInput) => Effect.Effect<void, CadError>;
-    readonly close: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Fails with `no-assembly` when there is none. */
     readonly read: (
       input: CadThreadInput,
@@ -66,6 +67,10 @@ export class CadAssemblies extends Context.Service<
       { readonly revision: number; readonly assembly: CadAssembly },
       CadLocalError
     >;
+    /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
+    readonly readModel: (
+      input: CadThreadInput,
+    ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly status: (
       input: CadThreadInput,
     ) => Stream.Stream<CadAssemblyStatus | null, CadLocalError>;
@@ -79,19 +84,16 @@ const Saved = Schema.Struct({
   revision: NonNegativeInt,
   syncedAt: IsoDateTime,
   assembly: CadAssembly,
-  /** By source. While one is `waiting`, `modelId` is the shape it had before the sync, if any. */
+  /** By source. Only one that is `ready` has a file. */
   shapes: Schema.Array(
     Schema.Struct({ state: CadShapeState, modelId: Schema.NullOr(Schema.String) }),
   ),
-  robot: Schema.NullOr(
-    Schema.Struct({ modelId: Schema.String, missing: Schema.Array(Schema.String) }),
-  ),
+  robot: CadAssemblyStatus.fields.robot,
   isDrawingBroken: Schema.Boolean,
   stoppedBy: Schema.NullOr(OnshapeError),
 });
 type Saved = typeof Saved.Type;
 type Shape = Saved["shapes"][number];
-const WAITING: Shape = { state: "waiting", modelId: null };
 
 const SavedJson = Schema.fromJsonString(Saved);
 const decodeSaved = Schema.decodeUnknownEffect(SavedJson);
@@ -101,15 +103,22 @@ const KnownShape = Schema.fromJsonString(Schema.Struct({ modelId: Schema.String 
 const decodeKnown = Schema.decodeUnknownEffect(KnownShape);
 const encodeKnown = Schema.encodeEffect(KnownShape);
 
+/** What one read is for. Two of the same content are equal. */
+class Reading extends Data.Class<{
+  readonly accountId: OnshapeUserId;
+  readonly source: CadShapeSource;
+}> {}
+
 interface Opened {
   saved: Saved | null;
   isLoading: boolean;
   loading: Fiber.Fiber<void> | null;
 }
 
-/** The same Part Studio in the same configuration, at whatever version. */
-const studioOf = ({ documentId, elementId, configuration }: CadShapeSource) =>
-  [documentId, elementId, configuration].join(" ");
+/** Ends a whole load, unlike one shape that Onshape refuses. */
+class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
+  error: OnshapeError,
+}) {}
 
 /** The user's own first, because those are what they work on, then what most pieces need. */
 const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
@@ -133,9 +142,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  /** Held for a whole open, sync or close, so that only one at a time decides what is loaded. */
+  /** Held for a whole open or sync, so that only one at a time decides what is loaded. */
   const threadLock = yield* KeyedLock.make<ThreadId>();
-  /** Two threads that need the same source wait for one read of it. */
+  /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
   const readLock = yield* KeyedLock.make<ThreadId>();
   const changes = yield* PubSub.unbounded<ThreadId>();
@@ -157,15 +166,32 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.fail(refuse("storage-failed"))),
     );
 
-  /** What the thread has open. The file is read once, and is only as new as the last robot. */
+  /** What was open when the server last ran. It can always be read again, so a damaged file is none. */
+  const restore = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const filePath = yield* fileOf("threads", threadId);
+    if (!(yield* fs.exists(filePath))) return null;
+    const saved = yield* fs.readFileString(filePath).pipe(
+      Effect.flatMap(decodeSaved),
+      Effect.catchTags({
+        SchemaError: (cause) =>
+          Effect.logWarning("A kept CAD assembly could not be read.", { cause }).pipe(
+            Effect.as(null),
+          ),
+      }),
+    );
+    if (!saved?.robot) return saved;
+    // The server may have ended after putting together the next one, and before it was noted here.
+    const { modelId } = yield* models
+      .readAssembly({ threadId })
+      .pipe(Effect.orElseSucceed(() => ({ modelId: null })));
+    return modelId === saved.robot.modelId ? saved : { ...saved, robot: null };
+  });
+  /** What the thread has open now. Its file is read once, and is only as new as the last robot. */
   const find = Effect.fnUntraced(
     function* (threadId: ThreadId) {
       const known = threads.get(threadId);
       if (known) return known;
-      const filePath = yield* fileOf("threads", threadId);
-      const saved = (yield* fs.exists(filePath))
-        ? yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeSaved))
-        : null;
+      const saved = yield* restore(threadId);
       const opened: Opened = { saved, isLoading: false, loading: null };
       threads.set(threadId, opened);
       return opened;
@@ -191,30 +217,67 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  /** Reads every shape that is waiting, and puts the robot together from what is here now and then. */
+  /** Onshape's answers for one source, shared by everybody who waits for them, for as long as somebody does. */
+  const readings = yield* RcMap.make({
+    lookup: Effect.fnUntraced(function* (key: Reading) {
+      const ended: Array<OnshapeError> = [];
+      const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
+        ...bridge,
+        call: (call) =>
+          bridge.call(call).pipe(
+            Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (error._tag !== "OnshapeTooLargeError") ended.push(error);
+              }),
+            ),
+          ),
+      };
+      const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
+      // Also when only the parts list is missing, or its shape would be kept without colors for ever.
+      const [error] = ended;
+      if (error !== undefined) return yield* new LoadStopped({ error });
+      return yield* Effect.fromResult(geometry);
+    }),
+  });
+
+  /** One shape, from before or from Onshape. Fails only with what ends the whole load. */
+  const findShape = Effect.fn("CadAssemblies.findShape")(
+    function* (threadId: ThreadId, accountId: OnshapeUserId, source: CadShapeSource) {
+      const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
+      if (geometry === null) return { state: "empty", modelId: null } satisfies Shape;
+      return yield* Effect.gen(function* () {
+        const known = yield* knownShape(threadId, source);
+        if (known !== null) return known;
+        const modelId = yield* models.saveShape({ threadId, ...geometry });
+        if (modelId === null) return { state: "empty", modelId } satisfies Shape;
+        const filePath = yield* fileOf("shapes", keyOf(source));
+        yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
+        return { state: "ready", modelId } satisfies Shape;
+      }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
+    },
+    Effect.scoped,
+    Effect.catchIf(
+      (error) => error._tag !== "LoadStopped",
+      (cause) =>
+        Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
+          Effect.as<Shape>({ state: "failed", modelId: null }),
+        ),
+    ),
+  );
+
+  /** Finds every shape, and puts the robot together from what is here now and then. */
   const load = Effect.fn("CadAssemblies.load")(function* (
     threadId: ThreadId,
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
   ) {
-    const { assembly } = opened.saved;
+    const { assembly, revision, robot: before } = opened.saved;
+    /** The robot from before a sync stays on screen, whole, until there is a whole new one. */
+    const keepsRobot = before !== null && before.revision !== revision;
     const drawing = yield* Semaphore.make(1);
     let lastDrawn: ReadonlyArray<string | null> | null = null;
     let doneAtLast = 0;
-    /** What ends it all, unlike a single shape that Onshape refuses. */
-    let stoppedBy: OnshapeError | null = null;
-    const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
-      ...bridge,
-      call: (call) =>
-        bridge.call(call).pipe(
-          Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
-          Effect.tapError((error) =>
-            Effect.sync(() => {
-              if (error._tag !== "OnshapeTooLargeError") stoppedBy ??= error;
-            }),
-          ),
-        ),
-    };
 
     const change = (next: Partial<Saved>) =>
       Effect.sync(() => {
@@ -222,26 +285,17 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.andThen(announce(threadId)));
     const setShape = (index: number, shape: Shape) =>
       Effect.suspend(() => change({ shapes: opened.saved.shapes.with(index, shape) }));
+    const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
 
     const draw = drawing.withPermit(
       Effect.gen(function* () {
-        const { shapes } = opened.saved;
-        const modelIds = shapes.map(({ modelId }) => modelId);
-        if (lastDrawn !== null && sameJson(lastDrawn, modelIds)) return;
-        lastDrawn = modelIds;
+        const shapes = opened.saved.shapes.map(({ modelId }) => modelId);
+        if (lastDrawn !== null && sameJson(lastDrawn, shapes)) return;
         const { pieces } = assembly;
-        const answer = yield* models.saveAssembly({ threadId, pieces, shapes: modelIds });
-        // A shape from before the sync does not say what the new one lacks.
-        const isReady = new Set(
-          pieces.flatMap(({ path: at, shape }) =>
-            shape && shapes[shape.source]?.state === "ready" ? pieceId(at) : [],
-          ),
-        );
-        const missing = answer.missing.filter((id) => isReady.has(id));
-        yield* change({
-          robot: answer.modelId === null ? null : { modelId: answer.modelId, missing },
-          isDrawingBroken: false,
-        });
+        const { modelId, missing } = yield* models.saveAssembly({ threadId, pieces, shapes });
+        lastDrawn = shapes;
+        const robot = modelId === null ? null : { modelId, revision, missing };
+        yield* change({ robot, isDrawingBroken: false });
         yield* save(opened.saved);
       }).pipe(
         Effect.catch((cause) =>
@@ -254,55 +308,29 @@ const make = Effect.gen(function* () {
     /** A large robot is a large file, so there is a new one only when twice as much is here. */
     const drawIfWorthIt = Effect.suspend(() => {
       const done = opened.saved.shapes.filter(({ state }) => state !== "waiting").length;
-      if (done < 2 * doneAtLast) return Effect.void;
-      doneAtLast = Math.max(done, 1);
+      if (keepsRobot || done === 0 || done < 2 * doneAtLast) return Effect.void;
+      doneAtLast = done;
       return draw;
     });
 
-    const readShape = Effect.fnUntraced(
-      function* (source: CadShapeSource) {
-        const known = yield* knownShape(threadId, source);
-        if (known !== null) return known;
-        const geometry = yield* readGeometry({ bridge: persistent, accountId, source });
-        const modelId = geometry && (yield* models.saveShape({ threadId, ...geometry }));
-        if (modelId === null) return { state: "empty", modelId: null } satisfies Shape;
-        yield* write(yield* fileOf("shapes", keyOf(source)), yield* encodeKnown({ modelId })).pipe(
-          Effect.ignore({ log: true }),
-        );
-        return { state: "ready", modelId } satisfies Shape;
-      },
-      (effect, source) => sourceLock.withLock(keyOf(source), effect),
-      Effect.catch((cause) =>
-        stoppedBy === null
-          ? Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
-              Effect.as<Shape>({ state: "failed", modelId: null }),
-            )
-          : Effect.fail(stoppedBy),
-      ),
-    );
-
-    const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
-    const order = orderOf(assembly).filter(isWaiting);
+    const order = orderOf(assembly);
     for (const index of order) {
       const known = yield* knownShape(threadId, assembly.sources[index]!);
       if (known !== null) yield* setShape(index, known);
     }
-    if (opened.saved.shapes.some(({ modelId }) => modelId !== null)) yield* drawIfWorthIt;
+    yield* drawIfWorthIt;
     yield* Effect.forEach(
       order.filter(isWaiting),
       (index) =>
-        readShape(assembly.sources[index]!).pipe(
+        findShape(threadId, accountId, assembly.sources[index]!).pipe(
           Effect.flatMap((shape) => setShape(index, shape)),
           Effect.andThen(drawIfWorthIt),
         ),
       { concurrency: SOURCES_AT_ONCE, discard: true },
-    ).pipe(Effect.catch((error) => change({ stoppedBy: error })));
-    yield* draw;
+    ).pipe(Effect.catch(({ error }) => change({ stoppedBy: error })));
+    if (!keepsRobot || !order.some(isWaiting)) yield* draw;
     yield* save(opened.saved).pipe(Effect.ignore);
   });
-
-  const stopLoading = (opened: Opened) =>
-    Effect.suspend(() => (opened.loading ? Fiber.interrupt(opened.loading) : Effect.void));
 
   const start = Effect.fn("CadAssemblies.start")(function* (threadId: ThreadId, url: string) {
     const tab = Option.getOrNull(parseTabUrl(url));
@@ -310,35 +338,22 @@ const make = Effect.gen(function* () {
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const assembly = yield* readAssembly({ bridge, tab, accountId });
     const opened = yield* find(threadId);
-    yield* stopLoading(opened);
+    if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+
     const before = opened.saved;
     const { microversionId: _now, ...place } = assembly.ref;
     const { microversionId: _before, ...placeBefore } = before?.assembly.ref ?? {};
-    const old = sameJson(place, placeBefore) ? before : null;
-    if (before !== null && old === null) yield* models.dropAssembly({ threadId });
-
-    const shapeBefore = new Map(
-      old?.assembly.sources.flatMap((source, index) => {
-        const shape = old.shapes[index]!;
-        return [[keyOf(source), shape] as const, [studioOf(source), shape] as const];
-      }),
-    );
-    const shapes = assembly.sources.map((source): Shape => {
-      const same = shapeBefore.get(keyOf(source));
-      if (same?.state === "ready") return same;
-      return { ...WAITING, modelId: shapeBefore.get(studioOf(source))?.modelId ?? null };
-    });
-    const isUnchanged = old !== null && sameJson(old.assembly, assembly);
+    const isUnchanged = before !== null && sameJson(before.assembly, assembly);
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
       threadId,
       url,
-      revision: isUnchanged ? old.revision : Math.max(now, (before?.revision ?? 0) + 1),
+      revision: isUnchanged ? before.revision : Math.max(now, (before?.revision ?? 0) + 1),
       syncedAt: DateTime.formatIso(yield* DateTime.now),
       assembly,
-      shapes,
-      robot: old?.robot ?? null,
+      shapes: assembly.sources.map(() => ({ state: "waiting", modelId: null })),
+      robot: before !== null && sameJson(place, placeBefore) ? before.robot : null,
       isDrawingBroken: false,
       stoppedBy: null,
     };
@@ -367,21 +382,6 @@ const make = Effect.gen(function* () {
       (effect) => threadLock.withLock(threadId, effect),
     );
 
-  const close: CadAssemblies["Service"]["close"] = Effect.fn("CadAssemblies.close")(
-    function* ({ threadId }) {
-      const opened = yield* find(threadId);
-      yield* stopLoading(opened);
-      if (opened.saved === null) return;
-      yield* fs
-        .remove(yield* fileOf("threads", threadId), { force: true })
-        .pipe(Effect.catch(storageFailed));
-      opened.saved = null;
-      yield* models.dropAssembly({ threadId });
-      yield* announce(threadId);
-    },
-    (effect, { threadId }) => threadLock.withLock(threadId, effect),
-  );
-
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
   }) {
@@ -389,6 +389,15 @@ const make = Effect.gen(function* () {
     if (saved === null) return yield* refuse("no-assembly");
     return { revision: saved.revision, assembly: saved.assembly };
   });
+
+  const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
+    function* ({ threadId }) {
+      const { saved } = yield* find(threadId);
+      // The store can still have the file of the assembly before this one.
+      if (!saved?.robot) return yield* refuse("no-model");
+      return yield* models.readAssembly({ threadId });
+    },
+  );
 
   const readStatus = (threadId: ThreadId) =>
     find(threadId).pipe(
@@ -418,7 +427,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return CadAssemblies.of({ open, sync, close, read, status });
+  return CadAssemblies.of({ open, sync, read, readModel, status });
 });
 
 export const layer = Layer.effect(CadAssemblies, make);

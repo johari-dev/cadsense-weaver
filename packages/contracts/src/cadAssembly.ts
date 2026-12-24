@@ -103,12 +103,16 @@ export const CadAssemblyStatus = Schema.Struct({
   /** One for each of its sources, in the same order. */
   shapes: Schema.Array(CadShapeState),
   /**
-   * What can be drawn so far, null before the first shape. `modelId` changes with every new file. Until a
-   * source is ready, its pieces look as they did before the sync. `missing` are the ids of pieces whose
-   * part Onshape names and does not draw.
+   * What can be drawn, null before the first shape. `modelId` changes with every new file. Of an older
+   * `revision` it is the robot from before a sync, which stays until every shape of the new one is here.
+   * `missing` are the ids of pieces at that revision whose part Onshape names and does not draw.
    */
   robot: Schema.NullOr(
-    Schema.Struct({ modelId: Schema.String, missing: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      modelId: Schema.String,
+      revision: NonNegativeInt,
+      missing: Schema.Array(Schema.String),
+    }),
   ),
   /** The shapes there are could not be put together on this computer. `robot` is the last that could. */
   isDrawingBroken: Schema.Boolean,
