@@ -29,6 +29,7 @@ const DID = "d".repeat(24);
 const WID = "a".repeat(24);
 const EID = "e".repeat(24);
 const STUDIO = `/partstudios/d/${DID}/w/${WID}/e/${EID}`;
+const TABLE = `/variables/d/${DID}/w/${WID}/e/${EID}/variables`;
 
 const pageCopy = process.argv.at(-1)?.startsWith("--page=")
   ? process.argv.at(-1)!.slice("--page=".length)
@@ -328,6 +329,7 @@ const scenarios = {
       ADD,
       apply("POST", `${STUDIO}/features/updates`, { features: [] }),
       apply("POST", `${STUDIO}/features/rollback`, { rollbackIndex: 0 }),
+      apply("POST", TABLE, [{ name: "width", type: "LENGTH", expression: "50 mm" }]),
       apply("POST", `${STUDIO}/features/featureid/${encodeURIComponent("Fa/b+c_0")}`, {
         feature: {},
       }),
@@ -375,6 +377,8 @@ const scenarios = {
   ),
   climbingIdRefused: refused(apply("DELETE", `${STUDIO}/features/featureid/%2e%2e`)),
   missingBodyRefused: refused(apply("POST", `/documents/${DID}/workspaces/${WID}/merge`)),
+  listElsewhereRefused: refused(apply("POST", `${STUDIO}/features`, [{ feature: {} }])),
+  tableWithoutListRefused: refused(apply("POST", TABLE, { name: "width" })),
   unexpectedBodyRefused: refused(
     apply("DELETE", `/documents/d/${DID}/workspaces/${WID}`, { force: true }),
   ),
