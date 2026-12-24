@@ -2231,7 +2231,7 @@ it("P5 P8 says where each variable comes from and who else uses it", async () =>
   });
   const { screen } = panel;
   const shared = screen.getByRole("region", { name: "Sizes" });
-  await expect.element(shared.getByText("Also used by Side plate and Cover")).toBeVisible();
+  await expect.element(shared.getByText("Also available in Side plate and Cover")).toBeVisible();
   // The bracket has a variable feature of that name.
   await expect.element(shared.getByText("This part sets its own.")).toBeVisible();
   await expect
@@ -2261,7 +2261,9 @@ it("P8 P10 keeps the sizes in sight when names are many or long", async () => {
     variableTables: [sizesTable],
   });
   const { screen } = panel;
-  await expect.element(screen.getByText("Also used by One, Two, Three and 2 more")).toBeVisible();
+  await expect
+    .element(screen.getByText("Also available in One, Two, Three and 2 more"))
+    .toBeVisible();
   const list = screen.getByRole("region", { name: "Features and variables" }).element();
   const field = screen.getByLabelText(`#${long} Value`).element();
   expect(field.getBoundingClientRect().right).toBeLessThan(list.getBoundingClientRect().right);

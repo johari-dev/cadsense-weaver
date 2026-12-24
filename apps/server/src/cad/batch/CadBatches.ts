@@ -59,7 +59,7 @@ import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
-import { readUses, usersOf } from "../variableUsers.ts";
+import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
@@ -161,6 +161,8 @@ const SavedBatch = Schema.Struct({
           tab: OnshapeElementId,
           /** Its rollback bar is not at the end, so nobody knows about the features below. */
           isRolledBack: Schema.Boolean,
+          /** It has the table and none of its features uses it. Absent in older records. */
+          isUnaffected: Schema.optionalKey(Schema.Boolean),
         }),
       ),
     }),
@@ -1330,7 +1332,7 @@ const make = Effect.gen(function* () {
     if (users.length === 0) return null;
 
     const seen = () => job.saved.tables?.checked ?? [];
-    for (const { id, name } of users) {
+    for (const { id, name, names } of users) {
       if (seen().some(({ tab }) => tab === id)) continue;
       const onshape = BatchOnshape.make({
         bridge,
@@ -1384,17 +1386,22 @@ const make = Effect.gen(function* () {
         }
       }
       const { tables } = job.saved;
-      const checked = [...seen(), { tab: id, isRolledBack: !now.isRolledToEnd }];
+      const isUnaffected = !mayUse(now.features, names);
+      const checked = [...seen(), { tab: id, isRolledBack: !now.isRolledToEnd, isUnaffected }];
       if (tables) yield* job.set({ ...job.saved, tables: { ...tables, checked } });
     }
-    const hiding = users.flatMap(({ id, name }) =>
+    const affected = users.filter(
+      ({ id }) => !seen().some(({ tab, isUnaffected }) => tab === id && isUnaffected),
+    );
+    if (affected.length === 0) return null;
+    const hiding = affected.flatMap(({ id, name }) =>
       seen().some(({ tab, isRolledBack }) => tab === id && isRolledBack) ? name : [],
     );
     const assemblies = tabs.flatMap(({ elementType, name }) =>
       elementType === "ASSEMBLY" ? name : [],
     );
     const notChecked = [...hiding, ...assemblies];
-    return { partStudios: users.map(({ name }) => name), notChecked };
+    return { partStudios: affected.map(({ name }) => name), notChecked };
   });
 
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */

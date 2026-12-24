@@ -1482,7 +1482,7 @@ chapter("A size that parts share", async () => {
     await button("Open").click();
     await button("14 features").click();
     await button("Variables").click();
-    await sizes().getByText("Also used by Side plate").waitFor();
+    await sizes().getByText("Also available in Side plate").waitFor();
   });
   let narrow = 0;
   await step("A new width shows at once, built on this computer", async (page) => {
@@ -1535,7 +1535,7 @@ chapter("A size that parts share", async () => {
     await draftSize("plate_width", "200 mm");
     // It says so only once its check of the draft found nothing, and names who else changes.
     await running.page
-      .getByText(/^I set #plate_width to 200 mm in the draft\..*also used by Side plate/)
+      .getByText(/^I set #plate_width to 200 mm in the draft\..*also available in Side plate/)
       .waitFor();
     await apply();
     await card("Side plate would break in Onshape").waitFor();
