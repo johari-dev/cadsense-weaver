@@ -40,6 +40,7 @@ const draftOf = (working: ReadonlyArray<OnshapeFeature>, base = bracket) =>
     variableChanges: [],
     revision: 2,
     operations: [],
+    historySince: 1,
     workingFilesProblem: null,
   });
 const change = (name: string, key: string, expression: string, from = bracket) =>

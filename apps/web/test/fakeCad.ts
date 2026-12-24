@@ -127,6 +127,7 @@ export const draftOf = (
   variableChanges: [],
   revision,
   operations,
+  historySince: 1,
   workingFilesProblem: null,
 });
 

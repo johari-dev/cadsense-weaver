@@ -357,6 +357,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       revision,
       operations: [],
       workingFilesProblem: null,
+      historySince,
     };
     return manifest;
   };
@@ -499,7 +500,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
         status: () => Stream.empty,
-        readHistory: () => Effect.sync(() => [{ revision: historySince } as never]),
+        readHistory: () => Effect.succeed([]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
         saveMilestone: () => Effect.die("A batch saves no milestone."),
         milestoneDraft: () => Effect.die("unused"),
@@ -10223,7 +10224,13 @@ placing(
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
       yield* world.refreshed;
+      // One more send of features only, and still nothing can be noted.
+      world.change(setValue("Boss", "depth", "9 mm"));
+      const { parts } = world.placing;
+      world.placing.parts = [];
+      yield* applyAndMerge(world);
       assert.deepEqual(world.placing.newIds, []);
+      world.placing.parts = parts;
       world.placing.isDiskFull = false;
       yield* applyAndMerge(world);
       assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
