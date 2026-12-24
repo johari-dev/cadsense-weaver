@@ -13,6 +13,7 @@ import {
   cutLayers,
   entityPoints,
   entityRange,
+  boxAround,
   partCorners,
   sampleModel,
   type CadEntity,
@@ -57,12 +58,16 @@ export interface CadHighlights {
   /** A line between two points of the assembled model, each on the part it moves with. */
   readonly measured: readonly [CadAnchor, CadAnchor] | null;
   readonly hint: ReadonlyArray<CadHintVolume> | null;
+  /** One of `LOOKS` for each part. Null while none is in focus. */
+  readonly looks: Uint8Array | null;
 }
+export const LOOKS = { clear: 0, faded: 1, marked: 2 };
 export const NO_HIGHLIGHTS: CadHighlights = {
   hovered: null,
   selected: [],
   measured: null,
   hint: null,
+  looks: null,
 };
 
 export interface CadScene {
@@ -72,9 +77,11 @@ export interface CadScene {
   readonly highlights: CadHighlights;
 }
 
-/** A model's buffers and draw calls. */
+/** A model's buffers and draw calls. Copies with their parts at other places share all but `geometry`. */
 export interface CadGpuModel {
   readonly geometry: CadGeometry;
+  /** Moves the parts in the instance buffer to where a geometry of this model has them. */
+  readonly moveTo: (geometry: CadGeometry) => void;
   readonly gpuBytes: number;
   readonly opaque: ReadonlyArray<Batch>;
   readonly translucent: ReadonlyArray<Batch>;
@@ -85,11 +92,20 @@ export interface CadGpuModel {
   readonly instanceOf: Uint32Array;
   /** The other way around. */
   readonly partOf: Uint32Array;
-  /** One number per instance: 0 plain, 1 hovered, 2 selected. */
+  /** One number per instance, which the shaders take apart. See `writeHighlights`. */
   readonly states: WebGLBuffer;
   /** For drawing one part's triangles alone. */
   readonly arrayOf: (part: number) => WebGLVertexArrayObject;
   readonly free: () => void;
+}
+
+/** What an instance starts with: three rows of the part's matrix, its explode offset and its size. */
+function placementOf({ header, explodeOffsets }: CadGeometry, index: number) {
+  const { transform, mesh } = header.parts[index]!;
+  const { min, max } = header.meshes[mesh]!.bounds;
+  const row = (r: number) => [0, 4, 8, 12].map((column) => transform[column + r]!);
+  const size = Math.hypot(...subtract(max, min));
+  return [...row(0), ...row(1), ...row(2), ...explodeOffsets[index]!, size];
 }
 
 const hexToRgb = (hex: string) =>
@@ -102,8 +118,8 @@ const hexToRgb = (hex: string) =>
 /**
  * Draws models on one canvas. A model costs one pass over its triangles and one over its edges per
  * frame, and one more over the triangles of the parts that a section cuts. Shadows are drawn again
- * only when the model, explode or section changes, never for the camera. While a section is on, a
- * capture draws the whole model in between, which changes it twice.
+ * only when the model, the place of a part, explode or section changes, never for the camera. While a
+ * section is on, a capture draws the whole model in between, which changes it twice.
  */
 export function createCadRenderer(canvas: OffscreenCanvas) {
   const context = canvas.getContext("webgl2", {
@@ -362,22 +378,25 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     for (const [instance, index] of [...groups.values()].flat().entries()) {
       instanceOf[index] = instance;
       partOf[instance] = index;
-      const { transform, mesh, color } = parts[index]!;
-      const { min, max } = meshes[mesh]!.bounds;
-      const row = (r: number) => [0, 4, 8, 12].map((column) => transform[column + r]!);
-      const values = [
-        ...row(0),
-        ...row(1),
-        ...row(2),
-        ...geometry.explodeOffsets[index]!,
-        Math.hypot(...subtract(max, min)),
-      ];
-      for (const [i, value] of values.entries())
+      for (const [i, value] of placementOf(geometry, index).entries())
         instanceData.setFloat32(instance * INSTANCE_BYTES + i * 4, value, true);
-      for (const [i, value] of color.entries())
+      for (const [i, value] of parts[index]!.color.entries())
         instanceData.setUint8(instance * INSTANCE_BYTES + 64 + i, value);
     }
     const instances = buffer(gl.ARRAY_BUFFER, instanceData);
+    let placed = geometry;
+    const moveTo = (wanted: CadGeometry) => {
+      if (wanted === placed) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+      for (const [index, { transform }] of wanted.header.parts.entries())
+        if (transform !== placed.header.parts[index]!.transform)
+          gl.bufferSubData(
+            gl.ARRAY_BUFFER,
+            instanceOf[index]! * INSTANCE_BYTES,
+            new Float32Array(placementOf(wanted, index)),
+          );
+      placed = wanted;
+    };
     const states = buffer(gl.ARRAY_BUFFER, new Float32Array(parts.length), gl.DYNAMIC_DRAW);
 
     // Two points per segment, so an index buffer can draw all of a mesh's edges at once.
@@ -502,6 +521,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     checkMemory(free);
     return {
       geometry,
+      moveTo,
       gpuBytes,
       opaque,
       translucent,
@@ -733,8 +753,11 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   let highlighted: ReturnType<typeof writeHighlights> | null = null;
   function writeHighlights(model: CadGpuModel, explode: number, highlights: CadHighlights) {
     const { geometry } = model;
-    const { hovered, selected, measured } = highlights;
+    const { hovered, selected, measured, looks } = highlights;
+    // Four times its look, plus 1 if it is hovered or 2 if it is selected.
     const states = new Float32Array(geometry.header.parts.length);
+    const lookOf = (part: number) => (looks?.[part] ?? LOOKS.clear) * 4;
+    for (const part of geometry.header.parts.keys()) states[model.instanceOf[part]!] = lookOf(part);
     /** Runs of a part's neighboring faces, because a feature can make thousands. Counted in indices. */
     const faces: Array<{
       part: number;
@@ -765,7 +788,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       ...(hovered ? [[hovered, 1, CAD_LOOK.hover] as const] : []),
       ...selected.map((each) => [each, 2, CAD_LOOK.selection] as const),
     ]) {
-      if (entity.kind === "part") states[model.instanceOf[entity.part]!] = state;
+      if (entity.kind === "part")
+        states[model.instanceOf[entity.part]!] = lookOf(entity.part) + state;
       else if (entity.kind === "face") {
         const { part } = entity;
         const { start, end } = entityRange(geometry, entity);
@@ -948,6 +972,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     } catch {
       throw new CadViewerError({ reason: "out-of-memory" });
     }
+    model.moveTo(model.geometry);
     const bounds = measureModel(model, explode);
     const aspect = width / height;
     const { eye, near, far } = lookAt(model, bounds, camera, aspect);
@@ -1089,6 +1114,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       targets = null;
       targets = createTargets(width, height);
     }
+    model.moveTo(model.geometry);
     if (
       highlighted?.model !== model ||
       highlighted.explode !== explode ||
@@ -1186,8 +1212,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(edges("viewProjection"), false, matrix);
     gl.uniform1f(edges("explode"), explode);
     gl.uniform2f(edges("scale"), height / (2 * TAN_HALF_FOV), CAD_LOOK.edges.fullAtSize * ratio);
-    // Only surfaces sit back. Drawing in software moves lines too, unless this is off, and by far too
-    // much: they come out in pieces, and hidden ones show.
+    // Only surfaces sit back. SwiftShader, which draws where there is no graphics card, moves lines too
+    // unless this is off, by amounts that do not fit them: they come out in pieces, and hidden ones show.
     gl.disable(gl.POLYGON_OFFSET_FILL);
     drawBatches(model.edges, gl.LINES);
     gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -1301,8 +1327,9 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       gl.flush();
     },
     forget: (model: CadGpuModel) => {
-      if (shadows?.model === model) shadows = null;
-      if (highlighted?.model === model) highlighted = null;
+      // Any copy of it with its parts at other places has the same buffers.
+      if (shadows?.model.states === model.states) shadows = null;
+      if (highlighted?.model.states === model.states) highlighted = null;
       model.free();
       gl.flush();
     },
@@ -1351,18 +1378,6 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   renderer.freeTargets();
   renderer.clear();
   return renderer;
-}
-
-function boxAround(points: Iterable<Vec3>) {
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const point of points)
-    for (const axis of [0, 1, 2] as const) {
-      min[axis] = Math.min(min[axis], point[axis]);
-      max[axis] = Math.max(max[axis], point[axis]);
-    }
-  const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-  return { min, max, center, radius: Math.max(1e-6, Math.hypot(...subtract(max, min)) / 2) };
 }
 
 /** Runs every step that is left, and returns the result. */

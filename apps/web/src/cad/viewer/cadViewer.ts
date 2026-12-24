@@ -214,6 +214,8 @@ export function createCadViewer(): CadViewer {
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     outlineOf: (faceId) => call("outlineOf", { faceId }),
     select: (ids) => send({ type: "select", ids }),
+    setFocus: (focus) => send({ type: "focus", focus }),
+    setPlaces: (places) => send({ type: "places", places }),
     setHint: (volumes) =>
       send({
         type: "hint",

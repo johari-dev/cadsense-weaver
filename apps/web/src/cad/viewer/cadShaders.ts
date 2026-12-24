@@ -60,8 +60,8 @@ uniform vec3 origin;
 uniform vec3 across;
 uniform vec3 along;
 out vec3 world;
-out vec4 base;
-out float state;
+flat out vec4 base;
+flat out float state;
 void main() {
   vec2 at = mix(area.xy, area.zw, vec2(gl_VertexID & 1, gl_VertexID >> 1));
   world = origin + across * at.x + along * at.y;
@@ -148,16 +148,33 @@ vec3 lit(Material m, vec3 world, vec3 n, vec3 v) {
   return toSrgb(tone(sum * ${float(look.exposure)}));
 }`;
 
-const highlight = ({ hover, selection }: CadLook) => /* glsl */ `
+/**
+ * What a part's state says: 0, 4 if it is faded or 8 if it is marked, plus 1 if it is hovered or 2 if
+ * it is selected. See `writeHighlights`.
+ */
+const FADED = /* glsl */ `
+bool isFaded(float state) { return state > 3.5 && state < 5.5; }`;
+
+const highlight = ({ hover, selection, focus }: CadLook) => /* glsl */ `${FADED}
 /** Metal shows what it reflects more than its color, so a tint takes that away too. */
 Material tinted(Material m, vec3 color, float share) {
   return Material(mix(m.color, color, share), m.metalness * (1.0 - share), m.roughness);
 }
-/** 0 is none, 1 hovered, 2 selected. */
 Material highlighted(Material m, float state) {
-  if (state > 1.5) return tinted(m, ${color(selection.color)}, ${float(selection.mix)});
-  if (state > 0.5) return tinted(m, ${color(hover.color)}, ${float(hover.mix)});
+  float mark = mod(state, 4.0);
+  if (mark > 1.5) return tinted(m, ${color(selection.color)}, ${float(selection.mix)});
+  if (state > 7.5) m = tinted(m, ${color(focus.marked.color)}, ${float(focus.marked.mix)});
+  if (mark > 0.5) return tinted(m, ${color(hover.color)}, ${float(hover.mix)});
   return m;
+}
+/**
+ * A faded part still hides what is behind it, but lets the page behind the canvas through. Solid
+ * surfaces are not blended, so their color is multiplied by their alpha here.
+ */
+vec4 faded(vec4 color, float state) {
+  if (!isFaded(state)) return color;
+  float share = state > 4.5 ? ${float(focus.fadedHover)} : ${float(focus.faded)};
+  return color.a < 1.0 ? vec4(color.rgb, color.a * share) : color * share;
 }`;
 
 export const shaders = (look: CadLook) =>
@@ -173,21 +190,22 @@ uniform vec4 faceColor;
 uniform float faceState;
 out vec3 world;
 out vec3 facing;
-out vec4 base;
-out float state;
+flat out vec4 base;
+flat out float state;
 void main() {
   world = placed();
   facing = vec3(dot(row0.xyz, normal), dot(row1.xyz, normal), dot(row2.xyz, normal));
   base = faceColor.a > 0.0 ? faceColor : partColor;
-  state = max(faceState, partState);
+  float mark = mod(partState, 4.0);
+  state = partState - mark + max(faceState, mark);
   gl_Position = viewProjection * vec4(world, 1.0);
   clip(world);
 }`,
       `${HEAD}${CLIPPED}${DITHER}${lighting(look)}${highlight(look)}
 in vec3 world;
 in vec3 facing;
-in vec4 base;
-in float state;
+flat in vec4 base;
+flat in float state;
 uniform vec3 eye;
 layout(location = 0) out vec4 result;
 layout(location = 1) out vec2 darkness;
@@ -197,7 +215,7 @@ void main() {
   darkness = darknessOf(material);
   vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
-  result = dithered(lit(material, world, n, v), base.a);
+  result = faded(dithered(lit(material, world, n, v), base.a), state);
 }`,
     ],
     depth: [
@@ -217,7 +235,8 @@ layout(location = 1) out vec2 darkness;
 void main() { clipped(); darkness = vec2(0.0); result = vec4(pow(1.0 - clamp(height, 0.0, 1.0), 2.2)); }`,
     ],
     edges: [
-      `${HEAD}${PART}
+      `${HEAD}${PART}${FADED}
+layout(location = 7) in float partState;
 /** Pixels per meter at a depth of one, and the size in pixels at which lines reach full strength. */
 uniform vec2 scale;
 out float strength;
@@ -226,6 +245,7 @@ void main() {
   gl_Position = viewProjection * vec4(world, 1.0);
   clip(world);
   strength = clamp(explodeAndSize.w * scale.x / gl_Position.w / scale.y, ${float(look.edges.faintest)}, 1.0);
+  if (isFaded(partState)) strength *= ${float(look.focus.fadedEdges)};
 }`,
       `${HEAD}${CLIPPED}
 in float strength;
@@ -260,8 +280,8 @@ void main() { clipped(); result = number; }`,
       CUT,
       `${HEAD}${DITHER}${lighting(look)}${highlight(look)}
 in vec3 world;
-in vec4 base;
-in float state;
+flat in vec4 base;
+flat in float state;
 uniform vec3 eye;
 uniform vec3 normal;
 layout(location = 0) out vec4 result;
@@ -270,7 +290,7 @@ void main() {
   Material material = highlighted(surface(toLinear(base.rgb)), state);
   material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
   darkness = darknessOf(material);
-  result = dithered(lit(material, world, normal, normalize(eye - world)), base.a);
+  result = faded(dithered(lit(material, world, normal, normalize(eye - world)), base.a), state);
 }`,
     ],
     /** Only their depth. */

@@ -1326,6 +1326,245 @@ it("follows a part's points while exploded, also into another version", async ()
   await until(() => expect(viewer.project([0, 0, 0], "near")).toBeNull());
 });
 
+/** Red, green, blue and how much of the page is covered, at a spot given in CSS pixels. */
+function coverAt({ canvas }: CadViewer, x: number, y: number) {
+  const data = pixels(canvas, canvas.width, canvas.height);
+  const ratio = canvas.width / 400;
+  const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
+  return Array.from(data.slice(at, at + 4)) as [number, number, number, number];
+}
+
+it("fades parts that are not in focus, which still hide what is behind them", async () => {
+  using opened = await openCubes();
+  const { viewer, picks } = opened;
+  const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  const before = shot();
+  // The blue one is right behind the red one, and the green one is beside them.
+  viewer.setFocus({ clear: ["behind", "unknown"], marked: ["beside"] });
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
+  const [red, green, blue, cover] = coverAt(viewer, 200, 150);
+  expect(cover).toBeGreaterThan(60);
+  expect(Math.max(green, blue)).toBeLessThan(red);
+  const side = 200 + 0.027 * PIXELS_PER_METER;
+  const orange = coverAt(viewer, side, 150);
+  expect(orange[3]).toBe(255);
+  expect(orange[0]).toBeGreaterThan(orange[1] * 1.2);
+  expect(orange[1]).toBeGreaterThan(orange[2] * 1.5);
+
+  // Only the picture is another one.
+  await click(viewer, 200, 150);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ partId: "near", kind: "face" }),
+    ),
+  );
+  await userEvent.unhover(viewer.canvas);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
+  viewer.select([]);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
+  viewer.select(["near"]);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
+  expect(hueAt(viewer, 200, 150)).toBe("blue");
+  viewer.select([]);
+  const captured = await viewer.capture();
+  const { width, height } = viewer.canvas;
+  expect(changed(pixels(captured!.image, width, height), before)).toBeLessThan(SAME_PICTURE);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(170));
+
+  // It stays for another version of this model, and not for another model.
+  await viewer.load("next", cubes([...THREE_CUBES, { id: "new", at: [-0.03, 0, 0], color: BLUE }]));
+  await viewer.show("next", "current");
+  const newSide = 200 - 0.027 * PIXELS_PER_METER;
+  expect(coverAt(viewer, newSide, 150)[3]).toBeLessThan(110);
+  viewer.setFocus(null);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+  viewer.setFocus({ clear: [] });
+  await until(() => expect(coverAt(viewer, newSide, 150)[3]).toBeLessThan(110));
+  await viewer.show("cubes", FRONT_CAMERA);
+  expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE);
+});
+
+it("puts parts at other places as if the file had them there", async () => {
+  const [near, beside, behind] = THREE_CUBES as [TestPart, TestPart, TestPart];
+  const tilt = 0.4;
+  const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
+  const turned: TestPart["turned"] = [
+    [cos, 0, sin],
+    [0, 1, 0],
+    [-sin, 0, cos],
+  ];
+  const moved = { ...beside, at: [0.012, -0.004, 0.016] as const, turned };
+  // They keep both models equally large, by which shadows in creases are measured.
+  const corners = [
+    { id: "low", at: [-0.02, -0.01, -0.02] as const, color: BLUE },
+    { id: "high", at: [0.04, 0.06, 0.02] as const, color: BLUE },
+  ];
+  using opened = open();
+  const { viewer, picks } = opened;
+  await viewer.load("cubes", cubes([near, beside, behind, ...corners]));
+  await viewer.load("there", cubes([near, moved, behind, ...corners]));
+  const all = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  /** All that can be asked about what is on screen. */
+  const answers = async () => {
+    const settled = vi.fn<() => void>();
+    const picture = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+    const inside = await viewer.pickInside(all);
+    const crossings = await viewer.crossings("beside", [
+      { from: [0.012, -0.05, 0.016], toward: [0, 1, 0] },
+    ]);
+    const outline = await viewer.outlineOf(`beside-face${TOP}`);
+    const spot = viewer.project(moved.at, "beside")!;
+    picks.select.mockClear();
+    await click(viewer, spot.x, spot.y);
+    await until(() => expect(picks.select).toHaveBeenCalled());
+    const pick = picks.select.mock.lastCall![0]!;
+    viewer.select([]);
+    await userEvent.unhover(viewer.canvas);
+    const stop = viewer.onCameraSettled(settled);
+    viewer.setView("fit");
+    await until(() => expect(settled).toHaveBeenCalled());
+    stop();
+    return {
+      picture,
+      seen: { inside, crossings, outline, pick, model: viewer.model() },
+      fit: viewer.camera()!,
+    };
+  };
+  await viewer.show("there", FRONT_CAMERA);
+  const file = await answers();
+  await viewer.show("cubes", FRONT_CAMERA);
+  const before = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  const transform = [...turned.flatMap((axis) => [...axis, 0]), ...moved.at, 1];
+  const places = new Map([
+    ["beside", transform],
+    ["unknown", transform],
+  ]);
+  viewer.setPlaces(places);
+  await until(() => {
+    const now = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+    expect(changed(now, file.picture)).toBeLessThan(SAME_PICTURE);
+  });
+  expect(changed(before, file.picture)).toBeGreaterThan(SAME_PICTURE);
+  const here = await answers();
+  expect(here.seen).toEqual(file.seen);
+  expect(here.fit.distance).toBeCloseTo(file.fit.distance, 6);
+  for (const axis of [0, 1, 2] as const)
+    expect(here.fit.target[axis]).toBeCloseTo(file.fit.target[axis], 6);
+
+  // A capture is of the file, and another version keeps the places of the parts it still has.
+  await viewer.show("cubes", FRONT_CAMERA);
+  const captured = await viewer.capture();
+  const image = pixels(captured!.image, viewer.canvas.width, viewer.canvas.height);
+  expect(changed(image, before)).toBeLessThan(SAME_PICTURE);
+  const now = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  expect(changed(now, file.picture)).toBeLessThan(SAME_PICTURE);
+  await viewer.load("next", cubes([...corners, near, behind, beside]));
+  await viewer.show("next", "current");
+  const next = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  expect(changed(next, file.picture)).toBeLessThan(SAME_PICTURE);
+
+  viewer.setPlaces(null);
+  await until(() => {
+    const back = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+    expect(changed(back, before)).toBeLessThan(SAME_PICTURE);
+  });
+});
+
+it("fits and picks the model where its parts are now, also after a capture while suspended", async () => {
+  using opened = await openCubes([
+    {
+      ...THREE_CUBES[0]!,
+      turned: [
+        [0.6, 0, 0.8],
+        [0, 1, 0],
+        [-0.8, 0, 0.6],
+      ],
+    },
+  ]);
+  const { viewer } = opened;
+  const model = viewer.model();
+  const to = (x: number, y: number) =>
+    new Map([["near", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1]]]);
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  viewer.setPlaces(to(0, 0.1));
+  await until(() => expect(viewer.model()?.min[1]).toBeCloseTo(0.095, 6));
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeCloseTo(0.1, 6));
+  // Exploded, a part is farther from the middle of the file, and that is where the camera turns around it.
+  viewer.setExplode(1);
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeGreaterThan(0.17));
+  const apart = viewer.project([0, 0.1, 0], "near")!;
+  expect(Math.hypot(apart.x - 200, apart.y - 150)).toBeLessThan(10);
+  viewer.setExplode(0);
+  // What nobody has does not count, not even for how large the model is.
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  await until(() => expect(viewer.model()).toEqual(model));
+
+  await viewer.show("cubes", FRONT_CAMERA);
+  viewer.suspend();
+  viewer.setPlaces(to(0.015, 0));
+  await viewer.capture();
+  const right = 200 + 0.015 * PIXELS_PER_METER;
+  const around = (x: number) => [
+    { x: x - 5, y: 145 },
+    { x: x + 5, y: 145 },
+    { x: x + 5, y: 155 },
+    { x: x - 5, y: 155 },
+  ];
+  expect((await viewer.pickInside(around(right))).map(({ id }) => id)).toEqual([
+    `near-face${FRONT}`,
+  ]);
+  expect(await viewer.pickInside(around(140))).toEqual([]);
+  expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
+});
+
+it("zooms out, never in, once a part is far from where the file has it or back there", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  /** Where the camera comes to rest. */
+  const distanceAfter = async (move: () => void) => {
+    settled.mockClear();
+    move();
+    await until(() => expect(settled).toHaveBeenCalled());
+    return viewer.camera()!.distance;
+  };
+  const zoomOut = () =>
+    viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
+  viewer.setPlaces(new Map([["beside", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]]]));
+  await distanceAfter(() => viewer.setView("front"));
+  const fits = await distanceAfter(() => viewer.setView("fit"));
+  const farther = await distanceAfter(zoomOut);
+  expect(farther).toBeGreaterThan(fits * 1.1);
+  viewer.setPlaces(null);
+  await until(() => expect(viewer.model()?.max[0]).toBeCloseTo(0.035, 6));
+  expect(await distanceAfter(zoomOut)).toBeGreaterThan(farther * 0.999);
+});
+
+it("forgets a measurement of a part that moves, and no other", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const measured = vi.fn<(measurement: CadMeasurement | null) => void>();
+  viewer.onMeasure(measured);
+  viewer.setMeasuring(true);
+  await click(viewer, 200, 150);
+  await until(() => expect(measured).toHaveBeenLastCalledWith(expect.anything()));
+  const to = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  viewer.setPlaces(new Map([["beside", to(0.02)]]));
+  await until(() => expect(viewer.model()?.max[0]).toBeCloseTo(0.025, 6));
+  expect(measured).toHaveBeenLastCalledWith(expect.anything());
+  viewer.setPlaces(new Map([["near", to(-0.01)]]));
+  await until(() => expect(measured).toHaveBeenLastCalledWith(null));
+});
+
 it("reports what the pointer enters and leaves", async () => {
   using opened = await openCubes();
   const { viewer, picks } = opened;
