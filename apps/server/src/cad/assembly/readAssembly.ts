@@ -161,24 +161,23 @@ export const readAssembly = Effect.fn("readAssembly")(function* (input: {
 }): Effect.fn.Return<CadAssembly, OnshapeError> {
   const { bridge, accountId, tab } = input;
   const { documentId, workspaceId, elementId } = tab;
-  const get = <A>(path: string, decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>) =>
-    bridge.call({ route: "read", method: "GET", path, accountId }).pipe(
-      Effect.flatMap(({ status, body }) =>
-        status === 200 ? decode(body) : new OnshapeUnavailableError({ maybeSent: true }),
-      ),
-      Effect.catchTags({
-        SchemaError: (cause) =>
-          Effect.logError("Onshape described an assembly in a way we do not understand.", {
-            cause,
-          }).pipe(Effect.andThen(new OnshapeUnavailableError({ maybeSent: true }))),
-      }),
-    );
-  const definition = yield* get(
-    `/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`,
-    decodeDefinition,
+  const get = Effect.fnUntraced(function* (path: string) {
+    const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
+    return status === 200 ? body : yield* new OnshapeUnavailableError({ maybeSent: true });
+  });
+  const notUnderstood = (cause: Schema.SchemaError) =>
+    Effect.logError("Onshape described an assembly in a way we do not understand.", {
+      cause,
+    }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
+  const definition = yield* get(`/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`).pipe(
+    Effect.flatMap(decodeDefinition),
+    Effect.catchTags({ SchemaError: notUnderstood }),
   );
   const microversionId = definition.rootAssembly.documentMicroversion;
-  const tabs = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`, decodeTabs);
+  const tabs = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`).pipe(
+    Effect.flatMap(decodeTabs),
+    Effect.catchTags({ SchemaError: notUnderstood }),
+  );
   return {
     formatVersion: 1,
     name: tabs.find(({ id }) => id === elementId)?.name ?? "Assembly",
