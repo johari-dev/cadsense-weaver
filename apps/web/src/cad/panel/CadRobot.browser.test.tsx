@@ -63,7 +63,11 @@ const piece = (
   state,
   isHidden: state === "hidden",
   transform: null,
-  shape: from === null || state === "lost" ? null : { source: from, partId: "JHD" },
+  // The server gives no shape to a piece that is gone or switched off.
+  shape:
+    from === null || state === "lost" || state === "suppressed"
+      ? null
+      : { source: from, partId: "JHD" },
 });
 const PIECES: CadAssembly["pieces"] = [
   piece("arm", "Arm <1>", null),
@@ -446,8 +450,8 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   );
   await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
   await expect.element(button("Back to Practice robot")).toBeVisible();
-  // Both arm plates, the bumper, and the weight that is switched off come from there.
-  await expect.element(page.getByText("4 pieces in it")).toBeVisible();
+  // Both arm plates and the bumper come from there.
+  await expect.element(page.getByText("3 pieces in it")).toBeVisible();
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
@@ -588,4 +592,69 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
   const hub = list.getByRole("button", { name: "Hub", exact: true });
   await expect.element(hub).toHaveAttribute("aria-pressed", "true");
   expect(app.asked.lit).toEqual(["arm gear hub"]);
+});
+
+it("R6.9 a failed opening stays on screen when the robot has loaded meanwhile", async () => {
+  const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  await using app = await openRobot({ assembly: { status, pieces } });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  const shapes = ["ready", "ready", "ready"] as const;
+  await act(() =>
+    app.cad.set({ assembly: { pieces, status: { ...status, shapes, isLoading: false } } }),
+  );
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+});
+
+it("R6.10 asks about versions that undo leads to, also when nothing is picked by then", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 321, []) });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await app.click(null);
+  await expect.element(dialog.getByText("Open Bumper and drop your changes?")).toBeVisible();
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+});
+
+it("R6.13 says why, when an agent has started a part that nobody has seen yet", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("R6.11 leads to the open part when the robot's list cannot be read", async () => {
+  const { status } = robot();
+  await using _app = await openRobot({
+    assembly: { status, pieces: null },
+    draft: partOf("7", 331),
+  });
+  await expect.element(page.getByText("The CAD panel could not open")).toBeVisible();
+  await button("Back to Bracket").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("R6.12 leads from one to the other where nothing more can be saved", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 341) });
+  const save = Storage.prototype.setItem;
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key.startsWith("t3code:cad-view:")) throw new DOMException("Full", "QuotaExceededError");
+    save.call(this, key, value);
+  });
+  app.defer(() => full.mockRestore());
+  await button("Back to Bracket").click();
+  await button("Back to Practice robot").click();
+  await expect.element(list).toBeVisible();
 });
