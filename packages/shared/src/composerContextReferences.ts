@@ -379,7 +379,9 @@ function robotPartLines({ source, robotPart }: CadContextRecord): ReadonlyArray<
     ...(count > 1 ? [`picked: ${count} of the same part`] : []),
     ...(group === null ? [] : [`in the group: ${group}`]),
     ...(partStudio === null ? [] : [`the user's own, from Part Studio ${partStudio}`]),
-    ...(isLinked ? ["from another document at a fixed version, so it can only be changed there"] : []),
+    ...(isLinked
+      ? ["from another document at a fixed version, so it can only be changed there"]
+      : []),
     `ids: ${pieceIds.join(", ")}${others > 0 ? `, and ${others} more` : ""}`,
   ];
 }
