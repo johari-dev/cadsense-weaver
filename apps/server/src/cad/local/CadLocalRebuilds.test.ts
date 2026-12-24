@@ -1167,6 +1167,30 @@ it.live("T4 a sync that changes only the table is built with the new values", ()
   ),
 );
 
+it.live("T5 no feature's id or variable's name gets in the way of the table", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk, ["bad-name", "1 mm", "0.001 meter"]), ownTable()],
+      });
+      const last = withoutSizes.at(-1)!;
+      const featureIds = ["Variable_Studio_row_0", "VariableStudioRow0", "VariableStudioRow_0"];
+      yield* world.edit(mine, [
+        { _tag: "delete-feature", featureId: last.featureId },
+        ...featureIds.map((featureId) =>
+          addLast(
+            decodeFeature({ ...bracket[0]!, featureId, name: featureId }),
+            withoutSizes.at(-2)!.featureId,
+          ),
+        ),
+      ]);
+      const result = yield* world.rebuild();
+      assert.isNull(result.stop, JSON.stringify(result.stop));
+      assert.isNotNull(result.modelId);
+    }),
+  ),
+);
+
 it.live("T6 a table is not blamed for a mistake in a feature", () =>
   run(
     Effect.gen(function* () {
@@ -1218,6 +1242,7 @@ it.live("T4 a shape of the old values is not kept when the table changes while i
       world.afterSave(world.syncTables(mine, thicker).pipe(Effect.orDie));
       const old = yield* world.rebuild();
       assert.isNull(old.modelId);
+      assert.match(old.stop!.message, /changed while/);
       assert.isUndefined(world.saved.get(mine));
     }),
   ),

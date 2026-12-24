@@ -42,12 +42,9 @@ export const sameTables = (left: Studios, right: Studios) => {
 const REFERENCE = /#([A-Za-z_]\w*)/g;
 
 /**
- * What the part gets from Variable Studios with the draft's changes, for a rebuild on this computer. Its
- * own variables are listed beside the tables, but those are features here, and only count from their
- * place in the list on.
- *
- * Without changes these are the values Onshape worked out. A table with changes is worked out here, row
- * by row, under names that no feature can mean, because the part may not have all of its variables.
+ * What the part gets from Variable Studios with the draft's changes. A table without any has the values
+ * Onshape worked out. One with some is worked out here, row by row, under names that no feature can mean:
+ * the part may not have all of its rows. The part's own variables are left out, because they are features.
  */
 export const insertedVariables = ({
   variableTables,

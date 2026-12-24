@@ -171,7 +171,10 @@ const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): Cad
   const why =
     comparison?.result === "differs"
       ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
-      : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+      : comparison?.result === "same"
+        ? // Then its shape was there, and was dropped again.
+          "The part changed while this computer was building it."
+        : "This computer could not rebuild the original part completely and compare it with Onshape's.";
   if (draftStop === null) {
     const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
     return { featureId: null, reason, message: why };

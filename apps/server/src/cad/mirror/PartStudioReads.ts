@@ -3,6 +3,7 @@ import {
   CadManifest,
   type CadPartStudioRef,
   CadRequestError,
+  CadVariableStudio,
   OnshapeApiVersion,
   OnshapeVersionMismatchError,
   type OnshapeCall,
@@ -63,7 +64,7 @@ const decodeReference = Schema.decodeUnknownOption(ChangeableReference);
 const OwnTable = Schema.Tuple([
   Schema.Struct({
     variableStudioReference: Schema.Null,
-    variables: OnshapeVariableTable.fields.variables,
+    variables: CadVariableStudio.fields.variables,
   }),
 ]);
 const decodeOwnTable = Schema.decodeUnknownOption(OwnTable);

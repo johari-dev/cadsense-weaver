@@ -131,22 +131,34 @@ const linesOf = (
 };
 
 /** A number, a length or an angle, as Onshape writes them. Others, such as lists, have no form an input takes. */
-const isReadable = (value: string) =>
+const isReadable = (name: string, value: string) =>
+  /^[A-Za-z_]\w*$/.test(name) &&
   /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/.test(value) &&
   Number.isFinite(Number.parseFloat(value));
 
 /** Null for a value that cannot be read. */
 const inputOf = (variable: TableVariable) =>
-  "formula" in variable ? variable.formula : isReadable(variable.value) ? variable.value : null;
+  "formula" in variable
+    ? variable.formula
+    : isReadable(variable.name, variable.value)
+      ? variable.value
+      : null;
 
 /**
  * Variable features that set the table's values. They go before the part's own, so a variable feature
  * with the same name still has the last word, as in Onshape.
  */
-const rowsOf = (inputs: ReadonlyArray<{ readonly name: string; readonly expression: string }>) =>
-  inputs.map(({ name, expression }, index): FeatureListJson["features"][number] => ({
+const rowsOf = (
+  inputs: ReadonlyArray<{ readonly name: string; readonly expression: string }>,
+  features: DraftToBuild["features"],
+): FeatureListJson["features"] => {
+  // The engine knows an id only by its letters, digits and underscores. None may be a feature's.
+  let prefix = "VariableStudioRow";
+  while (features.some(({ featureId }) => featureId.replace(/\W/g, "_").startsWith(prefix)))
+    prefix += "_";
+  return inputs.map(({ name, expression }, index) => ({
     btType: "BTMFeature-134",
-    featureId: `Variable Studio row ${index}`,
+    featureId: `${prefix}${index}`,
     featureType: "assignVariable",
     name: `#${name}`,
     namespace: "",
@@ -162,6 +174,7 @@ const rowsOf = (inputs: ReadonlyArray<{ readonly name: string; readonly expressi
       { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression },
     ],
   }));
+};
 
 const readable = (code: string) => {
   const words = code.replaceAll("_", " ").toLowerCase();
@@ -188,7 +201,7 @@ export const makeBuilder = (
       const expression = inputOf(variable);
       return expression === null ? [] : [{ ...variable, expression }];
     });
-    const rows = rowsOf(inputs);
+    const rows = rowsOf(inputs, features);
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(
