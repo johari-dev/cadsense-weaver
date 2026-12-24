@@ -3175,7 +3175,7 @@ scenario("M4 the check cannot move the bar back, and someone works in another ta
   }),
 );
 
-scenario("GO the last move of the bar gets lost and arrives while the user tries again", (world) =>
+scenario("GO the last move of the bar gets lost, and the user tries again at once", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
     world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
@@ -3187,12 +3187,16 @@ scenario("GO the last move of the bar gets lost and arrives while the user tries
       const request = onshape.calls.findLast(isBarMove)!;
       const calls = onshape.calls.length;
       yield* world.applyAtOnce;
-      yield* TestClock.adjust("29 seconds");
-      // Real time, in which Weaver would look at the branch if it did not wait.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
-      assert.strictEqual(onshape.calls.length, calls, "looked too early");
-      onshape.arriveLate(request);
-      yield* TestClock.adjust("1 second");
+      let seconds = 0;
+      for (; onshape.calls.length === calls && seconds < 40; seconds += 1) {
+        if (seconds === 29) onshape.arriveLate(request);
+        yield* TestClock.adjust("1 second");
+        // As slow as a save of Weaver's, so that it has its turn in every second.
+        yield* Effect.promise(() =>
+          NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+        );
+      }
+      assert.isAtLeast(seconds, 30, "looked before a late request can have arrived");
     }).pipe(Effect.provide(TestClock.layer()));
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
     yield* world.merge;
