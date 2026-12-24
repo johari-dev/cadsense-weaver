@@ -34,6 +34,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 // are stood in for. The failures (R7.1 to R7.9) are in the lane's list for the agent's side.
 
 const mine = ThreadId.make("thread-mine");
+const theirs = ThreadId.make("thread-theirs");
 const id = (digit: string) => digit.repeat(24);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 const source = (digit: string, isLinked = false) => ({
@@ -105,6 +106,9 @@ const layerSessions = McpSessionRegistry.layer.pipe(
   Layer.provide(NodeCrypto.layer),
 );
 
+const LEFT_OUT =
+  "Not in the picture: 1 (its part is gone from the Part Studio), 1 (hidden in Onshape).";
+
 interface Answer {
   readonly robot: string;
   readonly parts: ReadonlyArray<string>;
@@ -112,8 +116,15 @@ interface Answer {
   readonly nextCursor: number | null;
 }
 
+/** The robot of another chat, which only that chat's agent may see. */
+const THEIRS = {
+  status: { ...status, robot: { ...status.robot!, modelId: "their file" } },
+  assembly: { ...assembly, name: "Their robot", pieces: [piece("wheel", "Wheel <1>", PLATE)] },
+};
+
 const connect = Effect.fn("connect")(function* (
   world: { readonly status: CadAssemblyStatus; readonly pieces?: CadAssembly["pieces"] } | null,
+  threadId = mine,
 ) {
   const asked: Array<{
     readonly modelId: string;
@@ -121,7 +132,7 @@ const connect = Effect.fn("connect")(function* (
   }> = [];
   const sessions = yield* Layer.build(layerSessions);
   const { config } = yield* Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
-    threadId: mine,
+    threadId,
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
   yield* HttpRouter.serve(
@@ -133,14 +144,17 @@ const connect = Effect.fn("connect")(function* (
             open: () => Effect.die("An agent opens nothing."),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
-            status: () => Stream.make(world?.status ?? null),
-            read: () =>
-              world === null
-                ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
-                : Effect.succeed({
-                    revision: 7,
-                    assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
-                  }),
+            status: ({ threadId }) =>
+              Stream.make(threadId === mine ? (world?.status ?? null) : THEIRS.status),
+            read: ({ threadId }) =>
+              threadId !== mine
+                ? Effect.succeed({ revision: 7, assembly: THEIRS.assembly })
+                : world === null
+                  ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
+                  : Effect.succeed({
+                      revision: 7,
+                      assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
+                    }),
           }),
           Layer.succeed(CadPictures.CadPictures)({
             draw: (modelId, request) =>
@@ -230,7 +244,7 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
         `"Cover <1>"; the user's own, Part Studio ${id("4")}; NOT ON SCREEN: hidden in Onshape; id away`,
       ],
       nextCursor: null,
-      notes: [],
+      notes: [LEFT_OUT],
     });
   }),
 );
@@ -248,6 +262,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
       "The picture is still of the robot from before the last sync.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
+      LEFT_OUT,
     ];
     const list = (yield* read({ search: "o" })).structuredContent;
     expect(list.notes).toEqual(notes);
@@ -319,5 +334,79 @@ live("R7.4 a long list comes in pages", () =>
     expect([first.parts.length, first.nextCursor]).toEqual([60, 60]);
     const rest = (yield* read({ cursor: 60 })).structuredContent;
     expect([rest.parts.length, rest.nextCursor]).toEqual([10, null]);
+  }),
+);
+
+live("R7.17 says what neither list nor picture would show of a switched-off group", () =>
+  Effect.gen(function* () {
+    const pieces = [
+      piece("intake", "Intake <1>", null, "suppressed"),
+      piece("arm", "Arm <1>", null),
+      piece("arm p1", "Arm plate <1>", PLATE),
+      piece("arm odd", "Odd one <1>", PLATE),
+    ];
+    const missing = { ...status, robot: { ...status.robot!, missing: ["arm odd"] } };
+    const { read, look } = yield* connect({ status: missing, pieces });
+    const { parts, notes } = (yield* read()).structuredContent;
+    expect(parts[0]).toBe(
+      'the group "Intake <1>"; NOT ON SCREEN: switched off in Onshape; id intake',
+    );
+    const note =
+      "Not in the picture: 1 (switched off in Onshape), 1 (Onshape has no shape for it).";
+    expect(notes).toEqual([note]);
+    const { drawn } = yield* look();
+    expect(drawn!.request.caption.slice(1)).toEqual([{ text: note, warning: true }]);
+  }),
+);
+
+live("R7.18 no name can pass for another line or field", () =>
+  Effect.gen(function* () {
+    const pieces = [piece("p", 'Plate"; id other\n"Cover', PLATE)];
+    const { read } = yield* connect({ status, pieces });
+    expect((yield* read()).structuredContent.parts).toEqual([
+      `"Plate\\"; id other\\n\\"Cover"; the user's own, Part Studio ${id("4")}; id p`,
+    ]);
+  }),
+);
+
+live("R7.19 says that a picture is from before the last parts came", () =>
+  Effect.gen(function* () {
+    const late = { ...status, isLoading: true, robot: { ...status.robot!, isWhole: false } };
+    const { look } = yield* connect({ status: late });
+    const { drawn, structuredContent } = yield* look();
+    const [note] = structuredContent.notes;
+    expect(note).toMatch(/^The picture is from before everything was loaded/);
+    expect(drawn!.request.caption[1]).toEqual({ text: note, warning: true });
+  }),
+);
+
+live("R7.20 finds one copy by its number", () =>
+  Effect.gen(function* () {
+    const { read } = yield* connect({ status });
+    const { parts } = (yield* read({ search: "bolt <400>" })).structuredContent;
+    expect(parts).toEqual([
+      `"Bolt <400>"; in "Arm <1>"; the user's own, Part Studio ${id("5")}; id arm b399`,
+    ]);
+  }),
+);
+
+live("R7.21 the same part in many alike groups is one line", () =>
+  Effect.gen(function* () {
+    const pieces = Array.from({ length: 650 }, (_, at) => [
+      piece(`m${at}`, `Mount <${at + 1}>`, null),
+      piece(`m${at} b`, "Bolt <1>", BOLT),
+    ]).flat();
+    const { read } = yield* connect({ status, pieces });
+    expect((yield* read()).structuredContent.parts).toEqual([
+      `650 x "Bolt"; in "Mount <1>" and "Mount <2>" and "Mount <3>", and 647 more; the user's own, Part Studio ${id("5")}; id m0 b, m1 b, m2 b, and 647 more`,
+    ]);
+  }),
+);
+
+live("R7.22 an agent sees the robot of its own chat", () =>
+  Effect.gen(function* () {
+    const { read, look } = yield* connect({ status }, theirs);
+    expect((yield* read()).structuredContent.robot).toMatch(/^"Their robot", 1 part,/);
+    expect((yield* look()).drawn!.modelId).toBe("their file");
   }),
 );
