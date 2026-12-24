@@ -39,7 +39,6 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
-const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
