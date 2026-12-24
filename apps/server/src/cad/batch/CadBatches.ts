@@ -142,6 +142,8 @@ const SavedBatch = Schema.Struct({
   /** The draft's two lists when the user clicked Apply. */
   baseFeatures: Features,
   workingFeatures: Features,
+  /** As in `CadManifest`. */
+  isRolledToEnd: Schema.optionalKey(Schema.Literal(true)),
   /** The branch before the first step, which is main as it was at `checkedAgainst`. */
   start: Schema.NullOr(Features),
   /** The manifest's, when the user clicked Apply. */
@@ -1216,7 +1218,13 @@ const make = Effect.gen(function* () {
         return [step._tag === "update" ? step.to.featureId : step.featureId];
       }),
     );
+    // Our own moves of the bar would hide that main's was not at the end.
+    const order = idsOf(baseFeatures);
+    const working = job.saved.workingFeatures;
+    const { steps } = planned;
+    const bar = planBar({ order, bar: order.length, working, steps, way: "there-and-back" });
     const isUnsure =
+      (job.saved.isRolledToEnd !== true && countMoves(bar) > 0) ||
       baseFeatures.some((one) => touched.has(one.featureId) && restsOnIds(one)) ||
       planned.unreadable.length > 0 ||
       (planned.hasMissingPick && lacksIds(baseFeatures));
@@ -1753,6 +1761,7 @@ const make = Effect.gen(function* () {
         apiVersion: now.manifest.apiVersion,
         baseFeatures: now.baseFeatures,
         workingFeatures: now.workingFeatures,
+        ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
         start: null,
         ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
         statuses: now.manifest.featureStatuses,
