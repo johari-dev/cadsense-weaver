@@ -326,7 +326,7 @@ function OpenedRobot(props: {
     </>
   );
   return (
-    <div ref={root} className="pointer-events-none absolute inset-0">
+    <div ref={root} className="group/robot pointer-events-none absolute inset-0">
       {opening.question}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
@@ -371,7 +371,10 @@ function OpenedRobot(props: {
         <SyncRobot status={status} actions={actions} />
       </div>
       {copy === null || !canSendWith(copy, assembly) ? null : (
-        <div className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
+        <div
+          data-robot-send
+          className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
+        >
           <RobotSend
             threadRef={props.threadRef}
             assembly={assembly}
