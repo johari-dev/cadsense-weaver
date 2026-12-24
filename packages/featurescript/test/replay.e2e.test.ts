@@ -3128,6 +3128,22 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const right = bothWays("BoundingType");
     expect(right.last.status, why(right)).toBe("OK");
     expect(right.volumes[0]).toBeCloseTo(800 * 15, 6);
+    // Declared by a predicate that's told which size it's for.
+    const std = runtime.load(
+      "test/dialogs.fs",
+      'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
+    );
+    const { types } = dialogOf(runtime.loader, std, "hole");
+    expect([...types.get("cSinkAngleToleranceType")!]).toEqual(["ToleranceType"]);
+    expect([...types.get("holeDiameterToleranceType")!]).toEqual(["ToleranceTypeExtended"]);
+    const tolerated = (enumName: string) =>
+      replay([
+        ...block,
+        feature("Hole_1", "hole", [choice("cSinkAngleToleranceType", enumName, "SYMMETRICAL")]),
+      ]);
+    expect(why(tolerated("WrongToleranceType"))).toMatch(/it's "ToleranceType"/);
+    expect(why(tolerated("ToleranceType"))).not.toMatch(/enumName/);
+
     const wrong = bothWays("SecondDirectionBoundingType");
     expect(wrong.last.status).toBe("ERROR");
     expect(why(wrong)).toContain(
