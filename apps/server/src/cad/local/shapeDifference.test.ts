@@ -251,6 +251,9 @@ it.each<readonly [string, Solid]>([
   ["a shallow bevel", { height: 0.001, outer: oval(0.1, 0.1), upper: oval(0.09, 0.09) }],
   // Drawn as a single straight line each, which says nothing about how round they are.
   ["a cylinder whose edges are short arcs", { height: 0.01, outer: oval(0.03, 0.03), corners: 24 }],
+  // Its faces point away from each other where they meet.
+  ["a very thin bevel", { height: 0.0006, outer: oval(0.1, 0.1), upper: oval(0.05, 0.05) }],
+  ["a thin rim", { height: 0.00018, outer: oval(0.1, 0.1), upper: oval(0.09, 0.09) }],
   ["a cone", { height: 0.03, outer: oval(0.02, 0.02), upper: oval(1e-9, 1e-9) }],
 ])("accepts %s in a coarser mesh, and from another starting point", (_, solid) => {
   for (const sides of [24, 32, 48].filter((count) => count % (solid.corners ?? 1) === 0)) {
@@ -553,6 +556,22 @@ it("tells apart faces that are split along other lines, though the solid is the 
   };
   assert.isNull(shapeDifference(block(0.04, 0.01), block(0.04, 0.01)));
   assert.isString(shapeDifference(block(0.04, 0.01), block(0.01, 0.04)));
+});
+
+it("accepts a round sheet, which has only one face beside its edge", () => {
+  const sheet = (sides: number, radius = 0.1) => {
+    const at = (side: number) => {
+      const angle = (side / sides) * 2 * Math.PI;
+      return [radius * Math.cos(angle), radius * Math.sin(angle), 0];
+    };
+    const all = Array.from({ length: sides + 1 }, (_, side) => at(side));
+    const middle = [0, 0, 0];
+    const face = all.slice(1).map((to, side): Quad => [middle, all[side]!, to, middle]);
+    return fileOf([face], { isSolid: false, edges: [all] });
+  };
+  for (const sides of [24, 32, 48, 72])
+    assert.isNull(shapeDifference(sheet(160), sheet(sides)), `${sides} sides`);
+  assert.isString(shapeDifference(sheet(160, 0.1005), sheet(24)));
 });
 
 it("does not go by the normals of our own mesh, which are only averages", () => {

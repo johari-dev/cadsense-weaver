@@ -98,26 +98,29 @@ const keysAround = (at: Vector) => {
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
 /**
- * How high one of Onshape's edges is at most over its chord. A sharp edge lies on both of its faces, so it
- * is where both heights are right. Where they pass smoothly into each other, or are flat, they do not tell:
- * then the turns of the edge do, and for an edge of a single chord nothing but how round it can be.
+ * How high one of Onshape's edges is at most over its chord, and whether the surface ends or folds there.
+ * A sharp edge lies on both of its faces, so it is where both heights are right. Where they pass smoothly
+ * into each other, or are flat, or there is only one, they do not tell: then the turns of the edge do.
  */
 const readChord = ({ from, to, turn, beside }: Chord) => {
   const length = distance(from, to);
-  let [isSharp, highest] = [false, 0];
+  // The height of an arc over its chord. A single chord can be any arc that is short enough, so a line
+  // that is drawn on a flat face and bows by less than that in ours is taken for the same one.
+  const byTurn =
+    turn === null ? MAX_ARC_SHARE * length : CURVE_MARGIN * (length / 2) * Math.tan(turn / 4);
+  const heights: Array<number> = [];
   for (const [at, one] of beside.entries())
     for (const other of beside.slice(at + 1)) {
       const together = dot(one.normal, other.normal);
       const apart = 1 - together * together;
-      if (apart < SHARP_ANGLE_SQUARED) continue;
+      // At a thin rim they point away from each other, and then it is as sharp as can be.
+      if (together > 0 && apart < SHARP_ANGLE_SQUARED) continue;
       const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
-      isSharp = true;
-      highest = Math.max(highest, Math.sqrt(Math.max(0, square) / apart));
+      heights.push(apart < 1e-6 ? byTurn : CURVE_MARGIN * Math.sqrt(Math.max(0, square) / apart));
     }
-  if (isSharp) return { slack: CURVE_MARGIN * highest, isSharp };
-  if (turn === null) return { slack: MAX_ARC_SHARE * length, isSharp };
-  // The height of an arc over its chord.
-  return { slack: CURVE_MARGIN * (length / 2) * Math.tan(turn / 4), isSharp };
+  return heights.length > 0
+    ? { slack: Math.max(...heights), isOutline: true }
+    : { slack: byTurn, isOutline: beside.length < 2 };
 };
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
@@ -276,16 +279,16 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
 
     const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
     for (const chord of chords) {
-      const { slack, isSharp } = isOurs
-        ? { slack: OUR_HEIGHT_METERS, isSharp: true }
+      const { slack, isOutline } = isOurs
+        ? { slack: OUR_HEIGHT_METERS, isOutline: true }
         : readChord(chord);
       const [from, to] = [place(chord.from), place(chord.to)];
       const piece = [...from, ...to, ...to, slack];
       edges.pieces.push(...piece);
       edges.places.push(...from, 0, ...to, 0, ...middleOf([from, to]), slack);
-      // Beside a sharp round edge, the surface reaches over the straight sides of its triangles as the
-      // edge does. Beside any other one it goes on, and is drawn there too.
-      if (isSharp) surface.pieces.push(...piece);
+      // Up to a round outline, the surface reaches over the straight sides of its triangles as the edge
+      // does. Beside any other edge it goes on, and is drawn there too.
+      if (isOutline) surface.pieces.push(...piece);
     }
     return { surface, edges };
   };
