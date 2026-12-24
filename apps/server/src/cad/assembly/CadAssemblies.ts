@@ -360,13 +360,16 @@ const make = Effect.gen(function* () {
         const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
         const robot = modelId === null ? null : { modelId, revision, missing, isWhole, placed };
         yield* changeSaved(threadId, opened, { robot, isDrawingBroken: false });
-        // In the same step, or a restart would not know the file that is there now.
+        // In the same step, or a restart would not know the file that is there now. `draw` tells of a failure.
         if (opened.saved !== null) yield* save(opened.saved).pipe(Effect.ignore({ log: true }));
       }),
     });
   });
 
-  /** Until the newest state is drawn, because the extra pieces can change while a file is put together. */
+  /**
+   * Until the newest state is drawn, because the extra pieces can change while a file is put together. Saves
+   * the record before the next one may draw, so that an older record never lands on a newer one.
+   */
   const draw = Effect.fn("CadAssemblies.draw")(
     function* (threadId: ThreadId, opened: Opened) {
       let drawn: ExtraPieces;
@@ -374,6 +377,10 @@ const make = Effect.gen(function* () {
         drawn = opened.extra;
         yield* drawOnce(threadId, opened);
       } while (opened.extra !== drawn);
+      // The last failure can have been the record alone.
+      if (opened.saved?.isDrawingBroken && opened.drawn !== null)
+        yield* changeSaved(threadId, opened, { isDrawingBroken: false });
+      if (opened.saved !== null) yield* save(opened.saved);
     },
     (effect, threadId, opened) =>
       effect.pipe(
@@ -426,7 +433,6 @@ const make = Effect.gen(function* () {
       { concurrency: SOURCES_AT_ONCE, discard: true },
     ).pipe(Effect.catch(({ error }) => change({ stoppedBy: error })));
     yield* draw(threadId, opened);
-    yield* save(opened.saved).pipe(Effect.ignore);
   });
 
   const start = Effect.fn("CadAssemblies.start")(function* (threadId: ThreadId, url: string) {
@@ -499,10 +505,7 @@ const make = Effect.gen(function* () {
       if (saved === null) return yield* refuse("no-assembly");
       if (!sameJson(placeOf(saved.assembly), on)) return yield* refuse("places-changed");
       opened.extra = extra;
-      const { robot } = saved;
-      const isEmpty = extra.pieces.length === 0 && !robot?.placed.length;
-      // A load draws the first parts itself.
-      if (!isEmpty && (robot !== null || !opened.isLoading)) yield* draw(threadId, opened);
+      if (extra.pieces.length > 0 || saved.robot?.placed.length) yield* draw(threadId, opened);
     },
     // Or it could end after another assembly was opened, and be taken for that one.
     (effect, { threadId }) => threadLock.withLock(threadId, effect),
