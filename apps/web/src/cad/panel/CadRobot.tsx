@@ -21,7 +21,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadPartsList, PIECE_NOTES } from "./CadPartsList";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { countParts, noteOf } from "./robotRows";
+import { countParts, nameAmong, noteOf } from "./robotRows";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
@@ -223,10 +223,10 @@ function PickedPiece(props: {
   const note = status && noteOf(piece, status);
   return (
     <div role="status" className={cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2")}>
-      <p className="font-medium wrap-anywhere">{piece.name}</p>
+      <p className="font-medium wrap-anywhere">{nameAmong(assembly.pieces, piece)}</p>
       <p className="text-muted-foreground wrap-anywhere">
         {[
-          group === undefined ? null : gt`In ${{ group: group.name }}.`,
+          group === undefined ? null : gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`,
           !source
             ? null
             : source.versionId === null && source.documentId === assembly.ref.documentId

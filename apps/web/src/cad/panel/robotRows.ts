@@ -91,6 +91,19 @@ export function robotRows(
   return rowsOf(treeOf(pieces), 0, wanted === "");
 }
 
+/** A piece's name as in the list, which has its number only among others of that name. */
+export const nameAmong = (pieces: CadAssembly["pieces"], { name, path }: CadAssemblyPiece) => {
+  const short = withoutNumber(name);
+  const around = pieceId(path.slice(0, -1));
+  const isAlone = pieces.every(
+    (other) =>
+      withoutNumber(other.name) !== short ||
+      other.name === name ||
+      pieceId(other.path.slice(0, -1)) !== around,
+  );
+  return isAlone ? short : name;
+};
+
 /** The ids of the groups a piece is in, the outermost first. */
 export const groupsAround = (id: string) => {
   const path = id.split(" ");

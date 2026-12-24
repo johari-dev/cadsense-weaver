@@ -46,6 +46,7 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -240,7 +241,7 @@ export interface CadWorld {
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
-  /** The robot, and what it is made of. The list may be of an older revision than the status. */
+  /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
     readonly pieces: { readonly revision: number; readonly assembly: CadAssembly };
@@ -341,12 +342,17 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       pick(({ assembly }) => assembly?.status ?? null),
     ),
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
-      Effect.suspend(() => {
-        const { assembly } = SubscriptionRef.getUnsafe(world);
-        return assembly === null
-          ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
-          : Effect.succeed(assembly.pieces);
-      }),
+      // Late, as long as the list a test gives is older than the status.
+      pick(({ assembly }) => assembly).pipe(
+        Stream.filter((one) => one === null || one.pieces.revision >= one.status.revision),
+        Stream.runHead,
+        Effect.flatMap((found) => {
+          const assembly = Option.getOrNull(found);
+          return assembly === null
+            ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
+            : Effect.succeed(assembly.pieces);
+        }),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.openAssembly, (input: CadOpenAssemblyInput) =>
       input.url.includes("/robot")
