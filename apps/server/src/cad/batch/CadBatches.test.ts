@@ -9854,6 +9854,23 @@ for (const [how, interference] of [
   );
 }
 
+placing("B7 a send that was cut off does not go on with a part that was moved since", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    onshape.interfere({ on: isInsert, lose: "request" });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    world.placing.parts = [placedAt("Spare wheel", known("Boss"), 0.7)];
+    const before = onshape.calls.length;
+    assert.strictEqual(yield* reasonOf(world.apply), "places-changed");
+    assert.strictEqual(onshape.calls.length, before);
+    yield* world.discard;
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 700"]);
+  }),
+);
+
 const PLACING_SAVES = 17;
 for (let nth = 1; nth <= PLACING_SAVES; nth += 1) {
   placing(`B2 B8 Weaver dies right after save ${nth} of ${PLACING_SAVES}`, (world) =>

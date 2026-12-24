@@ -37,7 +37,7 @@ import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
-import { CadBatchCard, MayBeInMain, useBatchTitle } from "./CadBatchCard";
+import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -60,6 +60,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadRobot } from "./CadRobot";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
+import { canSendWith } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -334,7 +335,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
-            newOnRobot={assembly?.robot?.placed.length ?? 0}
+            newOnRobot={
+              assembly !== null && canSendWith(copy, assembly)
+                ? (assembly.robot?.placed.length ?? 0)
+                : 0
+            }
             isAskingForLink={isAsking}
             onAskForLink={(after) => askForLink(after ?? null)}
             onStopAsking={stopAsking}
@@ -908,20 +913,6 @@ function OpenedPartStudio(props: {
         )}
       </div>
     </div>
-  );
-}
-
-function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
-  const title = useBatchTitle();
-  return (
-    <p role="status" className="sr-only">
-      {batch === null ? null : title(batch)}
-      {batch?.mayBeInMain && batch.state._tag !== "discarded" ? (
-        <>
-          . <MayBeInMain />
-        </>
-      ) : null}
-    </p>
   );
 }
 

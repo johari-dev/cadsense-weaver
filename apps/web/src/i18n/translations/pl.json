@@ -2233,9 +2233,6 @@
   "8ff51b08b0915a60": "Od tego kamienia milowego Part Studio zmieniło się w Onshape, więc możesz zobaczyć, co się zmieniło, ale nie możesz do niego wrócić.",
   "461c9ff56144b839": "Twoje zmiany scalono w Onshape, a wersja robocza jest sprzed scalenia. Najpierw ją zsynchronizuj.",
   "e9787fb7160934a0": "Nie możesz wrócić, dopóki zmiany są w drodze do Onshape. Po scaleniu nadal będzie widać, co się od tego czasu zmieniło.",
-  "3bdc5ea999fefa89": "W prawo",
-  "5125a8bd4d1401a7": "W tył",
-  "609f64f2670f5169": "W górę",
   "8455422b0528b5f2": [
     [
       "count",
@@ -2788,21 +2785,8 @@
   "3cbc97f9fabbdbea": "Odrzucono",
   "86915327e6ba860b": "Utwórz tymczasową gałąź",
   "0234b76f8b489b51": "Wysłane zmiany",
-  "00b2a0f192deea6a": "Wyślij zmiany",
   "e5f63f225c4e0bb1": ["Wyślij zmiany, ", ["sent"], " z ", ["total"]],
   "df93f8f56248b1f3": "Przebuduj wszystkie operacje",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Umieść ", ["count"], " nową część na robocie"],
-        "few": ["Umieść ", ["count"], " nowe części na robocie"],
-        "many": ["Umieść ", ["count"], " nowych części na robocie"],
-        "other": ["Umieść ", ["count"], " nowej części na robocie"]
-      }
-    ]
-  ],
   "d988300118aca95b": "Operacje z problemami",
   "b2dd2461a0256116": [
     [
@@ -2840,33 +2824,8 @@
       }
     ]
   ],
-  "28a483749675ade9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Scal ", ["count"], " nową część"],
-        "few": ["Scal ", ["count"], " nowe części"],
-        "many": ["Scal ", ["count"], " nowych części"],
-        "other": ["Scal ", ["count"], " nowej części"]
-      }
-    ]
-  ],
-  "1c40409da2de624c": "Scal wszystko",
   "c48605b120b24f1f": "Scalić z głównym obszarem roboczym?",
   "b1b9bdf047f19a96": "Te zmiany zobaczą wszyscy, którzy mogą otworzyć ten dokument.",
-  "facd55e537db0fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część trafi na ", ["robot"], "."],
-        "few": [["count"], " nowe części trafią na ", ["robot"], "."],
-        "many": [["count"], " nowych części trafi na ", ["robot"], "."],
-        "other": [["count"], " nowej części trafi na ", ["robot"], "."]
-      }
-    ]
-  ],
   "351e448945b7d9a3": "Usuń tymczasową gałąź",
   "2991857777d30ac2": [
     "Aby dodać operacje między innymi, trzeba jeszcze przesunąć pasek wycofania w Onshape tyle razy: ",
@@ -2898,63 +2857,6 @@
   ],
   "e1609479ef833e4e": "Konflikty",
   "8da2cb2319c96a81": "Odrzuć",
-  "10c32d18439ea99b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Nowa część jest tam, gdzie ją umieszczono.",
-        "few": [["count"], " nowe części są tam, gdzie je umieszczono."],
-        "many": [["count"], " nowych części jest tam, gdzie je umieszczono."],
-        "other": [["count"], " nowej części jest tam, gdzie ją umieszczono."]
-      }
-    ]
-  ],
-  "13da57eaf6dc2850": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Pozostała część jest taka jak w main.",
-        "few": ["Pozostałe ", ["count"], " części są takie jak w main."],
-        "many": ["Pozostałych ", ["count"], " części jest takich jak w main."],
-        "other": ["Pozostałe ", ["count"], " części są takie jak w main."]
-      }
-    ]
-  ],
-  "21e406521acc6acc": ["Twoja zmiana przesuwa lub zastępuje także: ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
-    ["names"],
-    " może wyglądać w Onshape inaczej niż tutaj na robocie. Przed scaleniem obejrzyj przebudowaną część."
-  ],
-  "93a63c49aba17193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Od ostatniej synchronizacji ktoś zmienił ",
-          ["count"],
-          " część robota. Jest teraz pomarańczowa. Sprawdź, czy Twoje nadal pasują."
-        ],
-        "few": [
-          "Od ostatniej synchronizacji ktoś zmienił ",
-          ["count"],
-          " części robota. Są teraz pomarańczowe. Sprawdź, czy Twoje nadal pasują."
-        ],
-        "many": [
-          "Od ostatniej synchronizacji ktoś zmienił ",
-          ["count"],
-          " części robota. Są teraz pomarańczowe. Sprawdź, czy Twoje nadal pasują."
-        ],
-        "other": [
-          "Od ostatniej synchronizacji ktoś zmienił ",
-          ["count"],
-          " części robota. Są teraz pomarańczowe. Sprawdź, czy Twoje nadal pasują."
-        ]
-      }
-    ]
-  ],
   "8596753f9284469c": ["Zmienia też: ", ["names"], "."],
   "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " traci część."],
@@ -4596,6 +4498,7 @@
   "2972f2817ea47c52": "Łączenie…",
   "fb4516dffeebe159": "Gotowe",
   "87ad265aed249d1e": "Wersja robocza od tego czasu się zmieniła, więc nie można kontynuować. Wróć do niej i zastosuj ponownie.",
+  "e062eeb3c88c6d94": "Nowe części zmieniły się od tego czasu, więc nie można tego kontynuować. Wróć do szkicu i zastosuj ponownie.",
   "7420704474a4f991": "Operacji poniżej nie można sprawdzić. Przesuń go na koniec listy operacji w Onshape, a potem wróć do wersji roboczej i zastosuj ponownie.",
   "867e2f06dda10ab0": "Usunięto ją w Onshape. Wróć do wersji roboczej i zastosuj ponownie.",
   "908494ff89a9e6b3": "Zmieniono ją w Onshape, więc nie zgadza się już z wersją roboczą. Wróć do wersji roboczej i zastosuj ponownie.",
@@ -4666,9 +4569,6 @@
   "3fb9aa59d0f30584": "Twoje zmiany nie spowodowały nowych błędów w tym Part Studio.",
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
-  "c3b7fd4cb1c74a89": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i zastosuj ponownie.",
-  "ac8a79370e791a81": "Nowa część jest luźna. Zamocuj ją wiązaniami (mates) w Onshape.",
-  "123d6c75ae9be0f1": "Nowe części są luźne. Zamocuj je wiązaniami (mates) w Onshape.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
@@ -4766,7 +4666,6 @@
   "a4e9d446f2be169e": "Kliknij jedną lub dwie ściany albo krawędzie. Krzywe są przybliżone.",
   "5e4bd493da5d7ffe": "Model nie pokazuje jeszcze Twoich zmian.",
   "e321d312eb7386a8": "Zastosuj",
-  "de3e6e6da9ba47da": "To wysyła tylko część. Aby wysłać też nowe części na robocie, zastosuj przy robocie.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Ładowanie modelu",
   "59943ef3d2b22064": "Ładowanie modelu. To jego ostatni widok.",
@@ -4784,7 +4683,7 @@
   "b433f99c466e8844": "Onshape podaje za mało danych, aby to pokazać.",
   "5fbfec0c734c31cf": "Ukryte w Onshape",
   "2afe95e18ac58b48": "Wyłączone w Onshape",
-  "403b9dad385ad2d0": "Twoja część obecnie jej nie tworzy.",
+  "092c8763f3b0a1a4": "Teraz nie jest rysowana. Jest jeszcze budowana albo Twoja część już jej nie tworzy.",
   "7babc2cceaf32bd5": "Części",
   "8e46e326dde961df": [
     [
@@ -4801,6 +4700,7 @@
   "da160fc1ca06fab5": ["Zwiń ", ["name"]],
   "b7fc3c8b11777d62": ["Rozwiń ", ["name"]],
   "a30bab612a9993f9": "Części",
+  "4dacce77e010579a": "Nowe, może już w Onshape",
   "9be426e640eebca3": "Nowe, niewysłane",
   "5b9a5d5bab8d0285": "To złożenie jest puste.",
   "207fdb9952893c4f": "Żadna część nie ma takiej nazwy.",
@@ -4844,19 +4744,6 @@
   ],
   "1f40c29145ca5402": "Otwieranie",
   "5e40b66f7fcd5a6d": "Otwórz część",
-  "54f6907a4f79403e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część"],
-        "few": [["count"], " nowe części"],
-        "many": [["count"], " nowych części"],
-        "other": [["count"], " nowej części"]
-      }
-    ]
-  ],
-  "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
   "57c8f213ebfbd653": "Kierunek przekroju",
   "2026ae903a221b82": ["Przetnij prostopadle do ", ["name"]],
   "8b680354c3f74429": "Położenie przekroju",
@@ -4958,9 +4845,10 @@
   "d7447ac64dd53b0f": "Nic nie sprawdza, czy pasują.",
   "6209e8087d5fbe12": "Przygaś robota",
   "14698c3ab01e81c9": "Pokaż robota",
+  "852b649af9d06325": "Nowa, może już w Onshape.",
   "81b714281467b343": "Nowa, niewysłana.",
   "5493ac1df23dbf78": "Umieszczona przez agenta.",
-  "0306af52ade3c3f8": "Twoja część obecnie jej nie tworzy, więc nie można jej pokazać.",
+  "3f43171afdb752a5": "Teraz nie jest rysowana. Jest jeszcze budowana albo Twoja część już jej nie tworzy.",
   "a28dff6e4d10f8e1": "Rozumiem",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
@@ -5004,8 +4892,7 @@
   "8b8d3e8f3faa2477": "Nie udało się złożyć części na tym komputerze. Zsynchronizuj, aby spróbować ponownie.",
   "9b724fe5f9568900": "Nie udało się wyświetlić modelu.",
   "eabfd405fc468135": "Nic w tym złożeniu nie ma kształtu do pokazania.",
-  "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
-  "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać.",
+  "3cbbfd1c64127ac0": "Ostatnie zmiany nowych części pojawią się po wczytaniu robota.",
   "4fecf13bd3938bde": "Odrzucić wcześniejsze wersje i zsynchronizować?",
   "93907bfdcd618aba": "Zastąpić wersję roboczą tym, co jest w Onshape?",
   "97aa021f60c451e1": "Odrzucić nowsze zmiany i zsynchronizować?",
@@ -5058,6 +4945,7 @@
   "378d7fad5b775524": "Kierunek",
   "174af081bb5d832c": ["Przesunięcie, ", ["direction"], ", w milimetrach"],
   "c26f3c997f11a240": "Obróć o 90°",
+  "56314eef0bc1ea89": "Nowe części mogą już być w Onshape.",
   "69e96dad1074204d": "Góra",
   "b266af5ba2f74dba": "Dół",
   "97e1337fc23efa5f": "Dopasuj do panelu",
@@ -8577,5 +8465,98 @@
   "228052e3752217a5": "Czerwone zostanie wycięte",
   "b1de97cb6e284eac": "Brak podglądu zaokrąglenia. Zobaczysz je po przebudowie.",
   "1f2f723d0e2f45f0": "Brak podglądu fazowania. Zobaczysz je po przebudowie.",
-  "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie."
+  "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie.",
+  "3bdc5ea999fefa89": "W prawo",
+  "5125a8bd4d1401a7": "W tył",
+  "609f64f2670f5169": "W górę",
+  "00b2a0f192deea6a": "Wyślij zmiany",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Umieść ", ["count"], " nową część na robocie"],
+        "few": ["Umieść ", ["count"], " nowe części na robocie"],
+        "many": ["Umieść ", ["count"], " nowych części na robocie"],
+        "other": ["Umieść ", ["count"], " nowej części na robocie"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Scal ", ["count"], " nową część"],
+        "few": ["Scal ", ["count"], " nowe części"],
+        "many": ["Scal ", ["count"], " nowych części"],
+        "other": ["Scal ", ["count"], " nowej części"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Scal wszystko",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część trafi na ", ["robot"], "."],
+        "few": [["count"], " nowe części trafią na ", ["robot"], "."],
+        "many": [["count"], " nowych części trafi na ", ["robot"], "."],
+        "other": [["count"], " nowej części trafi na ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Nowa część jest tam, gdzie ją umieszczono.",
+        "few": [["count"], " nowe części są tam, gdzie je umieszczono."],
+        "many": [["count"], " nowych części jest tam, gdzie je umieszczono."],
+        "other": [["count"], " nowej części jest tam, gdzie ją umieszczono."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Pozostała część jest taka jak w main.",
+        "few": ["Pozostałe ", ["count"], " części są takie jak w main."],
+        "many": ["Pozostałych ", ["count"], " części jest takich jak w main."],
+        "other": ["Pozostałe ", ["count"], " części są takie jak w main."]
+      }
+    ]
+  ],
+  "ae4a9586180359aa": ["To zmienia na robocie także: ", ["names"], "."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " może wyglądać w Onshape inaczej niż tutaj na robocie. Przed scaleniem obejrzyj przebudowaną część."
+  ],
+  "7ab0af5d83b276cb": ["Od ostatniej synchronizacji ktoś zmienił na robocie: ", ["names"], "."],
+  "5cad7bc9fe3687c8": "To, co się zmieniło, jest teraz pomarańczowe.",
+  "19cf59c3245af06f": ["Od ostatniej synchronizacji ktoś zdjął z robota: ", ["names"], "."],
+  "bdba148286ea9941": "Sprawdź, czy Twoje nadal pasują.",
+  "c3b7fd4cb1c74a89": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i zastosuj ponownie.",
+  "ac8a79370e791a81": "Nowa część jest luźna. Zamocuj ją wiązaniami (mates) w Onshape.",
+  "123d6c75ae9be0f1": "Nowe części są luźne. Zamocuj je wiązaniami (mates) w Onshape.",
+  "de3e6e6da9ba47da": "To wysyła tylko część. Aby wysłać też nowe części na robocie, zastosuj przy robocie.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część"],
+        "few": [["count"], " nowe części"],
+        "many": [["count"], " nowych części"],
+        "other": [["count"], " nowej części"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
+  "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
+  "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać."
 }

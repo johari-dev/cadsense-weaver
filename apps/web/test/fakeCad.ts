@@ -252,6 +252,8 @@ export interface CadWorld {
   } | null;
   /** The parts that were put on the robot here. */
   readonly placing: CadPlacing | null;
+  /** The list of them cannot be read, or not any more. */
+  readonly isPlacingUnreadable: boolean;
 }
 
 interface PlacingEdits {
@@ -297,6 +299,7 @@ const EMPTY: CadWorld = {
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   assembly: null,
   placing: null,
+  isPlacingUnreadable: false,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -309,6 +312,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusesSaves = false;
   let refusesPlacing = false;
   let placingEdits = 0;
+  let placingAnswers = Promise.resolve();
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -353,7 +357,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     on: CadPlacing["on"],
     revision: number,
     change: (parts: CadPlacing["parts"]) => CadPlacing["parts"],
-    leaves = placedBefore,
+    /** Where a step back or forth leaves the list. A new edit goes before all else. */
+    steps: typeof placedBefore | null = null,
   ) =>
     Effect.suspend(() => {
       const { placing } = SubscriptionRef.getUnsafe(world);
@@ -362,17 +367,20 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       if (isRefused || placing?.revision !== revision || placing.on.elementId !== on.elementId)
         return Effect.fail(new CadRequestError({ reason: "places-changed" }));
       placingEdits += 1;
-      leaves.push(placing.parts);
+      (steps ?? placedBefore).push(placing.parts);
+      if (steps === null) placedAfter.length = 0;
       const parts = change(placing.parts);
       const next = {
         ...placing,
-        movedTooLate: change(placing.movedTooLate),
+        movedTooLate: steps === null ? change(placing.movedTooLate) : placing.movedTooLate,
         revision: revision + 1,
         parts,
         canUndo: placedBefore.length > 0,
         canRedo: placedAfter.length > 0,
       };
-      return SubscriptionRef.update(world, (state) => ({ ...state, placing: next })).pipe(
+      const answers = placingAnswers;
+      return Effect.promise(() => answers).pipe(
+        Effect.andThen(SubscriptionRef.update(world, (state) => ({ ...state, placing: next }))),
         Effect.as(next),
       );
     });
@@ -407,7 +415,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
     ),
-    answerRpc(CAD_WS_METHODS.subscribePlacing, () => pick(({ placing }) => placing)),
+    answerRpc(CAD_WS_METHODS.subscribePlacing, () =>
+      pick((state) => state).pipe(
+        Stream.mapEffect(({ placing, isPlacingUnreadable }) =>
+          isPlacingUnreadable
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : Effect.succeed(placing),
+        ),
+        Stream.changes,
+      ),
+    ),
     answerRpc(
       CAD_WS_METHODS.updatePlacing,
       ({ on, revision, edits }: Pick<CadPlacing, "on" | "revision"> & PlacingEdits) =>
@@ -614,6 +631,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Fails every later call to Onshape with this, until null. */
     /** Somebody else changes the placed parts just before the next edit of them. */
     placingEdits: () => placingEdits,
+    /** Edits of the placed parts get their answers only once `until` is over. */
+    answerPlacing: (until: Promise<void>) => {
+      placingAnswers = until;
+    },
     refuseNextPlacing: () => {
       refusesPlacing = true;
     },

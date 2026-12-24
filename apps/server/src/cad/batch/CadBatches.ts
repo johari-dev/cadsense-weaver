@@ -2602,6 +2602,13 @@ const make = Effect.gen(function* () {
           plan.placed?.revision === placing?.revision &&
           sameJson(plan.placed?.on ?? null, placing?.on ?? null);
         if (isCutOff(state) && sameSource && plan.draftRevision === revision && isSamePlacing) {
+          const { places } = previous;
+          // It goes on with the parts as it has them, which would be of no use if the user has moved them since.
+          if (placing !== undefined && places !== undefined) {
+            const sent = { threadId, on: placing.on, parts: places.parts };
+            if (!(yield* placedSends.areAsTaken(sent)))
+              return yield* requestError("places-changed");
+          }
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           return yield* startApply(job, previous, yield* lateFor(previous.lostAt));

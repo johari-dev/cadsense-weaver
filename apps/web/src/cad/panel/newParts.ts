@@ -2,14 +2,15 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  CadAssembly,
-  CadAssemblyPiece,
-  CadAssemblyStatus,
-  CadPlacedPart,
-  CadPlacing,
-  CadPlacingEdit,
-  ScopedThreadRef,
+import {
+  type CadAssembly,
+  type CadAssemblyPiece,
+  type CadAssemblyStatus,
+  type CadPlace,
+  type CadPlacedPart,
+  type CadPlacing,
+  CadRequestError,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { combined } from "@t3tools/shared/cadAssembly";
@@ -24,18 +25,20 @@ import { cadEnvironment } from "./cadEnvironment";
 
 const NONE: CadPlacing["parts"] = [];
 
-/** Whether the list belongs to the robot on screen. Right after another one is opened it does not. */
-const isOf = (placing: CadPlacing | null, { ref }: CadAssembly) =>
-  placing?.on.documentId === ref.documentId &&
-  placing.on.workspaceId === ref.workspaceId &&
-  placing.on.elementId === ref.elementId;
+/** Whether something is about this robot. Right after another one is opened, the list is not. */
+export const isOn = (on: CadPlacing["on"] | undefined, { ref }: Pick<CadAssembly, "ref">) =>
+  on?.documentId === ref.documentId &&
+  on.workspaceId === ref.workspaceId &&
+  on.elementId === ref.elementId;
+
+/** Give or take what the server rounds. */
+const isSamePlace = (one: CadPlace, other: CadPlace) =>
+  one.every((value, at) => Math.abs(value - other[at]!) < 1e-9);
 
 /** The parts that were put on the robot here and are not in Onshape, and all that can be done with them. */
 export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const { environmentId, threadId } = threadRef;
-  const heard = useEnvironmentQuery(
-    cadEnvironment.placing({ environmentId, input: { threadId } }),
-  ).data;
+  const query = useEnvironmentQuery(cadEnvironment.placing({ environmentId, input: { threadId } }));
   /** The answer to an edit, which can come before the server tells everybody. */
   const [answered, setAnswered] = useState<CadPlacing | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -44,22 +47,31 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const newest = (...lists: ReadonlyArray<CadPlacing | null>) =>
     lists.reduce(
       (last, one) =>
-        one !== null && isOf(one, assembly) && one.revision > (last?.revision ?? -1) ? one : last,
+        one !== null && isOn(one.on, assembly) && one.revision > (last?.revision ?? -1)
+          ? one
+          : last,
       null,
     );
-  const placing = newest(heard, answered);
+  const placing = newest(query.data, answered);
   /** The list that the last edit left. */
   const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
+  /** How many edits still wait for their answers. */
+  const open = useRef(0);
+  /** How many were refused or got no answer, so that what the user saw is not what there is. */
+  const refused = useRef(0);
 
   /** One after the other, each on what the one before it left or what the user has seen since. */
   const run = (
     /** Null when there is nothing left to do. */
-    call: (seen: CadPlacing) => ReturnType<typeof update> | ReturnType<typeof step> | null,
+    call: (
+      seen: CadPlacing,
+    ) => ReturnType<typeof update> | ReturnType<typeof step> | CadRequestError | null,
   ) => {
+    open.current += 1;
     last.current = last.current.then(async (left) => {
       const seen = newest(placing, left);
-      if (seen === null) return null;
-      const result = await call(seen);
+      const result = seen && (await call(seen));
+      open.current -= 1;
       if (result === null) return seen;
       if (result._tag === "Success") {
         setAnswered(result.value);
@@ -67,7 +79,11 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
         return result.value;
       }
       // Without an answer the list says what became of it.
-      setFailure(isAtomCommandOutcomeUnknown(result) ? null : squashAtomCommandFailure(result));
+      const isUnknown = result._tag === "Failure" && isAtomCommandOutcomeUnknown(result);
+      setFailure(
+        isUnknown ? null : result._tag === "Failure" ? squashAtomCommandFailure(result) : result,
+      );
+      refused.current += 1;
       return seen;
     });
     return last.current;
@@ -82,13 +98,34 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     canRedo: placing?.canRedo ?? false,
     /** Of the last thing the user did. */
     failure,
-    /** Moves or takes back what is still there by then. */
-    edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
+    /** The list could not be read. What is known of it stays, and may be old. */
+    broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
+    /** Names the list as it is on screen, for `asOnScreen`. */
+    look: () => refused.current,
+    /** The list as the user saw it at `look`, with every edit of theirs. Null if one was refused since. */
+    asOnScreen: async (seen: number) => {
+      const list = open.current === 0 ? placing : await last.current;
+      return refused.current === seen ? list : null;
+    },
+    /** Takes back what is still there by then. */
+    takeBack: (these: ReadonlyArray<CadPlacedPart>) =>
       run(({ on, revision, parts, movedTooLate }) => {
         const known = new Set([...parts, ...movedTooLate].map(({ placedId }) => placedId));
-        const left = edits.filter(({ placedId }) => known.has(placedId));
-        const input = { threadId, on, revision, edits: left };
-        return left.length === 0 ? null : update({ environmentId, input });
+        const edits = these.flatMap(({ placedId }) =>
+          known.has(placedId) ? [{ _tag: "take-back", placedId } as const] : [],
+        );
+        const input = { threadId, on, revision, edits };
+        return edits.length === 0 ? null : update({ environmentId, input });
+      }),
+    /** Refused when it is not at `from` any more, where the user saw it. */
+    move: (placedId: CadPlacedPart["placedId"], from: CadPlace, place: CadPlace) =>
+      run(({ on, revision, parts }) => {
+        const part = parts.find((one) => one.placedId === placedId);
+        if (part === undefined) return null;
+        if (!isSamePlace(part.place, from))
+          return new CadRequestError({ reason: "places-changed" });
+        const edits = [{ _tag: "move", placedId, place } as const];
+        return update({ environmentId, input: { threadId, on, revision, edits } });
       }),
     step: (which: "undo" | "redo") =>
       run(({ on, revision }) =>
@@ -116,11 +153,14 @@ export const placesOf = (
 
 /** As pieces, for the list of parts. Alike when they are copies of one part. */
 export const asPieces = (parts: ReadonlyArray<CadPlacedPart>): ReadonlyArray<CadAssemblyPiece> => {
-  const kinds = [...new Set(parts.map(({ part }) => JSON.stringify(part)))];
+  const kinds = new Map<string, number>();
   const named = new Map<string, number>();
   return parts.map(({ placedId, name, part }) => {
     const nth = (named.get(name) ?? 0) + 1;
     named.set(name, nth);
+    const kind = JSON.stringify(part);
+    const source = kinds.get(kind) ?? kinds.size;
+    kinds.set(kind, source);
     return {
       path: [placedId],
       name: `${name} <${nth}>`,
@@ -128,7 +168,7 @@ export const asPieces = (parts: ReadonlyArray<CadPlacedPart>): ReadonlyArray<Cad
       state: "shown",
       isHidden: false,
       transform: null,
-      shape: { source: kinds.indexOf(JSON.stringify(part)), partId: "new" },
+      shape: { source, partId: "new" },
     };
   });
 };
@@ -138,21 +178,22 @@ const ShownRobot = Schema.NullOr(Schema.String);
  * Whether the rest of the robot is there to see beside the new parts, instead of faded. Remembered on this
  * device for as long as there are new parts on that robot.
  */
-export function useShowsRobot(threadRef: ScopedThreadRef, assembly: CadAssembly, isIdle: boolean) {
+export function useShowsRobot(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const [shown, setShown] = useLocalStorage<string | null, string | null>(
     `t3code:cad-shows-robot:${scopedThreadKey(threadRef)}`,
     null,
     ShownRobot,
     { keepRejected: true },
   );
-  const { elementId } = assembly.ref;
-  const isShown = shown === elementId;
+  const { documentId, workspaceId, elementId } = assembly.ref;
+  const robot = `${documentId} ${workspaceId} ${elementId}`;
+  const isShown = shown === robot;
   return {
     showsRobot: isShown,
-    show: (isOn: boolean) => setShown(isOn ? elementId : null),
+    show: (isOn: boolean) => setShown(isOn ? robot : null),
     /** Call it when the last new part is gone. The next ones stand out again. */
     forget: () => {
-      if (isIdle && isShown) setShown(null);
+      if (isShown) setShown(null);
     },
   };
 }

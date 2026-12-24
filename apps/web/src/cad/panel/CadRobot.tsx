@@ -4,7 +4,7 @@ import type {
   CadLocalCopyStatus,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
+import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -130,18 +130,15 @@ function OpenedRobot(props: {
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
   const drawnNew = newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? placedId : []));
-  const { showsRobot, show, forget } = useShowsRobot(
-    props.threadRef,
-    assembly,
-    // A draft that makes nothing now can make them again, so only the list counts.
-    newParts.isKnown && newParts.parts.length === 0,
-  );
+  const { showsRobot, show, forget } = useShowsRobot(props.threadRef, assembly);
   const forgetShown = useEffectEvent(forget);
   const hasNew = newParts.parts.length > 0;
+  // A draft that makes nothing now can make them again, so only the list counts.
+  const hasNoneLeft = newParts.isKnown && !hasNew;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React, and the last new part can go by a merge or by an agent
   useEffect(() => {
-    if (!hasNew) forgetShown();
-  }, [hasNew]);
+    if (hasNoneLeft) forgetShown();
+  }, [hasNoneLeft]);
   // Without any on screen, a pale robot would have no reason.
   const { environmentId, threadId } = props.threadRef;
   const batchQuery = useEnvironmentQuery(
@@ -150,9 +147,17 @@ function OpenedRobot(props: {
   const batch = batchQuery.data;
   // What others changed, for as long as the user has that before them on the card.
   const marked =
-    batch?.state._tag === "ready-to-merge" && isOfRobot(batch, assembly)
-      ? (batch.state.placed?.changedSinceSync ?? []).map(({ pieceId }) => pieceId)
+    batch?.state._tag === "ready-to-merge" &&
+    isOfRobot(batch, assembly) &&
+    canSendWith(copy, assembly)
+      ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
+          change === "gone" ? [] : pieceId,
+        )
       : [];
+  const mayBeSent =
+    batch !== null &&
+    isOfRobot(batch, assembly) &&
+    (batch.mayBeInMain || batch.state._tag === "merged-unverified");
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
     ? drawnNew
@@ -168,18 +173,23 @@ function OpenedRobot(props: {
   const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
   const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
   const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
-  const places = placesOf(
-    newParts.parts.map((one) =>
-      one === onlyOne && move !== null ? { ...one, place: move.place } : one,
+  const places = placesOf(newParts.parts, drawn);
+  // Apart from the others, which stay as they are for as long as one is dragged.
+  const held = own && move !== null ? combined(move.place, own) : null;
+  const placeParts = useEffectEvent(() =>
+    viewer?.setPlaces(
+      places.size === 0
+        ? null
+        : move === null || held === null
+          ? places
+          : new Map(places).set(move.id, held),
     ),
-    drawn,
   );
-  const placeParts = useEffectEvent(() => viewer?.setPlaces(places.size === 0 ? null : places));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places])]);
+  }, [viewer, JSON.stringify([...places]), held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
@@ -247,7 +257,15 @@ function OpenedRobot(props: {
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
-  const pickedNew = newParts.parts.filter(({ placedId }) => lit.includes(placedId));
+  const litIds = new Set(lit);
+  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
+  /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
+  const isGoneDrawn = drawnNew.length < drawn.size;
+  // The robot from before a sync stays for as long as the next one loads, with the new parts it had then.
+  const isBehind =
+    robot !== null &&
+    robot.revision !== status.revision &&
+    (isGoneDrawn || drawnNew.length < newParts.parts.length);
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -279,24 +297,30 @@ function OpenedRobot(props: {
           assembly={assembly}
           pieces={newPieces}
           picked={pickedNew}
+          mayBeSent={mayBeSent}
           drawn={drawn}
-          onTakeBack={() =>
-            void newParts.edit(
-              pickedNew.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-            )
-          }
+          onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
-          {move === null ? null : <MoveRow move={move} onDone={() => setSelected([])} />}
+          {move === null ? null : (
+            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
+          )}
         </NewPartCard>
       )}
       <MovedTooLate
         parts={newParts.movedTooLate}
-        onRead={() =>
-          void newParts.edit(
-            newParts.movedTooLate.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-          )
-        }
+        onRead={() => void newParts.takeBack(newParts.movedTooLate)}
       />
+      {newParts.broken === null ? null : (
+        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+          <p role="alert">{cadFailureText(newParts.broken.failure, messages)}</p>
+          <RetryButton onClick={newParts.broken.retry} />
+        </div>
+      )}
+      {isBehind ? (
+        <p role="status" className={CAD_NOTE_CLASS}>
+          <T>The last changes to the new parts are drawn once the robot has loaded.</T>
+        </p>
+      ) : null}
       {newParts.failure === null ? null : (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {cadFailureText(newParts.failure, messages)}
@@ -307,6 +331,7 @@ function OpenedRobot(props: {
           count={newParts.parts.length}
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
+          mayBeSent={mayBeSent}
           hint={
             canSendWith(copy, assembly) ? null : copy === null ? (
               <T>To send them, open one of your parts of this robot.</T>
@@ -317,7 +342,7 @@ function OpenedRobot(props: {
           onShowRobot={show}
         />
       ) : null}
-      {status.isLoading || (hasNew && phase === "live") ? null : (
+      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
         <RobotLabel status={status} phase={phase} />
       )}
       {cutting ? (
@@ -333,7 +358,7 @@ function OpenedRobot(props: {
       ) : null}
       {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
       {move !== null && viewer !== null && !measuring ? (
-        <MoveArrows viewer={viewer} move={move} />
+        <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
       {isListOpen ? (
         <CadPartsList
@@ -341,6 +366,7 @@ function OpenedRobot(props: {
           status={isListCurrent ? status : null}
           count={count}
           newPieces={newPieces}
+          mayBeSent={mayBeSent}
           unbuilt={
             new Set(newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)))
           }
@@ -381,13 +407,13 @@ function OpenedRobot(props: {
             copy={copy}
             syncing={props.syncing}
             batchQuery={batchQuery}
-            placing={hasNew ? newParts.placing : null}
+            newParts={newParts}
           />
         </div>
       )}
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
-        {viewer === null ? null : (
+        {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
           <div
             role="toolbar"
             aria-label={gt`Model tools`}
@@ -395,13 +421,15 @@ function OpenedRobot(props: {
             className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
           >
             <NewPartsHistory newParts={newParts} />
-            <CadViewTools
-              viewer={viewer}
-              measuring={measuring}
-              onMeasure={setMeasuring}
-              cutting={cutting}
-              onCut={setCutting}
-            />
+            {viewer === null ? null : (
+              <CadViewTools
+                viewer={viewer}
+                measuring={measuring}
+                onMeasure={setMeasuring}
+                cutting={cutting}
+                onCut={setCutting}
+              />
+            )}
           </div>
         )}
       </div>

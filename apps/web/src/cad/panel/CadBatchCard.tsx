@@ -53,8 +53,8 @@ interface BatchCardProps {
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
   readonly rebuiltModel: RebuiltModel;
-  /** The new parts on the robot as they are now, where the card is beside the robot. */
-  readonly placing?: CadPlacing | null;
+  /** Only where the card is beside the robot, with its new parts as they are now. */
+  readonly robot?: { readonly placing: CadPlacing | null };
 }
 
 type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
@@ -162,7 +162,7 @@ function useFailureTitle() {
 }
 
 /** What happened, in one line. Also what a screen reader hears when the state changes. */
-export function useBatchTitle() {
+function useBatchTitle() {
   const gt = useGT();
   const failureTitle = useFailureTitle();
   return ({ state }: CadBatch): string => {
@@ -213,12 +213,27 @@ const TONES = {
 } as const;
 
 /** An earlier merge may have landed. Shown whatever state the batch came back in. */
-export const MayBeInMain = () => (
+const MayBeInMain = () => (
   <T>
     Weaver could not confirm what became of an earlier merge. Some of these changes may already be
     in your main workspace.
   </T>
 );
+
+/** For screen readers, how a batch stands whenever that changes. */
+export function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
+  const title = useBatchTitle();
+  return (
+    <p role="status" className="sr-only">
+      {batch === null ? null : title(batch)}
+      {batch?.mayBeInMain && batch.state._tag !== "discarded" ? (
+        <>
+          . <MayBeInMain />
+        </>
+      ) : null}
+    </p>
+  );
+}
 
 function Card(props: {
   readonly batch: CadBatch;
@@ -568,6 +583,12 @@ function DiscardButton(props: {
 const hasNewerChanges = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.revision !== batch.plan.draftRevision;
 
+/** The new parts were moved, added or taken back since. Only known beside the robot. */
+const hasNewerPlaces = ({ batch, robot }: Pick<BatchCardProps, "batch" | "robot">) =>
+  batch.plan.placed !== undefined &&
+  robot?.placing != null &&
+  robot.placing.revision !== batch.plan.placed.revision;
+
 const NewerChanges = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
   hasNewerChanges(batch, draft) ? (
     <p className="text-warning-foreground">
@@ -671,10 +692,10 @@ function ReadyToMerge(
       {warning}
       {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
-      {props.placed ? <PlacedCheck {...props.placed} /> : null}
-      {batch.plan.placed &&
-      props.placing &&
-      props.placing.revision !== batch.plan.placed.revision ? (
+      {props.placed ? (
+        <PlacedCheck {...props.placed} isBesideRobot={props.robot !== undefined} />
+      ) : null}
+      {hasNewerPlaces(props) ? (
         <p className="text-warning-foreground">
           <T>
             The new parts changed after this check. Merging sends them as they were, and only while
@@ -702,10 +723,13 @@ function PlacedCheck({
   changedSinceSync,
   alsoChanged,
   maybeDifferent,
-}: CadPlacedCheck) {
+  isBesideRobot,
+}: CadPlacedCheck & { readonly isBesideRobot: boolean }) {
   const gt = useGT();
   const listed = useListed();
-  const since = changedSinceSync.length;
+  const namesOf = (changes: typeof alsoChanged) => listed(changes.map(({ name }) => name));
+  const gone = changedSinceSync.filter(({ change }) => change === "gone");
+  const changed = changedSinceSync.filter(({ change }) => change !== "gone");
   return (
     <>
       <p>
@@ -726,22 +750,28 @@ function PlacedCheck({
                 other: part`The other ${{ count: others }} parts are as in main.`,
               },
             )}`
-          : gt`Your change also moves or replaces ${{ names: listed(alsoChanged.map(({ name }) => name)) }}.`}
+          : gt`This also changes ${{ names: namesOf(alsoChanged) }} on the robot.`}
       </p>
       {maybeDifferent.length === 0 ? null : (
         <p className="text-warning-foreground">
           {gt`${{ names: listed(maybeDifferent) }} may look different in Onshape than on the robot here. Look at the rebuilt part before you merge.`}
         </p>
       )}
-      {since === 0 ? null : (
+      {changedSinceSync.length === 0 ? null : (
         <p className="text-warning-foreground">
-          {gt`${plural(
-            { count: since },
-            {
-              one: part`Somebody changed ${{ count: since }} part of the robot since your last sync. It is orange now. Look if yours still fit.`,
-              other: part`Somebody changed ${{ count: since }} parts of the robot since your last sync. They are orange now. Look if yours still fit.`,
-            },
-          )}`}
+          {[
+            changed.length === 0
+              ? null
+              : gt`Somebody changed ${{ names: namesOf(changed) }} on the robot since your last sync.`,
+            // Only there can the user see it.
+            changed.length === 0 || !isBesideRobot ? null : gt`What changed is orange now.`,
+            gone.length === 0
+              ? null
+              : gt`Somebody took ${{ names: namesOf(gone) }} off the robot since your last sync.`,
+            gt`Look if yours still fit.`,
+          ]
+            .filter((line) => line !== null)
+            .join(" ")}
         </p>
       )}
       <p>
@@ -905,7 +935,7 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
 /** Continues a batch that was cut off. Only possible while the draft is still the one it was made from. */
 function ResumeButton(props: BatchCardProps & { readonly label: string }) {
   const { batch, draft, actions } = props;
-  if (draft?.revision !== batch.plan.draftRevision) return null;
+  if (draft?.revision !== batch.plan.draftRevision || hasNewerPlaces(props)) return null;
   return (
     <Button
       size="xs"
@@ -968,10 +998,17 @@ function AfterMergeButtons(props: BatchCardProps) {
   );
 }
 
-const CannotContinue = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
-  hasNewerChanges(batch, draft) ? (
+const CannotContinue = (props: Pick<BatchCardProps, "batch" | "draft" | "robot">) =>
+  hasNewerChanges(props.batch, props.draft) ? (
     <p>
       <T>The draft has changed since, so this cannot continue. Go back to it and apply again.</T>
+    </p>
+  ) : hasNewerPlaces(props) ? (
+    <p>
+      <T>
+        The new parts have changed since, so this cannot continue. Go back to the draft and apply
+        again.
+      </T>
     </p>
   ) : null;
 
@@ -1199,13 +1236,15 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               {/* Its branch has to go first, so that nothing of the part stays in the old place. */}
-              <DiscardButton
-                batch={batch}
-                actions={actions}
-                onDiscard={props.onDiscard}
-                label={gt`Use another link`}
-                asksForLink
-              />
+              {props.robot === undefined ? (
+                <DiscardButton
+                  batch={batch}
+                  actions={actions}
+                  onDiscard={props.onDiscard}
+                  label={gt`Use another link`}
+                  asksForLink
+                />
+              ) : null}
               {back}
             </>
           }
@@ -1243,7 +1282,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               <MainUntouched />
             )}
           </p>
-          <CannotContinue batch={batch} draft={props.draft} />
+          <CannotContinue {...props} />
           <OnNewerMain batch={batch} />
           {props.notices}
         </Card>
@@ -1266,7 +1305,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           <p>
             <StoppedText failure={failure} /> <MainUntouched />
           </p>
-          {mayBeOver ? <CannotContinue batch={batch} draft={props.draft} /> : null}
+          {mayBeOver ? <CannotContinue {...props} /> : null}
           <OnNewerMain batch={batch} />
           {props.notices}
         </Card>
@@ -1536,7 +1575,7 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             <T>Some changes may be on the temporary branch.</T> <MainUntouched />
           </p>
-          <CannotContinue batch={batch} draft={draft} />
+          <CannotContinue {...props} />
           {notices}
         </Card>
       );
