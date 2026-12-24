@@ -73,6 +73,16 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
+/** Newest first, and `nextMicroversionId` is of the one before. The very first one has none. */
+const decodeHistory = Schema.decodeUnknownOption(
+  Schema.NonEmptyArray(
+    Schema.Struct({
+      microversionId: OnshapeMicroversionId,
+      nextMicroversionId: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
+      description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
+);
 const decodeVersion = Schema.decodeUnknownOption(
   Schema.Struct({ sourceMicroversion: OnshapeMicroversionId }),
 );
@@ -212,6 +222,33 @@ export const make = (input: {
               return Effect.succeed({ elementId: tab, name, variables: table.value[0].variables });
             const message = `Weaver cannot read the Variable Studio "${name}".`;
             return Effect.fail(new OnshapeRejected({ status, message }));
+          }),
+        ),
+
+    /** What was done in a workspace, in any tab, newest first. */
+    history: (workspaceId: OnshapeWorkspaceId) =>
+      input.bridge
+        .call({
+          route: "read",
+          method: "GET",
+          path: `/documents/d/${documentId}/w/${workspaceId}/documenthistory`,
+          accountId: input.accountId,
+        })
+        .pipe(
+          Effect.flatMap(({ status, body }) => {
+            const history = status === 200 ? decodeHistory(body) : Option.none();
+            if (Option.isNone(history)) {
+              const message = "Weaver cannot read the history of the temporary branch.";
+              return Effect.fail(new OnshapeRejected({ status, message }));
+            }
+            const [last, ...earlier] = history.value;
+            const entryOf = ({ microversionId, nextMicroversionId, description }: typeof last) => ({
+              microversionId,
+              before: nextMicroversionId ?? null,
+              // "Sizes :: Set variable studio variables". A merge names no tab.
+              tab: /^(.*?) :: /s.exec(description ?? "")?.[1] ?? null,
+            });
+            return Effect.succeed([entryOf(last), ...earlier.map(entryOf)] as const);
           }),
         ),
 

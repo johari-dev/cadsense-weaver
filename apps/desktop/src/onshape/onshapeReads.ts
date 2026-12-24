@@ -27,7 +27,7 @@ const paths = (...shapes: ReadonlyArray<string>) => shapes.map((shape) => new Re
 /** Everything the server may read. Ids match exactly, so no path can climb out of its endpoint. */
 const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
   GET: paths(
-    `/documents/d/${ID}/w/${ID}/currentmicroversion`,
+    `/documents/d/${ID}/w/${ID}/(?:currentmicroversion|documenthistory)`,
     `/documents/d/${ID}/m/${ID}/elements`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
     `/assemblies/d/${ID}/w/${ID}/e/${ID}`,

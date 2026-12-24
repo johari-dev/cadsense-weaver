@@ -13,6 +13,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { sameJson } from "../mirror/featureList.ts";
+
 /**
  * One Onshape document that behaves as the real service was observed to: merges that silently pick a
  * side and answer 200, failed rebuilds behind a 200, ids that replace the caller's, readable picks
@@ -27,6 +29,12 @@ interface Workspace {
   readonly id: OnshapeWorkspaceId;
   readonly name: string;
   readonly microversion: OnshapeMicroversionId;
+  /** Newest first, each with the one before it, and the tab in front of what was done. */
+  readonly history: ReadonlyArray<{
+    readonly description: string;
+    readonly microversionId: OnshapeMicroversionId;
+    readonly nextMicroversionId: OnshapeMicroversionId;
+  }>;
   readonly studio: Studio;
   /** What the branch started from, for the three-way merge. */
   readonly origin: Studio;
@@ -47,12 +55,16 @@ export interface FakeStudio {
   readonly name: string;
   /** Tabs of Variable Studios. */
   readonly uses: ReadonlyArray<string>;
+  /** What its feature says, which is a use of the first size when left out. */
+  readonly feature?: Readonly<Record<string, Schema.Json>>;
   readonly status?: (tables: Tables) => OnshapeFeatureStatus;
   readonly isRolledBack?: boolean;
   /** How it names what it uses, when that is not simply a tab of this document. */
   readonly reference?: Readonly<Record<string, Schema.Json>>;
 }
 type Tables = Readonly<Record<string, ReadonlyArray<FakeRow>>>;
+const tableName = (tab: string) => `Table ${tab[0]}`;
+const setsTable = (tab: string) => `${tableName(tab)} :: Set variable studio variables`;
 
 /** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
 export interface FakeAssembly {
@@ -142,11 +154,14 @@ export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements")
 export const isAssemblyRead = (call: OnshapeCall) => call.path.startsWith("/assemblies/");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
-  call.route === "read" && !isTabsRead(call) && !isAssemblyRead(call) && !isTableRead(call);
+  call.route === "read" &&
+  ![isTabsRead, isAssemblyRead, isTableRead, isHistoryRead].some((is) => is(call));
 export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/rollback");
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isTableRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.endsWith("/variables");
+export const isHistoryRead = (call: OnshapeCall) =>
+  call.method === "GET" && call.path.endsWith("/documenthistory");
 export const isTableWrite = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/variables");
 export const isAdd = (call: OnshapeCall) =>
@@ -321,8 +336,17 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     );
   };
 
-  const save = (workspace: Workspace, studio: Studio, tables = workspace.tables) => {
-    const next = { ...workspace, studio, tables, microversion: nextMicroversion() };
+  const save = (
+    workspace: Workspace,
+    studio: Studio,
+    tables = workspace.tables,
+    description = "Plate :: Changes a feature",
+  ) => {
+    const microversion = nextMicroversion();
+    const before = workspace.microversion;
+    const entry = { description, microversionId: microversion, nextMicroversionId: before };
+    const history = [entry, ...workspace.history];
+    const next = { ...workspace, studio, tables, microversion, history };
     workspaces.set(workspace.id, next);
     return next;
   };
@@ -337,11 +361,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     from: Studio,
     at: OnshapeMicroversionId,
     tables: Tables = {},
+    history: Workspace["history"] = [],
   ) => {
     const workspace: Workspace = {
       id,
       name,
       microversion: at,
+      history,
       studio: from,
       origin: from,
       tables,
@@ -423,6 +449,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           from.studio,
           from.microversion,
           from.tables,
+          from.history,
         ),
       );
     }
@@ -434,7 +461,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         ...studios.map(({ tab, name }) => ({ id: tab, name, elementType: "PARTSTUDIO" })),
         ...Object.keys(workspaces.get(mainId)!.tables).map((id) => ({
           id,
-          name: `Table ${id[0]}`,
+          name: tableName(id),
           elementType: "VARIABLESTUDIO",
         })),
         ...assemblyTabs(),
@@ -498,10 +525,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
     const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
+    const rowsIn = (id: string): ReadonlyArray<FakeRow> => [
+      ...(inside.get(id) ?? []).flatMap(rowsIn),
+      ...(workspace.tables[id] ?? []),
+    ];
     const tablesIn = (tabs: ReadonlyArray<string>, more = {}) =>
       tabs.map((id) => ({
         variableStudioReference: { referenceElementId: id, referenceVersionId: "", ...more },
-        variables: [],
+        variables: rowsIn(id).map((row) => ({ ...row, value: "worked out" })),
       }));
     const own = { variableStudioReference: null, variables: [] };
     if (other !== undefined && isTableRead(call))
@@ -521,7 +552,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
     if (other !== undefined)
       return ok({
-        features: [{ featureId: "Theirs", featureType: "extrude", name: `${other.name} extrude` }],
+        features: [
+          {
+            featureId: "Theirs",
+            featureType: "extrude",
+            name: `${other.name} extrude`,
+            namespace: "",
+            parameters: [{ parameterId: "depth", expression: "#width / 2" }],
+            ...other.feature,
+          },
+        ],
         featureStates: { Theirs: { featureStatus: other.status?.(workspace.tables) ?? "OK" } },
         rollbackIndex: other.isRolledBack ? 0 : 1,
         isComplete: true,
@@ -544,9 +584,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         [...expression.matchAll(/#(\w+)/g)].some(([, name]) => !known.has(name!)),
       );
       if (bad !== undefined) return refuse(400, `Bad variable expression: ${bad.expression}`);
-      save(workspace, studio, { ...workspace.tables, [tab]: next });
+      save(workspace, studio, { ...workspace.tables, [tab]: next }, setsTable(tab));
       return { status: 204, headers: {} };
     }
+    if (isHistoryRead(call)) return ok(workspace.history);
     if (call.path.endsWith("/currentmicroversion")) {
       return ok({ microversion: workspace.microversion });
     }
@@ -557,12 +598,24 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isMerge(call)) {
       const branch = workspaces.get(decodeMergeCall(body).id);
       if (branch === undefined) return refuse(404, "Not found.");
-      // Whole tables, the branch winning. Whether Onshape looks at single rows is not known.
-      const changed = Object.entries(branch.tables).filter(
-        ([tab, rows]) => text(rows) !== text(branch.originTables[tab]),
-      );
+      // Seen on real Onshape: row by row, the branch winning, and no word about it in the answer. In which
+      // order it puts new or moved rows is not known.
+      const changed = Object.entries(branch.tables).flatMap(([tab, rows]) => {
+        const [origin = [], main] = [branch.originTables[tab], workspace.tables[tab]];
+        if (sameJson(rows, origin)) return [];
+        const isIn = (some: ReadonlyArray<FakeRow>, { name }: FakeRow) =>
+          some.some((row) => row.name === name);
+        const isOurs = (row: FakeRow) => !origin.some((one) => sameJson(one, row));
+        const kept = (main ?? []).flatMap((row) => {
+          const ours = rows.find(({ name }) => name === row.name);
+          return ours !== undefined && isOurs(ours) ? ours : isIn(origin, row) && !ours ? [] : row;
+        });
+        const added = rows.filter((row) => isOurs(row) && !isIn(main ?? [], row));
+        return [[tab, [...kept, ...added]] as const];
+      });
       const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
-      const result = save(workspace, merged(studio, branch), tables);
+      const what = `Merge from ${branch.name}`;
+      const result = save(workspace, merged(studio, branch), tables, what);
       return ok({
         overwrittenElements: [],
         sourceDocumentMicroversionId: branch.microversion,
@@ -695,6 +748,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isAskWhy(call)) return `ask why features failed (${where})`;
     if (call.path.endsWith("/features")) return `read every feature (${where})`;
     if (call.path.endsWith("/currentmicroversion")) return `read the microversion (${where})`;
+    if (isHistoryRead(call)) return `read the history (${where})`;
     return "list workspaces";
   };
 
@@ -746,7 +800,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   /** Someone else working in another tab. Only the version shows it here. */
   const editElsewhere = (workspaceId: OnshapeWorkspaceId) => {
     const workspace = workspaces.get(workspaceId)!;
-    save(workspace, workspace.studio);
+    save(workspace, workspace.studio, workspace.tables, "Drawing 1 :: Add sheet");
     events.push("Someone else: works in another tab");
   };
 
@@ -765,11 +819,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       workspaceId: OnshapeWorkspaceId,
       tab: string,
       change: (rows: ReadonlyArray<FakeRow>) => ReadonlyArray<FakeRow> | null,
+      /** Such as `Merge from` a branch, when it came that way. */
+      description = setsTable(tab),
     ) => {
       const workspace = workspaces.get(workspaceId)!;
       const { [tab]: before = [], ...others } = workspace.tables;
       const rows = change(before);
-      save(workspace, workspace.studio, rows === null ? others : { ...others, [tab]: rows });
+      const tables = rows === null ? others : { ...others, [tab]: rows };
+      save(workspace, workspace.studio, tables, description);
       events.push("Someone else: changes a table");
     },
     /** No more than ten fit. */

@@ -492,7 +492,7 @@ live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
     const agent = yield* connect(bracket.features, [sizes]);
     const { variables, revision } = yield* agent.call("cad_read");
     expect(variables?.slice(-4)).toEqual([
-      `Variable Studio "Sizes" (${SIZES}), also used by Sample part. Its sizes, for set_variable:`,
+      `Variable Studio "Sizes" (${SIZES}), also available in Sample part. Its sizes, for set_variable:`,
       '#span: 80 mm (in "Sizes")',
       '#half: #span / 2 (in "Sizes")',
       '#thk: 3 mm (in "Sizes", but this part sets its own)',
@@ -502,7 +502,8 @@ live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
       revision,
       edits: [setSpan("90 mm"), thicker, setSpan("100 mm", { table: SIZES, name: "#span" })],
     });
-    const line = 'Set #span in Variable Studio "Sizes" (also used by Sample part): 80 mm -> 100 mm';
+    const line =
+      'Set #span in Variable Studio "Sizes" (also available in Sample part): 80 mm -> 100 mm';
     expect(edited.changes).toEqual([line, 'Edited "#thk" lengthValue: 12 mm -> 14 mm']);
     expect(edited.problems).toEqual([]);
     expect(agent.drafts.get(mine)?.variableChanges).toEqual([
@@ -572,7 +573,7 @@ live("G7 G10 finds one of many shared sizes, with its table", () =>
       { variableStudioReference: other, variables: [size("rib", "8 mm")] },
     ]);
     const header = (id: string) =>
-      `Variable Studio "Sizes" (${id}), also used by Sample part. Its sizes, for set_variable:`;
+      `Variable Studio "Sizes" (${id}), also available in Sample part. Its sizes, for set_variable:`;
     const all = (yield* agent.call("cad_read")).variables ?? [];
     expect(all.length).toBeLessThan(70);
     expect(all).toContain(header(SIZES));
