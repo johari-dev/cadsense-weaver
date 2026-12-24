@@ -33,6 +33,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { planSteps } from "../batch/featureDiff.ts";
@@ -104,6 +105,8 @@ type Row = ReturnType<typeof row>;
 const SIZES = [row("width", "40 mm "), row("height", "20 mm"), row("half", "#width / 2")];
 const change = (name: string, expression: string) => ({ elementId: TABLE, name, expression });
 
+const otherTab = (index: number) => `${index + 1}`.repeat(24);
+
 /** Onshape's main workspace, as the bridge would answer for it. */
 const makeOnshape = () => {
   const onshape = {
@@ -133,6 +136,12 @@ const makeOnshape = () => {
     nested: false,
     /** The part uses another one as well, with the same rows. */
     hasSecondTable: false,
+    /** More tabs after the usual ones. `uses` is the table, or the place of another one in this list. */
+    others: [] as ReadonlyArray<{
+      readonly name: string;
+      readonly type: string;
+      readonly uses: "table" | number | null;
+    }>,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
@@ -155,6 +164,15 @@ const makeOnshape = () => {
     }
     const ownRows = { variableStudioReference: null, variables: onshape.table };
     if (onshape.hasSecondTable && path.endsWith(`/e/${OTHER_TAB}/variables`)) return [ownRows];
+    const other = onshape.others.find((_, index) =>
+      path.endsWith(`/e/${otherTab(index)}/variables`),
+    );
+    if (other !== undefined) {
+      const referenceElementId = typeof other.uses === "number" ? otherTab(other.uses) : TABLE;
+      return other.uses === null
+        ? [ownRows]
+        : [{ ...ownRows, variableStudioReference: { referenceElementId } }];
+    }
     if (path.endsWith(`/e/${TABLE}/variables`))
       return onshape.nested ? [ownRows, { ...ownRows, variableStudioReference: {} }] : [ownRows];
     if (path.endsWith("/variables"))
@@ -192,6 +210,11 @@ const makeOnshape = () => {
         { id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType },
         { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
         { id: TABLE, name: "Sizes", elementType: "VARIABLESTUDIO" },
+        ...onshape.others.map(({ name, type }, index) => ({
+          id: otherTab(index),
+          name,
+          elementType: type,
+        })),
       ];
     if (path.endsWith("/featurescript"))
       return {
@@ -1031,7 +1054,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const world = yield* withTable;
         const { start } = world;
         expect(start.variableStudios).toEqual([
-          { elementId: TABLE, name: "Sizes", variables: SIZES },
+          { elementId: TABLE, name: "Sizes", variables: SIZES, usedBy: ["Part Studio 2"] },
         ]);
         expect(yield* count(world)).toBe(0);
 
@@ -1225,6 +1248,73 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.fs.writeFileString(file, JSON.stringify(stored));
         const draft = yield* (yield* world.restart).readDraft({ threadId });
         expect(draft).toEqual({ ...world.start, variableStudios: [] });
+        // Main has not moved, and the tables come all the same. Then there is nothing left to read.
+        yield* world.sync();
+        expect((yield* world.draft).variableStudios).toEqual(world.start.variableStudios);
+        const calls = world.onshape.calls.length;
+        yield* world.sync();
+        expect(world.onshape.calls).toHaveLength(calls + 1);
+      }),
+    );
+
+    it.effect(
+      "U1 U5 name who uses a table through another one, by the names of the last sync",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          world.onshape.others = [
+            { name: "Uses nothing", type: "PARTSTUDIO", uses: null },
+            { name: "Side plate", type: "PARTSTUDIO", uses: 2 },
+            { name: "More sizes", type: "VARIABLESTUDIO", uses: "table" },
+          ];
+          yield* world.import();
+          const { revision, variableStudios } = yield* world.draft;
+          expect(variableStudios[0]?.usedBy).toEqual(["Part Studio 2", "Side plate"]);
+          yield* world.setValues(revision, change("width", "50 mm"));
+          world.onshape.others = [];
+          world.onshape.edit(base);
+          yield* world.sync();
+          const draft = yield* world.draft;
+          expect(draft.variableStudios[0]?.usedBy).toEqual(["Part Studio 2"]);
+          expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+        }),
+    );
+
+    it.effect.each(["refused", "unreachable", "slow"] as const)(
+      "U2 say nothing about others when a tab is %s, and the part opens",
+      (about) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          const isOther = (path: string) => path.endsWith(`/e/${OTHER_TAB}/variables`);
+          const asked = yield* Deferred.make<void>();
+          if (about === "refused") world.onshape.status = (path) => (isOther(path) ? 403 : 200);
+          if (about === "unreachable")
+            world.onshape.fails = ({ path }) =>
+              isOther(path) ? new OnshapeUnavailableError({ maybeSent: true }) : null;
+          if (about === "slow")
+            world.onshape.before = (path) =>
+              isOther(path)
+                ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void;
+          const importing = yield* Effect.forkChild(world.import());
+          if (about === "slow") {
+            yield* Deferred.await(asked);
+            yield* TestClock.adjust("10 seconds");
+          }
+          yield* Fiber.join(importing);
+          const [table] = (yield* world.draft).variableStudios;
+          expect(table).toEqual({ elementId: TABLE, name: "Sizes", variables: SIZES });
+        }),
+    );
+
+    it.effect("U3 cost a part without a table nothing", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const reads = world.onshape.calls.filter(({ path }) => path.endsWith("/variables"));
+        expect(reads).toHaveLength(1);
       }),
     );
 

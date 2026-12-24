@@ -11,6 +11,7 @@ import {
   type CadMilestone,
   type CadMilestoneDraft,
   CadMilestoneId,
+  type CadPartStudioRef,
   type CadReadDraftVersionInput,
   type CadReadMilestoneInput,
   CadRequestError,
@@ -23,6 +24,7 @@ import {
   type CadThreadInput,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
+  type OnshapeElementId,
   type OnshapeMicroversionId,
   OnshapeSignedOutError,
   type OnshapeUserId,
@@ -52,6 +54,7 @@ import {
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { readUses, usersOf } from "../variableUsers.ts";
 import {
   applyOperations,
   contentIdOf,
@@ -65,7 +68,10 @@ import {
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
+import { changeableStudioOf, hasSameTables, variableChangesOn } from "./variableChanges.ts";
+
+/** A document can have many tabs, and a sync does not wait for all of them. */
+const TABLE_USERS_TIMEOUT = "8 seconds";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -283,6 +289,36 @@ const make = Effect.gen(function* () {
     return session?._tag === "signed-in" ? session.accountId : yield* new OnshapeSignedOutError();
   });
 
+  /** Who else a new value changes. Good to know, but the check before a merge asks again. */
+  const findTableUsers = Effect.fn("CadMirror.findTableUsers")(
+    function* (
+      source: CadPartStudioRef,
+      accountId: OnshapeUserId,
+      tables: ReadonlyArray<OnshapeElementId>,
+    ) {
+      if (tables.length === 0) return () => ({});
+      const { workspaceId, microversionId } = source;
+      const { uses } = yield* readUses({
+        bridge,
+        source,
+        accountId,
+        workspaceId,
+        microversionId,
+        tables,
+      });
+      return (table: OnshapeElementId) => {
+        const { users, unread } = usersOf(uses, [table]);
+        return unread === null ? { usedBy: users.map(({ name }) => name) } : {};
+      };
+    },
+    Effect.timeout(TABLE_USERS_TIMEOUT),
+    Effect.catch((error) =>
+      Effect.logWarning("Could not find out who uses a Variable Studio.", { error }).pipe(
+        Effect.as(() => ({})),
+      ),
+    ),
+  );
+
   /** Main at one microversion, without its shapes. */
   const readMain = Effect.fn("CadMirror.readMain")(function* (
     studio: PartStudioReads.PartStudio,
@@ -307,12 +343,23 @@ const make = Effect.gen(function* () {
       microversionId,
       studioTables.map(({ elementId }) => elementId),
     );
+    const source = { ...studio, microversionId };
+    const [{ features, ...list }, usedBy] = yield* Effect.all(
+      [
+        reads.features(microversionId),
+        findTableUsers(
+          source,
+          accountId,
+          studioTables.map(({ elementId }) => elementId),
+        ),
+      ],
+      { concurrency: 2 },
+    );
     const variableStudios = studioTables.map((table) => ({
       ...table,
       name: nameOf(table.elementId),
+      ...usedBy(table.elementId),
     }));
-    const { features, ...list } = yield* reads.features(microversionId);
-    const source = { ...studio, microversionId };
     const manifest = {
       formatVersion: 1,
       name,
@@ -558,7 +605,15 @@ const make = Effect.gen(function* () {
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
       const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
       const hasShape = synced === "same";
-      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape)
+      // Read by a version of Weaver that could not change them, or they could not be reached then.
+      const lacksTables = opened.variableTables.some((table) => {
+        const elementId = changeableStudioOf(table);
+        return (
+          elementId !== null &&
+          !opened.variableStudios.some((studio) => studio.elementId === elementId)
+        );
+      });
+      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape || lacksTables)
         return yield* replaceCopy({
           threadId,
           studio,
