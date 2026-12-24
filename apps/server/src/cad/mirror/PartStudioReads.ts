@@ -157,6 +157,9 @@ export const make = (
         includeValuesAndReferencedVariables: "true",
       }),
     );
+    // Only a tab that is gone says something about the table. Any other refusal may pass.
+    if (status !== 200 && status !== 404)
+      return yield* new OnshapeUnavailableError({ maybeSent: true });
     const tables = status === 200 ? decodeOwnTable(body) : Option.none();
     if (Option.isSome(tables)) return { elementId, variables: tables.value[0].variables };
     yield* Effect.logWarning("A Variable Studio cannot be changed from here.", { status });

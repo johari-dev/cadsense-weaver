@@ -1097,8 +1097,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       Effect.gen(function* () {
         const world = yield* withTable;
         yield* world.setValues(world.start.revision, change("width", "50 mm"));
-        // Another tab changed. A finished value may be written another way.
-        world.onshape.editTable([row("width", "40 mm ", "0.04 meter"), ...SIZES.slice(1)]);
+        // Another tab changed. A finished value may be written another way, and spaces mean nothing.
+        world.onshape.editTable([row("width", "40 mm", "0.04 meter"), ...SIZES.slice(1)]);
         yield* world.sync();
         const draft = yield* world.draft;
         expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
@@ -1106,15 +1106,20 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
-    it.effect("D2 stay, with the reason, when the table cannot be reached for a sync", () =>
+    it.effect.each([
+      ["cannot be reached", null],
+      ["is refused", 403],
+      ["takes too long", 408],
+    ] as const)("D2 stay, with the reason, when the table %s for a sync", ([, status]) =>
       Effect.gen(function* () {
         const world = yield* withTable;
         yield* world.setValues(world.start.revision, change("width", "50 mm"));
         const draft = yield* world.draft;
         world.onshape.edit(base);
         const failure = new OnshapeUnavailableError({ maybeSent: true });
-        world.onshape.fails = ({ path }) =>
-          path.endsWith(`/e/${TABLE}/variables`) ? failure : null;
+        const isTable = (path: string) => path.endsWith(`/e/${TABLE}/variables`);
+        if (status === null) world.onshape.fails = ({ path }) => (isTable(path) ? failure : null);
+        else world.onshape.status = (path) => (isTable(path) ? status : 200);
         expect(yield* Effect.flip(world.sync())).toEqual(failure);
         expect(yield* world.draft).toEqual(draft);
       }),

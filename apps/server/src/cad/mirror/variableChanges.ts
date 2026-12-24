@@ -56,7 +56,11 @@ export const sameTables = (left: Studios, right: Studios) => {
   const rows = (studios: Studios) =>
     studios.map(({ elementId, variables }) => ({
       elementId,
-      variables: variables.map(({ name, type, expression }) => ({ name, type, expression })),
+      variables: variables.map(({ name, type, expression }) => ({
+        name,
+        type,
+        expression: expression.trim(),
+      })),
     }));
   return sameJson(rows(left), rows(right));
 };
