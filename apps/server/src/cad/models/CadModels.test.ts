@@ -387,6 +387,13 @@ const reasonOf = <A, R>(effect: Effect.Effect<A, CadLocalError, R>) =>
     Effect.map((error) => (error._tag === "CadRequestError" ? error.reason : error._tag)),
   );
 
+/** The disk stamps files with the real time, so a test about their age starts there. */
+const realNow = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* fs.makeTempFileScoped();
+  return Option.getOrThrow((yield* fs.stat(file)).mtime).getTime();
+}).pipe(Effect.scoped);
+
 it.layer(layerTest)("CadModels", (it) => {
   it.effect("draws the recorded copies from one mesh, exactly as Onshape described them", () =>
     Effect.gen(function* () {
@@ -850,5 +857,112 @@ it.layer(layerTest)("CadModels", (it) => {
       expect((yield* read("keeper")).modelId).toBe(shared.modelId);
       expect(yield* reasonOf(read("deleted"))).toBe("no-model");
     }),
+  );
+
+  // Shapes and assemblies. The failures (S1 to S6) are in the lane's list for keeping them.
+  const saveShape = Effect.fn("test.saveShape")(function* (name: string, id: string) {
+    const shapes = yield* CadModels.CadShapes;
+    const modelId = yield* shapes.saveShape({
+      threadId: thread(name),
+      ...synthetic([{ ...plate, id }]),
+      partColors: new Map(),
+      solidParts: new Map(),
+    });
+    if (modelId === null) return yield* new CadRequestError({ reason: "no-model" });
+    return modelId;
+  });
+  const pieceOf = (name: string, source: number, partId: string, x: number) =>
+    ({
+      path: [name],
+      name,
+      kind: "part",
+      state: "shown",
+      isHidden: false,
+      transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1],
+      shape: { source, partId },
+    }) as const;
+  const modelFiles = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const names = yield* fs.readDirectory(`${stateDir}/cad-models`);
+    return names.flatMap((name) => (name.endsWith(".cadm") ? name.slice(0, -5) : []));
+  });
+  /** Makes every model file look two days old, which is past what an unused one is kept for. */
+  const age = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const then = (yield* Clock.currentTimeMillis) / 1000 - 2 * 24 * 60 * 60;
+    for (const name of yield* modelFiles)
+      yield* fs.utimes(`${stateDir}/cad-models/${name}.cadm`, then, then);
+  });
+
+  it.effect("S1 S3 S6 puts an assembly together while its shapes arrive", () =>
+    Effect.gen(function* () {
+      const shapes = yield* CadModels.CadShapes;
+      const threadId = thread("robot");
+      yield* TestClock.setTime(yield* realNow);
+      const pieces = [
+        pieceOf("Left", 0, "RAIL", 0),
+        pieceOf("Right", 0, "RAIL", 1),
+        pieceOf("Motor", 1, "MOTOR", 2),
+        pieceOf("Ghost", 0, "GONE", 3),
+      ];
+      expect(yield* reasonOf(shapes.readAssembly({ threadId }))).toBe("no-model");
+      const rail = yield* saveShape("robot", "RAIL");
+      expect(yield* saveShape("other robot", "RAIL")).toBe(rail);
+
+      const early = yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] });
+      expect(early.missing).toEqual(["Ghost"]);
+      const first = yield* shapes.readAssembly({ threadId });
+      expect(first).toMatchObject({ modelId: early.modelId, source: { _tag: "assembly" } });
+      const names = (file: ArrayBuffer) => open(file).header.parts.map(({ partId }) => partId);
+      expect(names((yield* download(first.relativeUrl)).bytes)).toEqual(["Left", "Right"]);
+
+      const motor = yield* saveShape("robot", "MOTOR");
+      const whole = yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail, motor] });
+      const second = yield* shapes.readAssembly({ threadId });
+      const { bytes } = yield* download(second.relativeUrl);
+      expect(names(bytes)).toEqual(["Left", "Right", "Motor"]);
+      expect(open(bytes).header.meshes).toHaveLength(2);
+      // The smaller one can still be on its way to a client, and goes once it is old.
+      expect(yield* modelFiles).toContain(early.modelId);
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+      const left = yield* modelFiles;
+      expect(left).not.toContain(early.modelId);
+      for (const modelId of [whole.modelId, rail, motor]) expect(left).toContain(modelId);
+
+      const nothing = yield* shapes.saveAssembly({ threadId, pieces: [], shapes: [] });
+      expect(nothing).toEqual({ modelId: null, missing: [] });
+      expect(yield* reasonOf(shapes.readAssembly({ threadId }))).toBe("no-model");
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("S2 S4 S5 keeps shapes while a chat needs them, and leaves its own part alone", () =>
+    Effect.gen(function* () {
+      const shapes = yield* CadModels.CadShapes;
+      const threadId = thread("both");
+      yield* TestClock.setTime(yield* realNow);
+      const own = yield* save("both", synthetic([{ ...plate, id: "OWN" }]));
+      // Nothing is put together yet, and the next shape can take a while.
+      const rail = yield* saveShape("both", "RAIL");
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+      expect(yield* modelFiles).toContain(rail);
+      expect((yield* read("both")).modelId).toBe(own.modelId);
+
+      expect(yield* shapes.keepShape({ threadId: thread("later"), modelId: rail })).toBe(true);
+      yield* shapes.dropAssembly({ threadId });
+      expect((yield* read("both")).modelId).toBe(own.modelId);
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "LAST" }]));
+      // The other chat still needs it.
+      expect(yield* modelFiles).toContain(rail);
+      yield* shapes.dropAssembly({ threadId: thread("later") });
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+      expect(yield* modelFiles).not.toContain(rail);
+      expect(yield* shapes.keepShape({ threadId, modelId: rail })).toBe(false);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });

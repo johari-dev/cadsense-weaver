@@ -165,7 +165,7 @@ export class CadShapes extends Context.Service<
     ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly dropAssembly: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
   }
->()("t3/cad/models/CadShapes") {}
+>()("t3/cad/models/CadModels/CadShapes") {}
 
 /**
  * Whether the synced model is of the base that is asked about. With `other`, what Onshape has to draw
@@ -400,7 +400,8 @@ const make = Effect.gen(function* () {
     const printed = yield* runWorker(
       ["faces.glb", "edges.json", "details.json", "model.cadm"].map(inFolder),
     );
-    return printed && { output, modelId: printed === "empty" ? null : printed };
+    if (printed === null) return null;
+    return { output, modelId: printed === "empty" ? null : printed };
   });
 
   /** Moves a finished file into place, unless the same one is there already. */
