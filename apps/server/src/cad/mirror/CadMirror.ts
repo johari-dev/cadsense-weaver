@@ -26,7 +26,6 @@ import {
   type CadUpdateDraftResult,
   type OnshapeElementId,
   type OnshapeMicroversionId,
-  OnshapeSignedOutError,
   type OnshapeUserId,
   type ThreadId,
   OnshapeApiVersion,
@@ -285,10 +284,7 @@ const make = Effect.gen(function* () {
           .open(threadId)
           .pipe(Effect.catchTags({ DamagedCopyError: () => Effect.succeed(null) }));
 
-  const signedInAccount = Effect.gen(function* () {
-    const session = Option.getOrUndefined(yield* Stream.runHead(bridge.session));
-    return session?._tag === "signed-in" ? session.accountId : yield* new OnshapeSignedOutError();
-  });
+  const signedInAccount = OnshapeBridge.signedInAccount(bridge);
 
   /** Who else a new value changes. Good to know, but the check before a merge asks again. */
   const findTableUsers = Effect.fn("CadMirror.findTableUsers")(
@@ -496,7 +492,7 @@ const make = Effect.gen(function* () {
     input: CadImportInput,
   ) {
     const { threadId, discardRevision } = input;
-    const studio = PartStudioReads.parsePartStudioUrl(input.url);
+    const studio = PartStudioReads.parseTabUrl(input.url);
     if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openToReplace(threadId, discardRevision));
@@ -555,7 +551,7 @@ const make = Effect.gen(function* () {
     revision,
     url,
   }) {
-    const studio = PartStudioReads.parsePartStudioUrl(url);
+    const studio = PartStudioReads.parseTabUrl(url);
     if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
     /** Checked again after reading Onshape, which can take long enough for someone to edit the part. */
     const openNew = Effect.gen(function* () {

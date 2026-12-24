@@ -38,8 +38,8 @@ const decodePartStudioIds = Schema.decodeUnknownOption(PartStudioIds);
 const LINK_PATH =
   /^\/documents\/(?<documentId>[^/]+)\/w\/(?<workspaceId>[^/]+)\/e\/(?<elementId>[^/]+)\/?$/;
 
-/** The Part Studio a browser address points at. Versions and microversions are read-only, so they do not count. */
-export const parsePartStudioUrl = (url: string): Option.Option<PartStudio> => {
+/** The tab a browser address points at, whatever its kind. Versions and microversions are read-only, so they do not count. */
+export const parseTabUrl = (url: string): Option.Option<PartStudio> => {
   const address = URL.parse(url);
   if (address?.origin !== "https://cad.onshape.com") return Option.none();
   return decodePartStudioIds(LINK_PATH.exec(address.pathname)?.groups);

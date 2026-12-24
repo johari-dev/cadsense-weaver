@@ -7,6 +7,7 @@ import {
   type OnshapeError,
   type OnshapeResponse,
   type OnshapeSession,
+  OnshapeSignedOutError,
   OnshapeUnavailableError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -32,6 +33,14 @@ export class OnshapeBridge extends Context.Service<
     readonly session: Stream.Stream<OnshapeSession, CadLocalError>;
   }
 >()("t3/cad/OnshapeBridge") {}
+
+/** Who is signed in now. Whatever is read or sent for them names them, so that it fails for anybody else. */
+export const signedInAccount = Effect.fn("OnshapeBridge.signedInAccount")(function* (
+  bridge: OnshapeBridge["Service"],
+) {
+  const session = Option.getOrUndefined(yield* Stream.runHead(bridge.session));
+  return session?._tag === "signed-in" ? session.accountId : yield* new OnshapeSignedOutError();
+});
 
 /** Parsing stops everything else the server does. This much takes under a second. */
 const MAX_PARSED_BYTES = 64 * 1024 * 1024;
