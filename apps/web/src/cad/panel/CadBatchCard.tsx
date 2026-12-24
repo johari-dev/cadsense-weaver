@@ -322,10 +322,11 @@ const LIST_CLASS =
 
 function ProblemList({
   problems,
-  merged = false,
+  hasOtherCause = false,
 }: {
   readonly problems: ReadonlyArray<CadFeatureProblem>;
-  readonly merged?: boolean;
+  /** The draft's own features need not be to blame: they are in main, or in another Part Studio. */
+  readonly hasOtherCause?: boolean;
 }) {
   const gt = useGT();
   if (problems.length === 0) return null;
@@ -342,7 +343,7 @@ function ProblemList({
           {names.length > 0 && !cause.brokenBefore && !isNewFailure(cause) ? (
             <T>Only a warning.</T>
           ) : null}{" "}
-          <ProblemReason problem={cause} merged={merged} />
+          <ProblemReason problem={cause} hasOtherCause={hasOtherCause} />
           {affected.length === 0 ? null : (
             <details>
               <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
@@ -375,10 +376,10 @@ function ProblemList({
 
 function ProblemReason({
   problem,
-  merged,
+  hasOtherCause,
 }: {
   readonly problem: CadFeatureProblem;
-  readonly merged: boolean;
+  readonly hasOtherCause: boolean;
 }) {
   if (problem.brokenBefore) return <T>Onshape already had this problem before this check.</T>;
   return (
@@ -386,7 +387,7 @@ function ProblemReason({
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
       {/* On main it may as well be what someone else saved. Weaver's own warnings say what they know. */}
       {problem.operationIndex === null &&
-      !merged &&
+      !hasOtherCause &&
       (problem.status !== "WARNING" || problem.reason === null) ? (
         <T>Another change in the draft caused it.</T>
       ) : null}
@@ -1015,7 +1016,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             )}{" "}
             <MainUntouched />
           </p>
-          <ProblemList problems={problems} />
+          <ProblemList problems={problems} hasOtherCause />
           {props.notices}
         </Card>
       );
@@ -1304,7 +1305,7 @@ export function CadBatchCard(props: BatchCardProps) {
               anything saved after it.
             </T>
           </p>
-          <ProblemList problems={state.problems} merged />
+          <ProblemList problems={state.problems} hasOtherCause />
           <MixedMerge batch={batch} />
           <LeftToDo batch={batch} draft={draft} />
           {notices}
