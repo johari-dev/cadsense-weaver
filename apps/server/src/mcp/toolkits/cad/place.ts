@@ -14,6 +14,7 @@ import { Tool, Toolkit } from "effect/ai";
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
@@ -60,6 +61,7 @@ const CadPlaceTool = Tool.make("cad_place", {
   failureMode: "return",
   dependencies: [
     McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,

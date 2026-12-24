@@ -1,15 +1,18 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
   type CadPictureRequest,
+  type CadPlacedId,
   CadRequestError,
   EnvironmentId,
   OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeFeatureId,
   OnshapeMicroversionId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
@@ -23,12 +26,16 @@ import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { placeOfWords, wordsOfPlace } from "./place.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential. The robot and the drawing
 // are stood in for. The failures (R7.1 to R7.9) are in the lane's list for the agent's side.
@@ -109,7 +116,15 @@ const layerSessions = McpSessionRegistry.layer.pipe(
 const LEFT_OUT =
   "Not in the picture: 1 (its part is gone from the Part Studio), 1 (hidden in Onshape).";
 
+const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
 interface Answer {
+  readonly revision: number;
+  readonly placed: ReadonlyArray<string> & {
+    readonly revision: number;
+    readonly parts: ReadonlyArray<string>;
+  };
+  readonly where?: ReadonlyArray<string>;
   readonly robot: string;
   readonly parts: ReadonlyArray<string>;
   readonly notes: ReadonlyArray<string>;
@@ -123,9 +138,18 @@ const THEIRS = {
 };
 
 const connect = Effect.fn("connect")(function* (
-  world: { readonly status: CadAssemblyStatus; readonly pieces?: CadAssembly["pieces"] } | null,
+  world: {
+    readonly status: CadAssemblyStatus;
+    readonly pieces?: CadAssembly["pieces"];
+    /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
+    readonly bodies?: ReadonlyArray<string>;
+    readonly shapeless?: ReadonlyArray<string>;
+  } | null,
   threadId = mine,
 ) {
+  /** Placed parts that are in the robot's file, each lying 10 mm off in its own shape. */
+  let inFile: ReadonlyArray<CadPlacedId> = [];
+  const own = UNMOVED.with(12, 0.01);
   const asked: Array<{
     readonly modelId: string;
     readonly request: Omit<CadPictureRequest, "byteLength" | "timeForViewsMs">;
@@ -136,7 +160,49 @@ const connect = Effect.fn("connect")(function* (
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
   yield* HttpRouter.serve(
-    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadRobotToolkit).pipe(
+    McpHttpServer.layerMcpTransport(
+      Layer.merge(McpHttpServer.layerCadRobotToolkit, McpHttpServer.layerCadPlaceToolkit),
+    ).pipe(
+      Layer.provide(
+        Layer.effect(
+          CadPlacedDrawing.CadPlacedDrawing,
+          Effect.map(CadPlacedParts.CadPlacedParts, (placed) => ({
+            placeable: () =>
+              Effect.succeed(
+                (world?.bodies ?? []).map((name, nth) => ({
+                  name,
+                  part: { _tag: "draft", madeBy: OnshapeFeatureId.make("own-1"), nth } as const,
+                })),
+              ),
+            whereabouts: ({ ids }) =>
+              Effect.succeed(
+                ids
+                  .filter((id) => id === "arm p1")
+                  .map((id) => ({
+                    id,
+                    name: "Arm plate <1>",
+                    place: UNMOVED.with(12, 0.138),
+                    min: [0.1, 0, -0.0123],
+                    max: [0.2, 0.05, 0],
+                  })),
+              ),
+            draw: ({ threadId }) =>
+              Effect.map(placed.read({ threadId }), ({ parts }) => {
+                inFile = parts
+                  .filter(({ name }) => !world?.shapeless?.includes(name))
+                  .map(({ placedId }) => placedId);
+              }),
+            follow: () => Stream.never,
+          })),
+        ),
+      ),
+      Layer.provide(CadPlacedParts.layer),
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "cad-robot-tools-test-" }).pipe(
+          Layer.provideMerge(NodeCrypto.layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(CadAssemblies.CadAssemblies)({
@@ -147,7 +213,11 @@ const connect = Effect.fn("connect")(function* (
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
             status: ({ threadId }) =>
-              Stream.make(threadId === mine ? (world?.status ?? null) : THEIRS.status),
+              Stream.sync(() => {
+                const status = threadId === mine ? (world?.status ?? null) : THEIRS.status;
+                const placed = inFile.map((placedId) => ({ placedId, own }));
+                return status?.robot ? { ...status, robot: { ...status.robot, placed } } : status;
+              }),
             read: ({ threadId }) =>
               threadId !== mine
                 ? Effect.succeed({ revision: 7, assembly: THEIRS.assembly })
@@ -220,6 +290,8 @@ const connect = Effect.fn("connect")(function* (
       }),
     );
   return {
+    place: (revision: number, ...edits: ReadonlyArray<object>) =>
+      call("cad_place", { revision, edits }),
     read: (args: object = {}) => call("cad_read_robot", args),
     look: (args: object = {}) =>
       Effect.map(call("cad_view_robot", args), (result) => ({ ...result, drawn: asked.at(-1) })),
@@ -439,3 +511,120 @@ live("R7.22 an agent sees the robot of its own chat", () =>
     expect((yield* look()).drawn!.modelId).toBe("their file");
   }),
 );
+
+const idIn = (line: string | undefined) => /; id (placed-[\w-]+);/.exec(line ?? "")![1]!;
+
+live("T1 T5 T6 places, moves and takes back, and shows each at its newest place", () =>
+  Effect.gen(function* () {
+    const { place, read, look } = yield* connect({ status, bodies: ["Tower brace"] });
+    const turn = [{ axis: "Z", degrees: 90 }];
+    const first = yield* place(
+      0,
+      { action: "place", part: "Tower brace", at: [138, 80, 352], turn },
+      { action: "place", part: "arm p1", name: "Spare", at: [0, 0, 0] },
+    );
+    const { revision, placed } = first.structuredContent;
+    expect(placed.map((line) => line.replace(/placed-[\w-]+/, "ID"))).toEqual([
+      '"Tower brace"; id ID; origin at 138, 80, 352 mm, its X points to (0, 1, 0), its Y to (-1, 0, 0), its Z to (0, 0, 1)',
+      '"Spare"; id ID; origin at 0, 0, 0 mm',
+    ]);
+    expect(first.structuredContent.notes[0]).toContain("2 new parts are on the robot now, not in");
+    const list = (yield* read()).structuredContent;
+    expect(list.placed.revision).toBe(revision);
+    expect(list.placed.parts.map(idIn)).toEqual(placed.map(idIn));
+    // It is none of the robot's own parts.
+    expect(list.parts.join()).not.toContain("Tower brace");
+
+    const [brace, spare] = placed.map(idIn) as [string, string];
+    const old = yield* place(0, { action: "take_back", id: brace });
+    expect(old.text).toContain("The placed parts changed since you last read them.");
+    yield* look();
+    const moved = yield* place(revision, { action: "move", id: brace, at: [0, 0, 1_000] });
+    const { drawn, structuredContent } = yield* look({ highlight: ["Tower brace"] });
+    // How it lies in its own shape counts too, and an own turn goes with a move.
+    expect(drawn!.request.places![brace]).toEqual(UNMOVED.with(12, 0.01).with(14, 1));
+    expect(drawn!.request.highlight.map(({ id }) => id)).toEqual([brace]);
+    expect(structuredContent.robot).toContain(", with 2 new parts not in Onshape");
+    expect(drawn!.request.caption[0]!.text).toContain("with 2 new parts not in Onshape");
+    const last = yield* place(moved.structuredContent.revision, { action: "take_back", id: spare });
+    expect(last.structuredContent.placed).toEqual([]);
+    expect((yield* read()).structuredContent.placed.parts).toHaveLength(1);
+  }),
+);
+
+live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
+  Effect.gen(function* () {
+    const bodies = ["Arm plate", "Rib", "Rib"];
+    const { place, read } = yield* connect({ status, bodies });
+    const refusals = [
+      [{ action: "place", part: "Arm plate", at: [0, 0, 0] }, '2 different parts are called "Arm'],
+      [{ action: "place", part: "Rib", at: [0, 0, 0] }, '2 different parts are called "Rib"'],
+      [{ action: "place", part: "Wing\nx", at: [0, 0, 0] }, 'There is no part "Wing\\nx" to place'],
+      [{ action: "place", part: "Old spacer", at: [0, 0, 0] }, 'There is no part "Old spacer"'],
+      [{ action: "move", id: "arm p1", at: [0, 0, 0] }, '"arm p1" is in Onshape already'],
+      [{ action: "take_back", id: "nobody" }, 'No placed part has the id "nobody"'],
+      [{ action: "place", part: "arm p1", at: [0, 0, 200_000] }, "at most 100 m away"],
+    ] as const;
+    for (const [edit, answer] of refusals) {
+      // Together with one that would be fine, and that must not be there afterwards.
+      const fine = { action: "place", part: "arm p1", at: [0, 0, 0] };
+      const { isError, text } = yield* place(0, fine, edit);
+      expect(isError).toBe(true);
+      expect(text).toContain(answer);
+    }
+    expect((yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] })).isError).toBe(
+      false,
+    );
+    expect((yield* read()).structuredContent.placed.parts).toHaveLength(1);
+  }),
+);
+
+live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list short", () =>
+  Effect.gen(function* () {
+    const world = { status, bodies: ["Gone brace"], shapeless: ["Gone brace"] };
+    const { place, read, look } = yield* connect(world);
+    const { where, notes } = (yield* read({ ids: ["arm p1", "gone"] })).structuredContent;
+    expect(where).toEqual([
+      '"Arm plate <1>"; id arm p1; origin at 138, 0, 0 mm; box X 100..200, Y 0..50, Z -12.3..0 mm',
+    ]);
+    expect(notes).toContain('Not drawn, so nobody knows where: "gone".');
+
+    const many = Array.from({ length: 50 }, () => ({
+      action: "place",
+      part: "arm p1",
+      at: [0, 0, 0],
+    }));
+    const one = yield* place(0, { action: "place", part: "Gone brace", at: [0, 0, 0] });
+    const two = yield* place(one.structuredContent.revision, ...many);
+    yield* place(two.structuredContent.revision, ...many);
+    const list = (yield* read()).structuredContent;
+    expect(list.placed.parts).toHaveLength(60);
+    expect(list.notes).toContain("41 more placed parts are not listed.");
+    const { drawn, structuredContent } = yield* look();
+    const gone = structuredContent.notes.find((note) => note.includes("no shape now"));
+    expect(gone).toMatch(
+      /^Not in the picture, because it has no shape now: "Gone brace" \(placed-/,
+    );
+    expect(drawn!.request.caption).toContainEqual({ text: gone, warning: true });
+  }),
+);
+
+live("T5 a chat never places on the robot of another one", () =>
+  Effect.gen(function* () {
+    const { place } = yield* connect(null);
+    const { isError, text } = yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
+    expect(isError).toBe(true);
+    expect(text).toContain("Only the user can open one");
+  }),
+);
+
+it("T1 turns about the robot's axes, one after the other", () => {
+  const X = { axis: "X", degrees: 90 } as const;
+  const Z = { axis: "Z", degrees: 90 } as const;
+  const words = (...turn: Array<typeof X | typeof Z>) =>
+    wordsOfPlace(placeOfWords({ at: [1, 2, 3], turn })).replace("origin at 1, 2, 3 mm, its ", "");
+  expect(words(Z, X)).toBe("X points to (0, 0, 1), its Y to (-1, 0, 0), its Z to (0, -1, 0)");
+  expect(words(X, Z)).toBe("X points to (0, 1, 0), its Y to (0, 0, 1), its Z to (1, 0, 0)");
+  // Four of them end exactly where they began.
+  expect(placeOfWords({ at: [0, 0, 0], turn: [Z, Z, Z, Z] })).toEqual(UNMOVED);
+});
