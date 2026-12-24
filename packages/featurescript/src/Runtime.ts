@@ -13,7 +13,7 @@ import {
   type FeatureListJson,
   type SketchReferences,
 } from "./replay/FeatureList.ts";
-import { singlePicksOf, type SinglePick } from "./replay/SinglePicks.ts";
+import { dialogOf, type Dialog } from "./replay/SinglePicks.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -358,7 +358,7 @@ export class FeatureScriptRuntime {
 
   /**
    * The module that replays a feature list, and its features (see `featureListModule`). What std's
-   * dialogs say about an input holds here too: which take one pick (see `singlePicksOf`).
+   * dialogs say about an input holds here too: which take one pick, and of what type they are (see `dialogOf`).
    */
   readFeatureList(list: FeatureListJson, references?: SketchReferences) {
     const scope = this.load("studio/scope.fs", SCOPE);
@@ -366,19 +366,19 @@ export class FeatureScriptRuntime {
       list,
       {
         isEnum: (name) => this.loader.lookup(scope, name).some((found) => found.kind === "enum"),
-        singlePicks: (featureType) => {
-          let inputs = this.singlePicks.get(featureType);
-          if (!inputs) {
-            inputs = singlePicksOf(this.loader, scope, featureType);
-            this.singlePicks.set(featureType, inputs);
+        dialog: (featureType) => {
+          let dialog = this.dialogs.get(featureType);
+          if (!dialog) {
+            dialog = dialogOf(this.loader, scope, featureType);
+            this.dialogs.set(featureType, dialog);
           }
-          return inputs;
+          return dialog;
         },
       },
       references,
     );
   }
-  private readonly singlePicks = new Map<string, ReadonlyMap<string, SinglePick>>();
+  private readonly dialogs = new Map<string, Dialog>();
 
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {

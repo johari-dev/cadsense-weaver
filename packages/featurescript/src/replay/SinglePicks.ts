@@ -11,16 +11,21 @@ export type SinglePick = "ONE" | "PLANE" | "DIRECTION";
 const BY_PLANE =
   /^((start|end|secondDirection)Bound(ing)?Entity|startOffsetEntity|limitEntity|neutralPlane)/;
 
+/** What the replay needs of a std feature's dialog, by input. */
+export interface Dialog {
+  /** The inputs that take one pick (`"MaxNumberOfPicks" : 1`). */
+  readonly singlePicks: ReadonlyMap<string, SinglePick>;
+  /** The types an input is declared as (`definition.endBound is BoundingType`), usually one. */
+  readonly types: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
 /**
- * The inputs of a std feature whose dialog takes one pick (`"MaxNumberOfPicks" : 1`), wherever it's
- * declared: in the feature's own precondition, in the predicates that calls, or in an array's items.
+ * A std feature's {@link Dialog}, wherever an input is declared: in the feature's own precondition,
+ * in the predicates that calls, or in an array's items.
  */
-export function singlePicksOf(
-  loader: ModuleLoader,
-  scope: ModuleInstance,
-  featureType: string,
-): ReadonlyMap<string, SinglePick> {
+export function dialogOf(loader: ModuleLoader, scope: ModuleInstance, featureType: string): Dialog {
   const found = new Map<string, SinglePick>();
+  const types = new Map<string, Set<string>>();
   const read = new Set<object>();
   const statement = (
     node: Statement,
@@ -55,6 +60,7 @@ export function singlePicksOf(
         }
         if (expression.kind !== "Is" || expression.value.kind !== "Member") return;
         const input = expression.value.property;
+        types.set(input, (types.get(input) ?? new Set<string>()).add(expression.type.name));
         const said = annotations
           .map(({ span }) => module.file.text.slice(span.start, span.end))
           .join();
@@ -80,5 +86,5 @@ export function singlePicksOf(
       if (lambda?.kind === "Lambda" && lambda.precondition?.kind === "Block")
         statement(lambda.precondition, module, []);
     }
-  return found;
+  return { singlePicks: found, types };
 }

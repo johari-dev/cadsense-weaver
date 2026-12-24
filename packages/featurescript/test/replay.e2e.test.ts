@@ -1,4 +1,4 @@
-import { singlePicksOf } from "../src/replay/SinglePicks.ts";
+import { dialogOf } from "../src/replay/SinglePicks.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   functionName,
@@ -3110,13 +3110,38 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...revolved, onCap]))).toMatch(/names an operation that didn't run/);
   });
 
+  it("stops at a choice written under another enum's name, as Onshape refuses it", () => {
+    // Recorded: "Parameter secondDirectionBound in feature ... of type Extrude does not match its
+    // feature spec". An input std has dropped, like a revolve's revolveType, stays unread.
+    const bothWays = (enumName: string) =>
+      replay([
+        block[0]!,
+        set(
+          extrude("Block_2", regionsOf("Block_1"), "10 mm", "NEW"),
+          flag("hasSecondDirection", true),
+          choice("secondDirectionBound", enumName, "BLIND"),
+          flag("secondDirectionOppositeDirection", true),
+          amount("secondDirectionDepth", "5 mm"),
+          choice("oldBound", "OldBoundingType", "BLIND"),
+        ),
+      ]);
+    const right = bothWays("BoundingType");
+    expect(right.last.status, why(right)).toBe("OK");
+    expect(right.volumes[0]).toBeCloseTo(800 * 15, 6);
+    const wrong = bothWays("SecondDirectionBoundingType");
+    expect(wrong.last.status).toBe("ERROR");
+    expect(why(wrong)).toBe(
+      'Input "secondDirectionBound" says its enumName is "SecondDirectionBoundingType", but it\'s "BoundingType". Onshape refuses the feature like this.',
+    );
+  });
+
   it("knows which inputs std's dialogs give to one pick", () => {
     const std = runtime.load(
       "test/dialogs.fs",
       'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
     );
     const inputs = (featureType: string) =>
-      Object.fromEntries(singlePicksOf(runtime.loader, std, featureType));
+      Object.fromEntries(dialogOf(runtime.loader, std, featureType).singlePicks);
     expect(inputs("extrude")).toMatchObject({
       extrudeDirection: "DIRECTION",
       endBoundEntityFace: "PLANE",
