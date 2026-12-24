@@ -135,7 +135,8 @@ export class CadModels extends Context.Service<
 /**
  * The shapes that the pieces of an assembly are drawn from, and the assembly put together from them. All
  * threads share a shape. A thread's own are in use from the moment it asks for them until it drops its
- * assembly or saves one without them, so no cleanup takes one while the others still arrive.
+ * assembly or saves one without them, so no cleanup takes one while the others still arrive. A save that
+ * was overtaken by a newer one, or by a drop, changes nothing and fails with `no-model`.
  */
 export class CadShapes extends Context.Service<
   CadShapes,
@@ -248,6 +249,23 @@ const make = Effect.gen(function* () {
   const drops = new Map<CadBatchId, number>();
   const dropsOf = (source: CadOnshapeModelFile["source"]) =>
     source._tag === "batch" ? (drops.get(source.batchId) ?? 0) : 0;
+
+  /**
+   * What happened to each thread's assembly, and when, so that a slow save undoes nothing that came after
+   * it began. `asked` are the shapes the thread asked for.
+   */
+  const assemblies = new Map<
+    ThreadId,
+    { droppedAt: number; savedAt: number; readonly asked: Map<string, number> }
+  >();
+  let lastTurn = 0;
+  const assemblyOf = (threadId: ThreadId) => {
+    const known = assemblies.get(threadId);
+    if (known) return known;
+    const fresh = { droppedAt: 0, savedAt: 0, asked: new Map<string, number>() };
+    assemblies.set(threadId, fresh);
+    return fresh;
+  };
 
   const modelPath = (modelId: string) => cadModelPath(path, stateDir, modelId);
   const modelsDir = path.dirname(modelPath("any"));
@@ -601,18 +619,22 @@ const make = Effect.gen(function* () {
       return shapes.includes(modelId)
         ? models
         : { ...models, assembly: { modelId: last, shapes: [...shapes, modelId] } };
-    });
+    }).pipe(Effect.andThen(Effect.sync(() => assemblyOf(threadId).asked.set(modelId, ++lastTurn))));
 
   const saveShape: CadShapes["Service"]["saveShape"] = Effect.fn("CadShapes.saveShape")(
     function* ({ threadId, ...shape }) {
+      const startedAt = ++lastTurn;
       const built = yield* build(shape, yield* makeBuildFolder);
       if (built === null) return yield* new CadRequestError({ reason: "no-model" });
       const { output, modelId } = built;
       if (modelId === null) return null;
-      yield* publish(output, modelPath(modelId)).pipe(
-        Effect.andThen(useShape(threadId, modelId)),
-        files.withPermit,
-      );
+      yield* Effect.gen(function* () {
+        if (assemblyOf(threadId).droppedAt > startedAt)
+          return yield* new CadRequestError({ reason: "no-model" });
+        yield* publish(output, modelPath(modelId));
+        yield* useShape(threadId, modelId);
+      }).pipe(files.withPermit);
+      yield* cleanUp;
       return modelId;
     },
     Effect.scoped,
@@ -631,6 +653,7 @@ const make = Effect.gen(function* () {
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
     function* ({ threadId, pieces, shapes }) {
+      const startedAt = ++lastTurn;
       const folder = yield* makeBuildFolder;
       const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
       const wanted: RobotRequest = {
@@ -643,12 +666,18 @@ const make = Effect.gen(function* () {
       const answer = yield* decodeRobotAnswer(printed);
       const { modelId } = answer;
       yield* Effect.gen(function* () {
+        const now = assemblyOf(threadId);
+        if (Math.max(now.droppedAt, now.savedAt) > startedAt)
+          return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
-        const needed = [...new Set(shapes.flatMap((shape) => shape ?? []))];
+        const askedSince = [...now.asked].filter(([, at]) => at > startedAt);
+        const needed = new Set(shapes.flatMap((shape) => shape ?? []));
+        for (const [shape] of askedSince) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
-          assembly: { modelId, shapes: needed },
+          assembly: { modelId, shapes: [...needed] },
         }));
+        now.savedAt = startedAt;
       }).pipe(files.withPermit);
       yield* cleanUp;
       return answer;
@@ -670,9 +699,14 @@ const make = Effect.gen(function* () {
 
   const dropAssembly: CadShapes["Service"]["dropAssembly"] = Effect.fn("CadShapes.dropAssembly")(
     function* ({ threadId }) {
-      yield* update(threadId, (models) =>
-        models.assembly ? { ...models, assembly: null } : models,
-      ).pipe(files.withPermit);
+      yield* Effect.gen(function* () {
+        const now = assemblyOf(threadId);
+        now.droppedAt = ++lastTurn;
+        now.asked.clear();
+        yield* update(threadId, (models) =>
+          models.assembly ? { ...models, assembly: null } : models,
+        );
+      }).pipe(files.withPermit);
       yield* cleanUp;
     },
     Effect.catch(dropFailed),
