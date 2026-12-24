@@ -180,6 +180,8 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
+  /** The version after each of our writes to this branch, null where Onshape did not say. */
+  ownVersions: Schema.optionalKey(Schema.Array(Schema.NullOr(OnshapeMicroversionId))),
   /**
    * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
    * before that look, and after another write.
@@ -254,6 +256,13 @@ const StepRecordJson = Schema.fromJsonString(StepRecord);
 const encodeRecord = Schema.encodeEffect(StepRecordJson);
 const decodeRecord = Schema.decodeUnknownOption(StepRecordJson);
 
+/** The batch after a write of ours. */
+const wrote = (saved: SavedBatch, version: OnshapeMicroversionId | null): SavedBatch => ({
+  ...saved,
+  versionAfter: version,
+  ownVersions: [...(saved.ownVersions ?? []), version],
+});
+
 /** The batch once that step is known. Unchanged by a record that is not its next one. */
 const withRecord = (known: SavedBatch, record: StepRecord): SavedBatch => {
   const { firstSeen: _seen, ...saved } = known;
@@ -262,13 +271,13 @@ const withRecord = (known: SavedBatch, record: StepRecord): SavedBatch => {
   const isNext =
     batchId === batch.batchId && branchId === batch.branchWorkspaceId && index === landedSteps;
   if (!isNext) return known;
-  if (result._tag === "bar-moved") return { ...saved, versionAfter: version };
+  if (result._tag === "bar-moved") return wrote(saved, version);
   const counted = { ...saved, landedSteps: landedSteps + 1 };
   if (result._tag === "not-applied") {
     const { reason } = result;
     return { ...counted, notApplied: [...(saved.notApplied ?? []), { index, reason }] };
   }
-  const next = { ...counted, versionAfter: version };
+  const next = wrote(counted, version);
   if (result._tag === "deleted") return next;
   const { answer } = result;
   const { featureId } = answer;
@@ -357,7 +366,13 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
-  const { versionAfter: _version, firstSeen: _seen, lostAt: _time, ...rest } = saved;
+  const {
+    versionAfter: _version,
+    ownVersions: _own,
+    firstSeen: _seen,
+    lostAt: _time,
+    ...rest
+  } = saved;
   return {
     ...rest,
     batch: { ...batch, branchWorkspaceId: null, checkedAgainst: null, featureIds: {} },
@@ -1404,6 +1419,27 @@ const make = Effect.gen(function* () {
     return { partStudios: affected.map(({ name }) => name), notChecked };
   });
 
+  /**
+   * Stops when somebody worked in another tab of the branch between two of our writes. No version shows
+   * that, because the next answer names one that has it all. The tabs we wrote to are compared in full.
+   */
+  const verifyHistory = Effect.fn("CadBatches.verifyHistory")(function* (
+    { saved, onshape }: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const own = saved.ownVersions ?? [];
+    // An unnamed write of ours would look like somebody else's.
+    if (own.length === 0 || own.includes(null)) return;
+    const history = yield* onshape.history(branchId).pipe(rejected("check"));
+    const first = history.findIndex(({ before }) => before === saved.batch.checkedAgainst);
+    const entries = history.slice(0, first + 1);
+    const ownTabs = new Set(
+      entries.flatMap(({ microversionId, tab }) => (own.includes(microversionId) ? tab : [])),
+    );
+    if (entries.some(({ tab }) => tab !== null && !ownTabs.has(tab)))
+      return yield* stopped("branch-changed");
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -1421,6 +1457,7 @@ const make = Effect.gen(function* () {
     const stillLost = yield* findLost(job, start, now.features);
     yield* verifyBranch(job, start, now, stillLost);
     if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
+    yield* verifyHistory(job, branchId);
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
     yield* verifyTables(job, branchId);
@@ -1563,6 +1600,7 @@ const make = Effect.gen(function* () {
     const readVersion = job.onshape.microversion(branchId).pipe(rejected("check"));
     // Values go first, so nothing has been written to the branch yet.
     let versionAfter = job.saved.batch.checkedAgainst;
+    const written: Array<OnshapeMicroversionId> = [];
     for (const [index, table] of changed.entries()) {
       // The first was read just now, with its version. Somebody may have worked there since.
       if (index > 0) {
@@ -1574,11 +1612,12 @@ const make = Effect.gen(function* () {
       yield* job.onshape
         .writeTable(branchId, table.before.elementId, rowsToSend(table.after))
         .pipe(rejected("variables"));
-      const last = yield* job.onshape.lastChange(branchId).pipe(rejected("check"));
+      const [last] = yield* job.onshape.history(branchId).pipe(rejected("check"));
       if (last.before !== versionAfter) return yield* stopped("branch-changed");
       versionAfter = last.microversionId;
+      written.push(versionAfter);
     }
-    yield* job.set({ ...job.saved, versionAfter, tables: sent });
+    yield* job.set({ ...written.reduce(wrote, job.saved), tables: sent });
   });
 
   /** Stops unless the branch's tables are main's with the draft's values. */
