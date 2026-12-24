@@ -221,11 +221,12 @@ const SavedBatch = Schema.Struct({
   /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
   unsureInserts: Schema.optionalKey(Schema.Array(UnsureInsert)),
   /**
-   * The user was asked about these, with the list at that revision. Sending just that again is the answer. After
-   * any other change of the list they are asked again, because undo can bring back what they took away.
+   * The user was asked about these pieces of main's assembly, with the list at that revision. Sending just that
+   * again is the answer. After any other change of the list they are asked again, because undo can bring back
+   * what they took away.
    */
   askedAbout: Schema.optionalKey(
-    Schema.Struct({ revision: Schema.Int, placedIds: Schema.Array(CadPlacedId) }),
+    Schema.Struct({ revision: Schema.Int, pieceIds: Schema.Array(Schema.String) }),
   ),
   /** The same of all earlier batches. */
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
@@ -1593,11 +1594,13 @@ const make = Effect.gen(function* () {
     }
     // Nobody can tell a part that came by a lost insert from one that a teammate added. So the user looks.
     const { unsureInserts = [], askedAbout } = job.saved;
-    const answered = askedAbout?.revision === placed.revision ? askedAbout.placedIds : [];
-    const doubtful = new Set(unsureInserts.flatMap((one) => mayBeThere(start, one)));
-    const doubts = places.parts.filter(
-      ({ placedId }) => doubtful.has(placedId) && !answered.includes(placedId),
-    );
+    const answered = askedAbout?.revision === placed.revision ? askedAbout.pieceIds : [];
+    const isSettled = new Set([...answered, ...insertedIn(places), ...Object.keys(earlierPlaces)]);
+    const found = unsureInserts.flatMap((one) => mayBeThere(start, one, isSettled));
+    const doubts = places.parts.flatMap((part) => {
+      const pieces = found.flatMap((one) => (one.placedId === part.placedId ? one.pieces : []));
+      return pieces.length === 0 ? [] : [{ name: part.name, pieces }];
+    });
     if (doubts.length > 0) {
       const part = doubts.map(({ name }) => name).join(", ");
       const failure = { _tag: "stopped", reason: "maybe-placed", part } as const;
@@ -1605,7 +1608,7 @@ const make = Effect.gen(function* () {
         ...withState(job.saved, { _tag: "failed", failure }),
         askedAbout: {
           revision: placed.revision,
-          placedIds: [...answered, ...doubts.map(({ placedId }) => placedId)],
+          pieceIds: [...new Set([...answered, ...doubts.flatMap(({ pieces }) => pieces)])],
         },
       });
       return false;
@@ -1701,11 +1704,8 @@ const make = Effect.gen(function* () {
     yield* job.set({
       ...job.saved,
       places: { ...places, isSending: true, inserted },
-      // These are known by their ids from now on.
-      unsureInserts: unsureInserts.map((one) => ({
-        ...one,
-        parts: one.parts.filter(({ placedId }) => !placedIds.includes(placedId)),
-      })),
+      // Without this one. What became of an earlier one is still not known.
+      unsureInserts,
     });
     yield* job.setState({ _tag: "checking" });
     // Onshape does not say which version came of it, as with tables.
@@ -1786,6 +1786,13 @@ const make = Effect.gen(function* () {
       microversionId: checkedVersion,
       checkedAgainst: batch.checkedAgainst,
     });
+    // Before a merge can bring them, by whom ever. Parts can be placed later, also when none is sent now.
+    const { madeFor = {}, createdFeatureIds } = job.saved;
+    const pairs = createdFeatureIds.flatMap((to) => {
+      const from = madeFor[to];
+      return from === undefined ? [] : [{ from, to }];
+    });
+    if (pairs.length > 0) yield* placedSends.rename({ threadId: job.threadId, pairs });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings,
@@ -2081,18 +2088,7 @@ const make = Effect.gen(function* () {
       return false;
     }
     const { placed } = job.saved.batch.plan;
-    // Whichever branch they came from. Parts can have been placed since, also when none was sent.
-    const { madeFor = {} } = job.saved;
-    const featureIds = Object.fromEntries(
-      idsOf(main.features).flatMap((id) => {
-        const before = madeFor[id];
-        return before === undefined ? [] : [[before, id] as const];
-      }),
-    );
-    if (Object.keys(featureIds).length > 0)
-      yield* placedSends
-        .rename({ threadId: job.threadId, on: placed?.on ?? null, featureIds })
-        .pipe(logOnly("Could not keep the new ids for placed parts"));
+
     // Those that are there leave the list, or they would be sent again.
     if (placed !== undefined) {
       const inMain = yield* placedInMain(job);

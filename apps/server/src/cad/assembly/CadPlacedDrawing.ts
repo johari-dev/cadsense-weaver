@@ -48,7 +48,7 @@ export class CadPlacedDrawing extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /**
      * Where pieces of the robot and placed parts are: their place, and the box around them in meters, which
-     * is too large for one that is turned. Those that are not drawn are left out.
+     * is too large for one that is turned. Those that are not drawn are left out, which during a sync is all.
      */
     readonly whereabouts: (
       input: CadThreadInput & { readonly ids: ReadonlyArray<string> },
@@ -115,10 +115,9 @@ const make = Effect.gen(function* () {
 
   const adoptIds: CadPlacedDrawing["Service"]["adoptIds"] = Effect.fn("CadPlacedDrawing.adoptIds")(
     function* ({ threadId }) {
-      const { on } = yield* placed.read({ threadId });
       const { workingFeatures } = yield* mirror.readDraft({ threadId });
       const inDraft = new Set(workingFeatures.map(({ featureId }) => featureId));
-      yield* placed.adoptIds({ threadId, on, inDraft });
+      yield* placed.adoptIds({ threadId, inDraft });
     },
     // Without a draft there is nothing to follow.
     Effect.catchIf(
@@ -167,9 +166,18 @@ const make = Effect.gen(function* () {
   const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
     "CadPlacedDrawing.whereabouts",
   )(function* ({ threadId, ids }) {
-    const { assembly } = yield* assemblies.read({ threadId });
+    const status = Option.getOrNull(
+      Option.flatten(
+        yield* assemblies
+          .status({ threadId })
+          .pipe(Stream.map(Option.fromNullishOr), Stream.runHead),
+      ),
+    );
+    const { assembly, revision } = yield* assemblies.read({ threadId });
     const { parts } = yield* placed.read({ threadId });
     const { modelId } = yield* assemblies.readModel({ threadId });
+    // During a sync the file is still of the robot before it, whose pieces were in other places.
+    if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return [];
     const { parts: drawn, meshes } = yield* readModelHeader(
       cadModelPath(path, stateDir, modelId),
     ).pipe(
@@ -184,14 +192,7 @@ const make = Effect.gen(function* () {
       ...assembly.pieces.map(({ path, transform }) => [pieceId(path), transform] as const),
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
-    const status = Option.getOrNull(
-      Option.flatten(
-        yield* assemblies
-          .status({ threadId })
-          .pipe(Stream.map(Option.fromNullishOr), Stream.runHead),
-      ),
-    );
-    const own = new Map(status?.robot?.placed.map((one) => [one.placedId, one.own]));
+    const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
     return drawn.flatMap(({ partId: id, name, mesh, transform }) => {
       const place = places.get(id);
       if (!place || !ids.includes(id)) return [];

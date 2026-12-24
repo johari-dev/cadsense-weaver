@@ -28,11 +28,25 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadMirrorRpcGroup.toLayer(
-    Effect.map(CadMirror.CadMirror, (mirror) =>
-      CadMirrorRpcGroup.of({
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      return CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
-        [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
+        [CAD_WS_METHODS.sync]: (input) =>
+          mirror.sync(input).pipe(
+            // Parts placed on a robot follow the draft to the ids that it may have got just now.
+            Effect.tap(() =>
+              drawing
+                .adoptIds(input)
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Placed parts did not follow the draft.", { error }),
+                  ),
+                ),
+            ),
+          ),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
         [CAD_WS_METHODS.readHistory]: (input) => mirror.readHistory(input),
@@ -42,8 +56,8 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.restoreMilestone]: (input) => mirror.restoreMilestone(input),
         [CAD_WS_METHODS.subscribeMilestones]: (input) => mirror.milestones(input),
         [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
-      }),
-    ),
+      });
+    }),
   ),
   CadBatchRpcGroup.toLayer(
     Effect.map(CadBatches.CadBatches, (batches) =>

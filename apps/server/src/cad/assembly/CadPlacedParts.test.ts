@@ -337,6 +337,46 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
   }),
 );
 
+live(
+  "B8 a robot that is opened later follows each new id in turn, and no other",
+  (service, world) =>
+    Effect.gen(function* () {
+      const [first, second] = ["in-onshape-1", "in-onshape-2"].map((name) =>
+        OnshapeFeatureId.make(name),
+      ) as [OnshapeFeatureId, OnshapeFeatureId];
+      const from = brace.madeBy;
+      const adopt = (...inDraft: ReadonlyArray<OnshapeFeatureId>) =>
+        service.adoptIds({ threadId, inDraft: new Set(inDraft) });
+      const makers = Effect.map(service.read({ threadId }), ({ parts }) =>
+        parts.map(({ part }) => part._tag === "draft" && part.madeBy),
+      );
+      yield* edit(service, 0, [place(0, "On the first robot", brace)]);
+      yield* world.open(SECOND);
+      yield* service.rename({ threadId, pairs: [{ from, to: first }] });
+      yield* adopt(from);
+      yield* adopt(first);
+
+      // An agent gives another feature the old id, which is placed on the second robot and merged too.
+      const on = onTab("b");
+      const edits = [place(0, "On the second", brace)];
+      yield* service.edit({ threadId, on, revision: 0, edits }, "agent");
+      yield* service.rename({ threadId, pairs: [{ from, to: second }] });
+      yield* adopt(first, from);
+      expect(yield* makers).toEqual([from]);
+      yield* adopt(first, second);
+      expect(yield* makers).toEqual([second]);
+      yield* world.open(ROBOT);
+      expect(yield* makers).toEqual([first]);
+
+      // The same feature landed twice. Nobody knows which one was meant, so it follows neither.
+      yield* edit(service, 1, [place(1, "Twice", brace)]);
+      const twins = ["twin-1", "twin-2"].map((name) => OnshapeFeatureId.make(name));
+      yield* service.rename({ threadId, pairs: twins.map((to) => ({ from, to })) });
+      yield* adopt(first, second, ...twins);
+      expect(yield* makers).toEqual([first, from]);
+    }),
+);
+
 live("K5 a configured part from an older list can still be read and taken back", (service, world) =>
   Effect.gen(function* () {
     const { parts } = yield* edit(service, 0, [place(0, "Long")]);

@@ -35,7 +35,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { placeOfWords, wordsOfPlace } from "./place.ts";
+import { placeOfWords, revisionOf, wordsOfPlace } from "./place.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential. The robot and the drawing
 // are stood in for. The failures (R7.1 to R7.9) are in the lane's list for the agent's side.
@@ -119,9 +119,10 @@ const LEFT_OUT =
 const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 interface Answer {
-  readonly revision: number;
+  readonly revision: string;
+  readonly canPlace: ReadonlyArray<string>;
   readonly placed: ReadonlyArray<string> & {
-    readonly revision: number;
+    readonly revision: string;
     readonly parts: ReadonlyArray<string>;
   };
   readonly where?: ReadonlyArray<string>;
@@ -162,7 +163,10 @@ const connect = Effect.fn("connect")(function* (
   });
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(
-      Layer.merge(McpHttpServer.layerCadRobotToolkit, McpHttpServer.layerCadPlaceToolkit),
+      Layer.merge(
+        McpHttpServer.cadRobotToolkitWith({ canPlace: true }),
+        McpHttpServer.layerCadPlaceToolkit,
+      ),
     ).pipe(
       Layer.provide(
         Layer.effect(
@@ -306,8 +310,14 @@ const connect = Effect.fn("connect")(function* (
         list!.settle({ threadId, on, sent: parts.map((one) => ({ ...one, place: UNMOVED })) }),
       ),
     ),
-    place: (revision: number, ...edits: ReadonlyArray<object>) =>
-      call("cad_place", { revision, edits }),
+    inFileNow: () => inFile,
+    /** As a number, on this chat's robot. */
+    place: (revision: number | string, ...edits: ReadonlyArray<object>) =>
+      call("cad_place", {
+        revision:
+          typeof revision === "string" ? revision : revisionOf({ on: assembly.ref, revision }),
+        edits,
+      }),
     read: (args: object = {}) => call("cad_read_robot", args),
     look: (args: object = {}) =>
       Effect.map(call("cad_view_robot", args), (result) => ({ ...result, drawn: asked.at(-1) })),
@@ -334,6 +344,8 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
         `"Cover <1>"; the user's own, Part Studio ${id("4")}; NOT ON SCREEN: hidden in Onshape; id away`,
       ],
       nextCursor: null,
+      canPlace: [],
+      placed: { revision: revisionOf({ on: assembly.ref, revision: 0 }), parts: [] },
       notes: [LEFT_OUT],
     });
   }),
@@ -532,7 +544,7 @@ const idIn = (line: string | undefined) => /; id (placed-[\w-]+);/.exec(line ?? 
 
 live("T1 T5 T6 places, moves and takes back, and shows each at its newest place", () =>
   Effect.gen(function* () {
-    const { place, read, look } = yield* connect({ status, bodies: ["Tower brace"] });
+    const { place, read, look, inFileNow } = yield* connect({ status, bodies: ["Tower brace"] });
     const turn = [{ axis: "Z", degrees: 90 }];
     const first = yield* place(
       0,
@@ -546,6 +558,7 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
     ]);
     expect(first.structuredContent.notes[0]).toContain("2 new parts are on the robot now, not in");
     const list = (yield* read()).structuredContent;
+    expect(list.canPlace).toEqual(['"Tower brace"']);
     expect(list.placed.revision).toBe(revision);
     expect(list.placed.parts.map(idIn)).toEqual(placed.map(idIn));
     // It is none of the robot's own parts.
@@ -565,6 +578,12 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
     const last = yield* place(moved.structuredContent.revision, { action: "take_back", id: spare });
     expect(last.structuredContent.placed).toEqual([]);
     expect((yield* read()).structuredContent.placed.parts).toHaveLength(1);
+    // The last one leaves the picture as well.
+    yield* place(last.structuredContent.revision, { action: "take_back", id: brace });
+    const empty = yield* look();
+    expect(empty.structuredContent.robot).not.toContain("new part");
+    expect(empty.drawn!.request.places ?? {}).toEqual({});
+    expect(inFileNow()).toEqual([]);
   }),
 );
 
@@ -603,7 +622,7 @@ live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list
     expect(where).toEqual([
       '"Arm plate <1>"; id arm p1; origin at 138, 0, 0 mm; box X 100..200, Y 0..50, Z -12.3..0 mm',
     ]);
-    expect(notes).toContain('Not drawn, so nobody knows where: "gone".');
+    expect(notes).toContain('Not drawn at the moment, so nobody knows where: "gone".');
 
     const many = Array.from({ length: 50 }, () => ({
       action: "place",
@@ -633,10 +652,45 @@ live(
       yield* place(0, { action: "place", part: "arm p1", name: "Spare plate", at: [500, 0, 0] });
       yield* merge;
       const { placed, notes } = (yield* read()).structuredContent;
-      expect(placed).toBeUndefined();
+      expect(placed.parts).toEqual([]);
       expect(notes).toContain(
         '"Spare plate" is in Onshape where it was when the user sent it. It was moved here after that, to: origin at 500, 0, 0 mm. Only the user can move it there, in Onshape.',
       );
+    }),
+);
+
+live("T5 an old list of another robot is refused, although both count from 0", () =>
+  Effect.gen(function* () {
+    const { place, read } = yield* connect({ status, bodies: ["Tower brace"] });
+    const other = { ...assembly.ref, elementId: OnshapeElementId.make("8".repeat(24)) };
+    const edit = { action: "place", part: "Tower brace", at: [0, 0, 0] };
+    const { isError, text } = yield* place(revisionOf({ on: other, revision: 0 }), edit);
+    expect(isError).toBe(true);
+    expect(text).toContain("The placed parts changed since you last read them.");
+    const { placed } = (yield* read()).structuredContent;
+    expect(placed.parts).toEqual([]);
+    expect((yield* place(placed.revision, edit)).isError).toBe(false);
+  }),
+);
+
+live(
+  "T2 T7 long names that look the same are never told apart by a guess, and a long list ends",
+  () =>
+    Effect.gen(function* () {
+      const long = "x".repeat(79);
+      const bodies = [
+        `${long}yy`,
+        `${long}…`,
+        ...Array.from({ length: 50 }, (_, at) => `Rib ${at}`),
+      ];
+      const { place, read } = yield* connect({ status, bodies });
+      const { canPlace, notes } = (yield* read()).structuredContent;
+      expect(canPlace).toHaveLength(40);
+      expect(notes).toContain("12 more parts of the draft can be placed by their name.");
+      const edit = { action: "place", part: JSON.parse(canPlace[0]!), at: [0, 0, 0] };
+      const { isError, text } = yield* place(0, edit);
+      expect(isError).toBe(true);
+      expect(text).toContain("2 different parts are called");
     }),
 );
 
@@ -648,6 +702,11 @@ live("T5 a chat never places on the robot of another one", () =>
     expect(text).toContain("Only the user can open one");
   }),
 );
+
+it("T1 says of a small turn that there is one", () => {
+  const place = placeOfWords({ at: [0, 0, 0], turn: [{ axis: "Z", degrees: 0.5 }] });
+  expect(wordsOfPlace(place)).toContain("its X points to (1, 0.0087, 0)");
+});
 
 it("T1 turns about the robot's axes, one after the other", () => {
   const X = { axis: "X", degrees: 90 } as const;

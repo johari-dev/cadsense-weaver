@@ -119,18 +119,24 @@ export const unsureInsert = (
   })),
 });
 /**
- * The placed parts that the assembly may have got that way, wherever somebody moved them since. A new piece
- * that is switched off or cannot be read may be any of them.
+ * The placed parts that the assembly may have got that way, wherever somebody moved them since, and the pieces
+ * they may be. A new piece that is switched off or cannot be read may be any of them. `isSettled` are pieces
+ * that somebody knows about already.
  */
-export const mayBeThere = (robot: Robot, { before, parts }: UnsureInsert) => {
+export const mayBeThere = (
+  robot: Robot,
+  { before, parts }: UnsureInsert,
+  isSettled: ReadonlySet<string>,
+) => {
   const known = new Set(before);
   const readable = partsOf(robot);
   const added = topIds(robot)
-    .filter((id) => !known.has(id))
-    .map((id) => readable.get(id)?.what ?? null);
-  return parts.flatMap(({ what, placedId }) =>
-    added.includes(what) || added.includes(null) ? placedId : [],
-  );
+    .filter((id) => !known.has(id) && !isSettled.has(id))
+    .map((id) => ({ id, what: readable.get(id)?.what ?? null }));
+  return parts.flatMap(({ what, placedId }) => {
+    const pieces = added.filter((one) => one.what === what || one.what === null);
+    return pieces.length === 0 ? [] : [{ placedId, pieces: pieces.map(({ id }) => id) }];
+  });
 };
 
 /** Onshape writes a place row by row. */

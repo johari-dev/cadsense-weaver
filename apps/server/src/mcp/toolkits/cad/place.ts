@@ -2,8 +2,9 @@ import {
   type CadAssembly,
   type CadPlace,
   type CadPlaceablePart,
+  type CadPlacing,
   type CadPlacingEdit,
-  NonNegativeInt,
+  CadRequestError,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { pieceId, quotedName } from "@t3tools/shared/cadAssembly";
@@ -54,10 +55,10 @@ const CadPlaceTool = Tool.make("cad_place", {
   description:
     "Place parts on the robot, move them, or take them back, all or none. Only new parts that are not in Onshape yet: what is there already is moved in Onshape, by the user. Work out places from numbers: cad_read_robot with `ids` says where parts are, and cad_read what the sizes of your own part are. Then look with cad_view_robot. The user works on the same list, so an old `revision` is refused: read again. Nothing is sent to Onshape: only the user can do that, in the CAD panel. Nothing holds a new part there, and neither fit, collisions nor mates are checked, so never say that it fits or is fixed.",
   parameters: Schema.Struct({
-    revision: NonNegativeInt.annotate({ description: "Of `placed` in your last cad_read_robot." }),
+    revision: Schema.String.annotate({ description: "Of `placed` in your last cad_read_robot." }),
     edits: Schema.Array(CadPlaceEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
-  success: Schema.Struct({ revision: NonNegativeInt, placed: Lines, notes: Lines }),
+  success: Schema.Struct({ revision: Schema.String, placed: Lines, notes: Lines }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
@@ -111,12 +112,17 @@ export function placeOfWords({
   return [...x, 0, ...y, 0, ...z, 0, ...moved, 1] satisfies CadPlace;
 }
 
+/** Which list an agent has read. Each robot counts from 0, and the user can open another one meanwhile. */
+export const revisionOf = ({ on, revision }: Pick<CadPlacing, "on" | "revision">) =>
+  `${[on.documentId, on.workspaceId, on.elementId].map((id) => id.slice(0, 6)).join("")}-${revision}`;
+
 const round = (value: number, digits = 100) => Math.round(value * digits) / digits + 0;
 /** For an agent: the origin in mm, and the part's own axes unless they are the robot's. */
 export const wordsOfPlace = (place: ReadonlyArray<number>) => {
   const at = place.slice(12, 15).map((side) => round(side * 1_000));
   const axes = [0, 4, 8].map((from) => place.slice(from, from + 3).map((one) => round(one, 1e4)));
-  const isTurned = axes.some((axis, index) => axis[index] !== 1);
+  // All nine, because the ones on the diagonal hardly change with a small turn.
+  const isTurned = axes.some((axis, at) => axis.some((one, on) => one !== (on === at ? 1 : 0)));
   const [x, y, z] = axes.map((axis) => `(${axis.join(", ")})`);
   return `origin at ${at.join(", ")} mm${isTurned ? `, its X points to ${x}, its Y to ${y}, its Z to ${z}` : ""}`;
 };
@@ -129,7 +135,11 @@ export const findPlaceable = (
   { pieces, sources }: CadAssembly,
   bodies: ReadonlyArray<Pick<DraftBody, "name" | "part">>,
 ) => {
-  const isSame = (name: string) => name === wanted || withoutNumber(name) === wanted;
+  // Two long names can look the same in the list, where they are cut off.
+  const isSame = (name: string) =>
+    [name, withoutNumber(name)].some(
+      (one) => one === wanted || quotedName(one) === quotedName(wanted),
+    );
   const byId = pieces.find(({ path }) => pieceId(path) === wanted);
   const found = new Map<string, { readonly name: string; readonly part: CadPlaceablePart }>();
   for (const { shape, name } of byId ? [byId] : pieces.filter((piece) => isSame(piece.name)))
@@ -157,6 +167,8 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const { threadId } = thread;
       const { assembly } = yield* assemblies.read({ threadId });
       const before = yield* placed.read({ threadId });
+      if (revision !== revisionOf(before))
+        return yield* new CadRequestError({ reason: "places-changed" });
       const bodies = edits.some(({ action }) => action === "place")
         ? yield* drawing.bodies({ threadId })
         : [];
@@ -197,14 +209,14 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
           }
         }),
       );
-      const { on } = before;
-      const after = yield* placed.edit({ threadId, on, revision, edits: wanted }, "agent");
+      const seen = { threadId, on: before.on, revision: before.revision };
+      const after = yield* placed.edit({ ...seen, edits: wanted }, "agent");
       const old = new Map(before.parts.map((part) => [part.placedId, part]));
       const touched = after.parts.filter((part) => old.get(part.placedId) !== part);
       const isChanged = ({ placedId, place }: (typeof touched)[number]) =>
         JSON.stringify(old.get(placedId)?.place) !== JSON.stringify(place);
       return {
-        revision: after.revision,
+        revision: revisionOf(after),
         placed: touched
           .filter(isChanged)
           .map(

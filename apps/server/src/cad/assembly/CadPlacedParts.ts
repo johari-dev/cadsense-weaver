@@ -37,8 +37,6 @@ const MAX_STEPS = 50;
 
 interface PlacedOn extends CadThreadInput, Pick<CadPlacing, "on"> {}
 
-type FeatureIds = Readonly<Record<OnshapeFeatureId, OnshapeFeatureId>>;
-
 /** The list that an edit was made on. */
 interface SeenPlacing extends CadThreadInput, Pick<CadPlacing, "on" | "revision"> {}
 
@@ -76,18 +74,19 @@ export class CadPlacedParts extends Context.Service<
       input: PlacedOn & { readonly sent: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<void, CadLocalError>;
     /**
-     * A merge gave features of the draft other ids, by the ones they had. They count once `adoptIds` finds
-     * them in the draft, which gets them with its next sync.
+     * The ids that Onshape has for features of the thread's draft. They count once `adoptIds` finds them in the
+     * draft, which gets them with the sync after a merge. So this may come before anybody knows of a merge.
      */
     readonly rename: (
-      input: PlacedOn & { readonly featureIds: FeatureIds },
+      input: CadThreadInput & { readonly pairs: ReadonlyArray<NewId> },
     ) => Effect.Effect<void, CadLocalError>;
     /**
-     * Parts of the draft follow its features to their new ids, in every step, or they would be of nothing.
-     * Written down for good, because somebody may give a new feature the old id. The revision stays.
+     * Parts of the draft follow its features to their new ids, on every assembly of the thread and in every step,
+     * or they would be of nothing. For good, because somebody may give a new feature the old id. Call it
+     * whenever the draft may have got them. The revisions stay.
      */
     readonly adoptIds: (
-      input: PlacedOn & { readonly inDraft: ReadonlySet<OnshapeFeatureId> },
+      input: CadThreadInput & { readonly inDraft: ReadonlySet<OnshapeFeatureId> },
     ) => Effect.Effect<void, CadLocalError>;
     /** The current state first, null without an assembly, then the newest one after changes. */
     readonly status: (input: CadThreadInput) => Stream.Stream<CadPlacing | null, CadLocalError>;
@@ -95,6 +94,20 @@ export class CadPlacedParts extends Context.Service<
 >()("t3/cad/assembly/CadPlacedParts") {}
 
 const Parts = Schema.Array(CadPlacedPart);
+const NewId = Schema.Struct({ from: OnshapeFeatureId, to: OnshapeFeatureId });
+export type NewId = typeof NewId.Type;
+/** One file for the thread, because a list is only read again when its assembly is opened. */
+const NewIds = Schema.fromJsonString(
+  Schema.Struct({
+    formatVersion: Schema.Literal(1),
+    expected: Schema.Array(NewId),
+    /** In the order in which the draft got them. An old id can be in it twice, for two features. */
+    adopted: Schema.Array(NewId),
+  }),
+);
+type NewIds = typeof NewIds.Type;
+const decodeNewIds = Schema.decodeUnknownEffect(NewIds);
+const encodeNewIds = Schema.encodeEffect(NewIds);
 const Saved = Schema.fromJsonString(
   Schema.Struct({
     formatVersion: Schema.Literal(1),
@@ -104,14 +117,33 @@ const Saved = Schema.fromJsonString(
     before: Schema.Array(Parts),
     after: Schema.Array(Parts),
     movedTooLate: Schema.optionalKey(Parts),
-    /** See `rename`. */
-    newIds: Schema.optionalKey(Schema.Record(OnshapeFeatureId, OnshapeFeatureId)),
+    /** How many of the thread's `adopted` ids these parts have followed. */
+    adoptedUpTo: Schema.optionalKey(NonNegativeInt),
   }),
 );
 type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeUnknownEffect(Saved);
 const encodeSaved = Schema.encodeEffect(Saved);
 const NOTHING: Saved = { formatVersion: 1, revision: 0, parts: [], before: [], after: [] };
+
+/** The list with each part named as the draft names it by now. */
+const followed = (saved: Saved, { adopted }: NewIds): Saved => {
+  const news = adopted.slice(saved.adoptedUpTo ?? 0);
+  if (news.length === 0) return saved;
+  const renamed = (list: Saved["parts"]) =>
+    list.map((one) => {
+      if (one.part._tag !== "draft") return one;
+      const madeBy = news.reduce((id, { from, to }) => (id === from ? to : id), one.part.madeBy);
+      return { ...one, part: { ...one.part, madeBy } };
+    });
+  return {
+    ...saved,
+    parts: renamed(saved.parts),
+    before: saved.before.map(renamed),
+    after: saved.after.map(renamed),
+    adoptedUpTo: adopted.length,
+  };
+};
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -165,27 +197,44 @@ const make = Effect.gen(function* () {
       .digestHex(Digest.sha256, new TextEncoder().encode(name))
       .pipe(Effect.map((hash) => path.join(stateDir, "cad-assemblies", "placed", `${hash}.json`)));
   };
+  const idsFileOf = (threadId: ThreadId) =>
+    digest
+      .digestHex(Digest.sha256, new TextEncoder().encode(threadId))
+      .pipe(
+        Effect.map((hash) => path.join(stateDir, "cad-assemblies", "placed", `${hash}.ids.json`)),
+      );
+  const loadIds = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const file = yield* idsFileOf(threadId);
+    const none: NewIds = { formatVersion: 1, expected: [], adopted: [] };
+    const ids = (yield* fs.exists(file))
+      ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeNewIds))
+      : none;
+    return { file, ids };
+  });
   /** Nobody else has them, so a file that cannot be read is an error, never an empty list. */
   const loadOn = Effect.fnUntraced(function* ({ threadId, on }: PlacedOn) {
     const file = yield* fileOf(threadId, on);
+    const { ids } = yield* loadIds(threadId);
     const saved = (yield* fs.exists(file))
       ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
-      : NOTHING;
+      : { ...NOTHING, adoptedUpTo: ids.adopted.length };
     if (!isSound(on, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
-    return { file, saved };
+    return { file, saved: followed(saved, ids) };
   }, Effect.catch(storageFailed));
   const load = Effect.fnUntraced(function* (threadId: ThreadId) {
     const { assembly } = yield* assemblies.read({ threadId });
     return { assembly, ...(yield* loadOn({ threadId, on: placeOf(assembly) })) };
   });
-  const save = (threadId: ThreadId, file: string, changed: Saved) =>
-    encodeSaved(changed).pipe(
+  const write = <E>(threadId: ThreadId, file: string, encoded: Effect.Effect<string, E>) =>
+    encoded.pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.catch(storageFailed),
       Effect.andThen(PubSub.publish(changes, threadId)),
     );
+  const save = (threadId: ThreadId, file: string, changed: Saved) =>
+    write(threadId, file, encodeSaved(changed));
 
   /** One change, seen by nobody before it is saved. `next` gives null when it changes nothing. */
   const change = Effect.fn("CadPlacedParts.change")(
@@ -308,38 +357,35 @@ const make = Effect.gen(function* () {
   );
 
   const rename: CadPlacedParts["Service"]["rename"] = Effect.fn("CadPlacedParts.rename")(
-    function* ({ threadId, on, featureIds }) {
-      const { file, saved } = yield* loadOn({ threadId, on });
-      const newIds = { ...saved.newIds, ...featureIds };
-      if (sameJson(newIds, saved.newIds ?? {})) return;
-      yield* save(threadId, file, { ...saved, newIds });
+    function* ({ threadId, pairs }) {
+      const { file, ids } = yield* loadIds(threadId).pipe(Effect.catch(storageFailed));
+      const known = [...ids.expected, ...ids.adopted];
+      const news = pairs.filter((pair) => !known.some((one) => sameJson(one, pair)));
+      if (news.length === 0) return;
+      const expected = [...ids.expected, ...news];
+      yield* write(threadId, file, encodeNewIds({ ...ids, expected }));
     },
     Effect.uninterruptible,
     (effect, { threadId }) => lock.withLock(threadId, effect),
   );
 
   const adoptIds: CadPlacedParts["Service"]["adoptIds"] = Effect.fn("CadPlacedParts.adoptIds")(
-    function* ({ threadId, on, inDraft }) {
-      const { file, saved } = yield* loadOn({ threadId, on });
-      const known = Object.entries(saved.newIds ?? {}).map(
-        ([from, to]) => [OnshapeFeatureId.make(from), to] as const,
+    function* ({ threadId, inDraft }) {
+      const { file, ids } = yield* loadIds(threadId).pipe(Effect.catch(storageFailed));
+      const isThere = ({ from, to }: NewId) => !inDraft.has(from) && inDraft.has(to);
+      const found = ids.expected.filter(isThere);
+      if (found.length === 0) return;
+      // One feature that got into main twice. Which of them was meant, nobody knows.
+      const isClear = ({ from }: NewId) => found.filter((one) => one.from === from).length === 1;
+      yield* write(
+        threadId,
+        file,
+        encodeNewIds({
+          ...ids,
+          expected: ids.expected.filter((one) => !isThere(one)),
+          adopted: [...ids.adopted, ...found.filter(isClear)],
+        }),
       );
-      const adopted = new Map(known.filter(([from, to]) => !inDraft.has(from) && inDraft.has(to)));
-      if (adopted.size === 0) return;
-      const renamed = (list: Saved["parts"]) =>
-        list.map((one) => {
-          const madeBy = one.part._tag === "draft" ? adopted.get(one.part.madeBy) : undefined;
-          return madeBy === undefined || one.part._tag !== "draft"
-            ? one
-            : { ...one, part: { ...one.part, madeBy } };
-        });
-      yield* save(threadId, file, {
-        ...saved,
-        parts: renamed(saved.parts),
-        before: saved.before.map(renamed),
-        after: saved.after.map(renamed),
-        newIds: Object.fromEntries(known.filter(([from]) => !adopted.has(from))),
-      });
     },
     Effect.uninterruptible,
     (effect, { threadId }) => lock.withLock(threadId, effect),
