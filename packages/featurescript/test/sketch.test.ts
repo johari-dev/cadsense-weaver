@@ -1709,7 +1709,7 @@ describe("sketch constraints", () => {
     expect(conflict.statusEnum).toBe("SKETCH_SOLVE_FAILED");
   });
 
-  it("holds coincident and dimensioned parallel lines to their alignment", () => {
+  it("holds coincident lines to their alignment, but not lines a distance apart", () => {
     // a runs +x and b runs -x, all four ends fixed: ALIGNED can't hold, ANTI_ALIGNED already does.
     const outcome = (type: string, alignment: string, b: readonly [Mm, Mm]) =>
       run(
@@ -1743,9 +1743,91 @@ describe("sketch constraints", () => {
       ],
     ] as const) {
       const aligned = outcome(type, "ALIGNED", b);
-      expect(aligned.statusEnum, type).toBe("SKETCH_SOLVE_FAILED");
+      // As recorded, a distance between lines leaves them as they're drawn whatever its alignment.
+      if (type === "DISTANCE") expect(aligned.status, `${aligned.fault}`).toBe("OK");
+      else expect(aligned.statusEnum, type).toBe("SKETCH_SOLVE_FAILED");
       const anti = outcome(type, "ANTI_ALIGNED", b);
       expect(anti.status, `${type} ${anti.fault ?? anti.exceptions}`).toBe("OK");
+    }
+    // An angle that contradicts the distance never passes: on a line drawn tiny, on one the solve
+    // could make tiny, and between ends that are each within zeroLength of where they belong.
+    const apart = (b: readonly [Mm, Mm], alignment: string, ...more: string[]) =>
+      run(
+        sketch([
+          line("a", [0, 0], [20, 0]),
+          line("b", ...b),
+          constrain(
+            "d",
+            "DISTANCE",
+            `"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.${alignment}, "length" : 12 * millimeter`,
+          ),
+          ...more,
+        ]),
+      );
+    const turned = (degrees: number) =>
+      constrain(
+        "t",
+        "ANGLE",
+        `"localFirst" : "a", "localSecond" : "b", "angle" : ${degrees} * degree`,
+      );
+    const ends = ["a.start", "a.end", "b.start", "b.end"].map((end, i) =>
+      constrain(`f${i}`, "FIX", `"localFirst" : "${end}"`),
+    );
+    for (const alignment of ["ALIGNED", "UNSPECIFIED"])
+      for (const [b, ...more] of [
+        [
+          [
+            [0, 12],
+            [0.001, 12],
+          ],
+          turned(0.4),
+        ],
+        [
+          [
+            [0, 12],
+            [20, 12],
+          ],
+          turned(0.02),
+        ],
+        [
+          [
+            [0, 12],
+            [0.02, 12.000008],
+          ],
+          ...ends,
+        ],
+      ] as const) {
+        const result = apart(b, alignment, ...more);
+        expect(result.fault, `${alignment} ${b.join(" to ")}`).toMatch(/from being parallel/);
+      }
+    // Tiny lines that are parallel are fine, wherever they are.
+    for (const x of [0, 10]) {
+      const tiny = apart(
+        [
+          [x, 12],
+          [x + 0.01, 12],
+        ],
+        "ALIGNED",
+      );
+      expect(tiny.status, `${tiny.fault ?? tiny.statusEnum}`).toBe("OK");
+    }
+    // Drawn far from parallel, two lines still find their place, whatever the alignment.
+    for (const alignment of ["UNSPECIFIED", "ALIGNED", "ANTI_ALIGNED"]) {
+      const crossing = run(
+        sketch([
+          line("a", [0, 0], [20, 0]),
+          line("b", [20, 30], [0, 50]),
+          constrain("f1", "FIX", '"localFirst" : "a.start"'),
+          constrain("f2", "FIX", '"localFirst" : "b.start"'),
+          constrain("v", "VERTICAL", '"localFirst" : "a.end", "localSecond" : "b.end"'),
+          constrain(
+            "d",
+            "DISTANCE",
+            `"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.${alignment}, "length" : 12 * millimeter`,
+          ),
+        ]),
+      );
+      expect(crossing.status, `${alignment} ${crossing.fault ?? crossing.statusEnum}`).toBe("OK");
     }
     // Where we don't know what an alignment would mean, it stops rather than being dropped.
     const perpendicular = run(

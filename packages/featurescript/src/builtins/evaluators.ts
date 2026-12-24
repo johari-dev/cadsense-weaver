@@ -4,7 +4,16 @@ import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
 import { flatNormal } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
-import { faceRegion, filletRadius, insideOther, onFace, reach } from "../geometry/Query.ts";
+import {
+  alike,
+  faceRegion,
+  filletRadius,
+  insideOther,
+  onFace,
+  picksIn,
+  reach,
+  wholes,
+} from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   planeFacing,
@@ -723,6 +732,16 @@ export const EVALUATOR_BUILTINS = {
       candidates.every((one) => one.type === "FACE" && flatNormal(input.oc, one.shape))
     )
       return call.fail("CANNOT_RESOLVE_AXIS: flat faces have no axis.");
+    // Onshape also throws for a hole's two rims and for two lines that run the same way: std asks
+    // for one entity with an axis.
+    // A saved pick names one edge, though it may be in several pieces here.
+    const [pick, ...others] = picksIn(axis);
+    const isOne = others.length === 0 && pick?.query.getField("savedPick") === true;
+    const things = wholes(input.model.geometry, candidates);
+    if (things.length > 1 && !isOne && !alike(input.oc, things, "ONE"))
+      return input.model.exact
+        ? call.unsupported("An axis is picked as several things, which Onshape refuses. Pick one.")
+        : call.fail("CANNOT_RESOLVE_AXIS: axis resolves to several things.");
     const entity = resolveFirst(call, input.model, input.oc, axis, { pieces: true });
     if (!entity) return call.fail("CANNOT_RESOLVE_AXIS: axis resolves to nothing.");
     // With allowSketchPoints, a sketch point's axis runs along its sketch's normal (std's Hole

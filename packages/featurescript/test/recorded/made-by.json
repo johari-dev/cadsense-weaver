@@ -1,0 +1,4717 @@
+{
+  "features": [
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "cPlane",
+      "name": "Six up",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "CPlaneType",
+          "value": "OFFSET",
+          "parameterId": "cplaneType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "6 mm",
+          "parameterId": "offset"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" }
+      ],
+      "featureId": "Six_up_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "P_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.08,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.04,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.04,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": -0.08,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "P block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "P block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "P_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"P_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "P_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "P_boss_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.003,
+            "xCenter": -0.05,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "P boss sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"P_block_1\"), CapType.END, EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "P boss",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "ADD",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "P_boss_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"P_boss_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "5 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"P_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "P_boss_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "P_pocket_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.003,
+            "xCenter": -0.065,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "P pocket sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "P pocket",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "P_pocket_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"P_pocket_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"P_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "P_pocket_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "A_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.04,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.04,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "A block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "A block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "A_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"A_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "A_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "A_through_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.003,
+            "xCenter": 0.008,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "A through sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "A through",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "A_through_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"A_through_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "30 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"A_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "A_through_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "A_pocket_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.003,
+            "xCenter": 0.02,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "A pocket sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "A pocket",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "A_pocket_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"A_pocket_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"A_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "A_pocket_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "A_boss_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.003,
+            "xCenter": 0.032,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "A boss sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"A_block_1\"), CapType.END, EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "A boss",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "ADD",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "A_boss_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"A_boss_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "5 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"A_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "A_boss_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "L_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.12,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.12,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "L block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "L block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "L_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"L_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "L_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "L_boss_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.17,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.17,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "L boss sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "L boss",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "ADD",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "L_boss_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"L_boss_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"L_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "L_boss_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "S_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.06,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.1,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.1,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.06,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "S block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "S block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "S_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"S_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "S_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "S_slot_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.07,
+            "pntY": -0.001,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.005,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.075,
+            "pntY": -0.001,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.022,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.075,
+            "pntY": 0.021,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.005,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.07,
+            "pntY": 0.021,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.022,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "S slot sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "S slot",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "S_slot_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"S_slot_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"S_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "S_slot_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "W_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.2,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.24,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.24,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.2,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "W block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "W block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "W_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"W_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "W_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "W_old_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.205,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.215,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.215,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.205,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "W old sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "W old",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "W_old_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"W_old_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"W_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "W_old_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "W_new_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.215,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.225,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.225,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.215,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "W new sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "W new",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "W_new_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"W_new_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"W_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "W_new_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "C_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.26,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.3,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.3,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.26,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "C block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "C block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "C_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"C_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "C_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "C_old_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.27,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.28,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.28,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.27,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "C old sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "C old",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "C_old_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"C_old_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"C_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "C_old_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "C_new_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.265,
+            "pntY": 0.002,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.285,
+            "pntY": 0.002,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.016,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.285,
+            "pntY": 0.018,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.265,
+            "pntY": 0.018,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.016,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "C new sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "C new",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "C_new_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"C_new_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"C_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "C_new_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "D_tall_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.01,
+            "xCenter": 0.33,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "D tall sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "D tall",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "D_tall_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"D_tall_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "D_tall_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "D_short_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurve-4",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "clockwise": false,
+            "radius": 0.01,
+            "xCenter": 0.33,
+            "yCenter": 0.01,
+            "xDir": 1,
+            "yDir": 0
+          },
+          "isConstruction": false,
+          "entityId": "c",
+          "centerId": "c.center",
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.33,
+            "pntY": 0.007,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.35,
+            "pntY": 0.007,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.006,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.35,
+            "pntY": 0.013,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.33,
+            "pntY": 0.013,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.006,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "D short sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "D short",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "ADD",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "D_short_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"D_short_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "5 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"D_tall_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "D_short_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "I_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.38,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.42,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.42,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.38,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "I block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "I block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "I_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"I_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "I_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "I_cut_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.39,
+            "pntY": -0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.4,
+            "pntY": -0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.4,
+            "pntY": 0.025,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.39,
+            "pntY": 0.025,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "I cut sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "I cut",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "INTERSECT",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "I_cut_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"I_cut_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "8 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"I_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "I_cut_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "K_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.44,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.48,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.48,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.44,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "K block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "K block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "K_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"K_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "K_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "K_old_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.445,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.455,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.455,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.445,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "K old sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "K old",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "K_old_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"K_old_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"K_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "K_old_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "K_bar_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.455,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.465,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.465,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.455,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "K bar sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "K bar",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "K_bar_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"K_bar_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "K_bar_1"
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "booleanBodies",
+      "name": "K cut",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BooleanOperationType",
+          "value": "SUBTRACTION",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"K_bar_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "tools"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"K_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "targets"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": true, "parameterId": "keepTools" }
+      ],
+      "featureId": "K_cut_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "N_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.5,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.5,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "N block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "N block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "N_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"N_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "N_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "N_next_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": -0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.56,
+            "pntY": -0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.56,
+            "pntY": 0.025,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": 0.025,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "N next sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "N next",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "N_next_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"N_next_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "N_next_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "N_slot_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.53,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": 0.005,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.54,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.53,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "N slot sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Six_up_1\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "N slot",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "N_slot_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"N_slot_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "20 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"N_block_1\"), EntityType.BODY);"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"N_next_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "N_slot_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "R_block_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.6,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.64,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.64,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.6,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "R block sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "R block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "R_block_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"R_block_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "10 mm",
+          "parameterId": "depth"
+        }
+      ],
+      "featureId": "R_block_1"
+    },
+    {
+      "btType": "BTMSketch-151",
+      "namespace": "",
+      "featureId": "R_rib_sketch_1",
+      "suppressed": false,
+      "featureType": "newSketch",
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.61,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "front",
+          "startPointId": "front.start",
+          "endPointId": "front.end",
+          "startParam": 0,
+          "endParam": 0.005,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.615,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          },
+          "isConstruction": false,
+          "entityId": "right",
+          "startPointId": "right.start",
+          "endPointId": "right.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.615,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          },
+          "isConstruction": false,
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.005,
+          "parameters": []
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "namespace": "",
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.61,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          },
+          "isConstruction": false,
+          "entityId": "left",
+          "startPointId": "left.start",
+          "endPointId": "left.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "parameters": []
+        }
+      ],
+      "constraints": [],
+      "name": "R rib sketch",
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"R_block_1\"), CapType.END, EntityType.FACE);"
+            }
+          ],
+          "parameterId": "sketchPlane"
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "namespace": "",
+      "featureType": "extrude",
+      "name": "R rib",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID",
+          "parameterId": "bodyType"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "NewBodyOperationType",
+          "value": "ADD",
+          "parameterId": "operationType"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "filterInnerLoops": false,
+              "featureId": "R_rib_sketch_1",
+              "queryString": "query = qSketchRegion(id + \"R_rib_sketch_1\", false);"
+            }
+          ],
+          "parameterId": "entities"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "namespace": "",
+          "enumName": "BoundingType",
+          "value": "BLIND",
+          "parameterId": "endBound"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "oppositeDirection" },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "isInteger": false,
+          "expression": "5 mm",
+          "parameterId": "depth"
+        },
+        { "btType": "BTMParameterBoolean-144", "value": false, "parameterId": "defaultScope" },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"R_block_1\"), EntityType.BODY);"
+            }
+          ],
+          "parameterId": "booleanScope"
+        }
+      ],
+      "featureId": "R_rib_1"
+    }
+  ],
+  "questions": [
+    {
+      "name": "made by A through  FACE",
+      "query": "qCreatedBy(makeId(\"A_through_1\"), EntityType.FACE)",
+      "boxes": ["5 7 0 11 13 10"]
+    },
+    {
+      "name": "made by A through  EDGE",
+      "query": "qCreatedBy(makeId(\"A_through_1\"), EntityType.EDGE)",
+      "boxes": ["5 7 0 11 13 0", "5 7 10 11 13 10"]
+    },
+    {
+      "name": "made by A through opExtrude FACE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"opExtrude\", EntityType.FACE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A through opExtrude EDGE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"opExtrude\", EntityType.EDGE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A through boolean FACE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"boolean\", EntityType.FACE)",
+      "boxes": ["5 7 0 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "made by A through boolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"boolean\", EntityType.EDGE)",
+      "boxes": ["5 7 0 11 13 0", "5 7 10 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "made by A through boolean opBoolean FACE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"boolean\" + \"opBoolean\", EntityType.FACE)",
+      "boxes": ["5 7 0 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "made by A through boolean opBoolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_through_1\") + \"boolean\" + \"opBoolean\", EntityType.EDGE)",
+      "boxes": ["5 7 0 11 13 0", "5 7 10 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket  FACE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\"), EntityType.FACE)",
+      "boxes": ["17 7 6 23 13 10", "17 7 6 23 13 6"]
+    },
+    {
+      "name": "made by A pocket  EDGE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\"), EntityType.EDGE)",
+      "boxes": ["17 7 10 23 13 10", "17 7 6 23 13 6"]
+    },
+    {
+      "name": "made by A pocket opExtrude FACE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"opExtrude\", EntityType.FACE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket opExtrude EDGE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"opExtrude\", EntityType.EDGE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket boolean FACE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"boolean\", EntityType.FACE)",
+      "boxes": ["17 7 6 23 13 10", "17 7 6 23 13 6"],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket boolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"boolean\", EntityType.EDGE)",
+      "boxes": ["17 7 10 23 13 10", "17 7 6 23 13 6"],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket boolean opBoolean FACE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"boolean\" + \"opBoolean\", EntityType.FACE)",
+      "boxes": ["17 7 6 23 13 10", "17 7 6 23 13 6"],
+      "stops": true
+    },
+    {
+      "name": "made by A pocket boolean opBoolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_pocket_1\") + \"boolean\" + \"opBoolean\", EntityType.EDGE)",
+      "boxes": ["17 7 10 23 13 10", "17 7 6 23 13 6"],
+      "stops": true
+    },
+    {
+      "name": "made by A boss  FACE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\"), EntityType.FACE)",
+      "boxes": ["29 7 10 35 13 15", "29 7 15 35 13 15"]
+    },
+    {
+      "name": "made by A boss  EDGE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\"), EntityType.EDGE)",
+      "boxes": ["29 7 10 35 13 10", "29 7 15 35 13 15"]
+    },
+    {
+      "name": "made by A boss opExtrude FACE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"opExtrude\", EntityType.FACE)",
+      "boxes": ["29 7 10 35 13 15", "29 7 15 35 13 15"],
+      "stops": true
+    },
+    {
+      "name": "made by A boss opExtrude EDGE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"opExtrude\", EntityType.EDGE)",
+      "boxes": ["29 7 15 35 13 15"],
+      "stops": true
+    },
+    {
+      "name": "made by A boss boolean FACE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"boolean\", EntityType.FACE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A boss boolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"boolean\", EntityType.EDGE)",
+      "boxes": ["29 7 10 35 13 10"],
+      "stops": true
+    },
+    {
+      "name": "made by A boss boolean opBoolean FACE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"boolean\" + \"opBoolean\", EntityType.FACE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by A boss boolean opBoolean EDGE",
+      "query": "qCreatedBy(makeId(\"A_boss_1\") + \"boolean\" + \"opBoolean\", EntityType.EDGE)",
+      "boxes": ["29 7 10 35 13 10"],
+      "stops": true
+    },
+    {
+      "name": "through, not its ends, EDGE",
+      "query": "qNonCapEntity(makeId(\"A_through_1\"), EntityType.EDGE)",
+      "boxes": ["5 7 0 11 13 0", "5 7 10 11 13 10"]
+    },
+    {
+      "name": "through, not its ends",
+      "query": "qNonCapEntity(makeId(\"A_through_1\"))",
+      "boxes": ["5 7 0 11 13 0", "5 7 0 11 13 10", "5 7 10 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "A pocket's ends FACE",
+      "query": "qCapEntity(makeId(\"A_pocket_1\"), CapType.EITHER, EntityType.FACE)",
+      "boxes": []
+    },
+    {
+      "name": "A pocket's ends EDGE",
+      "query": "qCapEntity(makeId(\"A_pocket_1\"), CapType.EITHER, EntityType.EDGE)",
+      "boxes": []
+    },
+    {
+      "name": "ends of the level boss FACE",
+      "query": "qCapEntity(makeId(\"L_boss_1\"), CapType.EITHER, EntityType.FACE)",
+      "boxes": ["120 0 0 170 20 0", "120 0 10 170 20 10"],
+      "stops": true
+    },
+    {
+      "name": "ends of the level boss EDGE",
+      "query": "qCapEntity(makeId(\"L_boss_1\"), CapType.EITHER, EntityType.EDGE)",
+      "boxes": [
+        "160 15 0 170 15 0",
+        "160 15 10 170 15 10",
+        "160 5 0 170 5 0",
+        "160 5 10 170 5 10",
+        "170 5 0 170 15 0",
+        "170 5 10 170 15 10"
+      ],
+      "stops": true
+    },
+    {
+      "name": "not its ends FACE",
+      "query": "qNonCapEntity(makeId(\"L_boss_1\"), EntityType.FACE)",
+      "boxes": ["160 15 0 170 15 10", "160 5 0 170 5 10", "170 5 0 170 15 10"],
+      "stops": true
+    },
+    {
+      "name": "not its ends EDGE",
+      "query": "qNonCapEntity(makeId(\"L_boss_1\"), EntityType.EDGE)",
+      "boxes": ["160 15 0 160 15 10", "160 5 0 160 5 10", "170 15 0 170 15 10", "170 5 0 170 5 10"],
+      "stops": true
+    },
+    {
+      "name": "made by the slot FACE",
+      "query": "qCreatedBy(makeId(\"S_slot_1\"), EntityType.FACE)",
+      "boxes": ["70 0 6 70 20 10", "70 0 6 75 20 6", "75 0 6 75 20 10"]
+    },
+    {
+      "name": "made by the slot EDGE",
+      "query": "qCreatedBy(makeId(\"S_slot_1\"), EntityType.EDGE)",
+      "boxes": [
+        "70 0 10 70 20 10",
+        "70 0 6 70 0 10",
+        "70 0 6 70 20 6",
+        "70 0 6 75 0 6",
+        "70 20 6 70 20 10",
+        "70 20 6 75 20 6",
+        "75 0 10 75 20 10",
+        "75 0 6 75 0 10",
+        "75 0 6 75 20 6",
+        "75 20 6 75 20 10"
+      ],
+      "stops": true
+    },
+    {
+      "name": "end of the second pocket",
+      "query": "qCapEntity(makeId(\"W_new_1\"), CapType.START, EntityType.FACE)",
+      "boxes": []
+    },
+    {
+      "name": "made by W new FACE",
+      "query": "qCreatedBy(makeId(\"W_new_1\"), EntityType.FACE)",
+      "boxes": ["225 5 6 225 15 10"],
+      "stops": true
+    },
+    {
+      "name": "made by W new EDGE",
+      "query": "qCreatedBy(makeId(\"W_new_1\"), EntityType.EDGE)",
+      "boxes": [
+        "205 15 10 225 15 10",
+        "205 5 10 225 5 10",
+        "225 15 6 225 15 10",
+        "225 5 10 225 15 10",
+        "225 5 6 225 15 6",
+        "225 5 6 225 5 10"
+      ],
+      "stops": true
+    },
+    {
+      "name": "made by W old FACE",
+      "query": "qCreatedBy(makeId(\"W_old_1\"), EntityType.FACE)",
+      "boxes": ["205 15 6 225 15 10", "205 5 6 205 15 10", "205 5 6 225 15 6", "205 5 6 225 5 10"]
+    },
+    {
+      "name": "made by W old EDGE",
+      "query": "qCreatedBy(makeId(\"W_old_1\"), EntityType.EDGE)",
+      "boxes": [
+        "205 15 6 205 15 10",
+        "205 15 6 225 15 6",
+        "205 5 10 205 15 10",
+        "205 5 6 205 15 6",
+        "205 5 6 205 5 10",
+        "205 5 6 225 5 6"
+      ],
+      "stops": true
+    },
+    {
+      "name": "made by C new FACE",
+      "query": "qCreatedBy(makeId(\"C_new_1\"), EntityType.FACE)",
+      "boxes": ["265 18 6 285 18 10", "265 2 6 265 18 10", "265 2 6 285 2 10", "285 2 6 285 18 10"],
+      "stops": true
+    },
+    {
+      "name": "made by C new EDGE",
+      "query": "qCreatedBy(makeId(\"C_new_1\"), EntityType.EDGE)",
+      "boxes": [
+        "265 18 10 285 18 10",
+        "265 18 6 265 18 10",
+        "265 18 6 285 18 6",
+        "265 2 10 265 18 10",
+        "265 2 10 285 2 10",
+        "265 2 6 265 18 6",
+        "265 2 6 265 2 10",
+        "265 2 6 285 2 6",
+        "285 18 6 285 18 10",
+        "285 2 10 285 18 10",
+        "285 2 6 285 18 6",
+        "285 2 6 285 2 10"
+      ]
+    },
+    {
+      "name": "made by C old FACE",
+      "query": "qCreatedBy(makeId(\"C_old_1\"), EntityType.FACE)",
+      "boxes": ["265 2 6 285 18 6"]
+    },
+    {
+      "name": "made by C old EDGE",
+      "query": "qCreatedBy(makeId(\"C_old_1\"), EntityType.EDGE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "made by D short FACE",
+      "query": "qCreatedBy(makeId(\"D_short_1\"), EntityType.FACE)",
+      "boxes": [
+        "320 0 0 350 20 0",
+        "339.539 13 0 350 13 5",
+        "339.539 7 0 350 7 5",
+        "339.539 7 5 350 13 5",
+        "350 7 0 350 13 5"
+      ]
+    },
+    {
+      "name": "made by D short EDGE",
+      "query": "qCreatedBy(makeId(\"D_short_1\"), EntityType.EDGE)",
+      "boxes": [
+        "339.539 13 0 339.539 13 5",
+        "339.539 13 0 350 13 0",
+        "339.539 13 5 350 13 5",
+        "339.539 7 0 339.539 7 5",
+        "339.539 7 0 350 7 0",
+        "339.539 7 5 340 13 5",
+        "339.539 7 5 350 7 5",
+        "350 13 0 350 13 5",
+        "350 7 0 350 13 0",
+        "350 7 0 350 7 5",
+        "350 7 5 350 13 5"
+      ]
+    },
+    {
+      "name": "made by D tall FACE",
+      "query": "qCreatedBy(makeId(\"D_tall_1\"), EntityType.FACE)",
+      "boxes": ["320 0 0 340 20 10", "320 0 0 350 20 0", "320 0 10 340 20 10"]
+    },
+    {
+      "name": "made by D tall EDGE",
+      "query": "qCreatedBy(makeId(\"D_tall_1\"), EntityType.EDGE)",
+      "boxes": ["320 0 0 339.539 20 0", "320 0 10 340 20 10"]
+    },
+    {
+      "name": "end of an added boss, short form",
+      "query": "qCapEntity(makeId(\"A_boss_1\"), CapType.END, EntityType.FACE)",
+      "boxes": ["29 7 15 35 13 15"]
+    },
+    {
+      "name": "start of the part",
+      "query": "qCapEntity(makeId(\"I_block_1\"), CapType.START, EntityType.FACE)",
+      "boxes": ["390 0 0 400 20 0"]
+    },
+    {
+      "name": "start of the intersection",
+      "query": "qCapEntity(makeId(\"I_cut_1\"), CapType.START, EntityType.FACE)",
+      "boxes": [],
+      "stops": true
+    },
+    {
+      "name": "kept tool: made by K cut FACE",
+      "query": "qCreatedBy(makeId(\"K_cut_1\"), EntityType.FACE)",
+      "boxes": ["465 5 6 465 15 10"],
+      "stops": true
+    },
+    {
+      "name": "kept tool: made by K cut EDGE",
+      "query": "qCreatedBy(makeId(\"K_cut_1\"), EntityType.EDGE)",
+      "boxes": [
+        "445 15 10 465 15 10",
+        "445 5 10 465 5 10",
+        "465 15 6 465 15 10",
+        "465 5 10 465 15 10",
+        "465 5 6 465 15 6",
+        "465 5 6 465 5 10"
+      ],
+      "stops": true
+    },
+    {
+      "name": "kept tool: made by K bar FACE",
+      "query": "qCreatedBy(makeId(\"K_bar_1\"), EntityType.FACE)",
+      "boxes": [
+        "455 15 6 465 15 26",
+        "455 5 26 465 15 26",
+        "455 5 6 455 15 26",
+        "455 5 6 465 15 6",
+        "455 5 6 465 5 26",
+        "465 5 6 465 15 26"
+      ],
+      "stops": true
+    },
+    {
+      "name": "kept tool: made by K bar EDGE",
+      "query": "qCreatedBy(makeId(\"K_bar_1\"), EntityType.EDGE)",
+      "boxes": [
+        "455 15 26 465 15 26",
+        "455 15 6 455 15 26",
+        "455 15 6 465 15 6",
+        "455 5 26 455 15 26",
+        "455 5 26 465 5 26",
+        "455 5 6 455 15 6",
+        "455 5 6 455 5 26",
+        "455 5 6 465 5 6",
+        "465 15 6 465 15 26",
+        "465 5 26 465 15 26",
+        "465 5 6 465 15 6",
+        "465 5 6 465 5 26"
+      ],
+      "stops": true
+    },
+    {
+      "name": "neighbour: made by N slot FACE",
+      "query": "qCreatedBy(makeId(\"N_slot_1\"), EntityType.FACE)",
+      "boxes": ["530 15 6 540 15 10", "530 5 6 530 15 10", "530 5 6 540 15 6", "530 5 6 540 5 10"]
+    },
+    {
+      "name": "neighbour: made by N slot EDGE",
+      "query": "qCreatedBy(makeId(\"N_slot_1\"), EntityType.EDGE)",
+      "boxes": [
+        "530 15 10 540 15 10",
+        "530 15 6 530 15 10",
+        "530 15 6 540 15 6",
+        "530 5 10 530 15 10",
+        "530 5 10 540 5 10",
+        "530 5 6 530 15 6",
+        "530 5 6 530 5 10",
+        "530 5 6 540 5 6",
+        "540 15 6 540 15 10",
+        "540 5 6 540 15 6",
+        "540 5 6 540 5 10"
+      ],
+      "stops": true
+    },
+    {
+      "name": "neighbour: made by N next FACE",
+      "query": "qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE)",
+      "boxes": [
+        "540 -5 0 540 25 10",
+        "540 -5 0 560 -5 10",
+        "540 -5 0 560 25 0",
+        "540 -5 10 560 25 10",
+        "540 25 0 560 25 10",
+        "560 -5 0 560 25 10"
+      ]
+    },
+    {
+      "name": "neighbour: made by N next EDGE",
+      "query": "qCreatedBy(makeId(\"N_next_1\"), EntityType.EDGE)",
+      "boxes": [
+        "540 -5 0 540 -5 10",
+        "540 -5 0 540 25 0",
+        "540 -5 0 560 -5 0",
+        "540 -5 10 540 25 10",
+        "540 -5 10 560 -5 10",
+        "540 25 0 540 25 10",
+        "540 25 0 560 25 0",
+        "540 25 10 560 25 10",
+        "560 -5 0 560 -5 10",
+        "560 -5 0 560 25 0",
+        "560 -5 10 560 25 10",
+        "560 25 0 560 25 10"
+      ]
+    },
+    {
+      "name": "rib: made by R rib FACE",
+      "query": "qCreatedBy(makeId(\"R_rib_1\"), EntityType.FACE)",
+      "boxes": [
+        "600 0 0 640 0 15",
+        "600 20 0 640 20 15",
+        "610 0 10 610 20 15",
+        "610 0 15 615 20 15",
+        "615 0 10 615 20 15"
+      ],
+      "stops": true
+    },
+    {
+      "name": "rib: made by R rib EDGE",
+      "query": "qCreatedBy(makeId(\"R_rib_1\"), EntityType.EDGE)",
+      "boxes": [
+        "610 0 10 610 0 15",
+        "610 0 10 610 20 10",
+        "610 0 15 610 20 15",
+        "610 0 15 615 0 15",
+        "610 20 10 610 20 15",
+        "610 20 15 615 20 15",
+        "615 0 10 615 0 15",
+        "615 0 10 615 20 10",
+        "615 0 15 615 20 15",
+        "615 20 10 615 20 15"
+      ],
+      "stops": true
+    },
+    {
+      "name": "the 0 of the block's FACE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE), 0)",
+      "boxes": ["540 -5 0 560 -5 10"],
+      "stops": true
+    },
+    {
+      "name": "the 1 of the block's FACE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE), 1)",
+      "boxes": ["540 -5 0 560 25 0"],
+      "stops": true
+    },
+    {
+      "name": "the -1 of the block's FACE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE), -1)",
+      "boxes": ["540 -5 0 540 25 10"],
+      "stops": true
+    },
+    {
+      "name": "the 0 of the block's EDGE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.EDGE), 0)",
+      "boxes": ["540 -5 0 540 -5 10"],
+      "stops": true
+    },
+    {
+      "name": "the 1 of the block's EDGE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.EDGE), 1)",
+      "boxes": ["560 -5 0 560 -5 10"],
+      "stops": true
+    },
+    {
+      "name": "the -1 of the block's EDGE",
+      "query": "qNthElement(qCreatedBy(makeId(\"N_next_1\"), EntityType.EDGE), -1)",
+      "boxes": ["540 -5 10 540 25 10"],
+      "stops": true
+    },
+    {
+      "name": "the 0 of the through cut's rims",
+      "query": "qNthElement(qCreatedBy(makeId(\"A_through_1\"), EntityType.EDGE), 0)",
+      "boxes": ["5 7 0 11 13 0"],
+      "stops": true
+    },
+    {
+      "name": "the 1 of the through cut's rims",
+      "query": "qNthElement(qCreatedBy(makeId(\"A_through_1\"), EntityType.EDGE), 1)",
+      "boxes": ["5 7 10 11 13 10"],
+      "stops": true
+    },
+    {
+      "name": "loop edges of a face with holes",
+      "query": "qLoopEdges(qCapEntity(makeId(\"A_block_1\"), CapType.END, EntityType.FACE))",
+      "boxes": [
+        "0 0 10 0 20 10",
+        "0 0 10 40 0 10",
+        "0 20 10 40 20 10",
+        "17 7 10 23 13 10",
+        "29 7 10 35 13 10",
+        "40 0 10 40 20 10",
+        "5 7 10 11 13 10"
+      ]
+    },
+    {
+      "name": "largest of a block's faces, two of them equal",
+      "query": "qLargest(qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE))",
+      "boxes": ["540 -5 0 560 25 0", "540 -5 10 560 25 10"]
+    },
+    {
+      "name": "smallest of a block's edges, four of them equal",
+      "query": "qSmallest(qCreatedBy(makeId(\"N_next_1\"), EntityType.EDGE))",
+      "boxes": [
+        "540 -5 0 540 -5 10",
+        "540 25 0 540 25 10",
+        "560 -5 0 560 -5 10",
+        "560 25 0 560 25 10"
+      ]
+    },
+    {
+      "name": "straight loop edges of a face with holes",
+      "query": "qGeometry(qLoopEdges(qCapEntity(makeId(\"A_block_1\"), CapType.END, EntityType.FACE)), GeometryType.LINE)",
+      "boxes": ["0 0 10 0 20 10", "0 0 10 40 0 10", "0 20 10 40 20 10", "40 0 10 40 20 10"]
+    },
+    {
+      "name": "the first of a union that starts with one face",
+      "query": "qNthElement(qUnion([qCapEntity(makeId(\"N_next_1\"), CapType.END, EntityType.FACE), qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE)]), 0)",
+      "boxes": ["540 -5 10 560 25 10"]
+    },
+    {
+      "name": "faces in a plane written out",
+      "query": "qCoincidesWithPlane(qCreatedBy(makeId(\"N_next_1\"), EntityType.FACE), plane(vector(0, 0, 10) * millimeter, vector(0, 0, 1)))",
+      "boxes": ["540 -5 10 560 25 10"]
+    }
+  ]
+}

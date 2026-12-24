@@ -369,7 +369,8 @@ export class ModelContext {
       builtins: covered.map(({ builtin, definition }) => {
         const fields = untag(definition);
         if (builtin !== "opBoolean" || !(fields instanceof FsMap)) return builtin;
-        return untag(fields.getField("operationType")) === "UNION" ? "union" : "cut";
+        const type = String(untag(fields.getField("operationType")));
+        return type === "UNION" ? "union" : type === "SUBTRACTION" ? "cut" : "common";
       }),
     };
   }
