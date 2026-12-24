@@ -51,6 +51,7 @@ export interface FakeCopy {
   readonly id: string;
   readonly name: string;
   readonly partId: string;
+  readonly suppressed?: true;
   /** Of the document's main Part Studio when left out. */
   readonly source?: {
     readonly documentId: string;
@@ -566,11 +567,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           instances: [
             ...partsOf(assembly),
             ...others,
-            ...placed.map(({ id, name, partId, source }) => ({
+            ...placed.map(({ id, name, partId, source, suppressed = false }) => ({
               id,
               name,
               type: "Part",
-              suppressed: false,
+              suppressed,
               // Seen on real Onshape: a copy whose part is gone stays, with an empty id.
               partId: source !== undefined || partsIn(studio).includes(partId) ? partId : "",
               fullConfiguration: "default",
@@ -580,12 +581,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
               documentMicroversion: source?.versionId ?? documentMicroversion,
             })),
           ],
-          occurrences: placed.map(({ id, transform }) => ({
-            path: [id],
-            hidden: false,
-            fixed: false,
-            transform: typeof transform === "function" ? transform(studio.features) : transform,
-          })),
+          occurrences: placed
+            .filter(({ suppressed }) => !suppressed)
+            .map(({ id, transform }) => ({
+              path: [id],
+              hidden: false,
+              fixed: false,
+              transform: typeof transform === "function" ? transform(studio.features) : transform,
+            })),
         },
         subAssemblies: inside.map((one) => ({
           ...reference,
@@ -1011,6 +1014,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     warpInserts: (change: typeof warp) => void (warp = change),
     /** A merge brings the features, and nothing of what is on the assemblies. */
     forgetRobotsInMerges: () => void (mergesRobots = false),
+    rememberRobotsInMerges: () => void (mergesRobots = true),
     /** Someone takes every copy out of the assemblies, in main and so on every new branch. */
     emptyAssemblies: () => {
       assemblies.forEach((assembly, index) => (assemblies[index] = { ...assembly, copies: [] }));

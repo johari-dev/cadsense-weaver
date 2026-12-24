@@ -159,6 +159,7 @@ live("K1 K3 refuses an edit of an old list, and one of a part that is gone", (se
       on: onTab("a"),
       revision: 0,
       parts: [],
+      movedTooLate: [],
       canUndo: false,
       canRedo: false,
     });
@@ -336,47 +337,6 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
   }),
 );
 
-live("B7 while a merge takes a part, nobody moves it, also after a restart", (service, world) =>
-  Effect.gen(function* () {
-    const on = onTab("a");
-    const { parts } = yield* edit(service, 0, [place(0, "Sent"), place(1, "Other")]);
-    const [sent, other_] = parts;
-    const move = (one: Service, placedId: typeof sent, x: number) =>
-      Effect.flatMap(one.read({ threadId }), ({ revision }) =>
-        one.edit(
-          {
-            threadId,
-            on,
-            revision,
-            edits: [{ _tag: "move", placedId: placedId!.placedId, place: at(x) }],
-          },
-          "agent",
-        ),
-      );
-    const undo = (one: Service) =>
-      Effect.flatMap(one.read({ threadId }), ({ revision }) =>
-        one.step({ threadId, on, revision, step: "undo" }),
-      );
-    // Not as it was sent.
-    const moved = [{ ...sent!, place: at(9) }];
-    expect(yield* service.hold({ threadId, on, parts: moved })).toBe(false);
-    yield* move(service, other_, 2);
-    expect(yield* service.hold({ threadId, on, parts: [sent!] })).toBe(true);
-
-    const again = yield* world.start;
-    expect(yield* reasonOf(move(again, sent, 5))).toBe("part-is-merging");
-    // The rest goes on, and undo only as far as the held one is not touched.
-    yield* move(again, other_, 3);
-    yield* undo(again);
-    yield* undo(again);
-    expect(yield* reasonOf(undo(again))).toBe("part-is-merging");
-    expect((yield* again.read({ threadId })).parts).toEqual(parts);
-
-    yield* again.release({ threadId, on });
-    expect((yield* move(again, sent, 5)).parts[0]?.place).toEqual(at(5));
-  }),
-);
-
 live("K5 a configured part from an older list can still be read and taken back", (service, world) =>
   Effect.gen(function* () {
     const { parts } = yield* edit(service, 0, [place(0, "Long")]);
@@ -414,8 +374,9 @@ live(
       yield* step("undo");
 
       yield* world.open(SECOND);
-      const placedIds = new Set([sent!.placedId]);
-      yield* service.settle({ threadId, on, placedIds });
+
+      // As it was when it was sent, before the move.
+      yield* service.settle({ threadId, on, sent: [sent!] });
       expect((yield* service.read({ threadId })).parts).toEqual([]);
 
       // After a restart as well.
@@ -423,8 +384,10 @@ live(
       const again = yield* world.start;
       const now = yield* again.read({ threadId });
       expect(now.parts).toEqual([{ ...stays, place: at(6) }]);
+      // Its move came too late, and somebody has to hear of it.
+      expect(now.movedTooLate).toEqual([{ ...sent, place: at(5) }]);
       // A second look at the same merge changes nothing, so nobody's edit is refused for it.
-      yield* again.settle({ threadId, on, placedIds });
+      yield* again.settle({ threadId, on, sent: [sent!] });
       expect((yield* again.read({ threadId })).revision).toBe(now.revision);
       const redone = yield* step("redo");
       expect(namesIn(redone)).toEqual(["Stays", "Undone"]);
@@ -435,6 +398,10 @@ live(
       const first = yield* step("undo");
       expect(first.parts).toEqual([]);
       expect(first.canUndo).toBe(false);
+      // Read, and gone. That is no step.
+      const read = yield* edit([{ _tag: "take-back", placedId: sent!.placedId }]);
+      expect(read.movedTooLate).toEqual([]);
+      expect([read.canUndo, read.canRedo]).toEqual([false, true]);
     }),
 );
 

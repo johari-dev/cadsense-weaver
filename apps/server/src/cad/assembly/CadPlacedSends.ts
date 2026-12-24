@@ -1,7 +1,6 @@
 import {
   type CadAssembly,
   type CadLocalError,
-  type CadPlacedId,
   type CadPlacedOn,
   type CadPlacedPart,
   type CadPlacing,
@@ -45,19 +44,18 @@ export class CadPlacedSends extends Context.Service<
       },
       CadLocalError
     >;
-    /** As in `CadPlacedParts`. */
-    readonly hold: CadPlacedParts.CadPlacedParts["Service"]["hold"];
-    readonly release: CadPlacedParts.CadPlacedParts["Service"]["release"];
+    /** Whether they are all still placed, where they were. */
+    readonly areAsTaken: (
+      input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
+    ) => Effect.Effect<boolean, CadLocalError>;
 
     /** The bodies of a shape that Onshape made, in the order of these features. */
     readonly bodiesIn: (input: {
       readonly modelId: string;
       readonly buildOrder: ReadonlyArray<OnshapeFeatureId>;
     }) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
-    /** Those are in Onshape. Takes them off the list and reads the assembly again, which has them now. */
-    readonly settle: (
-      input: OnRobot & { readonly placedIds: ReadonlySet<CadPlacedId> },
-    ) => Effect.Effect<void, CadLocalError>;
+    /** As in `CadPlacedParts`, and reads the assembly again, which has them now. */
+    readonly settle: CadPlacedParts.CadPlacedParts["Service"]["settle"];
   }
 >()("t3/cad/assembly/CadPlacedSends") {}
 
@@ -88,6 +86,15 @@ const make = Effect.gen(function* () {
     return { assembly: name, robot: { sources, pieces }, parts, bodies };
   });
 
+  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
+    "CadPlacedSends.areAsTaken",
+  )(function* ({ parts, ...onRobot }) {
+    const now = new Map(
+      (yield* placed.partsOn(onRobot)).map((part) => [part.placedId, part] as const),
+    );
+    return parts.every((part) => sameJson(now.get(part.placedId) ?? null, part));
+  });
+
   const bodiesIn: CadPlacedSends["Service"]["bodiesIn"] = ({ modelId, buildOrder }) =>
     readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
       Effect.map((header) => draftBodies(header, buildOrder)),
@@ -100,8 +107,8 @@ const make = Effect.gen(function* () {
     );
 
   const settle: CadPlacedSends["Service"]["settle"] = Effect.fn("CadPlacedSends.settle")(
-    function* ({ threadId, on, placedIds }) {
-      yield* placed.settle({ threadId, on, placedIds });
+    function* ({ threadId, on, sent }) {
+      yield* placed.settle({ threadId, on, sent });
       // Without it they are gone from the screen until the user syncs, but nothing is lost.
       yield* assemblies.read({ threadId }).pipe(
         Effect.flatMap(({ assembly }) =>
@@ -117,8 +124,7 @@ const make = Effect.gen(function* () {
 
   return CadPlacedSends.of({
     take,
-    hold: placed.hold,
-    release: placed.release,
+    areAsTaken,
     bodiesIn,
     settle,
   });

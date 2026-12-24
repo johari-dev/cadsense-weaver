@@ -919,9 +919,9 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
     case "placed-part-unclear":
       return (
         <T>
-          Onshape has several parts that could be <Var>{failure.part}</Var>, and Weaver does not
-          guess. Go back to your draft, send it without the new parts on the robot, and place them
-          again after the merge.
+          Weaver cannot be sure which part in Onshape <Var>{failure.part}</Var> is, and does not
+          guess. Go back to your draft and apply again. If it stays so, take the new parts off the
+          robot and place them again after the merge.
         </T>
       );
     case "already-placed":

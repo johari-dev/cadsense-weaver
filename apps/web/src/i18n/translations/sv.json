@@ -4226,13 +4226,13 @@
     },
     " är en kopia av. Gå tillbaka till ditt utkast och ta tillbaka den."
   ],
-  "246fdc9b85f28ecd": [
-    "Onshape har flera delar som kan vara ",
+  "0b5376c6340677a8": [
+    "Weaver kan inte vara säker på vilken del i Onshape ",
     {
       "i": 1,
       "v": "v"
     },
-    ", och Weaver gissar inte. Gå tillbaka till ditt utkast, skicka det utan de nya delarna på roboten och placera dem igen efter sammanslagningen."
+    " är och gissar inte. Gå tillbaka till ditt utkast och tillämpa igen. Om det inte hjälper tar du bort de nya delarna från roboten och placerar dem igen efter sammanslagningen."
   ],
   "7fccbe6df34b57e4": [
     {
@@ -4605,7 +4605,6 @@
   "f64da5e66dac8533": "Den nya delen är borta. Den togs tillbaka eller finns redan i Onshape.",
   "5a5fdf7496bc5575": "Den här delen kan inte placeras där.",
   "c516b7fdeee0d777": "Din del skapar inte längre en av de nya delarna på roboten. Ta tillbaka den eller ångra ändringen.",
-  "5010c8a47492cdca": "Den här delen slås samman i Onshape just nu, så den kan inte ändras här. Vänta på sammanslagningen eller kontrollera vad som hände med den.",
   "7e5779564397cc1f": "Roboten finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",

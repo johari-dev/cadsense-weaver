@@ -4252,13 +4252,13 @@
     },
     " est une copie. Revenez à votre brouillon et retirez-la."
   ],
-  "246fdc9b85f28ecd": [
-    "Onshape a plusieurs pièces qui pourraient être ",
+  "0b5376c6340677a8": [
+    "Weaver ne peut pas être sûr de la pièce Onshape qui correspond à ",
     {
       "i": 1,
       "v": "v"
     },
-    ", et Weaver ne devine pas. Revenez à votre brouillon, envoyez-le sans les nouvelles pièces du robot, puis placez-les à nouveau après la fusion."
+    " et ne devine pas. Revenez à votre brouillon et appliquez à nouveau. Si cela persiste, retirez les nouvelles pièces du robot et placez-les à nouveau après la fusion."
   ],
   "7fccbe6df34b57e4": [
     {
@@ -4637,7 +4637,6 @@
   "f64da5e66dac8533": "Cette nouvelle pièce n'est plus là. Elle a été retirée, ou elle est déjà dans Onshape.",
   "5a5fdf7496bc5575": "Cette pièce ne peut pas être placée à cet endroit.",
   "c516b7fdeee0d777": "Votre pièce ne produit plus l'une des nouvelles pièces du robot. Retirez celle-ci ou annulez la modification.",
-  "5010c8a47492cdca": "Cette pièce est en cours de fusion dans Onshape, elle ne peut donc pas être modifiée ici pour le moment. Attendez la fusion ou vérifiez ce qu'elle est devenue.",
   "7e5779564397cc1f": "Le robot est dans un autre document Onshape que votre pièce. Weaver ne peut envoyer les deux ensemble que s'ils sont dans le même.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",

@@ -63,22 +63,14 @@ export class CadPlacedParts extends Context.Service<
     readonly step: (
       input: SeenPlacing & { readonly step: "undo" | "redo" },
     ) => Effect.Effect<CadPlacing, CadLocalError>;
+    /** What is on one of the thread's assemblies, whichever is open now. */
+    readonly partsOn: (input: PlacedOn) => Effect.Effect<CadPlacing["parts"], CadLocalError>;
     /**
-     * Keeps these parts as they are while a merge brings them into Onshape: whatever would move them or take
-     * them back fails with `part-is-merging`, or it would be lost without a word. Says false, and holds
-     * nothing, unless all of them are still placed just so. Whichever assembly is open, and also after a restart.
-     */
-    readonly hold: (
-      input: PlacedOn & { readonly parts: CadPlacing["parts"] },
-    ) => Effect.Effect<boolean, CadLocalError>;
-    /** The merge did not happen. */
-    readonly release: (input: PlacedOn) => Effect.Effect<void, CadLocalError>;
-    /**
-     * Takes out parts that are in Onshape by now, also from what undo and redo lead to, or they would come
-     * back and be sent twice. Whichever assembly is open.
+     * These are in Onshape by now, as they were sent. Takes them out, also of what undo and redo lead to, or
+     * they would come back and be sent twice. One that has moved since stays as `movedTooLate`.
      */
     readonly settle: (
-      input: PlacedOn & { readonly placedIds: ReadonlySet<CadPlacedId> },
+      input: PlacedOn & { readonly sent: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<void, CadLocalError>;
     /** The current state first, null without an assembly, then the newest one after changes. */
     readonly status: (input: CadThreadInput) => Stream.Stream<CadPlacing | null, CadLocalError>;
@@ -94,8 +86,7 @@ const Saved = Schema.fromJsonString(
     /** What undo and redo lead to, the next step last. */
     before: Schema.Array(Parts),
     after: Schema.Array(Parts),
-    /** See `hold`. */
-    held: Schema.optionalKey(Schema.Array(CadPlacedId)),
+    movedTooLate: Schema.optionalKey(Parts),
   }),
 );
 type Saved = typeof Saved.Type;
@@ -105,10 +96,14 @@ const NOTHING: Saved = { formatVersion: 1, revision: 0, parts: [], before: [], a
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
-const shown = (assembly: CadAssembly, { revision, parts, before, after }: Saved): CadPlacing => ({
+const shown = (
+  assembly: CadAssembly,
+  { revision, parts, before, after, movedTooLate = [] }: Saved,
+): CadPlacing => ({
   on: placeOf(assembly),
   revision,
   parts,
+  movedTooLate,
   canUndo: before.length > 0,
   canRedo: after.length > 0,
 });
@@ -180,21 +175,13 @@ const make = Effect.gen(function* () {
       next: (
         saved: Saved,
         assembly: CadAssembly,
-      ) => Effect.Effect<Pick<Saved, "parts" | "before" | "after"> | null, CadLocalError>,
+      ) => Effect.Effect<Omit<Saved, "revision" | "formatVersion"> | null, CadLocalError>,
     ) {
       const { assembly, file, saved } = yield* load(threadId);
       if (saved.revision !== revision || !sameJson(placeOf(assembly), on))
         return yield* refuse("places-changed");
       const wanted = yield* next(saved, assembly);
       if (wanted === null) return shown(assembly, saved);
-      const now = new Map(wanted.parts.map((part) => [part.placedId, part]));
-      const isHeld = new Set(saved.held);
-      if (
-        saved.parts.some(
-          (part) => isHeld.has(part.placedId) && !sameJson(now.get(part.placedId) ?? null, part),
-        )
-      )
-        return yield* refuse("part-is-merging");
       const changed: Saved = { ...saved, ...wanted, revision: revision + 1 };
       yield* save(threadId, file, changed);
       return shown(assembly, changed);
@@ -210,7 +197,14 @@ const make = Effect.gen(function* () {
     return yield* change(seen, (saved, assembly) =>
       Effect.gen(function* () {
         const parts = [...saved.parts];
+        let movedTooLate = saved.movedTooLate ?? [];
         for (const one of edits) {
+          const isNote = (part: CadPlacedPart) =>
+            one._tag === "take-back" && part.placedId === one.placedId;
+          if (movedTooLate.some(isNote)) {
+            movedTooLate = movedTooLate.filter((part) => !isNote(part));
+            continue;
+          }
           const place = one._tag === "take-back" ? null : rigidPlace(one.place);
           if (one._tag !== "take-back" && place === null) return yield* refuse("not-placeable");
           if (one._tag === "place") {
@@ -228,9 +222,13 @@ const make = Effect.gen(function* () {
           if (place === null) parts.splice(index, 1);
           else parts[index] = { ...parts[index]!, place };
         }
-        if (sameJson(parts, saved.parts)) return null;
+        const isSame = sameJson(parts, saved.parts);
+        // Reading a note is no step, so there is nothing to undo about it.
+        if (isSame && movedTooLate.length < (saved.movedTooLate ?? []).length)
+          return { ...saved, movedTooLate };
+        if (isSame) return null;
         const before = [...saved.before, saved.parts].slice(-MAX_STEPS);
-        return { parts, before, after: [] };
+        return { parts, before, after: [], movedTooLate };
       }),
     );
   });
@@ -256,42 +254,34 @@ const make = Effect.gen(function* () {
       (effect) => lock.withLock(threadId, effect),
     );
 
-  const hold: CadPlacedParts["Service"]["hold"] = Effect.fn("CadPlacedParts.hold")(
-    function* ({ threadId, on, parts }) {
-      const { file, saved } = yield* loadOn({ threadId, on });
-      const now = new Map(saved.parts.map((part) => [part.placedId, part]));
-      if (!parts.every((part) => sameJson(now.get(part.placedId) ?? null, part))) return false;
-      yield* save(threadId, file, { ...saved, held: parts.map(({ placedId }) => placedId) });
-      return true;
-    },
-    Effect.uninterruptible,
-    (effect, { threadId }) => lock.withLock(threadId, effect),
-  );
-
-  const release: CadPlacedParts["Service"]["release"] = Effect.fn("CadPlacedParts.release")(
-    function* ({ threadId, on }) {
-      const { file, saved } = yield* loadOn({ threadId, on });
-      if (saved.held === undefined) return;
-      const { held: _, ...free } = saved;
-      yield* save(threadId, file, free);
-    },
-    Effect.uninterruptible,
-    (effect, { threadId }) => lock.withLock(threadId, effect),
-  );
+  const partsOn: CadPlacedParts["Service"]["partsOn"] = (input) =>
+    loadOn(input).pipe(
+      Effect.map(({ saved }) => saved.parts),
+      (effect) => lock.withLock(input.threadId, effect),
+    );
 
   const settle: CadPlacedParts["Service"]["settle"] = Effect.fn("CadPlacedParts.settle")(
-    function* ({ threadId, on, placedIds }) {
+    function* ({ threadId, on, sent }) {
       const { file, saved } = yield* loadOn({ threadId, on });
+      const asSent = new Map(sent.map((part) => [part.placedId, part]));
       const without = (list: Saved["parts"]) =>
-        list.filter(({ placedId }) => !placedIds.has(placedId));
+        list.filter(({ placedId }) => !asSent.has(placedId));
       const parts = without(saved.parts);
+      const moved = saved.parts.filter((part) => {
+        const before = asSent.get(part.placedId);
+        return before !== undefined && !sameJson(before.place, part.place);
+      });
       /** A step that only differed in those parts is none any more. The last one leads to `parts`. */
       const steps = (lists: Saved["before"]) =>
         lists.map(without).filter((list, at, all) => !sameJson(list, all[at + 1] ?? parts));
-      const { held: _, ...free } = saved;
-      const left = { ...free, parts, before: steps(saved.before), after: steps(saved.after) };
-      if (sameJson(left, saved)) return;
-      // The merge is over, so nothing is held any more.
+      const left = {
+        ...saved,
+        parts,
+        before: steps(saved.before),
+        after: steps(saved.after),
+        movedTooLate: [...(saved.movedTooLate ?? []), ...moved],
+      };
+      if (sameJson(left, { movedTooLate: [], ...saved })) return;
       yield* save(threadId, file, { ...left, revision: saved.revision + 1 });
     },
     Effect.uninterruptible,
@@ -322,7 +312,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return CadPlacedParts.of({ read, edit, step, hold, release, settle, status });
+  return CadPlacedParts.of({ read, edit, step, partsOn, settle, status });
 });
 
 export const layer = Layer.effect(CadPlacedParts, make);
