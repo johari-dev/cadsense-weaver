@@ -1443,10 +1443,10 @@ it("warns that an assembly loses a part, and still offers the merge", async () =
   const card = page.getByRole("region", { name: "Ready to merge" });
   await expect.element(card.getByText("Gearbox loses a part.")).toBeVisible();
   await expect
-    .element(
-      card.getByText("Your changes remove Spacer. Its 2 copies in Gearbox stay there without"),
-    )
-    .toBeVisible();
+    .element(card.getByRole("note"))
+    .toMatchTextContent(
+      /Your changes remove Spacer\. Its 2 copies in Gearbox stay there without a part\./,
+    );
   await expect.element(button("Merge 3 changes")).toBeEnabled();
   await card.screenshot({ path: "__screenshots__/cad-panel/lost-part.png" });
 
