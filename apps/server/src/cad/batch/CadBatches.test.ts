@@ -7140,6 +7140,73 @@ for (const when of ["before", "after"] as const)
       }),
   );
 
+/** Two features of the plate, so that something can happen between two writes. */
+const twoEdits = (world: World) => {
+  world.change(setValue("Fillet", "radius", "4 mm"));
+  world.change(setValue("Boss", "depth", "9 mm"));
+};
+for (const [title, prepare] of [
+  [
+    "a table and a feature",
+    (world) => {
+      world.changeVariable();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+    },
+  ],
+  ["two features", twoEdits],
+] as const satisfies ReadonlyArray<readonly [string, (world: World) => void]>)
+  for (const [what, disturb] of [
+    ["another tab", (world, branch) => world.onshape.editElsewhere(branch)],
+    [
+      "another table",
+      (world, branch) => world.onshape.editTable(branch, OUTER, (rows) => rows.slice(1)),
+    ],
+  ] as const satisfies ReadonlyArray<
+    readonly [string, (world: World, branch: OnshapeWorkspaceId) => void]
+  >)
+    tableScenario(`T7 work in ${what} between the writes of ${title} stops the send`, (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.editTable(onshape.main().id, OUTER, () => sizes);
+        prepare(world);
+        const isWrite = (call: OnshapeCall) => isTableWrite(call) || isUpdate(call);
+        onshape.interfere({
+          on: (call) => isUpdate(call) && onshape.calls.filter(isWrite).length > 1,
+          before: Effect.sync(() => disturb(world, onshape.branches()[0]!.id)),
+        });
+        yield* world.apply;
+        const failure = { _tag: "stopped", reason: "branch-changed" };
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure,
+        } as CadBatchState);
+      }),
+    );
+
+tableScenario("T8 what others did in main before the send stops nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editElsewhere(onshape.main().id);
+    twoEdits(world);
+    onshape.editElsewhere(onshape.main().id);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+tableScenario("T8 a history that does not reach back to the start stops nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editElsewhere(onshape.main().id);
+    twoEdits(world);
+    const entry = { microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) };
+    onshape.interfere({
+      on: isHistoryRead,
+      answer: { status: 200, body: [{ ...entry, description: "Drawing 1 :: Add sheet" }] },
+    });
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
 for (const body of [[], { items: [] }])
   tableScenario(
     `T5 a history that says ${Array.isArray(body) ? "nothing" : "something else"} proves nothing`,
