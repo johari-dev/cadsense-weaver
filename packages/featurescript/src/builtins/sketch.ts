@@ -546,7 +546,7 @@ export const SKETCH_BUILTINS = {
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
     const settled = solve(target.constraints);
     if (!settled) {
-      // Such as lines told to run the same way but drawn opposite ways, and nothing else wrong. No
+      // Such as parallel lines told to run the same way but drawn opposite ways, and nothing else wrong. No
       // recording shows whether Onshape turns one round, fails too, or looks past it.
       const loose = target.constraints.map((constraint) => ({
         ...constraint,

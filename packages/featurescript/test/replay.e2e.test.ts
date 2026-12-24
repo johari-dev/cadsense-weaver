@@ -1963,7 +1963,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       parameterId,
       value,
     });
-    const strip = (alignment: string, width = "8 mm") =>
+    const strip = (type: "DISTANCE" | "PARALLEL", alignment: string) =>
       replay([
         sketch(
           "Strip_1",
@@ -1973,12 +1973,13 @@ export const third = function(context is Context, id is Id) { println(getVariabl
           [
             {
               entityId: "width",
-              constraintType: "DISTANCE",
+              constraintType: type,
               parameters: [
                 string("localFirst", "s1"),
                 string("localSecond", "s2"),
-                choice("direction", "DimensionDirection", "MINIMUM"),
-                amount("length", width),
+                ...(type === "DISTANCE"
+                  ? [choice("direction", "DimensionDirection", "MINIMUM"), amount("length", "8 mm")]
+                  : []),
                 choice("alignment", "DimensionAlignment", alignment),
               ],
             },
@@ -2005,8 +2006,69 @@ export const third = function(context is Context, id is Id) { println(getVariabl
           ],
         ),
       ]);
-    expect(why(strip("ANTI_ALIGNED"))).toBe("");
-    expect(why(strip("ALIGNED"))).toMatch(/only solves without a constraint's alignment/);
+    expect(why(strip("PARALLEL", "ANTI_ALIGNED"))).toBe("");
+    expect(why(strip("PARALLEL", "ALIGNED"))).toMatch(
+      /only solves without a constraint's alignment/,
+    );
+    // A distance solves with either.
+    for (const alignment of ["ALIGNED", "ANTI_ALIGNED"])
+      expect(why(strip("DISTANCE", alignment))).toBe("");
+  });
+
+  it("keeps two lines on the side they're drawn on, whatever their distance's alignment", () => {
+    // As recorded in Onshape: drawn 10 mm apart and asked for 12, the second line ends 12 mm above
+    // the first with either alignment, whichever way the two run, and for -12 mm as well.
+    const apart = (alignment: string, other: "same" | "opposite", length: string) => {
+      const [from, to] = other === "same" ? [0, 20] : [20, 0];
+      const string = (parameterId: string, value: string): ParameterJson => ({
+        btType: "BTMParameterString-149",
+        parameterId,
+        value,
+      });
+      const result = replay([
+        sketch(
+          "Lines_1",
+          TOP,
+          [line("a", [0, 0], [20, 0]), line("b", [from!, 10], [to!, 10])],
+          [
+            {
+              entityId: "d",
+              constraintType: "DISTANCE",
+              parameters: [
+                string("localFirst", "a"),
+                string("localSecond", "b"),
+                choice("direction", "DimensionDirection", "MINIMUM"),
+                amount("length", length),
+                choice("alignment", "DimensionAlignment", alignment),
+              ],
+            },
+          ],
+        ),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      const { oc, geometry } = result.run;
+      return ["a", "b"].map((name) => {
+        const edge = [...geometry!.entities.values()].find(
+          (entity) => entity.type === "EDGE" && entity.sketch?.entityId === name,
+        )!;
+        const curve = new oc!.BRepAdaptor_Curve(oc!.TopoDS.Edge(edge.shape));
+        const ends = [curve.FirstParameter(), curve.LastParameter()].map(
+          (t) => curve.Value(t).Y() * 1000,
+        );
+        expect(ends[0]).toBeCloseTo(ends[1]!, 9);
+        return ends[0]!;
+      }) as [number, number];
+    };
+    for (const [alignment, other, length] of [
+      ["ALIGNED", "opposite", "12 mm"],
+      ["ANTI_ALIGNED", "same", "12 mm"],
+      ["ANTI_ALIGNED", "opposite", "12 mm"],
+      ["ALIGNED", "same", "12 mm"],
+      ["ANTI_ALIGNED", "opposite", "-12 mm"],
+    ] as const) {
+      const [a, b] = apart(alignment, other, length);
+      expect(b - a, `${alignment} ${other} ${length}`).toBeCloseTo(12, 9);
+    }
   });
 
   it("stops at a feature's edges once faces were edited, and at an end that is both", () => {

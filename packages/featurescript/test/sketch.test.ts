@@ -1709,7 +1709,7 @@ describe("sketch constraints", () => {
     expect(conflict.statusEnum).toBe("SKETCH_SOLVE_FAILED");
   });
 
-  it("holds coincident and dimensioned parallel lines to their alignment", () => {
+  it("holds coincident lines to their alignment, but not lines a distance apart", () => {
     // a runs +x and b runs -x, all four ends fixed: ALIGNED can't hold, ANTI_ALIGNED already does.
     const outcome = (type: string, alignment: string, b: readonly [Mm, Mm]) =>
       run(
@@ -1743,7 +1743,9 @@ describe("sketch constraints", () => {
       ],
     ] as const) {
       const aligned = outcome(type, "ALIGNED", b);
-      expect(aligned.statusEnum, type).toBe("SKETCH_SOLVE_FAILED");
+      // As recorded, a distance between lines leaves them as they're drawn whatever its alignment.
+      if (type === "DISTANCE") expect(aligned.status, `${aligned.fault}`).toBe("OK");
+      else expect(aligned.statusEnum, type).toBe("SKETCH_SOLVE_FAILED");
       const anti = outcome(type, "ANTI_ALIGNED", b);
       expect(anti.status, `${type} ${anti.fault ?? anti.exceptions}`).toBe("OK");
     }

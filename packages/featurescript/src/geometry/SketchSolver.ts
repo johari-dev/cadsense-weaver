@@ -423,7 +423,8 @@ function compile(
         unsupported: `Sketch constraints on ${g.owner} (${g.description}) are not supported locally yet.`,
       };
 
-  // std's DimensionAlignment orients coincident and parallel axes, and directional distances.
+  // std's DimensionAlignment orients coincident and parallel axes, and directional distances. It
+  // turns nothing on a distance between two lines, as recorded: see `distance`.
   // Anywhere else we'd have to guess what it means, so it stops rather than being dropped.
   const lines = a?.kind === "line" && b?.kind === "line";
   const aligns =
@@ -962,6 +963,10 @@ function distance(
     const [p, q] = [a.point, b.point];
     if (constraint.direction === "MINIMUM")
       return only(residual([p, q], (x) => norm(sub(q.at(x), p.at(x))) - length));
+    if (length < 0)
+      return {
+        unsupported: `Which way Onshape takes a negative ${constraint.direction} sketch distance isn't known. Make it positive, and set its alignment for the other side.`,
+      };
     const axis = constraint.direction === "HORIZONTAL" ? 0 : 1;
     const along = (x: Vars) => q.at(x)[axis] - p.at(x)[axis];
     const branches = sides([p, q], (x, s) => along(x) - s * length, x0, length);
@@ -984,7 +989,9 @@ function distance(
   }
   const lines = pair(a, b, "line", "line");
   if (lines) {
-    // Distance between lines holds them parallel: both ends of one at that offset from the other.
+    // Distance between lines holds them parallel: both ends of one at that offset from the other, on
+    // the side it's drawn on. Onshape solves it with any alignment, also when that says the lines run
+    // the other way from how they're drawn, and takes -12 mm for 12 mm.
     const [l, m] = lines;
     const middle = side(midpoint(m.start.at(x0), m.end.at(x0)), l.start.at(x0), l.end.at(x0));
     // At distance 0 both sides are the same equation: one branch.
@@ -997,7 +1004,6 @@ function distance(
               (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
             ),
           ),
-          ...aligned(l, m, constraint, x0),
         ],
         off: Math.abs(middle - s * length),
       })),
