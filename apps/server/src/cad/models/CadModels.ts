@@ -160,6 +160,8 @@ export class CadShapes extends Context.Service<
       readonly pieces: CadAssembly["pieces"];
       readonly shapes: ReadonlyArray<string | null>;
       readonly movable: ReadonlyArray<string>;
+      /** No shape is still to come. Until then, all that the thread has asked for stays in use. */
+      readonly isWhole: boolean;
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -661,7 +663,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes, movable, whenSaved }) {
+    function* ({ threadId, pieces, shapes, movable, isWhole, whenSaved }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -687,8 +689,7 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
         const needed = new Set(shapes.flatMap((shape) => shape ?? []));
-        // Whoever asked may not have come to say so yet, as long as shapes are missing here.
-        const isWhole = !shapes.includes(null);
+        // Whoever asked may not have come to say so yet.
         for (const [shape, at] of now.asked) if (!isWhole || at > startedAt) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
