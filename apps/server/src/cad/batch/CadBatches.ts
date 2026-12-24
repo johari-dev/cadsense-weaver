@@ -159,6 +159,8 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
+  /** The branch at the first look after our last write. Absent before that, and after another write. */
+  firstSeen: Schema.optionalKey(OnshapeMicroversionId),
   /** When contact was lost while applying, or the latest it can have been. Absent once that is settled. */
   lostAt: Schema.optionalKey(Schema.Number),
   /** What it answered to each add and update, by Onshape's feature id. The check rests on these. */
@@ -227,12 +229,13 @@ const encodeRecord = Schema.encodeEffect(StepRecordJson);
 const decodeRecord = Schema.decodeUnknownOption(StepRecordJson);
 
 /** The batch once that step is known. Unchanged by a record that is not its next one. */
-const withRecord = (saved: SavedBatch, record: StepRecord): SavedBatch => {
+const withRecord = (known: SavedBatch, record: StepRecord): SavedBatch => {
+  const { firstSeen: _seen, ...saved } = known;
   const { batch, landedSteps } = saved;
   const { batchId, branchId, index, result, version } = record;
   const isNext =
     batchId === batch.batchId && branchId === batch.branchWorkspaceId && index === landedSteps;
-  if (!isNext) return saved;
+  if (!isNext) return known;
   if (result._tag === "bar-moved") return { ...saved, versionAfter: version };
   const counted = { ...saved, landedSteps: landedSteps + 1 };
   if (result._tag === "not-applied") {
@@ -300,6 +303,13 @@ const hasStepsLeft = (saved: SavedBatch) =>
   saved.start !== null && saved.landedSteps < stepsOf(saved, saved.start).steps.length;
 
 /**
+ * Whether the branch has changed since the first look at it, although this Part Studio is as it was sent. So
+ * someone has worked in another tab, and a merge would bring that along.
+ */
+const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
+  firstSeen !== undefined && firstSeen !== now;
+
+/**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
  * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
  * anything there since, in any tab. The check has only seen this Part Studio.
@@ -309,7 +319,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
-  const { versionAfter: _version, lostAt: _time, ...rest } = saved;
+  const { versionAfter: _version, firstSeen: _seen, lostAt: _time, ...rest } = saved;
   return {
     ...rest,
     batch: { ...batch, branchWorkspaceId: null, checkedAgainst: null, featureIds: {} },
@@ -1183,6 +1193,9 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
   ) {
     const microversionId = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (job.saved.firstSeen === undefined) {
+      yield* job.set({ ...job.saved, firstSeen: microversionId });
+    }
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     return { microversionId, now };
   });
@@ -1227,6 +1240,7 @@ const make = Effect.gen(function* () {
     // Settled first: whatever turns out not to be lost has to be stored as it was sent.
     const stillLost = yield* findLost(job, start, now.features);
     yield* verifyBranch(job, start, now, stillLost);
+    if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
 
@@ -1301,22 +1315,28 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Whether the steps that are left can go to the same branch: it is exactly as Onshape's last answer
-   * left it. So a request whose answer was lost never arrived, and nobody has changed anything. One that
-   * arrives even later than this lands twice, which the check of the branch finds.
+   * The version of a branch that Weaver has not looked at since its last write, or null if it is not
+   * exactly as Onshape's last answer left it. If it is, a request whose answer was lost never arrived, and
+   * nobody has changed anything, in any tab. One that arrives even later is found by the check.
    */
-  const canGoOn = Effect.fn("CadBatches.canGoOn")(function* (job: Job, wait: number) {
+  const findAsLeft = Effect.fn("CadBatches.findAsLeft")(function* (job: Job, wait: number) {
     const { branchWorkspaceId, checkedAgainst } = job.saved.batch;
     const { versionAfter: asLeft = checkedAgainst } = job.saved;
-    if (branchWorkspaceId === null || asLeft === null) return false;
+    if (branchWorkspaceId === null || asLeft === null) return null;
     yield* Effect.sleep(wait);
-    return (yield* job.onshape.microversion(branchWorkspaceId).pipe(rejected("check"))) === asLeft;
+    const now = yield* job.onshape.microversion(branchWorkspaceId).pipe(rejected("check"));
+    return now === asLeft ? now : null;
   });
 
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
-    if (hasStepsLeft(job.saved) && !(yield* canGoOn(job, wait))) {
-      yield* job.set(startedOver(job.saved));
+    if (job.saved.start !== null && job.saved.firstSeen === undefined) {
+      const isAllSent = !hasStepsLeft(job.saved);
+      // Then only the last move of the bar can still be on its way.
+      const isSettled = isAllSent && !job.saved.movedRollbackBar;
+      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait);
+      if (asLeft === null) yield* job.set(startedOver(job.saved));
+      else if (isAllSent) yield* job.set({ ...job.saved, firstSeen: asLeft });
     }
     // A lost merge of an earlier branch lands before main is read for the new one, or never.
     if (job.saved.start === null && job.saved.mergeSentAt !== null)
@@ -1325,8 +1345,14 @@ const make = Effect.gen(function* () {
       const { lostAt: _, ...settled } = job.saved;
       yield* job.set(settled);
     }
-    const branchId = yield* ensureBranch(job);
     const isResumed = job.saved.start !== null;
+    const isMadeEarlier = !isResumed && job.saved.batch.branchWorkspaceId !== null;
+    const branchId = yield* ensureBranch(job);
+    // Nothing has been sent to it yet, so any other version is someone else's work, in whatever tab.
+    if (isMadeEarlier) {
+      const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+      if (now !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
+    }
     const start = job.saved.start ?? (yield* findStart(job, branchId));
     if (start === null) return;
     // Every time, because a crash may have come between saving the start and these verdicts.
@@ -1355,9 +1381,20 @@ const make = Effect.gen(function* () {
       if (read.now.isRolledToEnd) return yield* checkBranch(job, branchId, start, read);
       yield* verifyBranch(job, start, read.now, lostIn(job.saved, start, read.now.features));
       if (!job.saved.movedRollbackBar) return yield* stopped("rolled-back");
+      if (hasOtherWork(job.saved, read.microversionId)) return yield* stopped("branch-changed");
+      // Before the move, because its answer may get lost, and then its version would look like someone's.
+      const { firstSeen, ...unseen } = job.saved;
+      yield* job.set(unseen);
       const { version } = yield* job.onshape
         .moveRollbackBar(branchId, read.now.features.length)
-        .pipe(rejected("check"));
+        .pipe(
+          Effect.tapError((error) =>
+            mayHaveLanded(error) || firstSeen === undefined
+              ? Effect.void
+              : job.set({ ...job.saved, firstSeen }),
+          ),
+          rejected("check"),
+        );
       // Someone may have worked in another tab while nothing went on, and this version would hide it.
       const isAsLeft = read.microversionId === job.saved.versionAfter;
       yield* job.record(job.saved.landedSteps, isAsLeft ? version : null, { _tag: "bar-moved" });
@@ -1575,12 +1612,14 @@ const make = Effect.gen(function* () {
           ? mayHaveLanded(error)
           : error._tag === "OnshapeUnavailableError" && error.maybeSent;
         const { _tag } = job.saved.batch.state;
+        // The card says of a check that every change is on the branch. Not when Onshape has refused one.
+        const isAllSent = (job.saved.notApplied ?? []).length === 0;
         return isUnknown
           ? interrupted(merging() ? "merging" : "applying")
           : fail({
               _tag: "onshape",
               error,
-              during: _tag === "checking" || _tag === "merging" ? _tag : "applying",
+              during: _tag === "merging" || (_tag === "checking" && isAllSent) ? _tag : "applying",
             });
       }),
       // Saving itself may be what failed, so this only frees the batch in memory.
