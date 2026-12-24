@@ -746,6 +746,15 @@ const aligned = (l: LineGeometry, m: LineGeometry, constraint: SketchConstraint,
     ? []
     : angleBetween(l, m, ALIGNMENTS[constraint.alignment], x0)[0]!.residuals;
 
+/** Holds two lines parallel, whichever way each runs. */
+const parallel = (l: LineGeometry, m: LineGeometry): Residual =>
+  heldAngle(l, m, (x) => {
+    const angle = wrap(
+      direction(sub(m.end.at(x), m.start.at(x))) - direction(sub(l.end.at(x), l.start.at(x))),
+    );
+    return Math.abs(angle) > Math.PI / 2 ? wrap(angle - Math.PI) : angle;
+  });
+
 const coincide = (p: Point, q: Point): Residual[] =>
   [0, 1].map((axis) => residual([p, q], (x) => p.at(x)[axis]! - q.at(x)[axis]!));
 
@@ -997,12 +1006,16 @@ function distance(
     // At distance 0 both sides are the same equation: one branch.
     return nearest(
       (length === 0 ? [1] : [1, -1]).map((s) => ({
-        residuals: [m.start, m.end].map((p) =>
-          residual(
-            [p, ...lineParts(l)],
-            (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
+        residuals: [
+          ...[m.start, m.end].map((p) =>
+            residual(
+              [p, ...lineParts(l)],
+              (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
+            ),
           ),
-        ),
+          // The ends alone don't hold a line shorter than a few micrometers parallel.
+          parallel(l, m),
+        ],
         off: Math.abs(middle - s * length),
       })),
     );

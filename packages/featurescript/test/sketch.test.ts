@@ -1749,6 +1749,20 @@ describe("sketch constraints", () => {
       const anti = outcome(type, "ANTI_ALIGNED", b);
       expect(anti.status, `${type} ${anti.fault ?? anti.exceptions}`).toBe("OK");
     }
+    // They're parallel all the same, even one so short that its ends hardly tell.
+    const short = run(
+      sketch([
+        line("a", [0, 0], [20, 0]),
+        line("b", [0, 12], [0.001, 12]),
+        constrain(
+          "d",
+          "DISTANCE",
+          '"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.ALIGNED, "length" : 12 * millimeter',
+        ),
+        constrain("t", "ANGLE", '"localFirst" : "a", "localSecond" : "b", "angle" : 0.4 * degree'),
+      ]),
+    );
+    expect(short.statusEnum).toBe("SKETCH_SOLVE_FAILED");
     // Where we don't know what an alignment would mean, it stops rather than being dropped.
     const perpendicular = run(
       sketch([
