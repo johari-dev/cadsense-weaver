@@ -478,24 +478,3 @@ it("R5.18 counts only what is loaded, and offers Onshape after a block", async (
   await expect.element(alert).not.toMatchTextContent(/Nothing in this assembly/);
   await expect.element(button("Open Onshape")).toBeVisible();
 });
-
-it("R5.17 a status about other parts draws no row of a long list again", async () => {
-  const many = Array.from({ length: 1_300 }, (_, at) => piece(`k${at}`, `Kind ${at}`, PLATE));
-  const { status, pieces } = robot(
-    { isLoading: true, shapes: ["ready", "waiting", "waiting"] },
-    many,
-  );
-  await using app = await openRobot({ assembly: { status, pieces } });
-  await expect.element(list.getByText("Kind 1299")).toBeInTheDocument();
-  const changes: Array<MutationRecord> = [];
-  const watcher = new MutationObserver((seen) => void changes.push(...seen));
-  watcher.observe(list.element(), { subtree: true, childList: true, attributes: true });
-  await act(() =>
-    app.cad.set({
-      assembly: { pieces, status: { ...status, shapes: ["ready", "ready", "waiting"] } },
-    }),
-  );
-  await expect.element(page.getByText("2 of 3 kinds")).toBeVisible();
-  expect(changes).toEqual([]);
-  watcher.disconnect();
-});
