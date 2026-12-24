@@ -1,6 +1,6 @@
 import { add, projectPoint } from "./cadCamera";
 import type { CadViewerCalls, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
-import { CadViewerError, type CadViewer, type CadViewerFailure, type Vec3 } from "./cadViewerTypes";
+import { CadViewerError, type CadViewer, type CadViewerFailure } from "./cadViewerTypes";
 
 /** Pointer movement, in CSS pixels, that turns a click into a drag. */
 const CLICK_SLOP = 4;
@@ -40,7 +40,8 @@ export function createCadViewer(): CadViewer {
   send({ type: "start", canvas: offscreen }, [offscreen]);
 
   let drawn: Extract<CadViewerReply, { type: "drawn" }> | null = null;
-  let partOffsets: ReadonlyMap<string, Vec3> = new Map();
+  /** Of the last picture that showed another model than before. */
+  let model: Extract<CadViewerReply, { type: "drawn" }>["model"] = null;
   const viewChange = createListeners<[]>();
   const settled = createListeners<[]>();
   const lost = createListeners<[]>();
@@ -89,7 +90,7 @@ export function createCadViewer(): CadViewer {
         return void pending.delete(data.call);
       case "drawn":
         drawn = data;
-        partOffsets = data.partOffsets ?? partOffsets;
+        model = data.model ?? model;
         return viewChange.emit();
       case "blank":
         drawn = null;
@@ -183,6 +184,8 @@ export function createCadViewer(): CadViewer {
     { passive: false },
   );
 
+  const animates = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   return {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
@@ -191,6 +194,7 @@ export function createCadViewer(): CadViewer {
       await call("show", { modelId, camera });
     },
     camera: () => drawn && drawn.camera,
+    model: () => drawn && model,
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
@@ -205,12 +209,8 @@ export function createCadViewer(): CadViewer {
       worker.terminate();
       canvas.remove();
     },
-    setView: (view) =>
-      send({
-        type: "view",
-        view,
-        animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      }),
+    setView: (view) => send({ type: "view", view, animate: animates() }),
+    lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     outlineOf: (faceId) => call("outlineOf", { faceId }),
     select: (ids) => send({ type: "select", ids }),
@@ -227,7 +227,7 @@ export function createCadViewer(): CadViewer {
       const { camera, explode, width, height } = drawn;
       if (partId === undefined)
         return explode > 0 ? null : projectPoint(camera, point, width, height);
-      const offset = partOffsets.get(partId);
+      const offset = model?.partOffsets.get(partId);
       return offset ? projectPoint(camera, add(point, offset, explode), width, height) : null;
     },
     onViewChange: viewChange.subscribe,

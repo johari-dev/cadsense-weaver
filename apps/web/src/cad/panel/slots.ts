@@ -59,6 +59,8 @@ export interface CadEditSlotProps {
   readonly measuring: boolean;
   /** Call this when the user picks an editing tool. */
   readonly onStopMeasuring: () => void;
+  /** Call this for Escape when no editing tool is on. Returns whether there was something to close. */
+  readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly updateDraft: (

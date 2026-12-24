@@ -105,6 +105,7 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
       context.fillRect(0, 0, canvas.width, canvas.height);
       await answers;
     },
+    setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => camera && { image: await createImageBitmap(canvas), camera },
     suspend: () => {},
     resume: () => {},
@@ -588,6 +589,23 @@ it("comes back at the last view after another panel had the viewer", async () =>
   popout.close();
   await app.until("live");
   expect(app.fake.viewer.camera()).toEqual(view(5));
+});
+
+it("leaves no panel's cut to another, and keeps it while one panel changes models", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green").set("b", "red");
+  app.open("a");
+  await app.until("live");
+  const { setSection } = app.fake.viewer;
+  app.show(batch);
+  await app.until("live");
+  expect(setSection).not.toHaveBeenCalled();
+  // The same model, which the viewer would go on showing as it is.
+  const popout = app.openBeside("b");
+  expect(setSection).toHaveBeenLastCalledWith(null);
+  await popout.until("live");
+  popout.close();
+  expect(setSection).toHaveBeenCalledTimes(2);
 });
 
 it("keeps saying a thread has no model while another panel has the viewer", async () => {

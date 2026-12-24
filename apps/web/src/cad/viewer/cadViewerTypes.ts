@@ -51,6 +51,14 @@ export interface CadSection {
   readonly offset: number;
 }
 
+/** The model on the canvas, as it is assembled. */
+export interface CadShownModel {
+  readonly min: Vec3;
+  readonly max: Vec3;
+  /** Whether the file does not say of some part if it is a solid, so that a section leaves it open. */
+  readonly hasUnknownBodies: boolean;
+}
+
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
   /** One pick measures itself, two measure between them. */
@@ -143,10 +151,12 @@ export interface CadViewer {
   show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;
+  /** Null whenever `camera` is. */
+  model(): CadShownModel | null;
   /**
-   * The current view at the canvas's resolution and look, without hover, selection or measurements.
-   * Null when `camera` alone would not bring the same picture back: nothing is on the canvas yet, the
-   * view is sectioned or exploded, or the camera is still moving.
+   * The current view at the canvas's resolution and look, of the whole model, without hover, selection,
+   * measurements or a section. Null when there is no such picture to come back to: nothing is on the
+   * canvas yet, the view is exploded, or the camera is still moving.
    */
   capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
   /** Stops drawing and frees everything but the loaded models. */
@@ -158,6 +168,8 @@ export interface CadViewer {
 
   /** Moves to a standard view, or with `fit` frames the model from the current direction. */
   setView(view: CadStandardView | "fit"): void;
+  /** Looks at the same spot from the other side of a plane with this normal, which has length one. */
+  lookAcross(normal: Vec3): void;
   setPickMode(mode: CadPickMode): void;
   /**
    * Highlights parts, faces and edges by Onshape id, and the faces a feature made by the feature's.

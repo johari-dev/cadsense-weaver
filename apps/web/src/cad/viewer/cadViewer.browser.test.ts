@@ -633,7 +633,12 @@ it("hides what a section cuts away from the picture and from picking", async () 
       expect.objectContaining({ id: `behind-face${FRONT}` }),
     ),
   );
-  expect(await viewer.capture()).toBeNull();
+  // A picture to come back to shows the whole model, and leaves the cut one on screen.
+  const { image } = (await viewer.capture())!;
+  const captured = pixels(image, image.width, image.height);
+  const middle = (Math.round(image.height / 2) * image.width + Math.round(image.width / 2)) * 4;
+  expect(captured[middle]).toBeGreaterThan(captured[middle + 2]!);
+  expect(hueAt(viewer, 200, 150)).toBe("blue");
 
   // Halfway through the first cube, the cut face belongs to the part and has no id of its own.
   viewer.setSection({ normal: [0, -1, 0], offset: 0 });
@@ -646,7 +651,12 @@ it("hides what a section cuts away from the picture and from picking", async () 
   expect(picks.select.mock.lastCall![0]!.point[1]).toBeCloseTo(0, 6);
 
   viewer.setSection(null);
-  await until(async () => expect(await viewer.capture()).not.toBeNull());
+  await click(viewer, 210, 145);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `near-face${FRONT}` }),
+    ),
+  );
 });
 
 it("picks only what a section leaves in sight", async () => {
@@ -965,8 +975,8 @@ it("keeps the section when another version takes the model's place", async () =>
       expect.objectContaining({ id: `behind-face${FRONT}` }),
     ),
   );
-  await viewer.show("cubes", null);
-  await until(async () => expect(await viewer.capture()).not.toBeNull());
+  await viewer.show("cubes", FRONT_CAMERA);
+  expect(hueAt(viewer, 200, 150)).toBe("red");
 });
 
 it("keeps a cut part highlighted after looking inside an outline", async () => {
