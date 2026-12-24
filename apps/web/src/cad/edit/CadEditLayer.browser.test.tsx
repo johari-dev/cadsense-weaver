@@ -37,7 +37,7 @@ import type {
   UpdateDraft,
 } from "./cadEditing";
 import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
-import { setSize } from "./cadFeatures";
+import { draftOperations, setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
 
@@ -94,12 +94,15 @@ class StandInServer {
         workingFeatures: features,
         variableTables: [],
         revision: this.#versions.length,
-        operations: [],
+        operations: this.seesNoChange ? [] : draftOperations(bracket, features),
         workingFilesProblem: null,
       }),
       history: this.#history(),
     };
   }
+
+  /** As when only something changed that Onshape sets itself, like the numbers of a sketch's lines. */
+  seesNoChange = false;
 
   /** Undo pointers by the server's own rule: each follows from the entry before. */
   #history(): ReadonlyArray<CadDraftVersionSummary> {
@@ -332,6 +335,18 @@ const open = async (readOnly = false) => {
   const screen = await render(<Panel readOnly={readOnly} server={server} viewer={viewer} />);
   return { server, viewer, screen, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
 };
+
+it("promises nothing after Apply when the server sees no change", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  server.seesNoChange = true;
+  await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9.5 mm")));
+  await viewer.clickFace([BORE]);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Bore Diameter" }))
+    .toHaveValue("9.5 mm");
+  await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
+});
 
 it("types a size on the clicked face, keeps its unit and marks the shape as old", async () => {
   await using panel = await open();

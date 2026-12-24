@@ -675,7 +675,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           <Note>
             <T>Not on the model yet. It appears after Apply.</T>
           </Note>
-        ) : draftOperations([onModel], [feature]).length === 0 ? null : (
+        ) : draftOperations([onModel], [feature]).length === 0 ||
+          // Something may differ that Onshape sets itself. Then there is nothing to apply.
+          !draft.operations.some(
+            (one) => one._tag !== "delete-feature" && one.feature.featureId === feature.featureId,
+          ) ? null : (
           <Note>
             <T>The model still shows the old shape. It updates after Apply.</T>
           </Note>
