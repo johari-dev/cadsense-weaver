@@ -2278,6 +2278,35 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
   });
 
+  it.effect("a sync asks before it drops what was undone, and only when it would", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      yield* world.update(1, update(renamed(extrude, "Mine")));
+      yield* world.update(2, update(extrude));
+      const undone = yield* world.history;
+      expect((yield* world.draft).operations).toEqual([]);
+
+      // Main has the same features, so nothing is dropped, whether the user agreed or not.
+      world.onshape.edit(base);
+      yield* world.sync();
+      const { revision } = yield* world.draft;
+      world.onshape.edit(base);
+      yield* world.sync(revision);
+      const kept = yield* world.history;
+      expect(kept.map(({ contentId }) => contentId)).toEqual(
+        expect.arrayContaining(undone.map(({ contentId }) => contentId)),
+      );
+
+      world.onshape.edit([variable, sketch, renamed(extrude, "Theirs"), fillet]);
+      expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+      expect(yield* world.history).toEqual(kept);
+      yield* world.sync((yield* world.draft).revision);
+      expect(names((yield* world.draft).baseFeatures)).toContain("Theirs");
+      expect(yield* world.history).toHaveLength(1);
+    }),
+  );
+
   it.effect.each([
     ["with a new feature", (features: unknown[]) => [...features, added("Late")]],
     ["as the file was before", (features: unknown[]) => features],
