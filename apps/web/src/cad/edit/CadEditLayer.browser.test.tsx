@@ -1269,6 +1269,27 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   expect(screen.container.querySelector("[role=alert]")).toBeNull();
 });
 
+it("marks the rebuilt model as old when a size goes back to what main has", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  server.save("user", change(bracket, BORE, "holeDiameterV3", "9.5 mm"));
+  const plan = { operations: draftOperations(bracket, server.features) };
+  const built = batchOf(server, { _tag: "ready-to-merge", problems: [] }, {});
+  const batch = { ...built, plan: { ...built.plan, ...plan } };
+  await using screen = await render(
+    <Panel server={server} viewer={viewer} batch={batch} shows="batch" />,
+  );
+  await viewer.clickFace([BORE]);
+  const old = screen.getByText(/still shows the old shape/);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Bore Diameter" }))
+    .toHaveValue("9.5 mm");
+  await expect.element(old).not.toBeInTheDocument();
+  await act(() => server.save("user", bracket));
+  await expect.element(old).toBeVisible();
+});
+
 it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
