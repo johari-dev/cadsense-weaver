@@ -60,7 +60,7 @@ export interface QueryEnv {
    * the feature: built without it, the feature would be another one than Onshape's. `key` tells it
    * from others the message would name alike.
    */
-  readonly picked?: (pick: string, found: boolean, key?: string) => void;
+  readonly picked?: ((pick: string, found: boolean, key?: string) => void) | undefined;
   /**
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.
