@@ -12,8 +12,9 @@ export interface ValueChange {
   /** Null when the draft no longer has the table. */
   readonly table: string | null;
   readonly name: string;
+  /** Null on either side when the table has no such size there. */
   readonly from: string | null;
-  readonly to: string;
+  readonly to: string | null;
 }
 
 const inChanges = (changes: Changes, elementId: Tab, name: string) =>
@@ -49,7 +50,7 @@ export const valueChanges = (
       sharedValue({ variableStudios: studios, variableChanges: [] }, elementId, name);
     const from = at(before);
     const to = at(after);
-    if (to === null || from === to) return [];
+    if (from === to) return [];
     const table = studios.find((studio) => studio.elementId === elementId)?.name ?? null;
     return [{ elementId, table, name, from, to }];
   });

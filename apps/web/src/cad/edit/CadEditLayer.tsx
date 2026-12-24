@@ -49,6 +49,7 @@ import {
   type CadEditViewer,
   DraftWriter,
   type ReadVersion,
+  changedElsewhere,
   saveProblem,
   type UpdateDraft,
   VersionCache,
@@ -561,9 +562,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     root.current?.querySelector<HTMLElement>(`[data-feature="${addedId}"]`)?.focus();
   }, [addedId]);
 
-  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) =>
+  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) => {
+    const onScreen = history[0]?.revision ?? 0;
     void editOrNotify(
       async (shown) => {
+        // Going to a version replaces the whole draft, and nobody has seen what is newer than the screen.
+        const isUnseen = shown.history.some(
+          ({ revision }) => revision > onScreen && !shown.isOwn(revision),
+        );
+        if (isUnseen) return { problem: changedElsewhere(gt) };
         const revision = choose(shown.history);
         if (revision === null) return { operations: [] };
         // A sync starts the history over, and the version chosen before it would undo that sync.
@@ -578,6 +585,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       { historyProblem: gt`The version list did not load. Try again.` },
     );
+  };
   const current = history[0];
   const undoTo = current?.undoTo ?? null;
   const redoTo = current?.redoTo ?? null;

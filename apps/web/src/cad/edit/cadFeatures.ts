@@ -426,7 +426,10 @@ export const typedExpression = (
   size: FeatureSize,
 ): { readonly expression: string } | { readonly problem: "empty" | "needs-unit" | "comma" } => {
   // Text copied from a page can hold spaces that Onshape does not know.
-  let expression = typed.trim().replace(/\s+/g, " ");
+  let expression = typed
+    .trim()
+    // Not inside a quoted text, where they mean something.
+    .replace(/"(?:[^"\\]|\\.)*"|\s+/g, (part) => (part.startsWith('"') ? part : " "));
   if (expression === "") return { problem: "empty" };
   const [, whole, decimals, unitAfter = ""] = COMMA_NUMBER.exec(expression) ?? [];
   if (whole !== undefined && decimals !== undefined) {
@@ -770,7 +773,7 @@ export const draftStep = (
   }
   const [value] = values;
   if (value !== undefined)
-    return changed.size + values.length === 1
+    return changed.size + values.length === 1 && value.to !== null
       ? { kind: "variable", name: value.name, expression: value.to }
       : { kind: "several", count: changed.size + values.length };
   const [step, next, ...more] = changed.values();

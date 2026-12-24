@@ -481,6 +481,7 @@ const make = Effect.gen(function* () {
           variableTables,
           variableStudios,
           variableChanges,
+          tablesRead: true,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
             : faceFeatureIds !== null,
@@ -534,6 +535,7 @@ const make = Effect.gen(function* () {
           variableTables: [],
           variableStudios: [],
           variableChanges: [],
+          tablesRead: true,
           faceMakersKnown: true,
         },
         { author, history: "start over" },
@@ -585,6 +587,7 @@ const make = Effect.gen(function* () {
             manifest,
             variableTables: main.variableTables,
             variableStudios: main.variableStudios,
+            tablesRead: true,
           },
           { author: "user", history: "continue" },
         );
@@ -606,14 +609,9 @@ const make = Effect.gen(function* () {
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
       const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
       const hasShape = synced === "same";
-      // Read by a version of Weaver that could not change them, or they could not be reached then.
-      const lacksTables = opened.variableTables.some((table) => {
-        const elementId = changeableStudioOf(table);
-        return (
-          elementId !== null &&
-          !opened.variableStudios.some((studio) => studio.elementId === elementId)
-        );
-      });
+      const lacksTables =
+        !opened.tablesRead &&
+        opened.variableTables.some((table) => changeableStudioOf(table) !== null);
       if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape || lacksTables)
         return yield* replaceCopy({
           threadId,

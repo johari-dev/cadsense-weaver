@@ -76,6 +76,8 @@ export function CadSizeField(props: {
         ? gt`#${{ name: missing }} is not defined higher up in this Variable Studio.`
         : gt`#${{ name: missing }} is not defined above this feature.`);
 
+  /** The size that the text replaces: one on its way to the draft is newer than the one on screen. */
+  const replaced = () => ({ ...size, expression: queued.current?.expression ?? size.expression });
   const lose = (reason: string) =>
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);
   const close = useEffectEvent(() => {
@@ -85,7 +87,7 @@ export function CadSizeField(props: {
       typed !== null &&
       (queued.current !== null || typed.text.trim() !== typed.seen.trim())
     ) {
-      const next = typedExpression(typed.text, size);
+      const next = typedExpression(typed.text, replaced());
       // A value on its way to the draft reports for itself.
       const isQueued = "expression" in next && queued.current?.expression === next.expression;
       if (!isQueued) lose(gt`The field closed before you pressed Enter.`);
@@ -105,7 +107,7 @@ export function CadSizeField(props: {
       setProblem(null);
       return;
     }
-    const next = typedExpression(typed.text, size);
+    const next = typedExpression(typed.text, replaced());
     if ("problem" in next) {
       setProblem(
         next.problem === "empty"
