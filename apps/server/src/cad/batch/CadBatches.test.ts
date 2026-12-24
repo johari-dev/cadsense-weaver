@@ -7161,6 +7161,11 @@ for (const [title, prepare] of [
       "another table",
       (world, branch) => world.onshape.editTable(branch, OUTER, (rows) => rows.slice(1)),
     ],
+    [
+      "a merge",
+      (world, branch) =>
+        world.onshape.editTable(branch, OUTER, (rows) => rows.slice(1), "Merge from their branch"),
+    ],
   ] as const satisfies ReadonlyArray<
     readonly [string, (world: World, branch: OnshapeWorkspaceId) => void]
   >)
@@ -7182,6 +7187,24 @@ for (const [title, prepare] of [
         } as CadBatchState);
       }),
     );
+
+tableScenario("T8 a send that an older version began is finished by this one", (world) =>
+  Effect.gen(function* () {
+    world.changeVariable();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({ on: isUpdate, lose: "request" });
+    yield* world.apply;
+    yield* world.settled;
+    const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+    assert.lengthOf(saved.ownVersions, 1);
+    delete saved.ownVersions;
+    NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+    yield* world.restart;
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }),
+);
 
 tableScenario("T8 what others did in main before the send stops nothing", (world) =>
   Effect.gen(function* () {

@@ -819,12 +819,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       workspaceId: OnshapeWorkspaceId,
       tab: string,
       change: (rows: ReadonlyArray<FakeRow>) => ReadonlyArray<FakeRow> | null,
+      /** Such as `Merge from` a branch, when it came that way. */
+      description = setsTable(tab),
     ) => {
       const workspace = workspaces.get(workspaceId)!;
       const { [tab]: before = [], ...others } = workspace.tables;
       const rows = change(before);
       const tables = rows === null ? others : { ...others, [tab]: rows };
-      save(workspace, workspace.studio, tables, setsTable(tab));
+      save(workspace, workspace.studio, tables, description);
       events.push("Someone else: changes a table");
     },
     /** No more than ten fit. */
