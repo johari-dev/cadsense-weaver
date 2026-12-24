@@ -156,6 +156,8 @@ export const launch = async (input: {
         PATH: process.env.PATH ?? "",
         // Chromium's own headless display crashes when this app opens its window. CI has xvfb-run.
         DISPLAY: process.env.DISPLAY ?? "",
+        // The key to that display, which X would otherwise look for in the empty home.
+        ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
         HOME: home,
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
