@@ -7217,7 +7217,10 @@ for (const body of [[], { items: [] }])
         onshape.interfere({ on: isHistoryRead, answer: { status: 200, body } });
         yield* world.apply;
         const { state } = yield* world.settled;
-        assert.notStrictEqual(state._tag, "ready-to-merge");
+        assert.deepInclude(state._tag === "failed" && state.failure, {
+          _tag: "rejected",
+          step: "check",
+        });
         assert.isFalse(onshape.calls.some(isMerge));
         yield* world.discard;
         yield* world.apply;

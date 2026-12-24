@@ -152,7 +152,8 @@ export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements")
 export const isAssemblyRead = (call: OnshapeCall) => call.path.startsWith("/assemblies/");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
-  call.route === "read" && !isTabsRead(call) && !isAssemblyRead(call) && !isTableRead(call);
+  call.route === "read" &&
+  ![isTabsRead, isAssemblyRead, isTableRead, isHistoryRead].some((is) => is(call));
 export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/rollback");
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isTableRead = (call: OnshapeCall) =>
