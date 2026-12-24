@@ -157,7 +157,8 @@ function OpenedRobot(props: {
   const clear = isFaded
     ? drawnNew
     : [...drawnNew, ...assembly.pieces.map(({ path }) => pieceId(path))];
-  const focus = isFaded || marked.length > 0 ? { clear, marked } : null;
+  const focus =
+    isFaded || marked.length > 0 ? { clear, ...(marked.length > 0 && { marked }) } : null;
   const focusViewer = useEffectEvent(() => viewer?.setFocus(focus));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {

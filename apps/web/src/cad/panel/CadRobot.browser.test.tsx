@@ -790,7 +790,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
   {
     await using app = await openRobot(world);
     await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
-    await expect.element(page.getByText("Nothing checks if they fit.")).toBeVisible();
+    await expect.element(page.getByText(/Nothing checks if they fit\./)).toBeVisible();
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
     // On top of the list, and not counted as the robot's own.
