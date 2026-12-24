@@ -1561,7 +1561,7 @@ const make = Effect.gen(function* () {
         return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
       }
     }
-    if (state._tag === "interrupted" && state.during === "merging") {
+    if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
       yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -1901,19 +1901,54 @@ const make = Effect.gen(function* () {
     return yield* jobOf(input);
   });
 
+  /**
+   * An earlier merge that got lost merges the branch as it is when it arrives, whatever has been checked. So
+   * another one is only sent once that cannot happen any more, and if both sides are still as the user
+   * confirmed them. Returns what `sendMerge` does.
+   */
+  const sendOnlyMerge = Effect.fn("CadBatches.sendOnlyMerge")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    /** Whether the earlier one could still arrive when this click began to look at both sides. */
+    mayBeOvertaken: boolean,
+  ) {
+    if (!mayBeOvertaken) return yield* sendMerge(job, branchId);
+    yield* Effect.sleep(yield* lateFor(job.saved.mergeLostAt));
+    const { batch, checked } = job.saved;
+    // It has landed, or someone has changed main. Either way the user has to look again.
+    const settled = yield* Effect.gen(function* () {
+      if ((yield* job.onshape.microversion(job.mainId)) === batch.checkedAgainst) return null;
+      return yield* settleMerge(job);
+    }).pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* (cause) {
+          yield* Effect.logWarning("Could not look for a lost CAD merge", { cause });
+          // Nobody knows whether it has landed. Nothing was sent, so there is nothing new to wait for.
+          yield* job.setState({ _tag: "interrupted", during: "merging" });
+          return { mayRefresh: false };
+        }),
+      ),
+    );
+    if (settled !== null) return settled.mayRefresh;
+    const branchNow = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (branchNow !== checked?.microversionId) return yield* stopped("branch-changed");
+    return yield* sendMerge(job, branchId);
+  });
+
   const mergeInBackground = Effect.fn("CadBatches.mergeInBackground")(function* (
     job: Job,
     input: CadBatchInput,
     branchId: OnshapeWorkspaceId,
     /** What it was before this click. An earlier merge that was lost stays open. */
     mergeSentAt: OnshapeMicroversionId | null,
+    mayBeOvertaken: boolean,
   ) {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
     let mayRefresh = false;
     yield* settle(
       job,
-      sendMerge(job, branchId).pipe(
+      sendOnlyMerge(job, branchId, mayBeOvertaken).pipe(
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
         }),
@@ -1963,6 +1998,9 @@ const make = Effect.gen(function* () {
       ) {
         return yield* requestError("batch-changed");
       }
+      // Before the first look, because the time may run out while its answer is on the way.
+      const mayBeOvertaken =
+        job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;
       // An earlier merge whose answer was lost may have landed since. Someone may even have removed
       // its branch, so main is asked first.
       if (job.saved.mergeSentAt !== null) {
@@ -2001,7 +2039,7 @@ const make = Effect.gen(function* () {
           ...withState(job.saved, { _tag: "merging" }),
           mergeSentAt: job.saved.mergeSentAt ?? mainNow,
         },
-        mergeInBackground(job, input, branchId, job.saved.mergeSentAt),
+        mergeInBackground(job, input, branchId, job.saved.mergeSentAt, mayBeOvertaken),
       );
     },
     (effect, { threadId }) => actions.withLock(threadId, effect),
