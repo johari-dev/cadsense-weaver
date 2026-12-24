@@ -27,12 +27,17 @@ export type CadAction =
 
 const isRequestError = Schema.is(CadRequestError);
 
-/** The server refused, because this would drop changes, or versions that undo or redo leads to. */
-export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) => {
+const isRefusedFor = (
+  result: AtomCommandResult<unknown, unknown>,
+  reason: CadRequestError["reason"],
+) => {
   if (result._tag !== "Failure") return false;
   const error = squashAtomCommandFailure(result);
-  return isRequestError(error) && error.reason === "draft-has-edits";
+  return isRequestError(error) && error.reason === reason;
 };
+/** The server refused, because this would drop changes, or versions that undo or redo leads to. */
+export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) =>
+  isRefusedFor(result, "draft-has-edits");
 
 interface ActionState {
   /** One at a time: each may change what the others would do. */
@@ -59,6 +64,8 @@ export function useCadActions(
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
+  const openAssembly = useAtomCommand(cadEnvironment.openAssembly, quiet);
+  const syncAssembly = useAtomCommand(cadEnvironment.syncAssembly, quiet);
   const startPart = useAtomCommand(cadEnvironment.startPart, quiet);
   const setTarget = useAtomCommand(cadEnvironment.setTarget, quiet);
   const sync = useAtomCommand(cadEnvironment.sync, quiet);
@@ -95,8 +102,16 @@ export function useCadActions(
   return {
     pending: state.pending,
     failed: stillApplies ? failed : null,
-    importPartStudio: (url: string) =>
-      run("import", importPartStudio({ environmentId, input: { threadId, url } })),
+    /** Opens whatever the link leads to: an assembly, or else a Part Studio. */
+    open: (url: string) => {
+      const input = { environmentId, input: { threadId, url } };
+      const openEither = async () => {
+        const opened = await openAssembly(input);
+        return isRefusedFor(opened, "not-an-assembly") ? importPartStudio(input) : opened;
+      };
+      return run("import", openEither());
+    },
+    syncAssembly: () => run("sync", syncAssembly({ environmentId, input: { threadId } })),
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),
     /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. */

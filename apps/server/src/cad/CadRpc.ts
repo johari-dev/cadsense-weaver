@@ -70,18 +70,15 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadAssemblyRpcGroup.toLayer(
-    Effect.gen(function* () {
-      const assemblies = yield* CadAssemblies.CadAssemblies;
-      const shapes = yield* CadModels.CadShapes;
-      return CadAssemblyRpcGroup.of({
+    Effect.map(CadAssemblies.CadAssemblies, (assemblies) =>
+      CadAssemblyRpcGroup.of({
         [CAD_WS_METHODS.openAssembly]: (input) => assemblies.open(input),
         [CAD_WS_METHODS.syncAssembly]: (input) => assemblies.sync(input),
-        [CAD_WS_METHODS.closeAssembly]: (input) => assemblies.close(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
-        [CAD_WS_METHODS.readAssemblyModel]: (input) => shapes.readAssembly(input),
+        [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => assemblies.status(input),
-      });
-    }),
+      }),
+    ),
   ),
 );
 

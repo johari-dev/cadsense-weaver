@@ -73,4 +73,3 @@ export function ActionFailure(props: { readonly actions: CadActions; readonly id
     </>
   );
 }
-

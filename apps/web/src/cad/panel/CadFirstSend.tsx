@@ -129,6 +129,8 @@ export function CadFirstSend(props: {
             onChange={setUrl}
             readOnly={isBusy}
             errorId={failed === null ? null : errorId}
+            label={gt`Onshape Part Studio link`}
+            placeholder={gt`Paste an Onshape Part Studio link`}
           />
           <Button type="submit" size="sm" disabled={!canSend}>
             <T>Send</T>

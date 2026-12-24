@@ -51,7 +51,6 @@ export const CAD_WS_METHODS = {
   readModel: "cad.readModel",
   openAssembly: "cad.openAssembly",
   syncAssembly: "cad.syncAssembly",
-  closeAssembly: "cad.closeAssembly",
   readAssembly: "cad.readAssembly",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
@@ -535,11 +534,6 @@ const CadSyncAssemblyRpc = Rpc.make(CAD_WS_METHODS.syncAssembly, {
   error,
 });
 
-const CadCloseAssemblyRpc = Rpc.make(CAD_WS_METHODS.closeAssembly, {
-  payload: CadThreadInput,
-  error: localError,
-});
-
 /** The pieces, which only change with `CadAssemblyStatus.revision`. Hundreds of kilobytes for a robot. */
 const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   payload: CadThreadInput,
@@ -547,7 +541,7 @@ const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   error: localError,
 });
 
-/** `CadAssemblyStatus.robot`, to draw. Its parts are named by the ids of the pieces. */
+/** `CadAssemblyStatus.robot`, to draw, or `no-model`. Its parts are named by the ids of the pieces. */
 const CadReadAssemblyModelRpc = Rpc.make(CAD_WS_METHODS.readAssemblyModel, {
   payload: CadThreadInput,
   success: CadAssemblyModelFile,
@@ -566,7 +560,6 @@ const CadSubscribeAssemblyRpc = Rpc.make(CAD_WS_METHODS.subscribeAssembly, {
 export const CadAssemblyRpcGroup = RpcGroup.make(
   CadOpenAssemblyRpc,
   CadSyncAssemblyRpc,
-  CadCloseAssemblyRpc,
   CadReadAssemblyRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,

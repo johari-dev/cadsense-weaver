@@ -108,12 +108,13 @@ export type PieceNote =
   | "suppressed";
 export function noteOf(
   { path, state, shape }: CadAssemblyPiece,
-  { shapes, robot }: Pick<CadAssemblyStatus, "shapes" | "robot">,
+  { shapes, robot, revision }: Pick<CadAssemblyStatus, "shapes" | "robot" | "revision">,
 ): PieceNote | null {
   if (state === "lost" || state === "unreadable" || state === "suppressed") return state;
   const loaded = shape && shapes[shape.source];
   if (loaded === "failed") return "failed";
-  if (loaded === "empty" || robot?.missing.includes(pieceId(path))) return "no-shape";
+  const isMissing = robot?.revision === revision && robot.missing.includes(pieceId(path));
+  if (loaded === "empty" || isMissing) return "no-shape";
   if (state === "hidden") return state;
   return loaded === "waiting" ? "loading" : null;
 }

@@ -1,0 +1,352 @@
+import type { CadAssembly, CadAssemblyStatus, ScopedThreadRef } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
+import { moveAlong } from "../moveAlong";
+import type { CadViewer } from "../viewer/cadViewerTypes";
+import { cadEnvironment } from "./cadEnvironment";
+import { cadFailureText } from "./cadErrorText";
+import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import { CadPartsList } from "./CadPartsList";
+import { CadSection } from "./CadSection";
+import { CadMeasure, CadViewTools } from "./CadViewTools";
+import { countParts } from "./robotRows";
+import { SignInButton } from "./SignInButton";
+import { type CadModelPhase, cadPanelSlots } from "./slots";
+import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
+import { type CadActions, useCadActions } from "./useCadActions";
+
+const SHOWN = { _tag: "assembly" } as const;
+const NO_ROBOT = "none";
+
+/** The thread's assembly, to look at. The model fills the panel and everything else floats over it. */
+export function CadRobot(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+  readonly status: CadAssemblyStatus;
+}) {
+  const { threadRef, status } = props;
+  const { environmentId, threadId } = threadRef;
+  const gt = useGT();
+  const messages = useMessages();
+  const pieces = useEnvironmentQuery(
+    cadEnvironment.assemblyPieces({ environmentId, input: { threadId } }),
+  );
+  if (pieces.data === null) {
+    return pieces.error === null ? (
+      <Centered title={gt`Loading`} />
+    ) : (
+      <Centered
+        title={gt`The CAD panel could not open`}
+        text={cadFailureText(pieces.failure, messages)}
+      >
+        <RetryButton onClick={pieces.refresh} />
+      </Centered>
+    );
+  }
+  const { assembly, revision } = pieces.data;
+  return (
+    <cadPanelSlots.Robot
+      threadRef={threadRef}
+      visible={props.visible}
+      source={SHOWN}
+      revision={status.robot?.modelId ?? NO_ROBOT}
+      facts={null}
+    >
+      {(phase, viewer) => (
+        <OpenedRobot
+          threadRef={threadRef}
+          status={status}
+          assembly={assembly}
+          // The list comes a moment after the status, whose states are for the pieces of its own revision.
+          isListCurrent={revision === status.revision}
+          phase={phase}
+          viewer={viewer}
+        />
+      )}
+    </cadPanelSlots.Robot>
+  );
+}
+
+/** Everything that floats over the robot. */
+function OpenedRobot(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly status: CadAssemblyStatus;
+  readonly assembly: CadAssembly;
+  readonly isListCurrent: boolean;
+  readonly phase: CadModelPhase;
+  readonly viewer: CadViewer | null;
+}) {
+  const { status, assembly, phase, viewer, isListCurrent } = props;
+  const gt = useGT();
+  const session = useOnshapeSession(props.threadRef).data;
+  const actions = useCadActions(
+    props.threadRef,
+    `${session?._tag}:${status.syncedAt}:${status.isLoading}`,
+  );
+  const [isListOpen, setListOpen] = useState(true);
+  /** The ids of the parts that are lit up. */
+  const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
+  const [measuring, setMeasuring] = useState(false);
+  const [cutting, setCutting] = useState(false);
+  const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
+
+  // A sync can take a piece away, and its place may go to nobody.
+  const known = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+  const lit = measuring ? [] : selected.filter((id) => known.has(id));
+  const showLit = useEffectEvent(() => viewer?.select(lit));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
+  useEffect(() => showLit(), [viewer, lit.join("\n")]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
+  useEffect(() => {
+    if (viewer === null) return;
+    // A face's id says nothing here, because every copy of a part has the same ones.
+    viewer.setPickMode("part");
+    const stop = viewer.onSelect((pick) => setSelected(pick === null ? [] : [pick.partId]));
+    return () => {
+      stop();
+      // Threads share one viewer, and a part is picked by its faces and edges.
+      viewer.select([]);
+      viewer.setPickMode("geometry");
+    };
+  }, [viewer]);
+
+  const count = countParts(assembly);
+  const isDone = !status.isLoading && !status.shapes.includes("waiting");
+  const notes = (
+    <>
+      {status.isLoading ? <LoadingTag status={status} /> : null}
+      <Notices status={status} isDone={isDone} phase={phase} actions={actions}>
+        {session?._tag === "signed-out" ? <SignInButton /> : null}
+      </Notices>
+      {measuring && viewer !== null ? (
+        <p role="status" className={CAD_NOTE_CLASS}>
+          <T>Click one or two faces or edges. Curves are approximate.</T>
+        </p>
+      ) : null}
+      {status.isLoading ? null : <RobotLabel status={status} />}
+      {cutting ? (
+        <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
+      ) : null}
+    </>
+  );
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {cutting ? (
+        <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
+      ) : null}
+      {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+      {isListOpen ? (
+        <CadPartsList
+          assembly={assembly}
+          status={isListCurrent ? status : null}
+          count={count}
+          selected={lit}
+          onSelect={setSelected}
+          onClose={() => setListOpen(false)}
+        />
+      ) : (
+        <Button
+          className="pointer-events-auto absolute top-2.5 left-2.5"
+          onClick={() => setListOpen(true)}
+          size="compact"
+          variant="ghost-muted"
+        >
+          <ListTreeIcon aria-hidden />
+          {gt`${plural(
+            { count },
+            { one: part`${{ count }} part`, other: part`${{ count }} parts` },
+          )}`}
+        </Button>
+      )}
+      <div className="pointer-events-auto absolute top-2.5 right-2.5 flex">
+        <SyncRobot status={status} actions={actions} />
+      </div>
+      <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
+        {notes}
+        {viewer === null ? null : (
+          <div
+            role="toolbar"
+            aria-label={gt`Model tools`}
+            onKeyDown={moveAlong}
+            className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
+          >
+            <CadViewTools
+              viewer={viewer}
+              measuring={measuring}
+              onMeasure={setMeasuring}
+              cutting={cutting}
+              onCut={setCutting}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Reads the assembly from Onshape again. It is only looked at, so there is nothing to lose. */
+function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
+  const { status, actions } = props;
+  const gt = useGT();
+  const synced = useRelativeTimeState(status.syncedAt);
+  const time = synced.status === "relative" ? synced.label : null;
+  const isBusy = actions.pending !== null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      disabled={isBusy}
+      aria-label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
+      onClick={() => void actions.syncAssembly()}
+    >
+      <RefreshCwIcon aria-hidden />
+      {isBusy ? (
+        <T>Syncing</T>
+      ) : (
+        <>
+          <span className="@xl:hidden">
+            <T>Sync</T>
+          </span>
+          <span className="hidden @xl:inline">
+            {time === null ? (
+              <T>Sync</T>
+            ) : (
+              <T>
+                Synced <Var>{time}</Var>
+              </T>
+            )}
+          </span>
+        </>
+      )}
+    </Button>
+  );
+}
+
+const progressOf = ({ shapes }: CadAssemblyStatus) => ({
+  done: shapes.filter((state) => state !== "waiting").length,
+  all: shapes.length,
+});
+
+function LoadingTag({ status }: { readonly status: CadAssemblyStatus }) {
+  const gt = useGT();
+  const { done, all } = progressOf(status);
+  return (
+    <div
+      className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-2 px-2.5 py-1.5")}
+      role="progressbar"
+      aria-label={gt`Loading parts`}
+      aria-valuemin={0}
+      aria-valuemax={all}
+      aria-valuenow={done}
+    >
+      <span className="font-medium">
+        <T>Loading parts</T>
+      </span>
+      <span className="text-muted-foreground tabular-nums">
+        {gt`${plural(
+          { all },
+          {
+            one: part`${{ done }} of ${{ all }} kind`,
+            other: part`${{ done }} of ${{ all }} kinds`,
+          },
+        )}`}
+      </span>
+      <span aria-hidden className="h-0.75 w-30 overflow-hidden rounded-full bg-accent">
+        <span
+          className="block h-full bg-info"
+          style={{ width: `${all === 0 ? 100 : (100 * done) / all}%` }}
+        />
+      </span>
+    </div>
+  );
+}
+
+/** Where it comes from, and what Weaver has not looked at. */
+function RobotLabel({ status }: { readonly status: CadAssemblyStatus }) {
+  const isBefore = status.robot !== null && status.robot.revision !== status.revision;
+  return (
+    <p
+      role="status"
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full flex-wrap items-center justify-center gap-x-1.5 px-2.5 py-1.5",
+      )}
+    >
+      <CloudIcon aria-hidden className="size-3.5" />
+      <span className="font-medium">
+        <T>From Onshape</T>
+      </span>
+      {isBefore ? (
+        <span className="text-warning-foreground">
+          <T>As before the last sync</T>
+        </span>
+      ) : null}
+      <span className="text-muted-foreground">
+        <T>Mates are not checked</T>
+      </span>
+    </p>
+  );
+}
+
+/** Whatever keeps the robot from being whole, and the way on. */
+function Notices(props: {
+  readonly status: CadAssemblyStatus;
+  readonly isDone: boolean;
+  readonly phase: CadModelPhase;
+  readonly actions: CadActions;
+  readonly children: ReactNode;
+}) {
+  const { status, actions, isDone } = props;
+  const gt = useGT();
+  const messages = useMessages();
+  const { done, all } = progressOf(status);
+  const lines = [
+    status.isLoading || isDone
+      ? null
+      : gt`${plural(
+          { all },
+          {
+            one: part`${{ done }} of ${{ all }} kind of part is loaded.`,
+            other: part`${{ done }} of ${{ all }} kinds of parts are loaded.`,
+          },
+        )}`,
+    status.stoppedBy === null ? null : messages(cadFailureText(status.stoppedBy, messages)),
+    status.isDrawingBroken
+      ? gt`The parts could not be put together on this computer. Sync to try again.`
+      : null,
+    props.phase === "failed" ? gt`The model could not be shown.` : null,
+    isDone && status.robot === null && !status.isDrawingBroken
+      ? gt`Nothing in this assembly has a shape to show.`
+      : null,
+  ].filter((line) => line !== null);
+  if (lines.length === 0 && actions.failed === null) return null;
+  return (
+    <div
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full flex-col items-center gap-2 px-3 py-2 text-center",
+      )}
+    >
+      {lines.length === 0 ? null : <p role="alert">{lines.join(" ")}</p>}
+      <ActionFailure actions={actions} />
+      {props.children}
+      {isDone || status.isLoading ? null : (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={actions.pending !== null}
+          onClick={() => void actions.syncAssembly()}
+        >
+          <T>Load the rest</T>
+        </Button>
+      )}
+    </div>
+  );
+}

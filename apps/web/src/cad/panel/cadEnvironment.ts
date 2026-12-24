@@ -58,10 +58,6 @@ export const cadEnvironment = {
     label: "environment-command:cad:sync-assembly",
     tag: CAD_WS_METHODS.syncAssembly,
   }),
-  closeAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: "environment-command:cad:close-assembly",
-    tag: CAD_WS_METHODS.closeAssembly,
-  }),
   batch: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:batch",
     tag: CAD_WS_METHODS.subscribeBatch,

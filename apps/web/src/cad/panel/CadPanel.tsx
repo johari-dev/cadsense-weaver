@@ -84,6 +84,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
+  const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
@@ -159,6 +160,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       );
     }
     const { copy, syncing } = localCopy.data;
+    if (copy === null && assembly !== null) {
+      return <CadRobot key={threadKey} threadRef={threadRef} visible={visible} status={assembly} />;
+    }
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
@@ -453,18 +457,18 @@ function ImportForm(props: {
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
     <Centered
-      title={busy ? gt`Opening the Part Studio` : gt`Open a Part Studio`}
+      title={busy ? gt`Opening the link` : gt`Open a part or a whole robot`}
       text={
         busy
           ? gt`Weaver is reading it from Onshape.`
-          : gt`Weaver keeps a local copy. Changes stay here until you apply them.`
+          : gt`Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.`
       }
     >
       <form
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && url.trim() !== "") void actions.importPartStudio(url.trim());
+          if (!busy && url.trim() !== "") void actions.open(url.trim());
         }}
       >
         <CadLinkField
@@ -472,6 +476,8 @@ function ImportForm(props: {
           onChange={setUrl}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
+          label={gt`Onshape link`}
+          placeholder={gt`Paste an Onshape link`}
         />
         <Button type="submit" size="sm" disabled={busy || url.trim() === ""}>
           <T>Open</T>
