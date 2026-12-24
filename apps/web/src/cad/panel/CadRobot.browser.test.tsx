@@ -670,7 +670,11 @@ it("R6.12 leads from one to the other where nothing more can be saved", async ()
 
 /** What an agent reads of the chips in the chat box. */
 const asked = () =>
-  (useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(ref)]?.threadContexts ?? [])
+  (
+    useComposerDraftStore.getState().draftsByThreadKey[
+      scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+    ]?.threadContexts ?? []
+  )
     // A record outside the schema would make the server refuse the whole message.
     .map((record) => decodeCadContext(record))
     .map((record) => formatCadSelection(record, record.label));
