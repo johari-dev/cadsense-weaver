@@ -11,7 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   type ReactNode,
@@ -63,11 +63,10 @@ import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButt
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
-import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
+import { type CadActions, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;

@@ -1,4 +1,9 @@
-import type { CadAssembly, CadAssemblyStatus, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  CadAssembly,
+  CadAssemblyPiece,
+  CadAssemblyStatus,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
@@ -13,10 +18,10 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
-import { CadPartsList } from "./CadPartsList";
+import { CadPartsList, PIECE_NOTES } from "./CadPartsList";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { countParts } from "./robotRows";
+import { countParts, noteOf } from "./robotRows";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
@@ -102,7 +107,10 @@ function OpenedRobot(props: {
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
   const showLit = useEffectEvent(() => viewer?.select(lit));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
-  useEffect(() => showLit(), [viewer, lit.join("\n")]);
+  useEffect(() => {
+    showLit();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another viewer or file has nothing lit up yet, and the list is a new one in every render
+  }, [viewer, lit.join("\n")]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     if (viewer === null) return;
@@ -118,6 +126,9 @@ function OpenedRobot(props: {
   }, [viewer]);
 
   const count = countParts(assembly);
+  const [one] = lit;
+  const picked =
+    lit.length === 1 ? assembly.pieces.find(({ path }) => pieceId(path) === one) : undefined;
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -130,6 +141,9 @@ function OpenedRobot(props: {
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : null}
+      {picked === undefined ? null : (
+        <PickedPiece piece={picked} assembly={assembly} status={isListCurrent ? status : null} />
+      )}
       {status.isLoading ? null : <RobotLabel status={status} />}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
@@ -187,6 +201,39 @@ function OpenedRobot(props: {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** What the user clicked, where it is and whose it is. */
+function PickedPiece(props: {
+  readonly piece: CadAssemblyPiece;
+  readonly assembly: CadAssembly;
+  readonly status: CadAssemblyStatus | null;
+}) {
+  const { piece, assembly, status } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const above = pieceId(piece.path.slice(0, -1));
+  const group = assembly.pieces.find(({ path }) => pieceId(path) === above);
+  const source = piece.shape && assembly.sources[piece.shape.source];
+  const note = status && noteOf(piece, status);
+  return (
+    <div role="status" className={cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2")}>
+      <p className="font-medium wrap-anywhere">{piece.name}</p>
+      <p className="text-muted-foreground wrap-anywhere">
+        {[
+          group === undefined ? null : gt`In ${{ group: group.name }}.`,
+          !source
+            ? null
+            : source.versionId === null && source.documentId === assembly.ref.documentId
+              ? gt`Yours.`
+              : gt`From another document, at a fixed version. It can only be changed there.`,
+          note === null ? null : m(PIECE_NOTES[note]),
+        ]
+          .filter((line) => line !== null)
+          .join(" ")}
+      </p>
     </div>
   );
 }

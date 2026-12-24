@@ -1,5 +1,4 @@
 import type { CadAssembly, CadAssemblyStatus } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BoxIcon,
@@ -18,7 +17,7 @@ import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
 
-const NOTES = {
+export const PIECE_NOTES = {
   loading: msg("Loading"),
   failed: msg("Its shape could not be loaded. Sync to try again."),
   "no-shape": msg("Onshape has no shape for it."),
@@ -62,16 +61,18 @@ export function CadPartsList(props: {
     row?.scrollIntoView({ block: "nearest" });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser scrolls, and only to a row that is there by now
-  useEffect(() => showRow(), [first, isOne]);
+  useEffect(() => {
+    if (first !== undefined) showRow();
+  }, [first]);
 
   const rows = robotRows(assembly, opened, search);
   const lit = new Set(props.selected);
-  const isLit = ({ partIds }: RobotRow) =>
-    // One copy of several alike lights up their row, and a group only when all of it is.
+  // One of several alike lights up their row, and a group does only when all of it is lit.
+  const isLit = ({ partIds, isOpen }: RobotRow) =>
     partIds.length > 0 &&
-    (partIds.length === lit.size || partIds.length > 1 ? partIds : [partIds[0]!]).some((id) =>
-      lit.has(id),
-    );
+    (isOpen === null
+      ? partIds.some((id) => lit.has(id))
+      : partIds.length <= lit.size && partIds.every((id) => lit.has(id)));
   return (
     <section
       aria-label={gt`Parts`}
@@ -157,7 +158,7 @@ function PartRow(props: {
           aria-expanded={isOpen}
           aria-label={isOpen ? gt`Close ${{ name }}` : gt`Open ${{ name }}`}
           onClick={props.onToggle}
-          className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <ChevronRightIcon aria-hidden className={cn("size-3.5", isOpen && "rotate-90")} />
         </button>
@@ -168,7 +169,6 @@ function PartRow(props: {
         disabled={partIds.length === 0}
         onClick={props.onSelect}
         onDoubleClick={isOpen === null ? undefined : props.onToggle}
-        title={note === null ? undefined : m(NOTES[note])}
         className={cn(
           "flex min-h-6.5 min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           note !== null && !isWarning && "text-muted-foreground",
@@ -177,7 +177,7 @@ function PartRow(props: {
       >
         <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
-        {note === null ? null : <span className="sr-only">{m(NOTES[note])}</span>}
+        {note === null ? null : <span className="sr-only">{m(PIECE_NOTES[note])}</span>}
         {isWarning ? (
           <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
         ) : note === "loading" ? (

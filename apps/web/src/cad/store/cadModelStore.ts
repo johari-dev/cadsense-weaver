@@ -1,16 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { CadAssemblyModelFile, CadModelFile, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import * as Schema from "effect/Schema";
 
 import type { CadStill, CadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
-import { createGpuModels } from "./gpuModels";
+import { createGpuModels, type ModelFile } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
 import type { CadPictureSource, CadShownSource } from "../panel/slots";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
-
-type ModelFile = CadModelFile | CadAssemblyModelFile;
 
 /** One model that a panel asked for. */
 export interface CadModelRequest {

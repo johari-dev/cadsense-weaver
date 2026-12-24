@@ -1,6 +1,9 @@
-import type { CadModelFile } from "@t3tools/contracts";
+import type { CadAssemblyModelFile, CadModelFile } from "@t3tools/contracts";
 
 import type { CadViewer } from "../viewer/cadViewerTypes";
+
+/** A part or a robot: only its id and its size matter here. */
+export type ModelFile = CadModelFile | CadAssemblyModelFile;
 
 interface LoadedModel {
   /** The file's size until the viewer reports what it really used. */
@@ -30,8 +33,8 @@ export function createGpuModels(viewer: CadViewer, limitBytes: number) {
 
   /** Resolves once the model can be shown. Aborting stops a download, not an upload. */
   const load = (
-    file: CadModelFile,
-    download: (file: CadModelFile, signal: AbortSignal) => Promise<ArrayBuffer>,
+    file: ModelFile,
+    download: (file: ModelFile, signal: AbortSignal) => Promise<ArrayBuffer>,
     signal: AbortSignal,
   ): Promise<void> => {
     const { modelId } = file;
