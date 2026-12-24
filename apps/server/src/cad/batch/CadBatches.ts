@@ -476,6 +476,13 @@ const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
 const isOfThisApp = ({ apiVersion }: { readonly apiVersion: string }) =>
   apiVersion === OnshapeApiVersion.literal;
 
+/** It stopped partway for a reason that may be over, so applying the same draft again goes on from there. */
+const isCutOff = (state: CadBatchState) =>
+  (state._tag === "interrupted" && state.during === "applying") ||
+  (state._tag === "failed" &&
+    (state.failure._tag === "onshape" ||
+      (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
+
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
 
 /** The changes that never reached the branch, as problems. */
@@ -664,19 +671,25 @@ const make = Effect.gen(function* () {
       const record = decodeRecord(line);
       return Option.isSome(record) ? withRecord(known, record.value) : known;
     }, lastFull);
-    switch (saved.batch.state._tag) {
-      // The process that was doing this is gone.
-      case "applying":
-      case "checking": {
-        // At the latest now.
-        const lostAt = saved.lostAt ?? (yield* Clock.currentTimeMillis);
-        return { ...withState(saved, { _tag: "interrupted", during: "applying" }), lostAt };
+    const now = yield* Clock.currentTimeMillis;
+    const asLeft = (): SavedBatch => {
+      switch (saved.batch.state._tag) {
+        // The process that was doing this is gone, at the latest now.
+        case "applying":
+        case "checking": {
+          const lostAt = saved.lostAt ?? now;
+          return { ...withState(saved, { _tag: "interrupted", during: "applying" }), lostAt };
+        }
+        case "merging":
+          return withState(saved, { _tag: "interrupted", during: "merging" });
+        default:
+          return saved;
       }
-      case "merging":
-        return withState(saved, { _tag: "interrupted", during: "merging" });
-      default:
-        return saved;
-    }
+    };
+    const left = asLeft();
+    if (isOfThisApp(left) || !isCutOff(left.batch.state)) return left;
+    const failure = { _tag: "stopped", reason: "other-app" } as const;
+    return withState(left, { _tag: "failed", failure });
   }, Effect.catch(storageFailed));
 
   const open = (threadId: ThreadId) =>
@@ -1663,6 +1676,9 @@ const make = Effect.gen(function* () {
     draft: CadDraft & { readonly manifest: CadManifest },
   ) {
     if (isOfThisApp(draft.manifest)) return draft;
+    // Nothing was read into it yet, and only the check of its place says that something is there by now.
+    if (draft.baseFeatures.length === 0)
+      return { ...draft, manifest: { ...draft.manifest, apiVersion: OnshapeApiVersion.literal } };
     yield* mirror.sync({ threadId }).pipe(
       Effect.catchIf(
         (error) => error._tag === "CadRequestError" && error.reason === "draft-has-edits",
@@ -1673,6 +1689,7 @@ const make = Effect.gen(function* () {
     // Someone edited it in between, and nobody has clicked Apply on that.
     if (manifest === null || now.revision !== draft.revision + 1)
       return yield* requestError("draft-changed");
+    if (now.workingFilesProblem !== null) return yield* requestError("invalid-edit");
     return { ...now, manifest };
   });
 
@@ -1692,12 +1709,7 @@ const make = Effect.gen(function* () {
       if (previous !== null) {
         const { state, plan } = previous.batch;
         const sameSource = isFrom(previous, source);
-        const cutOff =
-          (state._tag === "interrupted" && state.during === "applying") ||
-          (state._tag === "failed" &&
-            (state.failure._tag === "onshape" ||
-              (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
-        if (cutOff && sameSource && isOfThisApp(previous) && plan.draftRevision === revision) {
+        if (isCutOff(state) && sameSource && plan.draftRevision === revision) {
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           const now = yield* Clock.currentTimeMillis;

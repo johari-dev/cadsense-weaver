@@ -324,11 +324,12 @@ const startWorld = Effect.fn("startWorld")(function* (
 
   /** As the mirror does without permission to drop anything. */
   const syncKeepingEdits = Effect.suspend(() => {
-    const { baseFeatures: known, workingFeatures } = draft;
+    beforeSyncReads();
+    const { baseFeatures: known, workingFeatures, workingFilesProblem } = draft;
     if (!sameFeatureJson(known, places[place].onshape.main().studio.features))
       return Effect.fail(new CadRequestError({ reason: "draft-has-edits" }));
     importMain(draft.revision + 1);
-    draft = { ...draft, workingFeatures };
+    draft = { ...draft, workingFeatures, workingFilesProblem };
     return Effect.void;
   });
   const layerWorld = CadBatches.layer.pipe(
@@ -497,6 +498,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         revision: draft.revision + 1,
       };
     },
+    /** Someone saves a working file that is no valid edit. The next read sets it aside and says so. */
+    breakWorkingFile: () => {
+      draft = { ...draft, workingFilesProblem: "It is not valid JSON." };
+    },
     sync: () => importMain(draft.revision + 1),
     /** The draft becomes a part that was started here, with these features. */
     startPart: (workingFeatures: ReadonlyArray<OnshapeFeature>) => {
@@ -624,7 +629,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** The rebuilt shape the panel would show. */
     shape: () => shape,
     shapesSaved,
-    /** What someone else does after the merge was checked, and before the sync reads main. */
+    /** What someone else does before a sync reads main, such as the one after a merge was checked. */
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
     },
@@ -4692,6 +4697,43 @@ scenario(
     }),
 );
 
+for (const [title, interference] of [
+  ["the new branch's answer was lost", { on: isCreateBranch, lose: "answer" }],
+  ["a change's answer was lost", { on: isUpdate, lose: "answer" }],
+  [
+    "Onshape answered in a newer version",
+    { on: isUpdate, fail: new OnshapeVersionMismatchError({ expected: "v16", actual: "v17" }) },
+  ],
+] as const)
+  scenario(`V7 ${title}, and the app was updated`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      onshape.interfere(interference);
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      const { state } = (yield* world.read)!;
+      assert.deepEqual(state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "other-app" },
+      });
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(onshape.branches(), []);
+    }),
+  );
+
+scenario("V8 a file edit that cannot be read arrives while Apply reads main again", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.updateApp;
+    world.beforeSync(world.breakWorkingFile);
+    assert.strictEqual(yield* reasonOf(world.apply), "invalid-edit");
+    assert.isFalse(world.onshape.calls.some((call) => isUpdate(call) || isCreateBranch(call)));
+  }),
+);
+
 scenario(
   "V3 a merge after an update and a change in Onshape does not send the older plan again",
   (world) =>
@@ -5095,6 +5137,17 @@ firstSend("someone is faster than the first Apply, and than the one after Discar
     yield* world.apply;
     yield* expectRefused(world);
     yield* world.discard;
+    yield* world.apply;
+    yield* expectRefused(world);
+    assert.deepEqual(writesOf(world), []);
+  }),
+);
+
+firstSend("V9 someone is faster than the first Apply after an update", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    addsTheirs(world);
+    yield* world.updateApp;
     yield* world.apply;
     yield* expectRefused(world);
     assert.deepEqual(writesOf(world), []);
