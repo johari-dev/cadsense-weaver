@@ -1533,9 +1533,9 @@ chapter("A size that parts share", async () => {
   await step("An agent sets the next one, too wide for the other part", async () => {
     await button("Done").click();
     await draftSize("plate_width", "200 mm");
+    // It says so only once its check of the draft found nothing, and names who else changes.
     await running.page
-      .getByText(/also used by Side plate/)
-      .first()
+      .getByText(/^I set #plate_width to 200 mm in the draft\..*also used by Side plate/)
       .waitFor();
     await apply();
     await card("Side plate would break in Onshape").waitFor();

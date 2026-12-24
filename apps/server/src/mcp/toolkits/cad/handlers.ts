@@ -170,7 +170,10 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
       );
     if (!studio.variables.some((one) => one.name === name))
       return yield* invalid(
-        `Variable Studio "${studio.name}" has no #${name}. It has ${firstFew(studio.variables.map((one) => `#${one.name}`), MAX_NAMED)}. Find one with the search of cad_read. New ones can only be made in Onshape. Nothing was saved.`,
+        `Variable Studio "${studio.name}" has no #${name}. It has ${firstFew(
+          studio.variables.map((one) => `#${one.name}`),
+          MAX_NAMED,
+        )}. Find one with the search of cad_read. New ones can only be made in Onshape. Nothing was saved.`,
       );
     if (expression.trim() === "")
       return yield* invalid(`#${name} needs an expression. Nothing was saved.`);

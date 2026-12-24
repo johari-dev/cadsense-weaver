@@ -149,11 +149,10 @@ const runTurn = async (threadId, turnId, prompt) => {
             : { action: "set_variable", table, name, expression: value },
         ],
       });
-      if (table) await say(changes.join("\n"));
       const { problems } = await use("cad_check", {});
       await say(
         problems.length === 0
-          ? `I set #${name} to ${value} in the draft. Click Apply to rebuild it in Onshape.`
+          ? `I set #${name} to ${value} in the draft. ${table ? `${changes[0]}. ` : ""}Click Apply to rebuild it in Onshape.`
           : `The check found: ${JSON.stringify(problems)}`,
       );
     } else if (part) {
