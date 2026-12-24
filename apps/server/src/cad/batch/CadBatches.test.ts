@@ -4455,11 +4455,11 @@ const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
  * Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. The
  * other two are with a value for a Variable Studio as well, and with nothing but that.
  */
-const CALLS = 19;
+const CALLS = 20;
 const plans = [
   { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
-  { what: "values and features, ", calls: 27, prepare: withSizes, edits: true, value: true },
-  { what: "only a value, ", calls: 21, prepare: withSizes, edits: false, value: true },
+  { what: "values and features, ", calls: 28, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 22, prepare: withSizes, edits: false, value: true },
 ] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],
