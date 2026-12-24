@@ -181,12 +181,16 @@ const openCadPanel = async () => {
   await running.page.getByRole("button", { name: /^CAD/ }).click();
 };
 /**
- * The panel can come a moment after its thread, and a click before that would close it again. A crash can
- * also lose that it was open, because that is only a convenience. The button knows at once.
+ * For after a crash, which can lose what the app wrote last: the panel may be closed, open on the choice of
+ * what to show, or there. It can come a moment after its thread, and a click before that would close it
+ * again, so this asks the button, which knows at once.
  */
 const bringBackCadPanel = async () => {
   const toggle = running.page.getByRole("button", { name: "Toggle right panel" });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await openCadPanel();
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  const choice = running.page.getByLabel("Open a surface").getByRole("button", { name: /^CAD/ });
+  await panel().or(choice).first().waitFor();
+  if (await choice.isVisible()) await choice.click();
   await panel().waitFor();
 };
 /** What a chapter that ended early may have left in a document it shares. */
@@ -512,7 +516,7 @@ chapter("A window of its own", async () => {
   await step("Closing it gives the panel back to the main window", async (page) => {
     await own!.close();
     await showThread("Popped out");
-    await bringBackCadPanel();
+    // Nothing crashed, so the panel is there without another click.
     await panel().getByText("14 features").waitFor();
     await pickBore(page);
     await untilShows(page, "live");
