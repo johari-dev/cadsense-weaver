@@ -293,6 +293,13 @@ const hasStepsLeft = (saved: SavedBatch) =>
   saved.start !== null && saved.landedSteps < stepsOf(saved, saved.start).steps.length;
 
 /**
+ * Whether the branch has changed since the first look at it, although this Part Studio is as it was sent. So
+ * someone has worked in another tab, and a merge would bring that along.
+ */
+const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
+  firstSeen !== undefined && firstSeen !== now;
+
+/**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
  * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
  * anything there since, in any tab. The check has only seen this Part Studio.
@@ -1162,9 +1169,7 @@ const make = Effect.gen(function* () {
     // Settled first: whatever turns out not to be lost has to be stored as it was sent.
     const stillLost = yield* findLost(job, start, now.features);
     yield* verifyBranch(job, start, now, stillLost);
-    // This Part Studio is as sent, so someone has worked in another tab since. A merge would bring that along.
-    if (microversionId !== (saved.firstSeen ?? microversionId))
-      return yield* stopped("branch-changed");
+    if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
 
@@ -1247,9 +1252,10 @@ const make = Effect.gen(function* () {
 
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
-    if (hasStepsLeft(job.saved) && !(yield* canGoOn(job, wait))) {
-      yield* job.set(startedOver(job.saved));
-    }
+    if (hasStepsLeft(job.saved)) {
+      if (!(yield* canGoOn(job, wait))) yield* job.set(startedOver(job.saved));
+      // The last move of the bar may be on its way still.
+    } else if (job.saved.movedRollbackBar) yield* Effect.sleep(wait);
     if (job.saved.lostAt !== undefined) {
       const { lostAt: _, ...settled } = job.saved;
       yield* job.set(settled);
@@ -1280,9 +1286,20 @@ const make = Effect.gen(function* () {
       if (read.now.isRolledToEnd) return yield* checkBranch(job, branchId, start, read);
       yield* verifyBranch(job, start, read.now, lostIn(job.saved, start, read.now.features));
       if (!job.saved.movedRollbackBar) return yield* stopped("rolled-back");
+      if (hasOtherWork(job.saved, read.microversionId)) return yield* stopped("branch-changed");
+      // Before the move, because its answer may get lost, and then its version would look like someone's.
+      const { firstSeen, ...unseen } = job.saved;
+      yield* job.set(unseen);
       const { version } = yield* job.onshape
         .moveRollbackBar(branchId, read.now.features.length)
-        .pipe(rejected("check"));
+        .pipe(
+          Effect.tapError((error) =>
+            mayHaveLanded(error) || firstSeen === undefined
+              ? Effect.void
+              : job.set({ ...job.saved, firstSeen }),
+          ),
+          rejected("check"),
+        );
       // Someone may have worked in another tab while nothing went on, and this version would hide it.
       const isAsLeft = read.microversionId === job.saved.versionAfter;
       yield* job.record(job.saved.landedSteps, isAsLeft ? version : null, { _tag: "bar-moved" });

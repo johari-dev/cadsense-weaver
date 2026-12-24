@@ -3135,6 +3135,67 @@ for (const [title, isTouched, isQuiet] of [
   );
 }
 
+/** Every step is on the branch, and only the bar still has to go back to its end. */
+const refuseLastMove = Effect.fn("refuseLastMove")(function* (world: World) {
+  const { onshape } = world;
+  world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+  let moves = 0;
+  onshape.interfere({
+    on: (call) => isBarMove(call) && ++moves === 2,
+    fail: new OnshapeBlockedError({ reason: "limited" }),
+  });
+  yield* world.apply;
+  assert.strictEqual((yield* world.settled).state._tag, "failed");
+});
+
+scenario("U1 GO the check moves the bar back, and the answer is lost", (world) =>
+  Effect.gen(function* () {
+    yield* refuseLastMove(world);
+    world.onshape.interfere({ on: isBarMove, lose: "answer" });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+scenario("M4 the check cannot move the bar back, and someone works in another tab", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* refuseLastMove(world);
+    onshape.interfere({ on: isBarMove, fail: new OnshapeBlockedError({ reason: "limited" }) });
+    // Refused before it is sent, so the look before it is the last thing Weaver did.
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "failed");
+    yield* workInAnotherTab(onshape);
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "branch-changed" },
+    });
+  }),
+);
+
+scenario("GO the last move of the bar gets lost and arrives while the user tries again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+    let moves = 0;
+    onshape.interfere({ on: (call) => isBarMove(call) && ++moves === 2, lose: "request" });
+    yield* Effect.gen(function* () {
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      const request = onshape.calls.findLast(isBarMove)!;
+      yield* world.applyAtOnce;
+      yield* TestClock.adjust("29 seconds");
+      onshape.arriveLate(request);
+      yield* TestClock.adjust("1 second");
+    }).pipe(Effect.provide(TestClock.layer()));
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+  }),
+);
+
 for (const isTouched of [false, true]) {
   scenario(
     `M4 the check runs into a limit${isTouched ? ", and someone works in another tab until the user goes on" : ""}`,

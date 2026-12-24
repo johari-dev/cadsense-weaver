@@ -189,7 +189,10 @@ export const CadBatchFailure = Schema.Union([
       /** An edited feature has a pick that names nothing, and Onshape has none to match it. */
       "pick-missing",
     ]),
-    /** For `unexpected-result` and `branch-changed`, unless only the rollback bar is off. */
+    /**
+     * For `unexpected-result` and `branch-changed`, unless only the rollback bar is off or the change is in
+     * another tab.
+     */
     mismatch: Schema.optionalKey(CadMismatch),
   }),
 ]);
