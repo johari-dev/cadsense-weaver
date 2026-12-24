@@ -359,8 +359,7 @@ const make = Effect.gen(function* () {
       if (geometry !== null) {
         yield* models.save({
           threadId,
-          source: { _tag: "synced" },
-          elementId: studio.elementId,
+          source: { _tag: "synced", base: { elementId: studio.elementId, microversionId } },
           microversionId,
           ...geometry,
           faceFeatureIds: faceFeatureIds ?? new Map(),
@@ -486,8 +485,9 @@ const make = Effect.gen(function* () {
       yield* requireMain(current, expectedMicroversionId);
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
-      const { isOfBase } = yield* models.shapesOf(threadId, opened.manifest.source);
-      if (current !== microversionId || idsMissing || isOfOlderApp || !isOfBase)
+      const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
+      const hasShape = synced === "same";
+      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape)
         return yield* replaceCopy({
           threadId,
           studio,
@@ -496,7 +496,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
-          ...(isOfBase && { shapeKnownAt: microversionId }),
+          ...(hasShape && { shapeKnownAt: microversionId }),
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
@@ -574,7 +574,14 @@ const make = Effect.gen(function* () {
   });
 
   const readStatus = Effect.fn("CadMirror.readStatus")(function* (threadId: ThreadId) {
-    const copy = yield* copyLock.withLock(threadId, open(threadId));
+    // Together, because an import stores the shape before the copy.
+    const [copy, shapeKnown] = yield* Effect.gen(function* () {
+      const opened = yield* open(threadId);
+      const source = opened?.manifest?.source;
+      if (source === undefined) return [opened, true] as const;
+      const { synced } = yield* models.shapesOf(threadId, source);
+      return [opened, synced !== "other"] as const;
+    }).pipe((read) => copyLock.withLock(threadId, read));
     return {
       copy: copy && {
         onshape: copy.manifest && {
@@ -586,6 +593,7 @@ const make = Effect.gen(function* () {
         operationCount: operationsOf(copy).length,
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
+        shapeKnown,
       },
       syncing: syncing.has(threadId),
     } satisfies CadLocalCopyStatus;

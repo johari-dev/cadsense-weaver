@@ -131,7 +131,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
               ),
           }),
           Layer.succeed(CadModels.CadModels)({
-            read: ({ threadId: of, source, base }) => {
+            read: ({ threadId: of, source }) => {
               const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
               // As in `CadModels`, only the last shape is there.
               if (source._tag === "local")
@@ -146,7 +146,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
               if (source._tag === "milestone") return noModel;
               const version = source._tag === "synced" ? world.synced : world.branch;
               return version === null ||
-                (source._tag === "synced" && version !== base?.microversionId)
+                (source._tag === "synced" && version !== source.base?.microversionId)
                 ? noModel
                 : Effect.succeed({ ...file(`${of} ${source._tag}`, version), source });
             },

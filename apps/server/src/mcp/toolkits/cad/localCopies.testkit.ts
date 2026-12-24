@@ -84,7 +84,7 @@ export const importParts = Effect.fn("importParts")(function* (
           shapesOf: () =>
             Effect.succeed({
               onshapePath: null,
-              isOfBase: true,
+              synced: "same",
               localRevision: null,
               milestoneId: null,
             }),

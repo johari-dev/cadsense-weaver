@@ -97,7 +97,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
   const refused = refusedEdits(draft);
 
   const readShape = (shape: CadModelSource) =>
-    models.read({ threadId, source: shape, base: source }).pipe(
+    models.read({ threadId, source: shape }).pipe(
       Effect.catchTags({
         CadRequestError: (error) =>
           error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
@@ -125,7 +125,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     }
   }
 
-  const synced = yield* readShape({ _tag: "synced" });
+  const synced = yield* readShape({ _tag: "synced", base: source });
   // A Part Studio without parts has no model.
   if (synced === null) return null;
   return {

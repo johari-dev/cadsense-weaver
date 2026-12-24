@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  type CadModelBase,
   CadRequestError,
   CadTargetNotEmptyError,
   type OnshapeCall,
@@ -194,14 +195,14 @@ const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
   /** What the synced model is of, as `CadModels` keeps it. */
-  const stored: { base: CadModels.ModelBase | null } = { base: null };
+  const stored: { base: CadModelBase | null } = { base: null };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
-    source: { _tag: "synced" } as const,
+    source: { _tag: "synced", base: null } as const,
     microversionId,
     relativeUrl: "/model",
     byteLength: 1,
@@ -216,7 +217,7 @@ const makeModels = () => {
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
-          stored.base = { elementId: input.elementId, microversionId: input.microversionId };
+          if (input.source._tag === "synced") stored.base = input.source.base;
           return file(input.microversionId);
         }),
       dropSynced: ({ threadId, base }) =>
@@ -229,9 +230,11 @@ const makeModels = () => {
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
           onshapePath: null,
-          isOfBase:
+          synced:
             stored.base?.elementId === base?.elementId &&
-            stored.base?.microversionId === base?.microversionId,
+            stored.base?.microversionId === base?.microversionId
+              ? ("same" as const)
+              : ("other" as const),
           localRevision: null,
           milestoneId: null,
         })),
@@ -717,9 +720,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(world.models.saves).toEqual([
           {
             threadId,
-            elementId: ELEMENT,
             microversionId: version(1),
-            source: { _tag: "synced" },
+            source: { _tag: "synced", base: { elementId: ELEMENT, microversionId: version(1) } },
             facesGlb: new TextEncoder().encode(`${pin}/gltf FINE`),
             edgesJson: new TextEncoder().encode(`${pin}/tessellatededges FINE`),
             partColors: new Map([["JHD", [1, 2, 3, 255]]]),
@@ -2258,7 +2260,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             elementId: OnshapeElementId.make("f".repeat(24)),
           };
           yield* world.update(1, update(renamed(extrude, "Mine")));
+          const isShapeKnown = world.mirror.status({ threadId }).pipe(
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status).copy?.shapeKnown),
+          );
+          expect(yield* isShapeKnown).toBe(false);
           yield* world.mirror.sync({ threadId });
+          // The panel asks again only because this changes.
+          expect(yield* isShapeKnown).toBe(true);
           expect(world.models.saves).toHaveLength(2);
           expect(source).toMatchObject(world.models.stored.base!);
           expect(names((yield* world.draft).workingFeatures)).toContain("Mine");

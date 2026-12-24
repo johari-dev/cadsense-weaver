@@ -330,7 +330,7 @@ it("shows the panel itself around the model, live or still, also after the theme
     <CadModelView
       threadRef={scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("cad-second"))}
       visible
-      source={{ _tag: "synced" }}
+      source={{ _tag: "synced", base: null }}
       revision={SYNCED}
     >
       {() => null}

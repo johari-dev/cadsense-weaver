@@ -66,7 +66,7 @@ type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText" | "o
 
 type OnshapeShape = Pick<
   Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
-  "onshapePath" | "isOfBase"
+  "onshapePath" | "synced"
 >;
 
 /** What a draft was made from. What was found for one request says nothing about any other. */
@@ -317,8 +317,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (modelId === null) yield* models.dropLocal(threadId, of._tag);
     else {
       const source = { ...of, modelId };
-      const comparedWith = onshape?.path ?? null;
-      isTrusted = yield* models.saveLocal({ threadId, source, modelPath, comparedWith });
+      isTrusted = yield* models.saveLocal({
+        threadId,
+        source,
+        modelPath,
+        base: draft.manifest?.source ?? null,
+        comparedWith: onshape?.path ?? null,
+      });
       // Two parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isInHistory(threadId, revision))) {
         yield* models.dropLocal(threadId, "local");
@@ -344,7 +349,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
     { baseFeatures: features, manifest }: CadDraft,
-    { onshapePath, isOfBase }: OnshapeShape,
+    { onshapePath, synced }: OnshapeShape,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
     const wordless = wordlessReferences(features);
     const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
@@ -355,7 +360,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
       sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
       // Without features there is nothing that could come out differently.
-      onshape: isOfBase || features.length === 0 ? { path: onshapePath } : null,
+      onshape: synced !== "other" || features.length === 0 ? { path: onshapePath } : null,
     };
   });
 

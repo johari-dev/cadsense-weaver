@@ -31,11 +31,11 @@ import { syntheticGlb, syntheticTessellation } from "../syntheticTessellation.ts
 import { writeModelFile } from "../writeModelFile.ts";
 import { addCopies, robotBodies } from "./syntheticRobot.ts";
 
-const synced = { _tag: "synced" } as const;
 const base = {
   elementId: OnshapeElementId.make("89abcdef0123456789abcdef"),
   microversionId: OnshapeMicroversionId.make("0123456789abcdef01234567"),
 };
+const synced = { _tag: "synced", base } as const;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** Saves a small part through the app, and puts a robot-sized file where a save would. */
@@ -60,7 +60,7 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
     const file = yield* models.save({
       threadId: ThreadId.make(id),
       source: synced,
-      ...base,
+      microversionId: base.microversionId,
       facesGlb,
       edgesJson,
       partColors: new Map(),
@@ -120,7 +120,7 @@ const layerRoutes = (pageFolder: string) =>
       Effect.gen(function* () {
         const { id = "" } = yield* HttpRouter.params;
         const models = yield* CadModels.CadModels;
-        const file = yield* models.read({ threadId: ThreadId.make(id), source: synced, base });
+        const file = yield* models.read({ threadId: ThreadId.make(id), source: synced });
         return HttpServerResponse.jsonUnsafe(file);
       }),
     ),

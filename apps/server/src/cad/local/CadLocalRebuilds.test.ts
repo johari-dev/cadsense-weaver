@@ -138,8 +138,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
   let onshape: string | null | undefined = puppet ? null : undefined;
-  /** False while the stored shape is of another Part Studio than the copy. */
-  let isOfBase = true;
+  let synced: CadModels.SyncedMatch = "same";
   let text: { readonly path: string; readonly content: string } | null = null;
   const stateDir = path.join(folder, "state");
   if (brokenState) {
@@ -178,7 +177,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             ).pipe(
               Effect.map((onshapePath) => ({
                 onshapePath,
-                isOfBase,
+                synced,
                 localRevision: saved.get(threadId)?.revision ?? null,
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
@@ -268,8 +267,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     onshapeHasNone: () => {
       onshape = null;
     },
+    /** Whether the stored shape is of another Part Studio than the copy. */
     onshapeIsOfAnother: (isOther: boolean) => {
-      isOfBase = !isOther;
+      synced = isOther ? "other" : "same";
     },
     /** Runs after each model is stored. */
     afterSave: (effect: Effect.Effect<void>) => {

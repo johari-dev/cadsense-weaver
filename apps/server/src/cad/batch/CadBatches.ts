@@ -1173,7 +1173,6 @@ const make = Effect.gen(function* () {
         .save({
           threadId: job.threadId,
           source: { _tag: "batch", batchId: batch.batchId },
-          elementId: batch.plan.source.elementId,
           microversionId,
           ...geometry,
           faceFeatureIds: faceMakers ?? new Map(),

@@ -123,6 +123,8 @@ async function openPanel(
     files.set(name, { relativeUrl, byteLength: block.size });
   }
   const asked: Array<CadModelSource> = [];
+  /** While it is off, the server has no shape from Onshape, as after an import that failed. */
+  const synced = { isThere: true };
   /** Shapes on this computer that another rebuild has replaced. */
   const replaced = new Set<string>();
   stack.use(
@@ -130,6 +132,9 @@ async function openPanel(
       asked.push(source);
       if (threadId === stuckThread.id) return Effect.never;
       if ("modelId" in source && replaced.has(source.modelId)) {
+        return Effect.fail(new CadRequestError({ reason: "no-model" }));
+      }
+      if (source._tag === "synced" && !synced.isThere) {
         return Effect.fail(new CadRequestError({ reason: "no-model" }));
       }
       // As the server does, it keeps the shape of the last milestone that was rebuilt.
@@ -172,6 +177,7 @@ async function openPanel(
     cad,
     asked,
     replaced,
+    synced,
     panel,
     /** The color of the model on screen, once it can be turned. */
     model: () =>
@@ -1087,6 +1093,18 @@ it("has a milestone built again when another window took its place", async () =>
     other,
     "milestone-2",
   ]);
+});
+
+it("Y3 asks for Onshape's shape again once a sync has brought it back", async () => {
+  await using app = await openPanel({ draft: draftOf([], 2) });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  app.synced.isThere = false;
+  await act(() => app.cad.set({ shapeKnown: false }));
+  await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
+  // The version is the same, so nothing else tells the panel.
+  app.synced.isThere = true;
+  await act(() => app.cad.set({ shapeKnown: true }));
+  await expect.poll(app.model, SLOW).toBe("synced");
 });
 
 it("never puts a milestone's shape beside what is known of another rebuild of it", async () => {

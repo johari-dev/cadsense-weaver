@@ -411,7 +411,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         shapesOf: () =>
           Effect.succeed({
             onshapePath: null,
-            isOfBase: true,
+            synced: "same",
             localRevision: null,
             milestoneId: null,
           }),

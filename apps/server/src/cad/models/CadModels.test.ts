@@ -8,6 +8,7 @@ import {
   type CadLocalError,
   CadModelHeader,
   CadRequestError,
+  type CadModelBase,
   type CadModelSource,
   OnshapeFeatureId,
   OnshapeElementId,
@@ -314,8 +315,10 @@ const plate: SyntheticPart = {
 
 const thread = (name: string) => ThreadId.make(name);
 const microversionId = OnshapeMicroversionId.make("0123456789abcdef01234567");
-const elementId = OnshapeElementId.make("89abcdef0123456789abcdef");
-const base = { elementId, microversionId };
+const base = { elementId: OnshapeElementId.make("89abcdef0123456789abcdef"), microversionId };
+const syncedOf = (of: CadModelBase | null) =>
+  ({ _tag: "synced", base: of }) satisfies CadModelSource;
+const synced: CadModelSource = syncedOf(base);
 
 const layerTest = CadModels.layer.pipe(
   Layer.provideMerge(AssetSigner.layer),
@@ -346,21 +349,18 @@ const download = Effect.fn("test.download")(function* (relativeUrl: string, init
   return { response, bytes: yield* Effect.promise(() => response.arrayBuffer()) };
 });
 
-const synced: CadModelSource = { _tag: "synced" };
 const batch = (id: string) => ({ _tag: "batch", batchId: CadBatchId.make(id) }) as const;
 
 type SaveInput = Parameters<CadModels.CadModels["Service"]["save"]>[0];
 const save = Effect.fn("test.save")(function* (
   name: string,
   { facesGlb, edgesJson }: Pick<SaveInput, "facesGlb" | "edgesJson">,
-  more?: Partial<
-    Pick<SaveInput, "source" | "elementId" | "partColors" | "solidParts" | "faceFeatureIds">
-  >,
+  more?: Partial<Pick<SaveInput, "source" | "partColors" | "solidParts" | "faceFeatureIds">>,
 ) {
   const models = yield* CadModels.CadModels;
   const saved = yield* models.save({
     threadId: thread(name),
-    ...base,
+    microversionId,
     facesGlb,
     edgesJson,
     source: synced,
@@ -377,13 +377,9 @@ const saveRecorded = Effect.fn("test.saveRecorded")(function* (
 ) {
   return yield* save(name, { facesGlb: yield* recordedGlb, edgesJson: recordedEdgesJson }, more);
 });
-const read = Effect.fn("test.read")(function* (
-  name: string,
-  source = synced,
-  of: CadModels.ModelBase | null = base,
-) {
+const read = Effect.fn("test.read")(function* (name: string, source = synced) {
   const models = yield* CadModels.CadModels;
-  return yield* models.read({ threadId: thread(name), source, base: of });
+  return yield* models.read({ threadId: thread(name), source });
 });
 const reasonOf = <A, R>(effect: Effect.Effect<A, CadLocalError, R>) =>
   effect.pipe(
@@ -538,7 +534,7 @@ it.layer(layerTest)("CadModels", (it) => {
       for (const [name, facesGlb] of Object.entries(files)) {
         const input = {
           threadId: thread("no parts"),
-          ...base,
+          microversionId,
           facesGlb,
           edgesJson,
           partColors: new Map(),
@@ -613,8 +609,8 @@ it.layer(layerTest)("CadModels", (it) => {
       Effect.gen(function* () {
         const models = yield* CadModels.CadModels;
         const threadId = thread("another base");
-        const isOfBase = (of: CadModels.ModelBase | null) =>
-          models.shapesOf(threadId, of).pipe(Effect.map((shapes) => shapes.isOfBase));
+        const matchOf = (of: CadModelBase | null) =>
+          models.shapesOf(threadId, of).pipe(Effect.map((shapes) => shapes.synced));
         const others = [
           { ...base, elementId: OnshapeElementId.make("f".repeat(24)) },
           { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) },
@@ -622,15 +618,16 @@ it.layer(layerTest)("CadModels", (it) => {
         ];
         const { modelId } = yield* saveRecorded("another base");
         expect((yield* read("another base")).modelId).toBe(modelId);
-        expect(yield* isOfBase(base)).toBe(true);
+        expect(yield* matchOf(base)).toBe("same");
         for (const other of others) {
-          expect(yield* reasonOf(read("another base", synced, other))).toBe("no-model");
-          expect(yield* isOfBase(other)).toBe(false);
+          expect(yield* reasonOf(read("another base", syncedOf(other)))).toBe("no-model");
+          const shapes = yield* models.shapesOf(threadId, other);
+          expect(shapes).toMatchObject({ synced: "other", onshapePath: null });
         }
         // A part that was to be started here, and the copy is still the one before.
         yield* models.dropSynced({ threadId, base: null });
-        expect(yield* isOfBase(null)).toBe(true);
-        expect(yield* isOfBase(base)).toBe(false);
+        expect(yield* matchOf(null)).toBe("same");
+        expect(yield* matchOf(base)).toBe("other");
       }),
   );
 
@@ -647,8 +644,12 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(syncedBase).toEqual(base);
       yield* fs.writeFileString(file, JSON.stringify(older));
       expect((yield* read("before")).modelId).toBe(modelId);
+      // Nothing speaks against it, but a sync has to replace it.
+      expect((yield* (yield* CadModels.CadModels).shapesOf(thread("before"), base)).synced).toBe(
+        "not-noted",
+      );
       const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
-      expect(yield* reasonOf(read("before", synced, later))).toBe("no-model");
+      expect(yield* reasonOf(read("before", syncedOf(later)))).toBe("no-model");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -668,7 +669,7 @@ it.layer(layerTest)("CadModels", (it) => {
       ) {
         const modelPath = yield* fs.makeTempFileScoped();
         yield* fs.writeFileString(modelPath, "shape");
-        const input = { threadId, source: of, modelPath, comparedWith };
+        const input = { threadId, source: of, modelPath, base, comparedWith };
         return yield* models.saveLocal(input);
       });
       expect(yield* saveLocal(null)).toBe(true);
@@ -706,7 +707,7 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect(yield* models.shapesOf(threadId, base)).toEqual({
         onshapePath: null,
-        isOfBase: true,
+        synced: "same",
         localRevision: null,
         milestoneId: null,
       });

@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatchId } from "./cadBatch.ts";
 import { CadMilestoneId } from "./cadMilestone.ts";
-import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
+import { OnshapeElementId, OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
 const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 const Bounds = Schema.Struct({ min: Vector3, max: Vector3 });
@@ -96,7 +96,18 @@ export const CadModelHeader = Schema.Struct({
 });
 export type CadModelHeader = typeof CadModelHeader.Type;
 
-const SyncedSource = Schema.TaggedStruct("synced", {});
+/**
+ * What a thread's copy was read from. The copy and Onshape's shape of it are stored one after the other,
+ * and a crash or a full disk between them leaves two that do not belong together.
+ */
+export const CadModelBase = Schema.Struct({
+  elementId: OnshapeElementId,
+  microversionId: OnshapeMicroversionId,
+});
+export type CadModelBase = typeof CadModelBase.Type;
+
+/** Whoever asks says which copy they have, null for a part that was started here, and gets no other's. */
+const SyncedSource = Schema.TaggedStruct("synced", { base: Schema.NullOr(CadModelBase) });
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const modelId = TrimmedNonEmptyString;
 const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt, modelId });
