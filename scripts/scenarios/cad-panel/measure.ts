@@ -6,7 +6,7 @@
  * and thread switches from the press on the sidebar row to a frame with the right model. The same
  * without the panel is the baseline. Run it with nothing else busy.
  *
- *   xvfb-run -a node scripts/scenarios/cad-panel/measure.ts [--out=<folder>] [--only="no CAD panel"|Small|Robot]
+ *   xvfb-run -a node scripts/scenarios/cad-panel/measure.ts [--out=<folder>] [--only="no CAD panel"|Small|Robot|Assembly]
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -29,7 +29,8 @@ import * as Onshape from "./onshape.ts";
 const { values: options } = NodeUtil.parseArgs({
   options: { out: { type: "string" }, only: { type: "string" } },
 });
-const SUBJECTS = ["no CAD panel", "Small", "Robot"];
+/** `Robot` is one Part Studio with very many faces, `Assembly` very many parts from a few Part Studios. */
+const SUBJECTS = ["no CAD panel", "Small", "Robot", "Assembly"];
 if (options.only !== undefined && !SUBJECTS.includes(options.only)) {
   throw new Error(`--only is one of ${SUBJECTS.join(", ")}.`);
 }
@@ -45,7 +46,7 @@ const port = await new Promise<number>((resolve) => {
     server.close(() => resolve(address.port));
   });
 });
-const onshape = await Onshape.start({ folder, port });
+const onshape = await Onshape.start({ folder, port, bolts: 573 });
 onshape.sitDown("ada");
 const home = prepareHome(folder);
 const { page, kill } = await launch({
@@ -190,12 +191,15 @@ try {
     return String(context.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
   });
 
-  const titles = ["Plain one", "Plain two", "Small one", "Small two", "Robot one", "Robot two"];
+  const titles = [
+    ...["Plain one", "Plain two", "Small one", "Small two", "Robot one", "Robot two"],
+    ...["Assembly one", "Assembly two"],
+  ];
   const links = new Map<string, string>();
   for (const title of titles) links.set(title, await startThread(page, id, title));
   const threadIdOf = (title: string) =>
     ThreadId.make(decodeURIComponent(links.get(title)!.split("/").at(-1)!));
-  const withModel = titles.slice(2);
+  const withModel = titles.slice(2, 6);
   for (const title of withModel) {
     await page.evaluate((link) => void (location.hash = link), links.get(title)!);
     await page.getByLabel(`Message ${title}`).waitFor();
@@ -263,6 +267,33 @@ try {
     await reload();
     await record(`${title.split(" ")[0]}: opened before a restart`, title);
   }
+  if (isWanted("Assembly")) {
+    results.assemblyParts = onshape.robot.partCount;
+    const opened: Record<string, unknown> = {};
+    // The second one finds every shape on this computer.
+    for (const title of ["Assembly one", "Assembly two"]) {
+      await page.evaluate((link) => void (location.hash = link), links.get(title)!);
+      await page.getByLabel(`Message ${title}`).waitFor();
+      await page.getByRole("button", { name: "Toggle right panel" }).click();
+      await page.getByRole("button", { name: /^CAD/ }).click();
+      await page.getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+      const start = performance.now();
+      await page.getByRole("button", { name: "Open", exact: true }).click();
+      await page.getByRole("region", { name: "Parts", exact: true }).waitFor();
+      const list = performance.now() - start;
+      await page.getByText("Mates are not checked").waitFor();
+      opened[title] = { list, whole: performance.now() - start };
+      console.log(title, JSON.stringify(opened[title]));
+      await wait(1_000);
+    }
+    results.opened = opened;
+    await switchTo(page, "Plain one", false);
+    await reload();
+    for (let run = 0; run < 7; run += 1) {
+      const name = run === 0 ? "opened before a restart" : "opened before";
+      await record(`Assembly: ${name}`, `Assembly ${run % 2 === 0 ? "one" : "two"}`);
+    }
+  }
   results.switches = switches;
 
   const streaming: Record<string, unknown> = {};
@@ -272,6 +303,8 @@ try {
     ["Small, being turned", "Small one", true],
     ["Robot, resting", "Robot one", false],
     ["Robot, being turned", "Robot one", true],
+    ["Assembly, resting", "Assembly one", false],
+    ["Assembly, being turned", "Assembly one", true],
   ] as const) {
     if (!isWanted(name)) continue;
     if (!(await page.getByLabel(`Message ${title}`).isVisible())) {
