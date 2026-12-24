@@ -43,73 +43,80 @@ export const millimetersIn = (text: string) => {
 
 interface Moving {
   readonly id: string;
-  /** Where its middle was when the user picked it, from which the number counts. */
+  /** Where its middle was when the user picked it, from which the numbers count. */
   readonly from: Vec3;
   readonly direction: Direction;
-  /** Where it is while the user drags it, and until the server has it there. */
-  readonly place: CadPlace | null;
+  /** Where the user holds it, which is not saved yet. */
+  readonly dragged: CadPlace | null;
+  /** Where the last edit puts it, until the server has answered. */
+  readonly saving: CadPlace | null;
 }
 
-/**
- * One picked new part that the user can move. `own` is how it lies in its shape's file, which has every part
- * around its middle.
- */
+/** Where the middle of a part is. `own` is how it lies in its shape's file, which has it around its middle. */
+const middleAt = (place: CadPlace, own: ReadonlyArray<number>): Vec3 => {
+  const [x, y, z] = [own[12]!, own[13]!, own[14]!];
+  const along = (row: number) =>
+    place[row]! * x + place[4 + row]! * y + place[8 + row]! * z + place[12 + row]!;
+  return [along(0), along(1), along(2)];
+};
+
+/** One picked new part that the user can move. Every edit is refused if somebody else has moved it meanwhile. */
 export function useMovePart(
-  newParts: Pick<NewParts, "edit">,
+  newParts: Pick<NewParts, "move">,
   picked: { readonly part: NewParts["parts"][number]; readonly own: ReadonlyArray<number> } | null,
 ) {
   const [moving, setMoving] = useState<Moving | null>(null);
-  /** Counts the moves, because only the last one may let go of the place. */
+  /** Counts the edits, because only the last one may let go of its place. */
   const last = useRef(0);
-  const middleAt = (place: CadPlace, own: ReadonlyArray<number>): Vec3 => {
-    const [x, y, z] = [own[12]!, own[13]!, own[14]!];
-    const [px, py, pz] = [0, 1, 2].map(
-      (row) => place[row]! * x + place[4 + row]! * y + place[8 + row]! * z + place[12 + row]!,
-    ) as [number, number, number];
-    return [px, py, pz];
-  };
   const id = picked?.part.placedId ?? null;
   if (id === null && moving !== null) setMoving(null);
   if (picked !== null && moving?.id !== id) {
     const from = middleAt(picked.part.place, picked.own);
-    setMoving({ id: picked.part.placedId, from, direction: 2, place: null });
+    const { placedId } = picked.part;
+    setMoving({ id: placedId, from, direction: 2, dragged: null, saving: null });
   }
   if (picked === null || moving === null || moving.id !== id) return null;
 
   const { part, own } = picked;
   const { direction, from } = moving;
-  const place = moving.place ?? part.place;
-  const middle = middleAt(place, own);
-  const save = (next: CadPlace) => {
+  /** Of this part only, because the user can have picked another one since. */
+  const change = (fields: Partial<Moving>) =>
+    setMoving((now) => (now?.id === id ? { ...now, ...fields } : now));
+  const place = moving.dragged ?? moving.saving ?? part.place;
+  /** `seen` is where the user saw it before. Refused, it goes back to where the list has it, which says why. */
+  const save = (seen: CadPlace, next: CadPlace, along = direction) => {
     const nth = (last.current += 1);
-    setMoving((now) => now && { ...now, place: next });
-    const move = { _tag: "move", placedId: part.placedId, place: next } as const;
-    // Refused, it goes back to where somebody else has put it, and the list says why.
-    void newParts.edit([move]).then(() => {
-      if (nth === last.current) setMoving((now) => now && { ...now, place: null });
+    change({ direction: along, dragged: null, saving: next });
+    void newParts.move(part.placedId, seen, next).then(() => {
+      if (nth === last.current) change({ saving: null });
     });
   };
-  /** How far its middle is from where it was picked, in meters. */
-  const by = (along: Direction) => dot(subtract(middle, from), DIRECTIONS[along]);
+  /** How far the middle of a part at `at` is from where it was picked, in meters. */
+  const byOf = (at: CadPlace, along: Direction) =>
+    dot(subtract(middleAt(at, own), from), DIRECTIONS[along]);
   return {
+    id: part.placedId,
     place,
-    middle,
+    middleOf: (at: CadPlace) => middleAt(at, own),
     direction,
-    by: by(direction),
-    setDirection: (next: Direction) => setMoving({ ...moving, direction: next }),
-    /** So far from where it was picked. */
-    moveTo: (to: number) => save(moved(place, direction, to - by(direction))),
+    by: (along: Direction) => byOf(place, along),
+    setDirection: (next: Direction) => change({ direction: next }),
+    /** So far from where it was picked. `seen` is where it was when the user began to type. */
+    moveTo: (seen: CadPlace, to: number) => {
+      const by = to - byOf(seen, direction);
+      if (Math.abs(by) > 1e-9) save(seen, moved(seen, direction, by));
+    },
     nudge: (along: Direction, step: number) => {
-      if (along !== direction) setMoving({ ...moving, direction: along });
-      save(moved(place, along, step));
+      if (moving.dragged === null) save(place, moved(place, along, step), along);
     },
-    /** While the user drags it. Not saved before `drop`. */
+    /** While the user drags it from `start`. Not saved before `drop`. */
     drag: (along: Direction, start: CadPlace, pulled: number) =>
-      setMoving({ ...moving, direction: along, place: moved(start, along, pulled) }),
-    drop: () => {
-      if (moving.place !== null) save(moving.place);
-    },
-    turn: () => save(turned(place, direction, middle)),
+      change({ direction: along, dragged: moved(start, along, pulled) }),
+    drop: (along: Direction, start: CadPlace, pulled: number) =>
+      pulled === 0 ? change({ dragged: null }) : save(start, moved(start, along, pulled), along),
+    /** Lets go of it where it was before the drag. */
+    cancel: () => change({ dragged: null }),
+    turn: () => save(place, turned(place, direction, middleAt(place, own))),
   };
 }
 export type MovePart = NonNullable<ReturnType<typeof useMovePart>>;

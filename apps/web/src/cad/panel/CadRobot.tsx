@@ -4,7 +4,7 @@ import type {
   CadLocalCopyStatus,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
+import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -165,18 +165,23 @@ function OpenedRobot(props: {
   const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
   const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
   const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
-  const places = placesOf(
-    newParts.parts.map((one) =>
-      one === onlyOne && move !== null ? { ...one, place: move.place } : one,
+  const places = placesOf(newParts.parts, drawn);
+  // Apart from the others, which stay as they are for as long as one is dragged.
+  const held = own && move !== null ? combined(move.place, own) : null;
+  const placeParts = useEffectEvent(() =>
+    viewer?.setPlaces(
+      places.size === 0
+        ? null
+        : move === null || held === null
+          ? places
+          : new Map(places).set(move.id, held),
     ),
-    drawn,
   );
-  const placeParts = useEffectEvent(() => viewer?.setPlaces(places.size === 0 ? null : places));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places])]);
+  }, [viewer, JSON.stringify([...places]), held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
@@ -285,22 +290,16 @@ function OpenedRobot(props: {
           pieces={newPieces}
           picked={pickedNew}
           drawn={drawn}
-          onTakeBack={() =>
-            void newParts.edit(
-              pickedNew.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-            )
-          }
+          onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
-          {move === null ? null : <MoveRow move={move} onDone={() => setSelected([])} />}
+          {move === null ? null : (
+            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
+          )}
         </NewPartCard>
       )}
       <MovedTooLate
         parts={newParts.movedTooLate}
-        onRead={() =>
-          void newParts.edit(
-            newParts.movedTooLate.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-          )
-        }
+        onRead={() => void newParts.takeBack(newParts.movedTooLate)}
       />
       {newParts.broken === null ? null : (
         <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
@@ -349,7 +348,7 @@ function OpenedRobot(props: {
       ) : null}
       {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
       {move !== null && viewer !== null && !measuring ? (
-        <MoveArrows viewer={viewer} move={move} />
+        <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
       {isListOpen ? (
         <CadPartsList
