@@ -1097,3 +1097,33 @@ robotTest("D11 D12 a drawing that nobody waits for is kept, and a lost shape com
     assert.deepEqual((yield* settled(yield* world.start)).robot, shown);
   }),
 );
+
+robotTest(
+  "D13 D16 draws on an empty assembly while it loads, and says when the disk refuses",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, fs, fileOf } = world;
+      onshape.assemblies[ROBOT] = [];
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const extra = yield* extraOf(world, ["new-1"]);
+      const on = onTab(ROBOT);
+      yield* assemblies.drawWith({ threadId, on, extra });
+      assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-1"]);
+      assert.deepEqual(yield* world.drawn, ["new-1"]);
+
+      const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/threads");
+      const two = yield* extraOf(world, ["new-1", "new-2"]);
+      yield* fs.rename(folder, `${folder}-away`);
+      yield* fs.writeFileString(folder, "in the way");
+      yield* assemblies.drawWith({ threadId, on, extra: two });
+      assert.isTrue((yield* settled(assemblies)).isDrawingBroken);
+      yield* fs.remove(folder);
+      yield* fs.rename(`${folder}-away`, folder);
+      // The same again is enough, and there is no new file for it.
+      yield* assemblies.drawWith({ threadId, on, extra: two });
+      const status = yield* settled(assemblies);
+      assert.isFalse(status.isDrawingBroken);
+      assert.deepEqual((yield* settled(yield* world.start)).robot, status.robot);
+    }),
+);

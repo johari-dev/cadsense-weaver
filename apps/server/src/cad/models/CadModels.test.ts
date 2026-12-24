@@ -955,6 +955,8 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* reasonOf(shapes.readAssembly({ threadId }))).toBe("no-model");
       const rail = yield* saveShape("robot", "RAIL");
       expect(yield* saveShape("other robot", "RAIL")).toBe(rail);
+      // Here already, and whoever asked for it has not come to say so.
+      const motor = yield* saveShape("robot", "MOTOR");
 
       const early = yield* shapes.saveAssembly({
         whenSaved,
@@ -969,7 +971,9 @@ it.layer(layerTest)("CadModels", (it) => {
       const names = (file: ArrayBuffer) => open(file).header.parts.map(({ partId }) => partId);
       expect(names((yield* download(first.relativeUrl)).bytes)).toEqual(["Left", "Right"]);
 
-      const motor = yield* saveShape("robot", "MOTOR");
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "BEFORE" }]));
+      expect(yield* modelFiles).toContain(motor);
       const whole = yield* shapes.saveAssembly({
         whenSaved,
         threadId,

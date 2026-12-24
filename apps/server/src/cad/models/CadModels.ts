@@ -687,13 +687,16 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
         const needed = new Set(shapes.flatMap((shape) => shape ?? []));
-        for (const [shape, at] of now.asked) if (at > startedAt) needed.add(shape);
+        // Whoever asked may not have come to say so yet, as long as shapes are missing here.
+        const isWhole = !shapes.includes(null);
+        for (const [shape, at] of now.asked) if (!isWhole || at > startedAt) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
           assembly: { modelId, shapes: [...needed] },
         }));
         now.savedAt = startedAt;
-        for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
+        if (isWhole)
+          for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
         yield* whenSaved(answer);
       }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
