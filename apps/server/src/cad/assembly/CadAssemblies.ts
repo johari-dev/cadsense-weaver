@@ -46,6 +46,8 @@ import { keyOf, readAssembly } from "./readAssembly.ts";
 const SOURCES_AT_ONCE = 3;
 /** For a call that Onshape never answered. Reading is safe to repeat. */
 const REPEATS = { times: 2, schedule: Schedule.spaced("2 seconds") };
+/** Far longer than the store takes to write a thread's record. */
+const MOMENT = { times: 20, schedule: Schedule.spaced("50 millis") };
 
 /**
  * The assembly each thread has open, for looking at. It never changes Onshape, and leaves the thread's open
@@ -407,10 +409,17 @@ const make = Effect.gen(function* () {
 
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
     function* ({ threadId }) {
-      const { saved } = yield* find(threadId);
+      const opened = yield* find(threadId);
       // The store can still have the file of the assembly before this one.
-      if (!saved?.robot) return yield* refuse("no-model");
-      return yield* models.readAssembly({ threadId });
+      if (!opened.saved?.robot) return yield* refuse("no-model");
+      return yield* models.readAssembly({ threadId }).pipe(
+        Effect.filterOrFail(
+          ({ modelId }) => modelId === opened.saved?.robot?.modelId,
+          () => refuse("no-model"),
+        ),
+        // The store has a new one a moment before the status says so.
+        Effect.retry(MOMENT),
+      );
     },
   );
 
