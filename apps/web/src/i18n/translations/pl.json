@@ -4492,14 +4492,14 @@
   "9151bed6f7e799cf": "Zmieniona operacja używa ściany lub krawędzi, której Onshape nie może znaleźć. Wróć do wersji roboczej i wybierz ją ponownie.",
   "52c3161d5c9dd7b2": "Ta wersja nie może tego kontynuować. Wróć do wersji roboczej i zastosuj ponownie.",
   "ef73e1929e61a47a": "Spróbuj ponownie później. Jeśli nadal się nie zmieści, wysyłaj naraz mniej nowych operacji między innymi.",
-  "7cbb2f88e0b56f46": "Ktoś go usunął. Wróć do szkicu i otwórz innego robota.",
+  "7cbb2f88e0b56f46": "Ktoś go usunął. Wróć do wersji roboczej i otwórz innego robota.",
   "59e7f01a3a6f7682": [
     "W Onshape nie ma już części, której kopią jest ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Wróć do szkicu i wycofaj tę kopię."
+    ". Wróć do wersji roboczej i wycofaj tę kopię."
   ],
   "246fdc9b85f28ecd": [
     "W Onshape jest kilka części, które mogą być częścią ",
@@ -4507,14 +4507,14 @@
       "i": 1,
       "v": "v"
     },
-    ", a Weaver nie zgaduje. Wróć do szkicu, wyślij go bez nowych części na robocie i umieść je ponownie po scaleniu."
+    ", a Weaver nie zgaduje. Wróć do wersji roboczej, wyślij ją bez nowych części na robocie i umieść je ponownie po scaleniu."
   ],
   "7fccbe6df34b57e4": [
     {
       "i": 1,
       "v": "v"
     },
-    " jest już w Onshape dokładnie w tym miejscu. Mogło tam trafić przy wcześniejszym wysłaniu. Wróć do szkicu i zsynchronizuj robota."
+    " jest już w Onshape dokładnie w tym miejscu. Mogło tam trafić przy wcześniejszym wysłaniu. Wróć do wersji roboczej i zsynchronizuj robota."
   ],
   "48690f9a3cc87e66": "Najpierw napraw te. To, co się przez nie zepsuło, może wtedy znów zadziałać.",
   "d31e8bf6d3330003": [
