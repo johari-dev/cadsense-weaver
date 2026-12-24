@@ -9,7 +9,12 @@ const decodeHeader = Schema.decodeUnknownEffect(Schema.fromJsonString(CadModelHe
 export const readModelHeader = Effect.fn("cad.readModelHeader")(function* (filePath: string) {
   const fs = yield* FileSystem.FileSystem;
   const file = yield* fs.open(filePath, { flag: "r" });
-  const read = (bytes: number) => file.readAlloc(bytes).pipe(Effect.flatMap(Effect.fromOption));
+  const read = (bytes: number) =>
+    file.readAlloc(bytes).pipe(
+      Effect.flatMap(Effect.fromOption),
+      // Cut off, as by a full disk.
+      Effect.filterOrFail((found) => found.length === bytes),
+    );
   const start = yield* read(8);
   const length = new DataView(start.buffer, start.byteOffset).getUint32(4, true);
   return yield* decodeHeader(new TextDecoder().decode(yield* read(length)));

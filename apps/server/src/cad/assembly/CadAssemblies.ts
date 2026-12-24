@@ -528,8 +528,11 @@ const make = Effect.gen(function* () {
           one.elementId === elementId &&
           one.configuration === configuration,
       );
-      const current = saved?.shapes[now ?? -1]?.modelId;
-      return current ?? (yield* knownShape(threadId, source))?.modelId ?? null;
+      const current = saved?.shapes[now ?? -1];
+      // Known to be without a shape by now, it must not get back the one from before.
+      return current && current.state !== "waiting"
+        ? current.modelId
+        : ((yield* knownShape(threadId, source))?.modelId ?? null);
     },
   );
 

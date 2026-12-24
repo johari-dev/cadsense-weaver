@@ -13,7 +13,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -73,7 +75,7 @@ const plate = (partId = "PART") =>
 
 const makeWorld = Effect.gen(function* () {
   const { mirror, editAsUser, drawAsUser } = yield* importParts(new Map([[threadId, []]]));
-  const onshape = { now: id("1"), length: 0.2, calls: 0 };
+  const onshape = { now: id("1"), length: 0.2, isEmpty: false, calls: 0 };
   const shape = () =>
     syntheticTessellation([
       {
@@ -100,6 +102,7 @@ const makeWorld = Effect.gen(function* () {
       };
     }
     if (path.endsWith("/elements")) return { body: [{ id: ROBOT, name: "Practice robot" }] };
+    if (path.endsWith("/gltf") && onshape.isEmpty) return { status: 400, body: {} };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shape().faces) };
     if (path.endsWith("/tessellatededges"))
       return { bytes: new TextEncoder().encode(JSON.stringify(shape().edges)) };
@@ -130,6 +133,8 @@ const makeWorld = Effect.gen(function* () {
   const placed = Context.get(services, CadPlacedParts.CadPlacedParts);
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
+  /** Holds a drawing that looks for a shape, while it is set. */
+  const gate = { before: (): Effect.Effect<void> => Effect.void };
   yield* assemblies.open({
     threadId,
     url: `https://cad.onshape.com/documents/${DOCUMENT}/w/${WORKSPACE}/e/${ROBOT}`,
@@ -145,6 +150,7 @@ const makeWorld = Effect.gen(function* () {
     onshape,
     assemblies,
     placed,
+    mirror,
     models: Context.get(services, CadModels.CadModels),
     editAsUser,
     drawAsUser,
@@ -153,7 +159,12 @@ const makeWorld = Effect.gen(function* () {
     start: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
       Effect.provide(services),
+      Effect.provideService(CadAssemblies.CadAssemblies, {
+        ...assemblies,
+        shapeOf: (input) => Effect.andThen(Effect.suspend(gate.before), assemblies.shapeOf(input)),
+      }),
     ),
+    gate,
     place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
       const { on, revision } = yield* placed.read({ threadId });
       const at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 1];
@@ -193,7 +204,7 @@ const has =
   ({ placed }: NonNullable<CadAssemblyStatus["robot"]>) =>
     placed.length === ids.length && ids.every((id) => placed.some((one) => one.placedId === id));
 
-live("S1 S2 S6 a part of the draft follows its edits, and comes back with undo", (world) =>
+live("S1 S2 S6 a part of the draft follows its edits, and comes back with its features", (world) =>
   Effect.gen(function* () {
     const { onshape, robotWhen } = world;
     yield* world.drawAsUser(threadId, bracket);
@@ -251,6 +262,15 @@ live("S4 S5 S8 a copy of the robot's own part follows its syncs, and needs no dr
       Stream.runHead,
     );
     expect(Option.getOrThrow(yield* longest)).toBe(300);
+
+    // Its Part Studio makes nothing any more, and the shape from before is still stored here.
+    onshape.now = id("3");
+    onshape.isEmpty = true;
+    yield* world.assemblies.sync({ threadId });
+    yield* world.assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.isLoading === false && !status.robot?.placed.length),
+      Stream.runHead,
+    );
   }),
 );
 
@@ -263,6 +283,60 @@ live("S1 draws once for an agent, with the draft as it is by then", (world) =>
     yield* world.drawAsUser(threadId, bracket);
     yield* drawing.draw({ threadId });
     expect(has(placedId)(yield* world.robotWhen(() => true))).toBe(true);
+  }),
+);
+
+live("S9 a draft without a body has none, whatever Onshape had at the last sync", (world) =>
+  Effect.gen(function* () {
+    yield* world.drawAsUser(threadId, bracket);
+    const placedId = yield* world.place("Brace", brace);
+    const { source } = (yield* world.mirror.readDraft({ threadId })).manifest!;
+    const { faces, edges } = syntheticTessellation([
+      { id: "OLD", size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
+    ]);
+    const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
+    yield* world.models.save({
+      threadId,
+      source: { _tag: "synced", base: source },
+      microversionId: source.microversionId,
+      facesGlb: syntheticGlb(faces),
+      edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
+      partColors: new Map(),
+      solidParts: new Map(),
+      faceFeatureIds: new Map(ofOld.map((face) => [face, [BASE]])),
+    });
+    const drawing = yield* world.start;
+    yield* drawing.draw({ threadId });
+    expect(has(placedId)(yield* world.robotWhen(() => true))).toBe(true);
+    yield* world.editAsUser(
+      threadId,
+      bracket.map((feature) => ({
+        _tag: "update-feature",
+        feature: { ...feature, suppressed: true },
+      })),
+    );
+    yield* drawing.draw({ threadId });
+    expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
+  }),
+);
+
+live("S10 an older drawing never ends after a newer one", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    const placedId = yield* world.place("Plate", plate());
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    world.gate.before = () =>
+      Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)));
+    const older = yield* Effect.forkChild(drawing.draw({ threadId }));
+    yield* Deferred.await(reached);
+    const { on, revision } = yield* world.placed.read({ threadId });
+    const edits = [{ _tag: "take-back", placedId }] as const;
+    yield* world.placed.edit({ threadId, on, revision, edits }, "user");
+    const newer = yield* Effect.forkChild(drawing.draw({ threadId }));
+    yield* Deferred.succeed(released, undefined);
+    yield* Fiber.join(older);
+    yield* Fiber.join(newer);
+    expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
   }),
 );
 

@@ -6,11 +6,13 @@ import type {
   CadThreadInput,
   ThreadId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
@@ -35,7 +37,7 @@ export class CadPlacedDrawing extends Context.Service<
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
-    readonly follow: (input: CadThreadInput) => Stream.Stream<never, CadLocalError>;
+    readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
   }
 >()("t3/cad/assembly/CadPlacedDrawing") {}
 
@@ -50,10 +52,11 @@ const make = Effect.gen(function* () {
   const models = yield* CadModels.CadModels;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const drawing = yield* KeyedLock.make<ThreadId>();
 
   /**
-   * The bodies of the open part. As rebuilt here, also when that is not of the newest edit yet, or as Onshape
-   * had them at the last sync. Null when there is no part, or none with a shape.
+   * The bodies of the open part as rebuilt here, also when that is not of the newest edit yet. As Onshape had
+   * them at the last sync only if this computer could not build it. Null without a part or without a shape.
    */
   const bodiesOf = Effect.fn("CadPlacedDrawing.bodiesOf")(
     function* (threadId: ThreadId, result: CadLocalResult | null) {
@@ -65,7 +68,9 @@ const make = Effect.gen(function* () {
               Effect.map(({ modelId }) => modelId),
               Effect.orElseSucceed(() => null),
             );
-      const modelId = result?.modelId ?? (yield* synced);
+      // Built to the end and without a shape, it has no bodies any more.
+      const isEmpty = result !== null && result.stop === null && result.modelId === null;
+      const modelId = isEmpty ? null : (result?.modelId ?? (yield* synced));
       if (modelId === null) return null;
       const header = yield* readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -81,40 +86,41 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const drawAs = Effect.fn("CadPlacedDrawing.drawAs")(function* (
-    threadId: ThreadId,
-    result: CadLocalResult | null,
-  ) {
-    const { on, parts } = yield* placed.read({ threadId });
-    const draft = parts.some(isOfDraft) ? yield* bodiesOf(threadId, result) : null;
-    const shapes: Array<string> = [];
-    const pieces: Array<CadAssemblyPiece> = [];
-    for (const { placedId, part, name, place } of parts) {
-      const found =
-        part._tag === "known"
-          ? {
-              modelId: yield* assemblies.shapeOf({ threadId, source: part.source }),
-              partId: part.partId,
-            }
-          : {
-              modelId: draft?.modelId ?? null,
-              partId: draft?.bodies.find((body) => sameJson(body.part, part))?.partId,
-            };
-      const { modelId, partId } = found;
-      if (modelId === null || partId === undefined) continue;
-      if (!shapes.includes(modelId)) shapes.push(modelId);
-      pieces.push({
-        path: [placedId],
-        name,
-        kind: "part",
-        state: "shown",
-        isHidden: false,
-        transform: place,
-        shape: { source: shapes.indexOf(modelId), partId },
-      });
-    }
-    yield* assemblies.drawWith({ threadId, on, extra: { pieces, shapes } });
-  });
+  const drawAs = Effect.fn("CadPlacedDrawing.drawAs")(
+    function* (threadId: ThreadId, result: CadLocalResult | null) {
+      const { on, parts } = yield* placed.read({ threadId });
+      const draft = parts.some(isOfDraft) ? yield* bodiesOf(threadId, result) : null;
+      const shapes: Array<string> = [];
+      const pieces: Array<CadAssemblyPiece> = [];
+      for (const { placedId, part, name, place } of parts) {
+        const found =
+          part._tag === "known"
+            ? {
+                modelId: yield* assemblies.shapeOf({ threadId, source: part.source }),
+                partId: part.partId,
+              }
+            : {
+                modelId: draft?.modelId ?? null,
+                partId: draft?.bodies.find((body) => sameJson(body.part, part))?.partId,
+              };
+        const { modelId, partId } = found;
+        if (modelId === null || partId === undefined) continue;
+        if (!shapes.includes(modelId)) shapes.push(modelId);
+        pieces.push({
+          path: [placedId],
+          name,
+          kind: "part",
+          state: "shown",
+          isHidden: false,
+          transform: place,
+          shape: { source: shapes.indexOf(modelId), partId },
+        });
+      }
+      yield* assemblies.drawWith({ threadId, on, extra: { pieces, shapes } });
+    },
+    // The list is read when its turn comes, so an older drawing never ends after a newer one.
+    (effect, threadId) => drawing.withLock(threadId, effect),
+  );
 
   const draw: CadPlacedDrawing["Service"]["draw"] = Effect.fn("CadPlacedDrawing.draw")(function* ({
     threadId,
@@ -125,7 +131,13 @@ const make = Effect.gen(function* () {
   });
 
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
-    const placing = placed.status({ threadId });
+    // A full disk passes, for example. Until then nobody else would try again.
+    const again = <A>(changes: Stream.Stream<A, CadLocalError>) =>
+      changes.pipe(
+        Stream.tapError((error) => Effect.logWarning("Could not follow placed parts.", { error })),
+        Stream.retry(Schedule.spaced("5 seconds")),
+      );
+    const placing = again(placed.status({ threadId }));
     /** Rebuilds the draft only while one of its parts is placed. */
     const results = placing.pipe(
       Stream.map((now) => now?.parts.some(isOfDraft) ?? false),
@@ -137,7 +149,7 @@ const make = Effect.gen(function* () {
       ),
     );
     /** A sync can bring another shape of an own part. */
-    const syncs = assemblies.status({ threadId }).pipe(
+    const syncs = again(assemblies.status({ threadId })).pipe(
       Stream.map((status) => status && [status.revision, status.isLoading]),
       Stream.changesWith(sameJson),
     );
