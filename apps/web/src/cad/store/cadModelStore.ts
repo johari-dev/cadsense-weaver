@@ -10,9 +10,18 @@ import { observeResize } from "../../lib/observeResize";
 import type { CadPictureSource } from "../panel/slots";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
 
+/** One model that a panel asked for. */
+export interface CadModelRequest {
+  readonly source: CadModelSource;
+  readonly revision: string;
+}
+
 export type CadModelState =
-  /** Nothing shown is known to be this model. A model shown before it stays until it is replaced. */
-  | { readonly phase: "loading" }
+  /**
+   * Nothing shown is known to be this model. A model shown before it stays until it is replaced:
+   * `onScreen` is that one, or null when there is none.
+   */
+  | { readonly phase: "loading"; readonly onScreen: CadModelRequest | null }
   /** The picture is this model, and cannot be turned yet. */
   | { readonly phase: "still" }
   | { readonly phase: "live"; readonly viewer: CadViewer }
@@ -211,11 +220,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
   ): OpenCadModel => {
     panels.at(-1)?.pause();
     let attempt = new AbortController();
-    let asked: { readonly source: CadModelSource; readonly revision: string } | null = null;
+    let asked: CadModelRequest | null = null;
     let lostDownloads = 0;
     let still: CadStill | null = null;
     /** What the canvas shows, while it is visible. */
-    let live: { readonly viewer: CadViewer; readonly modelId: string } | null = null;
+    let live: {
+      readonly viewer: CadViewer;
+      readonly modelId: string;
+      /** Null once the viewer has dropped the model to make room for the next one. */
+      readonly request: CadModelRequest | null;
+    } | null = null;
     /** Where the user last looked from, kept because the viewer forgets it with a dropped model. */
     let view: CadCamera | null = null;
     /**
@@ -264,7 +278,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (view) await stills.put(key, modelId, view.camera, view.image);
     };
 
-    const start = async (source: CadModelSource, revision: string, signal: AbortSignal) => {
+    const waitForNext = () => onState({ phase: "loading", onScreen: live?.request ?? null });
+
+    const start = async (request: CadModelRequest, signal: AbortSignal) => {
+      const { source, revision } = request;
       const key = stillKey(thread, source);
       const [file, last] = await Promise.all([
         ask(thread, source, revision, signal),
@@ -280,7 +297,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live === null) {
         const current = hasStill ? last : null;
         if (current !== still) setStill(current);
-        if (current === null) onState({ phase: "loading" });
+        if (current === null) waitForNext();
       }
 
       // Before loading too, because dropping the model that was shown blanks the canvas.
@@ -292,6 +309,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // Loading may have to drop the model on screen to make room.
       if (live) view = viewer.camera() ?? view;
       await models.load(file, (model) => input.download(thread, model, signal), signal);
+      if (live?.request && !models.has(live.modelId)) {
+        live = { ...live, request: null };
+        waitForNext();
+      }
       if (signal.aborted) return;
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;
@@ -307,10 +328,15 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // Not when that left, or the model would show whole until the page has painted without it.
       if (live === null) viewer.setSection(null);
       await viewer.show(file.modelId, from);
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        // Another one was asked for meanwhile, but this one is on the canvas by now.
+        if (live?.viewer !== viewer) return;
+        live = { viewer, modelId: file.modelId, request };
+        return waitForNext();
+      }
       viewer.canvas.style.visibility = "";
       setStill(null);
-      live = { viewer, modelId: file.modelId };
+      live = { viewer, modelId: file.modelId, request };
       view = null;
       lostDownloads = 0;
       drawingSince = Math.min(drawingSince, performance.now());
@@ -327,13 +353,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     /** Shows what the server has already said about this version, and nothing else. */
     const showKnown = () => {
-      if (live !== null || asked === null) return onState({ phase: "loading" });
+      if (live !== null || asked === null) return waitForNext();
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
       const recent = stills.peek(key);
       const isCurrent = isAnswered && recent !== null && answer.modelId === recent.modelId;
-      onState({ phase: isAnswered && answer.modelId === null ? "empty" : "loading" });
+      if (isAnswered && answer.modelId === null) onState({ phase: "empty" });
+      else waitForNext();
       setStill(isCurrent ? recent : null);
     };
     const fail = (error: unknown) => {
@@ -347,7 +374,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const { signal } = (attempt = new AbortController());
       showKnown();
       if (asked === null) return;
-      start(asked.source, asked.revision, signal).catch((error: unknown) => {
+      start(asked, signal).catch((error: unknown) => {
         if (signal.aborted) return;
         lostDownloads += 1;
         if (!isServerLost(error) || lostDownloads >= MAX_LOST_DOWNLOADS) return fail(error);

@@ -4,6 +4,7 @@ import type {
   CadDraft,
   CadDraftVersionSummary,
   CadLocalResult,
+  CadMilestone,
   CadMilestoneId,
   CadModelSource,
   CadUpdateDraftInput,
@@ -25,14 +26,31 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
  */
 export type CadModelPhase = "loading" | "still" | "live" | "empty" | "failed";
 
+/** A shape, and what the panel says about it. */
+export interface CadShapeFacts {
+  readonly source: CadModelSource;
+  /** The rebuild that made this computer's shape. */
+  readonly localResult: CadLocalResult | null;
+  readonly milestone: CadMilestone | null;
+}
+
 export interface CadModelSlotProps {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly source: CadModelSource;
   /** Changes whenever `source` has another model than before. */
   readonly revision: string;
-  /** Everything that floats over the model. `viewer` is there while exactly this model is live. */
-  readonly children: (phase: CadModelPhase, viewer: CadViewer | null) => ReactNode;
+  /** Of `source`. */
+  readonly facts: CadShapeFacts;
+  /**
+   * Everything that floats over the model. `viewer` is there while exactly this model is live.
+   * `onScreen` is what can be seen, which is the model before this one while this one loads.
+   */
+  readonly children: (
+    phase: CadModelPhase,
+    viewer: CadViewer | null,
+    onScreen: CadShapeFacts | null,
+  ) => ReactNode;
 }
 
 export interface CadEditSlotProps {
@@ -74,7 +92,10 @@ export type CadPictureSource =
   | Exclude<CadModelSource, { readonly _tag: "milestone" }>
   | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId };
 
-export type CadPictureSlotProps = Omit<CadModelSlotProps, "source" | "visible" | "children"> & {
+export type CadPictureSlotProps = Omit<
+  CadModelSlotProps,
+  "source" | "visible" | "facts" | "children"
+> & {
   readonly source: CadPictureSource;
   /** Shown while there is no picture at all. */
   readonly fallback?: ReactNode;

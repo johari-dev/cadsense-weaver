@@ -39,6 +39,9 @@ import { CAD_SURFACE_CLASS } from "./surface";
 
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
+/** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
+type Seen = { readonly shape: CadShape; readonly isCurrent: boolean } | null;
+
 const FOLDED_KEY = "t3code:cad-shapes-folded";
 const NAMES_SHOWN = 3;
 const MilestoneIds = Schema.Array(Schema.String);
@@ -69,8 +72,7 @@ export function CadShapeRow(props: {
   readonly isMerging: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
-  /** What is on screen now, which is another one than `shown` while that loads. Null for nothing. */
-  readonly seen: CadShape | null;
+  readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
@@ -436,7 +438,7 @@ function useLocalNews(
   { result }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
-  seen: CadShape | null,
+  seen: Seen,
 ): LocalNews | null {
   const gt = useGT();
   if (copy.operationCount === 0) return null;
@@ -467,8 +469,10 @@ function useLocalNews(
     hasModel || shown === "local"
       ? null
       : copy.onshape === null || shapes.length === 0
-        ? gt`So there is no shape to show.`
-        : shown === "synced" && seen === "synced"
+        ? seen === null
+          ? gt`So there is no shape to show.`
+          : null
+        : shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
