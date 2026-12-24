@@ -2636,6 +2636,14 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       last(move("TRANSLATION_DISTANCE", written("transformDirection", across("true")))),
     ).toMatch(/input "transformDirection": pick 1 finds 2 faces/);
     expect(last(move("TRANSLATION_DISTANCE", written("transformDirection", right)))).toBe("OK");
+    // std would go along two corners of a plane, if it found those as well.
+    const bare = 'qCreatedBy(makeId("Right"))';
+    expect(last(move("TRANSLATION_DISTANCE", written("transformDirection", bare)))).toMatch(
+      /input "transformDirection": pick 1 finds 10 things/,
+    );
+    expect(last(move("TRANSLATION_ENTITY", written("transformLine", bare)))).toMatch(
+      /input "transformLine": pick 1 finds 10 things/,
+    );
     expect(
       last(
         move(
@@ -2811,6 +2819,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     });
     expect(inputs("fillet")).not.toHaveProperty("entities");
     expect(inputs("shell")).toEqual({});
+    expect(inputs("assignVariable")).toHaveProperty("diameterEntity");
   });
 
   it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {

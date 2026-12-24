@@ -58,7 +58,7 @@ export function singlePicksOf(
         const said = annotations
           .map(({ span }) => module.file.text.slice(span.start, span.end))
           .join();
-        if (!/"MaxNumberOfPicks"\s*:\s*1\b/.test(said)) return;
+        if (!/\bMaxNumberOfPicks"?\s*:\s*1\b/.test(said)) return;
         found.set(
           input,
           said.includes("ALLOWS_DIRECTION")

@@ -267,11 +267,11 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     const found = evaluateQuery({ ...env, pick }, query);
     const as = untag(map.getField("replayedAs"));
     if (as !== undefined) {
+      const each = untag(map.getField("replayedEach")) === true;
       // A list in one pick has an order, but only helps where std reads several.
-      const fine =
-        query.getField("savedPick") === true ||
-        (untag(map.getField("replayedEach")) === true && inOrder(env, query));
-      const things = wholes(env.state, found);
+      const fine = query.getField("savedPick") === true || (each && inOrder(env, query));
+      // There std goes through all of a plane's parts, and could move along two of its corners.
+      const things = wholes(env.state, found, !each);
       if (!fine && !alike(env.oc, things, as)) return env.unsupported(tooMany(pick, things));
     }
     env.picked?.(pick, found.length > 0);
@@ -360,12 +360,12 @@ const unlabelled = (pick: FsMap) =>
 
 /**
  * `found` with a plane, point or mate connector taken as one thing, which `qCreatedBy` its feature
- * finds as a body, and its face or point, and its edges.
+ * finds as a body, and its face or point, and its edges. Without `planes`, only what has one corner.
  */
-export function wholes(state: GeometryState, found: readonly Entity[]): Entity[] {
+export function wholes(state: GeometryState, found: readonly Entity[], planes = true): Entity[] {
   const simple = new Map<string, Entity>();
   for (const { id, type, bodyType } of found) {
-    if (type !== "BODY" || (bodyType === "SHEET" && !isPlane(state, id))) continue;
+    if (type !== "BODY" || (bodyType === "SHEET" && !(planes && isPlane(state, id)))) continue;
     if (bodyType === "SOLID" || bodyType === "WIRE") continue;
     const parts = found.filter((part) => part.body === id && part.type !== "BODY");
     const main = parts.find(({ type: of }) => of === "FACE") ?? parts[0];
