@@ -1103,11 +1103,11 @@ const make = Effect.gen(function* () {
       const { before: stop, after } = plan.get(step)!;
       let stopsAt = stop;
       // Before the first write is the time to find out that the moves do not suffice. So the bar is moved
-      // even to where it already is.
+      // even to where it already is, but only once in a run.
       const total = countMoves([...plan.values()]);
       if (!isCounted && total > 0) {
         let movesToCome = total;
-        if (!hasMoved) {
+        if (!hasMoved || (left === null && stop !== null)) {
           left = yield* moveBar(stop ?? bar).pipe(sent);
           hasMoved = true;
           if (stop !== null) movesToCome -= 1;

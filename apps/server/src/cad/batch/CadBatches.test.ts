@@ -4218,6 +4218,25 @@ scenario("RB trying again asks once, also when Onshape does not say how many are
   }),
 );
 
+scenario(
+  "RB going on, only the second answer says that too few moves are left",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addBetween(30));
+      onshape.allowBarMoves(5);
+      yield* world.apply;
+      assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
+      onshape.allowBarMoves(Number.POSITIVE_INFINITY);
+      onshape.interfere({ on: isBarMove, after: Effect.sync(() => onshape.allowBarMoves(1)) });
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.include(describeState(state), '"reason":"too-few-bar-moves"');
+      assert.strictEqual(onshape.calls.filter(isAdd).length, 0);
+    }),
+  longPart,
+);
+
 scenario("RB AP what cannot be sent any more needs no moves of the bar", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
