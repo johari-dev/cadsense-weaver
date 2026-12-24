@@ -284,12 +284,11 @@ function VariableGroup(props: {
       aria-labelledby={headingId}
       className="border-t border-border/60 pt-1.5 pb-1 first:border-t-0"
     >
-      <h3
-        id={headingId}
-        className="flex items-center gap-2 px-2.5 text-xs font-medium [&>svg]:size-3.5"
-      >
+      <h3 className="flex items-center gap-2 px-2.5 text-xs font-medium [&>svg]:size-3.5">
         <Icon aria-hidden className="shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{props.name}</span>
+        <span id={headingId} className="min-w-0 flex-1 truncate">
+          {props.name}
+        </span>
         {props.kind === undefined ? null : (
           <span className="shrink-0 font-normal text-muted-foreground">{props.kind}</span>
         )}

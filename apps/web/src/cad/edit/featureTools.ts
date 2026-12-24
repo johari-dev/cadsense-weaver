@@ -1,9 +1,4 @@
-import {
-  type CadDraft,
-  type CadOperation,
-  type OnshapeFeature,
-  OnshapeFeatureId,
-} from "@t3tools/contracts";
+import { type CadOperation, type OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 
 import { randomUUID } from "~/lib/utils";
 

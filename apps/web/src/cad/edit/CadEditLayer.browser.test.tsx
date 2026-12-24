@@ -2104,7 +2104,7 @@ const row = (name: string, expression: string, type = "LENGTH") => ({
 const sizes = {
   elementId: SIZES,
   name: "Sizes",
-  variables: [row("width", "80 mm"), row("half", "#width / 2"), row("holes", "4", "NUMBER")],
+  variables: [row("span", "80 mm"), row("half", "#span / 2"), row("holes", "4", "NUMBER")],
   usedBy: ["Side plate", "Cover"],
 };
 const sizesTable = { variableStudioReference: { referenceElementId: SIZES }, ...sizes };
@@ -2125,15 +2125,15 @@ const openVariables = async (
   await panel.screen.getByRole("button", { name: "Variables" }).click();
   return panel;
 };
-const width = (expression: string) => ({ elementId: SIZES, name: "width", expression });
+const span = (expression: string) => ({ elementId: SIZES, name: "span", expression });
 
 it("P1 P2 saves a shared size to its table, and undo and redo follow", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
-  const field = screen.getByLabelText("#width Value");
+  const field = screen.getByLabelText("#span Value");
   await userEvent.fill(field, "100");
   await userEvent.keyboard("{Enter}");
-  await expect.poll(() => server.values).toEqual([width("100 mm")]);
+  await expect.poll(() => server.values).toEqual([span("100 mm")]);
   expect(server.features).toEqual(bracket);
   await expect.element(field).toHaveValue("100 mm");
   await expect.element(screen.getByText("80 mm", { exact: true })).toBeVisible();
@@ -2144,52 +2144,52 @@ it("P1 P2 saves a shared size to its table, and undo and redo follow", async () 
   await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
   await screen.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => server.features).toEqual(bracket);
-  expect(server.values).toEqual([width("100 mm")]);
+  expect(server.values).toEqual([span("100 mm")]);
   await screen.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => server.values).toEqual([]);
   await expect.element(field).toHaveValue("80 mm");
   await screen.getByRole("button", { name: "Redo" }).click();
-  await expect.poll(() => server.values).toEqual([width("100 mm")]);
+  await expect.poll(() => server.values).toEqual([span("100 mm")]);
 });
 
 it("P2 restores a version with its values and its features", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
   const bored = change(bracket, BORE, "holeDiameterV3", "9 mm");
-  await act(() => server.save("agent", bored, [width("90 mm")]));
+  await act(() => server.save("agent", bored, [span("90 mm")]));
   await act(() => server.save("agent", bracket, []));
   await screen.getByRole("button", { name: "Versions" }).click();
   await expect.element(screen.getByText("2 changes").first()).toBeVisible();
   await screen.getByRole("button", { name: "Restore" }).first().click();
-  await expect.poll(() => server.values).toEqual([width("90 mm")]);
+  await expect.poll(() => server.values).toEqual([span("90 mm")]);
   expect(server.features).toEqual(bored);
 
-  await act(() => server.save("agent", bored, [width("95 mm")]));
-  await expect.element(screen.getByText("#width = 95 mm")).toBeVisible();
+  await act(() => server.save("agent", bored, [span("95 mm")]));
+  await expect.element(screen.getByText("#span = 95 mm")).toBeVisible();
   await act(() => server.save("agent", bored, []));
-  await expect.element(screen.getByText("#width = 80 mm")).toBeVisible();
+  await expect.element(screen.getByText("#span = 80 mm")).toBeVisible();
 });
 
 it("P3 does not replace a shared size that somebody changed meanwhile", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
-  const field = screen.getByLabelText("#width Value");
+  const field = screen.getByLabelText("#span Value");
   await userEvent.fill(field, "100 mm");
-  const theirs = { ...width("3 mm"), name: "half" };
-  await act(() => server.save("agent", bracket, [width("90 mm"), theirs]));
+  const theirs = { ...span("3 mm"), name: "half" };
+  await act(() => server.save("agent", bracket, [span("90 mm"), theirs]));
   await userEvent.keyboard("{Enter}");
   await expect
     .element(screen.getByRole("alert"))
     .toMatchTextContent(/This changed to 90 mm while you were typing/);
-  expect(server.values).toEqual([width("90 mm"), theirs]);
+  expect(server.values).toEqual([span("90 mm"), theirs]);
   await userEvent.keyboard("{Enter}");
-  await expect.poll(() => server.values).toEqual([theirs, width("100 mm")]);
+  await expect.poll(() => server.values).toEqual([theirs, span("100 mm")]);
 });
 
 it("P4 types shared sizes by the rules of all others", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
-  const field = screen.getByLabelText("#width Value");
+  const field = screen.getByLabelText("#span Value");
   await userEvent.fill(field, "1,500");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("alert")).toMatchTextContent(/without a comma/);
@@ -2200,11 +2200,11 @@ it("P4 types shared sizes by the rules of all others", async () => {
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
   const half = screen.getByLabelText("#half Value");
-  await userEvent.fill(half, "#width / 4");
+  await userEvent.fill(half, "#span / 4");
   await userEvent.keyboard("{Enter}");
   await expect
     .poll(() => server.values)
-    .toEqual([{ elementId: SIZES, name: "half", expression: "#width / 4" }]);
+    .toEqual([{ elementId: SIZES, name: "half", expression: "#span / 4" }]);
   // A plain number gets no unit.
   await userEvent.fill(screen.getByLabelText("#holes Value"), "6");
   await userEvent.keyboard("{Enter}");
@@ -2230,7 +2230,7 @@ it("P5 P8 says where each variable comes from and who else uses it", async () =>
     )
     .toBeVisible();
   const own = screen.getByRole("region", { name: "This part" });
-  await expect.element(own.getByRole("textbox")).toHaveValue("12 mm");
+  await expect.element(own.getByLabelText("#thk Value")).toHaveValue("12 mm");
   await expect.element(own.getByText("#fromConfiguration")).toBeVisible();
   const fixed = screen.getByRole("region", { name: "Variable Studio", exact: true });
   await expect.element(fixed.getByText("5 mm")).toBeVisible();

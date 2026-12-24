@@ -8,6 +8,7 @@ import {
   CadRequestError,
   CadTargetNotEmptyError,
   OnshapeBlockedError,
+  OnshapeElementId,
   OnshapeFeatureId,
   OnshapeUnavailableError,
   OnshapeWorkspaceId,
@@ -1785,6 +1786,43 @@ it("says so when the draft can no longer be read, and tries again", async () => 
   await button("Try again").click();
   await expect.element(button("3 changes")).toBeVisible();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("P6 counts, lists and sends a new value for a shared size like any other change", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const elementId = OnshapeElementId.make("b".repeat(24));
+  const variableChanges = [{ elementId, name: "width", expression: "100 mm" }];
+  const variables = [{ name: "width", type: "LENGTH", expression: "80 mm", value: "0.08 meter" }];
+  const variableStudios = [{ elementId, name: "Sizes", variables }];
+  const only = { ...draftOf([], 3), variableStudios, variableChanges };
+  using cad = installFakeCad({ draft: only });
+  await using _app = await openPanel(WIDE);
+  await button("1 change").click();
+  const list = page.getByRole("list", { name: "Changes" });
+  await expect
+    .element(list.getByRole("listitem"))
+    .toMatchTextContent(/#width\s*Sizes.*80 mm 100 mm/);
+  await button("Apply").click();
+  expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
+
+  // Together with a change of a feature, in the question before the merge too.
+  const operations = CHANGES.slice(0, 1);
+  const both = { ...draftOf(operations, 3), variableStudios, variableChanges };
+  const { plan } = batchOf({ _tag: "merging" });
+  await act(() =>
+    cad.set({
+      ...during(
+        { _tag: "ready-to-merge", problems: [] },
+        { plan: { ...plan, operations, variableChanges } },
+      ),
+      draft: both,
+    }),
+  );
+  await button("Merge 2 changes").click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question.getByRole("listitem")).toHaveLength(2);
+  await expect.element(question).toMatchTextContent(/#width/);
 });
 
 it("lists everything a change does", async () => {
