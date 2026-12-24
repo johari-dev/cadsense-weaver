@@ -4667,6 +4667,7 @@
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "c3b7fd4cb1c74a89": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i zastosuj ponownie.",
+  "ac8a79370e791a81": "Nowa część jest luźna. Zamocuj ją wiązaniami (mates) w Onshape.",
   "123d6c75ae9be0f1": "Nowe części są luźne. Zamocuj je wiązaniami (mates) w Onshape.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",

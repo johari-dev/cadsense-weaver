@@ -4405,6 +4405,7 @@
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "c3b7fd4cb1c74a89": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et appliquez à nouveau.",
+  "ac8a79370e791a81": "La nouvelle pièce est libre. Fixez-la avec des contraintes (mates) dans Onshape.",
   "123d6c75ae9be0f1": "Les nouvelles pièces sont libres. Fixez-les avec des contraintes (mates) dans Onshape.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",

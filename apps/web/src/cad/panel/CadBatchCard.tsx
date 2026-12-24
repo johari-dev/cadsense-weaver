@@ -745,13 +745,18 @@ function PlacedCheck({
         </p>
       )}
       <p>
-        <LooseParts />
+        <LooseParts count={count} />
       </p>
     </>
   );
 }
 
-const LooseParts = () => <T>The new parts are loose. Hold them with mates in Onshape.</T>;
+const LooseParts = ({ count }: { readonly count: number }) =>
+  count === 1 ? (
+    <T>The new part is loose. Hold it with mates in Onshape.</T>
+  ) : (
+    <T>The new parts are loose. Hold them with mates in Onshape.</T>
+  );
 
 /** A shared table can reach every tab of the document. */
 const MOST_NAMES = 4;
@@ -1439,7 +1444,7 @@ export function CadBatchCard(props: BatchCardProps) {
           </p>
           {batch.plan.placed === undefined ? null : (
             <p>
-              <LooseParts />
+              <LooseParts count={batch.plan.placed.count} />
             </p>
           )}
           <MixedMerge batch={batch} />
