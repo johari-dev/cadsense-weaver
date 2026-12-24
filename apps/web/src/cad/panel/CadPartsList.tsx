@@ -38,6 +38,17 @@ const WARNINGS: ReadonlySet<PieceNote> = new Set(["failed", "no-shape", "lost", 
 /** Deeper ones stay in line with it, or their names would have no room. */
 const DEEPEST_INDENT = 6;
 
+/**
+ * The rows, and what the user opened and searched for. A hook of its own, as only then the compiler keeps
+ * the rows for as long as these three are the same, and `PartRow` needs that.
+ */
+function useRows(assembly: CadAssembly) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const rows = robotRows(assembly, opened, search);
+  return { rows, setOpened, search, setSearch };
+}
+
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
   readonly assembly: CadAssembly;
@@ -51,13 +62,11 @@ export function CadPartsList(props: {
 }) {
   const { assembly, status, count } = props;
   const gt = useGT();
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const [search, setSearch] = useState("");
+  const { rows, setOpened, search, setSearch } = useRows(assembly);
   const list = useRef<HTMLUListElement>(null);
   const [first] = props.selected;
   const isOne = props.selected.length === 1;
 
-  const rows = robotRows(assembly, opened, search);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
   const picked = isOne ? first : undefined;
   const [shown, setShown] = useState(picked);
@@ -65,7 +74,7 @@ export function CadPartsList(props: {
     setShown(picked);
     const hasRow = rows.some((row) => row.isOpen === null && row.partIds.includes(picked ?? ""));
     if (picked !== undefined && !hasRow) {
-      setOpened(new Set([...opened, ...groupsAround(picked)]));
+      setOpened((opened) => new Set([...opened, ...groupsAround(picked)]));
       setSearch("");
     }
   }
