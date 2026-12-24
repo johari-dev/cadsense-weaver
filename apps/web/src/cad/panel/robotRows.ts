@@ -23,7 +23,7 @@ interface Node {
   readonly inside: Array<Node>;
 }
 
-const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
+export const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 /** Two pieces with the same key can stand in one row. A piece without a shape stands alone. */
 const kindOf = ({ kind, state, shape, name }: CadAssemblyPiece) =>
   kind === "part" && shape !== null

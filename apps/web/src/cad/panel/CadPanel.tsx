@@ -58,6 +58,7 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
+import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
@@ -117,6 +118,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
   });
   const threadKey = scopedThreadKey(threadRef);
+  const [view, setView] = useLocalStorage(`t3code:cad-view:${threadKey}`, "robot", RobotOrPart);
   /** With a batch, only if the question waits for that one. */
   const stopAsking = (after?: CadBatchId) =>
     setAsking((now) =>
@@ -159,8 +161,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       );
     }
     const { copy, syncing } = localCopy.data;
-    if (copy === null && assembly !== null) {
-      return <CadRobot key={threadKey} threadRef={threadRef} visible={visible} status={assembly} />;
+    if (assembly !== null && (copy === null || view === "robot")) {
+      return (
+        <CadRobot
+          key={threadKey}
+          threadRef={threadRef}
+          visible={visible}
+          status={assembly}
+          copy={copy}
+          onShowPart={() => setView("part")}
+        />
+      );
     }
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
@@ -334,6 +345,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     );
     return (
       <div className="flex h-full flex-col">
+        {assembly === null ? null : (
+          <CadRobotBar
+            threadRef={threadRef}
+            name={assembly.name}
+            copy={copy}
+            onBack={() => setView("robot")}
+          />
+        )}
         <div className="relative min-h-0 flex-1">{model}</div>
         {row}
         {copy.onshape !== null && !isAsking ? null : (
@@ -353,7 +372,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   };
 
   const openPart = localCopy.data?.copy;
-  const openName = openPart ? openPart.onshape?.name : assembly?.name;
+  const isRobot = assembly !== null && (!openPart || view === "robot");
+  const openName = isRobot ? assembly.name : openPart?.onshape?.name;
   return (
     <section
       ref={root}
@@ -486,6 +506,8 @@ function ImportForm(props: {
   );
 }
 
+/** Which of the two a thread shows that has a robot and a part. */
+const RobotOrPart = Schema.Literals(["robot", "part"]);
 const DismissedBatch = Schema.NullOr(Schema.String);
 
 interface SeenShape {

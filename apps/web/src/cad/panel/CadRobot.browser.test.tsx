@@ -23,7 +23,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { installFakeCad } from "../../../test/fakeCad";
+import { CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -159,6 +159,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
       return children(isThere ? "live" : "empty", isThere ? viewer : null, null);
     },
   });
+  localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
   __setClientSettingsForTests({
@@ -396,4 +397,72 @@ it("R5.12 leaves the view alone when a whole robot is replaced after a sync", as
   await act(() => app.cad.set({ assembly: after }));
   await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(after.status.robot!.modelId));
   expect(app.asked.fits).toBe(0);
+});
+
+/** A draft of the Part Studio in this tab of the robot's document, with changes or without. */
+const partOf = (digit: string, revision: number, operations = CHANGES) => {
+  const draft = draftOf(operations, revision);
+  const { documentId, workspaceId, microversionId } = assemblyOf([]).ref;
+  const elementId = OnshapeElementId.make(id(digit));
+  const source = { documentId, workspaceId, elementId, microversionId };
+  return { ...draft, manifest: { ...draft.manifest!, name: "Bracket", source } };
+};
+const PLATE_LINK = `https://cad.onshape.com/documents/${id("d")}/w/${id("9")}/e/${id("4")}`;
+const dialog = page.getByRole("alertdialog");
+
+it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await app.click("arm gear motor");
+  await expect.element(page.getByText(/^In Gearbox\. From another document/)).toBeVisible();
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  await app.click("arm p2");
+  await shot("robot-open-part");
+  await button("Open part").click();
+  const input = { threadId: thread.id };
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toEqual([{ method: "import", input: { ...input, url: PLATE_LINK } }]),
+  );
+  await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+  // Both arm plates, the bumper, and the weight that is switched off come from there.
+  await expect.element(page.getByText("4 pieces in it")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+  await shot("robot-part-opened");
+  await button("Back to Practice robot").click();
+  await expect.element(list).toBeVisible();
+
+  // It is open already, so nothing is read or lost, whatever has changed in it.
+  await act(() => app.cad.set({ draft: partOf("4", 302) }));
+  await app.click("bumper");
+  await button("Open part").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+  expect(app.cad.calls).toHaveLength(1);
+  await button("Back to Practice robot").click();
+  await button("Bracket").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 311) });
+  await expect.element(list).toBeVisible();
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await app.click("arm p2");
+  await button("Open part").click();
+  await expect.element(dialog.getByText("Open Arm plate <2> and drop your changes?")).toBeVisible();
+  await expect.element(page.getByText(/Could not open the link/)).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(app.cad.calls).toHaveLength(1);
+
+  await button("Open part").click();
+  await expect.element(dialog).toBeVisible();
+  // An agent goes on meanwhile. The user agreed to lose what they saw.
+  await act(() => app.cad.set({ draft: partOf("7", 312) }));
+  app.cad.refuse(new CadRequestError({ reason: "draft-changed" }));
+  await dialog.getByRole("button", { name: "Drop changes and open" }).click();
+  const input = { threadId: thread.id, url: PLATE_LINK, discardRevision: 311 };
+  await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
+  await expect.element(page.getByText(/Could not open the link\./)).toBeVisible();
+  await expect.element(list).toBeVisible();
 });
