@@ -1674,6 +1674,122 @@ chapter("The whole robot", async () => {
   });
 });
 
+chapter("New parts on the robot", async () => {
+  const { robot } = onshape;
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
+  const ready = () => card("Ready to merge");
+  await step("The bracket gets wider, and the agent places it on the robot twice", async (page) => {
+    await openThread("Tower braces");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await sees("Mates are not checked");
+    await parts().getByRole("searchbox").fill("bracket");
+    await row("Bracket <1>").click();
+    await button("Open part").click();
+    await button("14 features").waitFor();
+    await draftSize("width", "90 mm");
+    await sees(/built on this computer|On this computer/);
+    await button("Back to Practice robot").click();
+    const before = onshape.asked();
+    await sendMessage("Place Part 1 on the robot at 60, 60, 350 and -140, 60, 350");
+    // It draws in software, for which a tool has 55 seconds.
+    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    NodeFS.copyFileSync(
+      NodePath.join(home.project, "placed.jpg"),
+      NodePath.join(report.folder, "agent-placed.jpg"),
+    );
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
+  await step(
+    "They stand out in their own colors, and the robot fades behind them",
+    async (page) => {
+      await sees("2 new parts, not in Onshape.");
+      await parts().getByRole("searchbox").fill("");
+      await row("Tower brace <1>").waitFor();
+      await seesLiveModel(page);
+      await sees("1 change, 2 new parts");
+    },
+  );
+  await step("One click brings the robot back", async (page) => {
+    await button("Show the robot").click();
+    await button("Fade the robot").waitFor();
+    await seesLiveModel(page);
+  });
+  await step("One brace moves up by an arrow, and then exactly", async (page) => {
+    await row("Tower brace <1>").click();
+    const up = panel().getByRole("slider", { name: "Move Up", exact: true });
+    await up.waitFor();
+    const box = (await up.boundingBox())!;
+    // Up on the screen, whichever way the robot stands.
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 20, { steps: 4 });
+    await page.mouse.up();
+    const field = panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
+    await until("the arrow to have moved it up", async () => Number(await field.inputValue()) > 0);
+    const dragged = await field.inputValue();
+    await field.fill("60");
+    await field.press("Enter");
+    await until("the exact number", async () => (await field.inputValue()) === "60");
+    return [`Dragged up by ${dragged} mm`];
+  });
+  await step("Taken back and undone, it is where it was", async () => {
+    await button("Take back").click();
+    await sees("1 new part, not in Onshape.");
+    await button("Undo placing").click();
+    await sees("2 new parts, not in Onshape.");
+  });
+  await step("One Apply sends the change and both parts to a temporary branch", async () => {
+    const before = robot.placed();
+    await apply();
+    await ready().waitFor();
+    await ready().getByText("The 2 new parts are where you placed them.").waitFor();
+    await ready().getByText("The new parts are loose. Hold them with mates in Onshape.").waitFor();
+    return [
+      check("On the robot in main before the merge", before.concat(robot.placed()).length, 0),
+    ];
+  });
+  await step("One merge brings both, exactly there", async (page) => {
+    await button("Merge all").click();
+    await dialog().getByText("2 new parts go on Practice robot.").waitFor();
+    await confirm("Merge all");
+    await card("Merged").waitFor();
+    await until("the new list", async () => (await row(/^Tower brace/).count()) === 0);
+    await seesLiveModel(page);
+    return [
+      check(
+        "On the robot in main",
+        robot.placed().join(" | "),
+        "JHD at 60, 60, 410 | JHD at -140, 60, 350",
+      ),
+    ];
+  });
+  await step(
+    "The agent places a motor, and a teammate moves the battery meanwhile",
+    async (page) => {
+      await button("Done").click();
+      await sendMessage("Place Drive motor on the robot at 0, 60, 500");
+      await page.getByText("I placed them.").nth(1).waitFor({ timeout: 60_000 });
+      await sees("1 new part, not in Onshape.");
+      robot.moveBattery();
+      await apply();
+      await ready()
+        .getByText(/^Somebody changed 1 part of the robot since your last sync\./)
+        .waitFor();
+      await seesLiveModel(page);
+    },
+  );
+  await step("It is merged all the same, and what was there stays", async () => {
+    await button("Merge 1 new part").click();
+    await confirm("Merge 1 new part");
+    await card("Merged").waitFor();
+    return [check("On the robot in main", robot.placed().length, 3)];
+  });
+});
+
 /** What the first chapter leaves behind for the others. */
 const setUp = async () => {
   await running.page

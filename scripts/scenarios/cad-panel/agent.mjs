@@ -134,6 +134,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const milestone = /save the milestone (.+)/i.exec(prompt);
     // "Look at Arm plate on the robot". The picture goes into the project's folder.
     const look = /look at (.+) on the robot/i.exec(prompt);
+    // "Place Part 1 on the robot at 140, 80, 350 and -140, 80, 350".
+    const place = /place (.+) on the robot at (.+)/i.exec(prompt);
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
@@ -187,6 +189,21 @@ const runTurn = async (threadId, turnId, prompt) => {
       const file = NodePath.join(folders.get(threadId), "robot.jpg");
       await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
       await say(["I looked at the robot.", ...parts, ...notes].join("\n\n"));
+    } else if (place) {
+      const [, name, places] = place;
+      const { placed } = await use("cad_read_robot", {});
+      const edits = places.split(" and ").map((at) => ({
+        action: "place",
+        part: name,
+        name: "Tower brace",
+        at: at.split(",").map(Number),
+        turn: [{ axis: "X", degrees: 90 }],
+      }));
+      const { notes } = await use("cad_place", { revision: placed.revision, edits });
+      const seen = await use("cad_view_robot", { highlight: ["Tower brace"] });
+      const file = NodePath.join(folders.get(threadId), "placed.jpg");
+      await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
+      await say(["I placed them.", ...notes, seen.robot].join("\n\n"));
     } else if (long) {
       const line = "The bracket carries the load through its base, so the thickness matters most. ";
       const words = Number(long[1]) * 40;

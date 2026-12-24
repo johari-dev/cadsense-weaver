@@ -234,7 +234,11 @@ export const isCreateBranch = (call: OnshapeCall) =>
 export const isDeleteBranch = (call: OnshapeCall) =>
   call.method === "DELETE" && /\/workspaces\/[0-9a-f]{24}$/.test(call.path);
 
-export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
+export const makeFakeOnshape = (
+  initial: ReadonlyArray<OnshapeFeature>,
+  /** The parts that these features make. When left out, each extrude makes one, which has its id. */
+  partsOf?: (features: ReadonlyArray<OnshapeFeature>) => ReadonlyArray<string>,
+) => {
   let counter = 0;
   const nextHex = () => (++counter).toString(16).padStart(24, "0");
   const nextMicroversion = () => OnshapeMicroversionId.make(nextHex());
@@ -491,8 +495,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       elementType: "ASSEMBLY",
     }));
 
-  /** Each extrude makes one part, which has the id of the extrude. */
   const partsIn = ({ features }: Studio): ReadonlyArray<string> =>
+    partsOf?.(features) ??
     features.flatMap(({ featureId, featureType, suppressed }) =>
       featureType === "extrude" && suppressed !== true ? featureId : [],
     );

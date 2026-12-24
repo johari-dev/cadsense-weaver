@@ -2,6 +2,7 @@
  * A made-up robot for the local Onshape: plates and bars from a few Part Studios of its own, motors from
  * another document at a fixed version, and the bracket, which is the one part of it that can be edited.
  */
+import type { FakeCopy } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
 import { syntheticGlb } from "../../../apps/server/src/cad/models/syntheticTessellation.ts";
 
 const id = (digits: string) => digits.repeat(24 / digits.length);
@@ -256,9 +257,10 @@ export interface RobotBracket {
 }
 
 export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
+  let isBatteryMoved = false;
   const groups = Object.entries(piecesOf(bolts)).filter(([, pieces]) => pieces.length > 0);
   /** The whole assembly as Onshape describes it at one version of the document. */
-  const definition = (microversionId: string) => {
+  const definition = (microversionId: string, more: ReadonlyArray<FakeCopy> = []) => {
     const own = (elementId: string) => ({
       documentId: bracket.documentId,
       documentMicroversion: microversionId,
@@ -275,7 +277,9 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
         const count = (counts.get(name) ?? 0) + 1;
         counts.set(name, count);
         const instance = `P${index}`;
-        occurrences.push({ path: [groupId, instance], transform: place, hidden: false });
+        const isMoved = name === "Battery" && isBatteryMoved;
+        const transform = isMoved ? place.with(7, place[7]! - 0.09) : place;
+        occurrences.push({ path: [groupId, instance], transform, hidden: false });
         const isBracket = name === "Bracket";
         const tab = isBracket ? bracket.tab : tabOf(name);
         const from =
@@ -301,14 +305,37 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
     return {
       rootAssembly: {
         ...own(ROBOT_TAB.id),
-        instances: parts.map(({ group, tab }, at) => ({
-          ...own(tab),
-          id: `G${at}`,
-          name: `${group} <1>`,
-          type: "Assembly",
-          suppressed: false,
-        })),
-        occurrences,
+        instances: [
+          ...parts.map(({ group, tab }, at) => ({
+            ...own(tab),
+            id: `G${at}`,
+            name: `${group} <1>`,
+            type: "Assembly",
+            suppressed: false,
+          })),
+          // What the app put on it.
+          ...more.map(({ id: instance, name, partId, source }) => ({
+            ...own(source?.elementId ?? bracket.tab),
+            ...(source?.versionId && {
+              documentId: source.documentId,
+              documentMicroversion: SHOP.microversionId,
+              documentVersion: source.versionId,
+            }),
+            id: instance,
+            name,
+            type: "Part",
+            suppressed: false,
+            partId,
+          })),
+        ],
+        occurrences: [
+          ...occurrences,
+          ...more.map(({ id: instance, transform }) => ({
+            path: [instance],
+            transform,
+            hidden: false,
+          })),
+        ],
       },
       subAssemblies: parts.map(({ tab, instances }) => ({ ...own(tab), instances })),
     };
@@ -317,6 +344,8 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
   const shapeOf = (tab: string) => SHAPES[tab] ?? BOUGHT[tab];
   return {
     definition,
+    /** Somebody moves the battery 90 mm to the front, in Onshape. */
+    moveBattery: () => void (isBatteryMoved = true),
     /** The tabs beside the bracket's. */
     tabs: [
       { ...ROBOT_TAB, elementType: "ASSEMBLY" },
