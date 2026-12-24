@@ -4435,14 +4435,14 @@ scenario("L10 a merge the draft does not know is undone, applied again, and rest
 
 const rib = addLast(extrude("new-rib", "Rib", "Sketch", "2 mm"));
 const namesInMain = ({ onshape }: World) => onshape.main().studio.features.map(({ name }) => name);
-/** The pocket is merged and synced. Then someone deletes it, and the user syncs. Returns main as merged. */
-const deletePocketInMain = ({ onshape, sync }: World) => {
+/** After a merge, someone deletes what it added, and the user syncs. Returns main with only the pocket back. */
+const deleteAddedInMain = ({ onshape, sync }: World) => {
   const merged = onshape.main().studio.features;
-  onshape.edit(onshape.mainId, "deletes the pocket", (features) =>
-    features.filter(({ name }) => name !== "Pocket"),
+  onshape.edit(onshape.mainId, "deletes what was added", (features) =>
+    features.filter(({ name }) => name !== "Pocket" && name !== "Rib"),
   );
   sync();
-  return merged;
+  return merged.filter(({ name }) => name !== "Rib");
 };
 
 scenario("L10 a synced merge is undone, sent again after another batch, and restored", (world) =>
@@ -4452,16 +4452,17 @@ scenario("L10 a synced merge is undone, sent again after another batch, and rest
     yield* applyAndMerge(world);
     world.change(setValue("Fillet", "radius", "4 mm"));
     yield* applyAndMerge(world);
-    const merged = deletePocketInMain(world);
+    const merged = deleteAddedInMain(world);
     world.change(pocket);
     onshape.edit(onshape.mainId, "restores the merged version", () => merged);
     assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   }),
 );
 
-for (const [title, change] of [
-  ["only edits", setValue("Fillet", "radius", "4 mm")],
-  ["another new feature", rib],
+for (const [title, sent, change] of [
+  ["only edits", pocket, setValue("Fillet", "radius", "4 mm")],
+  ["another new feature", pocket, rib],
+  ["another feature that was merged and deleted as well", all(pocket, rib), rib],
 ] as const) {
   for (const when of ["before Apply", "before Merge"] as const) {
     scenario(
@@ -4469,9 +4470,9 @@ for (const [title, change] of [
       (world) =>
         Effect.gen(function* () {
           const { onshape } = world;
-          world.change(pocket);
+          world.change(sent);
           yield* applyAndMerge(world);
-          const merged = deletePocketInMain(world);
+          const merged = deleteAddedInMain(world);
           const undo = () => onshape.edit(onshape.mainId, "undoes the deletion", () => merged);
           world.change(change);
           if (when === "before Apply") undo();
@@ -4492,9 +4493,13 @@ for (const [title, change] of [
   }
 }
 
-for (const crashes of [false, true]) {
-  const andThen = crashes ? ", and Weaver was restarted" : "";
-  scenario(`L10 R6 a lost merge lands while its branch is being replaced${andThen}`, (world) =>
+for (const between of [
+  "",
+  ", and Weaver is restarted",
+  ", and another merge is refused",
+] as const) {
+  const crashes = between === ", and Weaver is restarted";
+  scenario(`L10 R6 a lost merge lands while its branch is being replaced${between}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(pocket);
@@ -4511,8 +4516,16 @@ for (const crashes of [false, true]) {
         }
         assert.strictEqual((yield* world.settled).state._tag, "interrupted");
         const request = onshape.calls.findLast(isMerge)!;
-        onshape.editElsewhere(onshape.mainId);
         yield* world.merge;
+        if (between === ", and another merge is refused") {
+          onshape.interfere({ on: isMerge, fail: limited });
+          yield* world.mergeAtOnce;
+          assert.strictEqual((yield* world.settled).state._tag, "failed");
+          yield* world.applyAtOnce;
+        }
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+        onshape.editElsewhere(onshape.mainId);
+        assert.isTrue((yield* world.mergeAtOnce).mayBeInMain);
         const calls = yield* world.mergeAtOnce.pipe(Effect.map(() => onshape.calls.length));
         let seconds = 0;
         for (; onshape.calls.length === calls && seconds < 40; seconds += 1) {
