@@ -26,7 +26,7 @@ import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { wordsOfPlace } from "./place.ts";
+import { revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -53,7 +53,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
     nextCursor: Schema.NullOr(NonNegativeInt),
     where: Schema.optional(Lines),
     /** What was put on it here and is not in Onshape. */
-    placed: Schema.optional(Schema.Struct({ revision: NonNegativeInt, parts: Lines })),
+    placed: Schema.optional(Schema.Struct({ revision: Schema.String, parts: Lines })),
     canPlace: Schema.optional(Lines),
     notes: Lines,
   }),
@@ -124,6 +124,7 @@ const MAX_IDS = 3;
 const MAX_PLACES = 3;
 const MAX_NAMED = 5;
 const MAX_PLACED_LINES = 60;
+const MAX_BODIES = 40;
 /** Agents' tool calls end at about 60 seconds. */
 const CALL_TIMEOUT_MS = 55_000;
 const DEFAULT_VIEWS: ReadonlyArray<CadPictureView> = ["isometric", "front"];
@@ -147,12 +148,13 @@ const readRobot = Effect.gen(function* () {
   const placed = yield* CadPlacedParts.CadPlacedParts;
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
   const placing = yield* placed.read({ threadId });
-  // In their newest shape, also when nobody looks at the robot.
-  if (placing.parts.length > 0) yield* drawing.draw({ threadId });
-  const status = Option.flatMap(
-    yield* assemblies.status({ threadId }).pipe(Stream.runHead),
-    Option.fromNullishOr,
-  );
+  const readStatus = assemblies
+    .status({ threadId })
+    .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
+  const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
+  // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
+  if (placing.parts.length > 0 || isAnyDrawn) yield* drawing.draw({ threadId });
+  const status = yield* readStatus;
   const { assembly, revision } = yield* assemblies.read({ threadId });
   // A sync can come in between, and states are for the pieces of their own revision.
   if (Option.isNone(status) || status.value.revision !== revision)
@@ -407,7 +409,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
           ...(ids.length > 0 && { where: found.map(whereLine) }),
           ...((options.canPlace || placing.parts.length > 0) && {
             placed: {
-              revision: placing.revision,
+              revision: revisionOf(placing),
               parts: placing.parts
                 .slice(0, MAX_PLACED_LINES)
                 .map(
@@ -416,12 +418,21 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
                 ),
             },
           }),
-          ...(options.canPlace && { canPlace: bodies.map(({ name }) => quotedName(name)) }),
+          ...(options.canPlace && {
+            canPlace: bodies.slice(0, MAX_BODIES).map(({ name }) => quotedName(name)),
+          }),
           notes: [
             ...warningsOf(robot),
             ...(lost.length === 0
               ? []
-              : [`Not drawn, so nobody knows where: ${lost.map(quotedName).join(", ")}.`]),
+              : [
+                  `Not drawn at the moment, so nobody knows where: ${lost.map(quotedName).join(", ")}.`,
+                ]),
+            ...(bodies.length > MAX_BODIES
+              ? [
+                  `${bodies.length - MAX_BODIES} more parts of the draft can be placed by their name.`,
+                ]
+              : []),
             ...(placing.parts.length > MAX_PLACED_LINES
               ? [`${placing.parts.length - MAX_PLACED_LINES} more placed parts are not listed.`]
               : []),
