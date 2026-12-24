@@ -91,11 +91,8 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       ...(configuration !== "default" && { query: configured }),
     })
     .pipe(
-      Effect.flatMap(({ status, body }) =>
-        status >= 200 && status < 300
-          ? decodeParts(body)
-          : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
-      ),
+      // Refused, there is no list, and that reads as no parts list at all.
+      Effect.flatMap(({ body }) => decodeParts(body)),
       Effect.map((parts) => ({
         partColors: new Map(
           parts.flatMap((part) => {

@@ -1,5 +1,4 @@
 import {
-  CadColor,
   CadManifest,
   type CadPartStudioRef,
   CadRequestError,
