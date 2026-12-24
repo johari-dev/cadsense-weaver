@@ -2,7 +2,12 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadShapeSource } from "./cadAssembly.ts";
-import { OnshapeFeatureId } from "./cadDocument.ts";
+import {
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeFeatureId,
+  OnshapeWorkspaceId,
+} from "./cadDocument.ts";
 
 /** Never one of Onshape's ids, so it can stand beside those of the assembly's pieces. */
 export const CadPlacedId = TrimmedNonEmptyString.pipe(Schema.brand("CadPlacedId"));
@@ -42,8 +47,18 @@ export const CadPlacedPart = Schema.Struct({
 });
 export type CadPlacedPart = typeof CadPlacedPart.Type;
 
+/** Which assembly the parts are on. The same after a sync. */
+export const CadPlacedOn = Schema.Struct({
+  documentId: OnshapeDocumentId,
+  workspaceId: OnshapeWorkspaceId,
+  elementId: OnshapeElementId,
+});
+export type CadPlacedOn = typeof CadPlacedOn.Type;
+
 /** All of an assembly's, in the order they were placed. */
 export const CadPlacing = Schema.Struct({
+  /** Writers send it back with the revision, because each assembly counts its own. */
+  on: CadPlacedOn,
   /** Goes up with every change, also with undo. Writers send the one they read. */
   revision: NonNegativeInt,
   parts: Schema.Array(CadPlacedPart),
