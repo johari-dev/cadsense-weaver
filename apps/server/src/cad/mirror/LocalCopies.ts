@@ -242,7 +242,7 @@ export const make = Effect.gen(function* () {
 
   /**
    * Moves a file to a place that must be free, and answers whether it was. A rename would drop what
-   * someone has just saved there. Where a disk knows no links, a rename has to do.
+   * someone has just saved there. Where a disk knows no links, a rename has to do, and does drop it.
    */
   const moveIfFree = (from: string, to: string) =>
     fs.link(from, to).pipe(
@@ -269,15 +269,19 @@ export const make = Effect.gen(function* () {
       Effect.map((staged) => staged === working),
       Effect.orElseSucceed(() => false),
     );
+    /** The working file may still have the text from before `commit`. Once moved out, it is a new save. */
+    let mayBeOld = unfinished;
     return yield* Effect.gen(function* () {
       yield* fs.makeDirectory(paths.working, { recursive: true });
       if (!unfinished) yield* writeAtomically(paths.repair, working);
-      const written = unfinished ? paths.staged : paths.repair;
       do {
-        yield* settleDisplaced(paths, copy, unfinished);
+        yield* settleDisplaced(paths, copy, mayBeOld);
         yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
-        yield* settleDisplaced(paths, copy, unfinished);
-      } while (!(yield* moveIfFree(written, paths.workingFeatures)));
+        yield* settleDisplaced(paths, copy, mayBeOld);
+        // Before the new file is in place, so that no crash leaves a staged file beside it.
+        if (mayBeOld) yield* fs.rename(paths.staged, paths.repair);
+        mayBeOld = false;
+      } while (!(yield* moveIfFree(paths.repair, paths.workingFeatures)));
       return inDraft(digest(working), yield* rejectedFiles(paths));
     }).pipe(
       // The copy itself is saved. The next open finds the file out of date and writes it again.
@@ -287,7 +291,7 @@ export const make = Effect.gen(function* () {
             problem:
               "The working files could not be written, so they may be out of date. Check for free disk space.",
             // After a failed repair the old text may be a save nobody has seen, so nothing may drop it.
-            absorbed: unfinished ? copy.replacedText : null,
+            absorbed: mayBeOld ? copy.replacedText : null,
             hasRefusedEdits: false,
           }),
         ),

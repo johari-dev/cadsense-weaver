@@ -2278,13 +2278,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
   });
 
-  it.effect("keeps a save of the working file that lands while that file is being written", () =>
+  it.effect.each([
+    ["with a new feature", (features: unknown[]) => [...features, added("Late")]],
+    ["as the file was before", (features: unknown[]) => features],
+  ] as const)("keeps a save that lands while the working file is written, %s", ([, change]) =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
       yield* world.import();
       const target = world.path.join(world.directory, "working", "features.json");
-      const { revision, features } = JSON.parse(yield* world.fs.readFileString(target));
-      const late = JSON.stringify({ revision, features: [...features, added("Late")] });
+      const old = yield* world.fs.readFileString(target);
+      const { revision, features } = JSON.parse(old);
+      const late = `${JSON.stringify({ revision, features: change(features) }, null, 2)}\n`;
       // The old file is out of the way and the new one is not there yet, which lasts for an instant.
       let isSaved = false;
       world.disk.before = (to) =>
@@ -2300,6 +2304,32 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       expect(names(draft.workingFeatures)).toContain("Mine");
       expect(draft.workingFilesProblem).toContain("are not in the draft");
       expect(yield* world.fs.readFileString(target)).toContain("Mine");
+    }),
+  );
+
+  it.effect("keeps a save of the older text after a crash right behind the last step", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const old = yield* world.fs.readFileString(target);
+      // The new file is in place, and whatever comes after that no longer happens.
+      world.disk.before = () =>
+        Effect.gen(function* () {
+          const now = yield* world.fs.readFileString(target).pipe(Effect.orElseSucceed(() => old));
+          if (now !== old) world.disk.fails = () => true;
+        });
+      yield* Effect.exit(world.update(1, update(renamed(extrude, "Mine"))));
+      world.disk.before = () => Effect.void;
+      world.disk.fails = () => false;
+      // As most editors save: a new file takes the place of the one that is there.
+      yield* world.fs.writeFileString(`${target}.tmp`, old);
+      yield* world.fs.rename(`${target}.tmp`, target);
+      const restarted = yield* world.restart;
+      const draft = yield* restarted.readDraft({ threadId });
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(yield* world.keptAside).toEqual([old]);
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
     }),
   );
 
