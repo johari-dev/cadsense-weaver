@@ -55,6 +55,8 @@ export const CadAssemblyPiece = Schema.Struct({
   name: Schema.String,
   kind: Schema.Literals(["part", "group"]),
   state: CadPieceState,
+  /** Whether it is hidden itself. Showing its group again does not show it. */
+  isHidden: Schema.Boolean,
   /**
    * Column-major 4x4, rotation and translation only, in meters, from the source's space to the
    * assembly's. The groups it is in are part of it already. Null when Onshape gives no usable place.

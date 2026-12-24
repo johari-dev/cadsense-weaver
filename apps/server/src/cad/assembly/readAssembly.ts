@@ -46,8 +46,9 @@ const Definition = Schema.Struct({
     occurrences: Schema.Array(
       Schema.Struct({
         path: Schema.Array(Schema.String),
-        transform: Schema.Array(Schema.Finite),
-        hidden: Schema.Boolean,
+        // Read piece by piece, because one that is missing must not cost the others.
+        transform: Schema.optionalKey(Schema.Unknown),
+        hidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
       }),
     ),
   }),
@@ -55,6 +56,9 @@ const Definition = Schema.Struct({
 });
 const decodeDefinition = Schema.decodeUnknownEffect(Definition);
 const decodeReference = Schema.decodeUnknownOption(Reference);
+const decodePlace = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Finite).check(Schema.isMinLength(16), Schema.isMaxLength(16)),
+);
 const decodeTabs = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
 );
@@ -77,18 +81,26 @@ const keyOf = (source: CadShapeSource) =>
 
 const TOLERANCE = 1e-6;
 /** Onshape writes a place row by row. Null for one that also scales or mirrors, which cannot be drawn. */
-const columnsOf = (rows: ReadonlyArray<number>) => {
-  if (rows.length !== 16) return null;
+const columnsOf = (transform: unknown) => {
+  const rows = Option.getOrNull(decodePlace(transform));
+  if (rows === null) return null;
   const column = (at: number) => [rows[at]!, rows[4 + at]!, rows[8 + at]!, rows[12 + at]!] as const;
   const [x, y, z, place] = [column(0), column(1), column(2), column(3)];
   const dot = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
     a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
   const cross = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
   const isRigid =
-    // The first two at right angles and of length one, and the third where a right hand has it.
-    [dot(x, x) - 1, dot(y, y) - 1, dot(x, y), dot(z, z) - 1, dot(cross, z) - 1].every(
-      (error) => Math.abs(error) < TOLERANCE,
-    ) && [x[3], y[3], z[3], place[3] - 1].every((error) => Math.abs(error) < TOLERANCE);
+    // All of length one and at right angles, and the third where a right hand has it.
+    [
+      dot(x, x) - 1,
+      dot(y, y) - 1,
+      dot(z, z) - 1,
+      dot(x, y),
+      dot(x, z),
+      dot(y, z),
+      dot(cross, z) - 1,
+    ].every((error) => Math.abs(error) < TOLERANCE) &&
+    [x[3], y[3], z[3], place[3] - 1].every((error) => Math.abs(error) < TOLERANCE);
   return isRigid ? [...x, ...y, ...z, ...place] : null;
 };
 
@@ -101,6 +113,12 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
     subAssemblies.map((group) => [keyOf(sourceOf(group)), group.instances] as const),
   );
   const places = new Map(rootAssembly.occurrences.map((place) => [pathKey(place.path), place]));
+  /** Everything that has a place, or has something in it that does. */
+  const isPlaced = new Set(
+    rootAssembly.occurrences.flatMap(({ path }) =>
+      path.map((_, depth) => pathKey(path.slice(0, depth + 1))),
+    ),
+  );
   const sources = new Map<string, { readonly source: CadShapeSource; readonly at: number }>();
   const pieces: Array<CadAssemblyPiece> = [];
 
@@ -116,22 +134,24 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
   const add = (instance: Instance, above: ReadonlyArray<string>, isAboveHidden: boolean) => {
     const path = [...above, instance.id];
     const place = places.get(pathKey(path));
-    const transform = place === undefined ? null : columnsOf(place.transform);
-    const isHidden = isAboveHidden || (place?.hidden ?? false);
+    const transform = columnsOf(place?.transform);
+    const isHidden = place?.hidden ?? false;
     const reference = instance.type === "Assembly" ? decodeReference(instance) : Option.none();
     const inside = Option.getOrUndefined(
       Option.map(reference, (group) => groups.get(keyOf(sourceOf(group)))),
     );
     const isPart = instance.type === "Part";
     const shape = isPart && !instance.suppressed ? shapeOf(instance) : null;
-    const isKnown = transform !== null && (isPart ? shape !== null : inside !== undefined);
+    // What is in a group has its own place, so the group can do without.
+    const canOpen = inside !== undefined && isPlaced.has(pathKey(path));
+    const isKnown = isPart ? transform !== null && shape !== null : canOpen;
     const state = instance.suppressed
       ? "suppressed"
       : isPart && instance.partId === ""
         ? "lost"
         : !isKnown
           ? "unreadable"
-          : isHidden
+          : isHidden || isAboveHidden
             ? "hidden"
             : "shown";
     pieces.push({
@@ -139,12 +159,13 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
       name: instance.name ?? "",
       kind: instance.type === "Assembly" ? "group" : "part",
       state,
+      isHidden,
       transform,
       shape,
     });
     // Only as deep as Onshape gives places for, so this ends even if a group were inside itself.
-    if (inside === undefined || instance.suppressed || place === undefined) return;
-    for (const one of inside) add(one, path, isHidden);
+    if (!canOpen || instance.suppressed) return;
+    for (const one of inside) add(one, path, isHidden || isAboveHidden);
   };
   for (const instance of rootAssembly.instances) add(instance, [], false);
   return { sources: Array.from(sources.values(), ({ source }) => source), pieces };
@@ -176,7 +197,10 @@ export const readAssembly = Effect.fn("readAssembly")(function* (input: {
   const microversionId = definition.rootAssembly.documentMicroversion;
   const tabs = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`).pipe(
     Effect.flatMap(decodeTabs),
-    Effect.catchTags({ SchemaError: notUnderstood }),
+    // Only for its name, which is not worth losing the robot for.
+    Effect.catch((error) =>
+      Effect.logWarning("Onshape did not name the assembly.", { error }).pipe(Effect.as([])),
+    ),
   );
   return {
     formatVersion: 1,

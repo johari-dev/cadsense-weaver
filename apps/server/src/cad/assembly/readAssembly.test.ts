@@ -68,12 +68,12 @@ const read = (robot: {
     subAssemblies: robot.groups ?? [],
     parts: [],
   });
-const readWith = (definition: unknown, status = 200) =>
+const readWith = (definition: unknown, status = 200, nameStatus = status) =>
   readAssembly({
     bridge: {
       call: ({ path }) =>
         Effect.succeed({
-          status,
+          status: path.endsWith("/elements") ? nameStatus : status,
           headers: {},
           body: path.endsWith("/elements") ? [{ id: ROBOT, name: "Practice robot" }] : definition,
         }),
@@ -184,6 +184,11 @@ it.effect("R1.4 says of every piece without a shape why it has none", () =>
       "Closed/Tube hidden",
       "OffGroup suppressed",
     ]);
+    // Showing the group again does not show what was hidden in it.
+    assert.deepEqual(
+      robot.pieces.map(({ isHidden }) => isHidden),
+      [false, false, true, true, false, false],
+    );
     // Someone can show it again without another read.
     assert.isNotNull(robot.pieces[2]?.shape);
     assert.isNull(robot.pieces[0]?.shape);
@@ -211,6 +216,7 @@ it.effect("R1.5 keeps versions and configurations of one Part Studio apart", () 
 it.effect("R1.7 R1.9 keeps the robot when some pieces cannot be read, and names them", () =>
   Effect.gen(function* () {
     const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const sheared = [1, 0, 0.0009, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const larger = UNMOVED.map((value, index) => (index === 15 ? value : value * 2));
     const robot = yield* read({
       instances: [
@@ -219,11 +225,19 @@ it.effect("R1.7 R1.9 keeps the robot when some pieces cannot be read, and names 
         part("NoPlace", own(PLATE)),
         part("Mirrored", own(PLATE)),
         part("Larger", own(PLATE)),
-        instance("NoContents", "Assembly", own(ARM)),
+        part("Sheared", own(PLATE)),
+        part("Null", own(PLATE)),
+        instance("Arm", "Assembly", own(ARM)),
+        instance("NoContents", "Assembly", own(MOTOR)),
         instance("Something", "Feature", own(PLATE)),
       ],
+      groups: [{ ...own(ARM), instances: [part("Tube", own(PLATE))] }],
       occurrences: [
         at("Good"),
+        // The group has no place, and what is in it does.
+        at("Arm/Tube"),
+        at("Sheared", sheared),
+        { ...at("Null"), transform: null },
         at("NoDocument"),
         at("Mirrored", mirrored),
         at("Larger", larger),
@@ -237,6 +251,10 @@ it.effect("R1.7 R1.9 keeps the robot when some pieces cannot be read, and names 
       "NoPlace unreadable",
       "Mirrored unreadable",
       "Larger unreadable",
+      "Sheared unreadable",
+      "Null unreadable",
+      "Arm shown",
+      "Arm/Tube shown",
       "NoContents unreadable",
       "Something unreadable",
     ]);
@@ -269,5 +287,9 @@ it.effect("R1.7 fails when there is no answer, or one that is no assembly", () =
     const failure = new OnshapeUnavailableError({ maybeSent: true });
     assert.deepEqual(yield* Effect.flip(readWith({}, 503)), failure);
     assert.deepEqual(yield* Effect.flip(readWith({ rootAssembly: null })), failure);
+    // Without its name it is still the robot.
+    const definition = { rootAssembly: { ...own(ROBOT), instances: [], occurrences: [] } };
+    const unnamed = yield* readWith({ ...definition, subAssemblies: [] }, 200, 503);
+    assert.strictEqual(unnamed.name, "Assembly");
   }),
 );
