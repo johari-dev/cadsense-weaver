@@ -186,7 +186,22 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         deterministicIds: sentIds ? ids : [`J${nextHex()}`],
       };
     };
-    return { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
+    const saved = { ...(visit(feature, false) as Schema.JsonObject), nodeId: `M${nextHex()}` };
+    const lists = ["entities", "constraints"].flatMap((key) =>
+      key in saved ? [[key, numbered(saved[key as keyof typeof saved])]] : [],
+    );
+    return { ...saved, ...Object.fromEntries(lists) };
+  };
+
+  /** Lines and constraints get their numbers anew, each constraint type from 1. Seen on real Onshape. */
+  const numbered = (list: Schema.Json | undefined) => {
+    if (!Array.isArray(list)) return list;
+    const counts = new Map<Schema.Json | undefined, number>();
+    return list.map((item: Schema.JsonObject) => {
+      const count = (counts.get(item.constraintType) ?? 0) + 1;
+      counts.set(item.constraintType, count);
+      return { ...item, index: count };
+    });
   };
 
   /** Picks as Onshape reports them now: empty where the geometry is gone, or before a first rebuild. */

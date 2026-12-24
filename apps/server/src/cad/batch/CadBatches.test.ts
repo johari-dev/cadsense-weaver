@@ -38,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1386,6 +1387,115 @@ for (const { title, start, change, prepare, isLost } of [
     },
   );
 }
+
+/** Every line lies somewhere else. `index` is the number an agent leaves on a copy. */
+const line = (entityId: string, index: number) => ({
+  btType: "BTMSketchCurveSegment-155",
+  entityId,
+  index,
+  geometry: { btType: "BTCurveGeometryLine-117", pntX: entityId.charCodeAt(0) / 1000 },
+});
+type Lines = ReadonlyArray<ReturnType<typeof line>>;
+const horizontal = { btType: "BTMSketchConstraint-2", constraintType: "HORIZONTAL" };
+const outline = (lines: Lines, featureId = "Outline", name = "Outline") =>
+  decodeFeature({
+    ...feature(featureId, "newSketch", name, []),
+    entities: lines,
+    constraints: lines.map(({ entityId, index }) => ({
+      ...horizontal,
+      entityId: `h-${entityId}`,
+      index,
+    })),
+  });
+const draw =
+  (...lines: Lines): Change =>
+  (features) =>
+    features.map((one) =>
+      one.featureId === "Outline"
+        ? decodeFeature({ ...one, ...Struct.pick(outline(lines), ["entities", "constraints"]) })
+        : one,
+    );
+const [a, b, c, d] = [line("a", 1), line("b", 2), line("c", 3), line("d", 4)];
+const entityIdsIn = (features: ReadonlyArray<OnshapeFeature>) =>
+  features
+    .filter(({ name }) => name === "Outline")
+    .flatMap(({ entities }) => (entities as unknown as Lines).map(({ entityId }) => entityId));
+
+for (const [title, lines] of [
+  ["copies a line with its number", [a, b, c, d, line("e", 1)]],
+  ["inserts a line in front of the others", [line("e", 9), a, b, c, d]],
+  ["removes a line in the middle", [a, c, d]],
+] as const) {
+  scenario(
+    `U1 an agent ${title}, and Onshape counts the lines anew`,
+    (world) =>
+      Effect.gen(function* () {
+        const wanted = lines.map(({ entityId }) => entityId);
+        world.change(draw(...lines));
+        const { state } = yield* applyAndMerge(world);
+        assert.strictEqual(state._tag, "merged");
+        assert.deepEqual(entityIdsIn(world.onshape.main().studio.features), wanted);
+        assert.deepEqual(entityIdsIn(world.draft().workingFeatures), wanted);
+        assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+      }),
+    [...plate, outline([a, b, c, d])],
+  );
+}
+
+for (const [title, storedLines] of [
+  ["in another order", [b, a, line("e", 3)]],
+  ["without one of them", [a, b]],
+] as const) {
+  scenario(`R1 Onshape stores the lines of a new sketch ${title}`, (world) =>
+    Effect.gen(function* () {
+      const name = "New outline";
+      world.onshape.storeAs(name, (usual) => ({
+        ...outline(storedLines, usual.featureId, name),
+      }));
+      world.change(addLast(outline([a, b, line("e", 1)], "new-outline", name)));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.include(describeState(state), '"reason":"unexpected-result"');
+    }),
+  );
+}
+
+for (const [title, lines] of [
+  ["swaps two lines", [b, a, c, d]],
+  ["removes a line", [a, b, c]],
+] as const) {
+  scenario(
+    `M4 someone ${title} on the branch while the check waits`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(setValue("Fillet", "radius", "4 mm"));
+        onshape.interfere({ on: isListRead, fail: limited });
+        yield* world.apply;
+        const { branchWorkspaceId } = yield* world.settled;
+        onshape.edit(branchWorkspaceId!, title, draw(...lines));
+        yield* world.apply;
+        assert.include(describeState((yield* world.settled).state), '"reason":"branch-changed"');
+      }),
+    [...plate, outline([a, b, c, d])],
+  );
+}
+
+scenario(
+  "L1 U1 someone adds the same line in main, where it has another number",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const same = draw(a, b, c, d, line("e", 1));
+      world.change(all(same, setValue("Fillet", "radius", "4 mm")));
+      onshape.edit(onshape.mainId, "adds the same line", same);
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+      assert.strictEqual(onshape.calls.filter(isUpdate).length, 1);
+    }),
+  [...plate, outline([a, b, c, d])],
+);
 
 /** A sketch with references by id alone, as Onshape keeps them in constraints. */
 const constrained = (ids: ReadonlyArray<string>) =>
