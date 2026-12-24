@@ -111,6 +111,19 @@ export function useCadActions(
       };
       return run("import", openEither());
     },
+    /**
+     * Opens a part of the robot instead of the one that is open. Without `discardRevision`, the answer can
+     * be `wouldDropWork`, and the caller must ask.
+     */
+    openPart: (url: string, discardRevision?: number) =>
+      run(
+        "import",
+        importPartStudio({
+          environmentId,
+          input: { threadId, url, ...(discardRevision === undefined ? {} : { discardRevision }) },
+        }),
+        (result) => discardRevision === undefined && wouldDropWork(result),
+      ),
     syncAssembly: () => run("sync", syncAssembly({ environmentId, input: { threadId } })),
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),

@@ -104,6 +104,14 @@ export const nameAmong = (pieces: CadAssembly["pieces"], { name, path }: CadAsse
   return isAlone ? short : name;
 };
 
+/** Where its Part Studio can be changed: in the robot's own workspace. Null for a part from elsewhere. */
+export const studioOf = ({ ref, sources }: CadAssembly, { shape }: CadAssemblyPiece) => {
+  const source = shape && sources[shape.source];
+  if (!source || source.versionId !== null || source.documentId !== ref.documentId) return null;
+  const { documentId, workspaceId } = ref;
+  return { documentId, workspaceId, elementId: source.elementId };
+};
+
 /** The ids of the groups a piece is in, the outermost first. */
 export const groupsAround = (id: string) => {
   const path = id.split(" ");
