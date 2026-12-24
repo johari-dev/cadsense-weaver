@@ -13,7 +13,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
@@ -45,6 +47,8 @@ export class CadPlacedSends extends Context.Service<
         readonly robot: Pick<CadAssembly, "sources" | "pieces">;
         /** The version of the document that `robot` is from. */
         readonly robotAt: OnshapeMicroversionId;
+        /** All of `robot` is on screen, with the shapes of that version. */
+        readonly isRobotDrawn: boolean;
         readonly parts: ReadonlyArray<CadPlacedPart>;
         readonly bodies: ReadonlyArray<DraftBody>;
         /** As in `CadPlacedDrawing.inDraft`. */
@@ -100,9 +104,26 @@ const make = Effect.gen(function* () {
     });
     if (parts.length < now.parts.length)
       return yield* new CadRequestError({ reason: "placed-part-gone" });
+    const status = Option.flatMap(
+      yield* assemblies.status({ threadId }).pipe(Stream.runHead),
+      Option.fromNullishOr,
+    );
+    const isRobotDrawn = Option.exists(
+      status,
+      ({ isLoading, robot, revision }) =>
+        !isLoading && robot?.isWhole === true && robot.revision === revision,
+    );
     const { name, sources, pieces, ref } = assembly;
     const robot = { sources, pieces };
-    return { assembly: name, robot, robotAt: ref.microversionId, parts, bodies, isWhole };
+    return {
+      assembly: name,
+      robot,
+      robotAt: ref.microversionId,
+      isRobotDrawn,
+      parts,
+      bodies,
+      isWhole,
+    };
   });
 
   const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(

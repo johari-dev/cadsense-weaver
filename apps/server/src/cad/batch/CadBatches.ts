@@ -213,6 +213,8 @@ const SavedBatch = Schema.Struct({
       /** The assembly as the user knew it when they clicked Apply, and the version it was from. */
       seen: Robot,
       seenAt: OnshapeMicroversionId,
+      /** Whether that was on screen with all of its shapes. */
+      isSeenDrawn: Schema.Boolean,
       /** As it was on the branch before anything was written to it, which is as main had it. */
       start: Schema.NullOr(Robot),
       /** They may be on this branch, whether Onshape answered or not. They never go on it again. */
@@ -1699,7 +1701,10 @@ const make = Effect.gen(function* () {
           (elementId === source.elementId && batch.plan.operations.length > 0) ||
           (batch.plan.variableChanges ?? []).length > 0 ||
           // The robot is read again then, but nobody knows whether the user sees that in time.
-          places?.seenAt !== batch.checkedAgainst;
+          places?.seenAt !== batch.checkedAgainst ||
+          // Drawn in the shape it had when it was placed, unless the robot itself has parts from there.
+          !places.isSeenDrawn ||
+          !places.seen.sources.some((one) => one.versionId === null && one.elementId === elementId);
         const isAsDrawn = versionId !== null || !isChanged;
         return { source: from, partId, place, isAsDrawn };
       }),
@@ -2682,6 +2687,7 @@ const make = Effect.gen(function* () {
               isWhole: taken.isWhole,
               seen: taken.robot,
               seenAt: taken.robotAt,
+              isSeenDrawn: taken.isRobotDrawn,
               start: null,
               isSending: false,
               inserted: {},
