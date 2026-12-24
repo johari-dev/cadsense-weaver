@@ -124,18 +124,15 @@ function OpenedRobot(props: {
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
   const drawnNew = newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? placedId : []));
-  const { showsRobot, show, forget } = useShowsRobot(
-    props.threadRef,
-    assembly,
-    // A draft that makes nothing now can make them again, so only the list counts.
-    newParts.isKnown && newParts.parts.length === 0,
-  );
+  const { showsRobot, show, forget } = useShowsRobot(props.threadRef, assembly);
   const forgetShown = useEffectEvent(forget);
   const hasNew = newParts.parts.length > 0;
+  // A draft that makes nothing now can make them again, so only the list counts.
+  const hasNoneLeft = newParts.isKnown && !hasNew;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React, and the last new part can go by a merge or by an agent
   useEffect(() => {
-    if (!hasNew) forgetShown();
-  }, [hasNew]);
+    if (hasNoneLeft) forgetShown();
+  }, [hasNoneLeft]);
   // Without any on screen, a pale robot would have no reason.
   const clear = showsRobot ? [] : drawnNew;
   const focusViewer = useEffectEvent(() => viewer?.setFocus(clear.length === 0 ? null : { clear }));
@@ -226,7 +223,15 @@ function OpenedRobot(props: {
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
-  const pickedNew = newParts.parts.filter(({ placedId }) => lit.includes(placedId));
+  const litIds = new Set(lit);
+  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
+  /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
+  const isGoneDrawn = drawnNew.length < drawn.size;
+  // The robot from before a sync stays for as long as the next one loads, with the new parts it had then.
+  const isBehind =
+    robot !== null &&
+    robot.revision !== status.revision &&
+    (isGoneDrawn || drawnNew.length < newParts.parts.length);
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -276,6 +281,17 @@ function OpenedRobot(props: {
           )
         }
       />
+      {newParts.broken === null ? null : (
+        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+          <p role="alert">{cadFailureText(newParts.broken.failure, messages)}</p>
+          <RetryButton onClick={newParts.broken.retry} />
+        </div>
+      )}
+      {isBehind ? (
+        <p role="status" className={CAD_NOTE_CLASS}>
+          <T>The last changes to the new parts are drawn once the robot has loaded.</T>
+        </p>
+      ) : null}
       {newParts.failure === null ? null : (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {cadFailureText(newParts.failure, messages)}
@@ -289,7 +305,7 @@ function OpenedRobot(props: {
           onShowRobot={show}
         />
       ) : null}
-      {status.isLoading || (hasNew && phase === "live") ? null : (
+      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
         <RobotLabel status={status} phase={phase} />
       )}
       {cutting ? (
@@ -344,7 +360,7 @@ function OpenedRobot(props: {
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
-        {viewer === null ? null : (
+        {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
           <div
             role="toolbar"
             aria-label={gt`Model tools`}
@@ -352,13 +368,15 @@ function OpenedRobot(props: {
             className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
           >
             <NewPartsHistory newParts={newParts} />
-            <CadViewTools
-              viewer={viewer}
-              measuring={measuring}
-              onMeasure={setMeasuring}
-              cutting={cutting}
-              onCut={setCutting}
-            />
+            {viewer === null ? null : (
+              <CadViewTools
+                viewer={viewer}
+                measuring={measuring}
+                onMeasure={setMeasuring}
+                cutting={cutting}
+                onCut={setCutting}
+              />
+            )}
           </div>
         )}
       </div>

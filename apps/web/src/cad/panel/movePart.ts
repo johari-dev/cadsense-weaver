@@ -15,11 +15,11 @@ export type Direction = 0 | 1 | 2;
 
 const originOf = (place: CadPlace): Vec3 => [place[12]!, place[13]!, place[14]!];
 const at = (place: CadPlace, [x, y, z]: Vec3): CadPlace => [...place.slice(0, 12), x, y, z, 1];
-export const moved = (place: CadPlace, direction: Direction, by: number) =>
+const moved = (place: CadPlace, direction: Direction, by: number) =>
   at(place, add(originOf(place), DIRECTIONS[direction], by));
 
 /** A quarter turn, counterclockwise when the direction points at you, about a line through `middle`. */
-export const turned = (place: CadPlace, direction: Direction, middle: Vec3): CadPlace => {
+const turned = (place: CadPlace, direction: Direction, middle: Vec3): CadPlace => {
   const [a, b] = [(direction + 1) % 3, (direction + 2) % 3] as [Direction, Direction];
   const turn = (vector: Vec3): Vec3 => {
     const next: [number, number, number] = [...vector];
