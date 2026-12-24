@@ -828,6 +828,23 @@ for (const [title, change] of [
       assert.strictEqual(world.onshape.calls.length, calls);
     }),
   );
+
+  scenario(
+    `R15 an older version has sent a draft with ${title}, and it is ready to merge`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(setValue("Fillet", "radius", "4 mm"));
+        yield* world.apply;
+        yield* world.settled;
+        const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+        const workingFeatures = change(world.draft().workingFeatures);
+        NodeFS.writeFileSync(world.file, JSON.stringify({ ...saved, workingFeatures }));
+        yield* world.restart;
+        assert.strictEqual(yield* reasonOf(world.merge), "invalid-edit");
+        assert.strictEqual(world.onshape.calls.filter(isMerge).length, 0);
+        assert.strictEqual((yield* world.discard).state._tag, "discarded");
+      }),
+  );
 }
 
 scenario("M8 a part started here is refused before anything is saved or sent", (world) =>

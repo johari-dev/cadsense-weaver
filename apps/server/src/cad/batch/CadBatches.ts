@@ -1966,6 +1966,9 @@ const make = Effect.gen(function* () {
       ) {
         return yield* requestError("batch-changed");
       }
+      // An older version of Weaver may have sent it. Discarding it is still possible.
+      if (misleadingProblem(job.saved.baseFeatures, job.saved.workingFeatures) !== null)
+        return yield* requestError("invalid-edit");
       // An earlier merge whose answer was lost may have landed since. Someone may even have removed
       // its branch, so main is asked first.
       if (job.saved.mergeSentAt !== null) {
