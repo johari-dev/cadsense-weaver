@@ -122,7 +122,19 @@ export const shapesOf = (
   batch: CadBatch | null,
   rebuild: CadLocalRebuild | null,
 ): ReadonlyArray<CadModelSource> => {
-  const shapes: CadModelSource[] = copy.onshape === null ? [] : [{ _tag: "synced" }];
+  const { onshape } = copy;
+  const shapes: CadModelSource[] =
+    onshape === null
+      ? []
+      : [
+          {
+            _tag: "synced",
+            base: {
+              elementId: onshape.source.elementId,
+              microversionId: onshape.source.microversionId,
+            },
+          },
+        ];
   const local = rebuild?.result;
   if (copy.operationCount > 0 && local?.modelId) {
     const { draftRevision, modelId } = local;
@@ -136,7 +148,7 @@ export const shapesOf = (
 
 /** What the panel shows first: whatever has the most of the user's changes. */
 export const openingSource = (shapes: ReadonlyArray<CadModelSource>): CadModelSource =>
-  shapes.at(-1) ?? { _tag: "synced" };
+  shapes.at(-1) ?? { _tag: "synced", base: null };
 
 /**
  * Whether a milestone is of the part that is open, among all that a thread has had. One without a
@@ -162,7 +174,7 @@ export const modelRevision = (
     case "synced":
       return copy.onshape === null
         ? "none"
-        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
+        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}/${copy.shapeStoredAt}`;
     case "local":
     case "milestone":
       return source.modelId;

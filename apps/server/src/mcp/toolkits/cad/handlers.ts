@@ -4,9 +4,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { BUILT_IN, type CadProblem, checkDraft, usersOf } from "./check.ts";
+import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";

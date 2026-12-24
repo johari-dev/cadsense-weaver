@@ -7,6 +7,7 @@ import {
   type CadModelFile,
   type CadModelSource,
   type CadOnshapeModelFile,
+  CadModelBase,
   type CadReadModelInput,
   CadRequestError,
   type CadThreadInput,
@@ -20,6 +21,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -78,17 +80,20 @@ export class CadModels extends Context.Service<
       /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
       readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
     }) => Effect.Effect<CadModelFile | null, CadLocalError>;
-    /** For a copy that Onshape has no model of. */
-    readonly dropSynced: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
+    /** For a copy that Onshape has no model of: of `base`, or of a part that was started here. */
+    readonly dropSynced: (
+      input: CadThreadInput & { readonly base: CadModelBase | null },
+    ) => Effect.Effect<void, CadLocalError>;
     /**
      * Takes over the file at `modelPath`, whose hash is the source's `modelId`, as the thread's model
      * of the draft or of a milestone. Says false, and keeps nothing, when `comparedWith` is no longer
-     * Onshape's shape in `shapesOf`. For the same reason both go when a synced one is saved or dropped.
+     * Onshape's shape of `base` in `shapesOf`. For the same reason both go when a synced one is saved or dropped.
      */
     readonly saveLocal: (input: {
       readonly threadId: ThreadId;
       readonly source: LocalSource;
       readonly modelPath: string;
+      readonly base: CadModelBase | null;
       readonly comparedWith: string | null;
     }) => Effect.Effect<boolean, CadLocalError>;
     readonly dropLocal: (
@@ -96,12 +101,18 @@ export class CadModels extends Context.Service<
       kind: LocalSource["_tag"],
     ) => Effect.Effect<void, CadLocalError>;
     /**
-     * The file of Onshape's own shape as last synced, null when Onshape has nothing to draw, and the
+     * The file of Onshape's own shape of `base`, null when Onshape has nothing to draw, and the
      * draft and the milestone that this computer's models are of, null when there is none.
      */
-    readonly shapesOf: (threadId: ThreadId) => Effect.Effect<
+    readonly shapesOf: (
+      threadId: ThreadId,
+      base: CadModelBase | null,
+    ) => Effect.Effect<
       {
         readonly onshapePath: string | null;
+        readonly synced: SyncedMatch;
+        /** When the shape of `base` was stored, null when that is not noted or it is not here. */
+        readonly storedAt: string | null;
         readonly localRevision: number | null;
         readonly milestoneId: CadMilestoneId | null;
       },
@@ -112,6 +123,13 @@ export class CadModels extends Context.Service<
   }
 >()("t3/cad/models/CadModels") {}
 
+/**
+ * Whether the synced model is of the base that is asked about. With `other`, what Onshape has to draw
+ * for that base is not known. `not-noted` is for records from before it was kept: nothing speaks
+ * against them, and the next sync replaces them.
+ */
+export type SyncedMatch = "same" | "other" | "not-noted";
+
 const savedModel = {
   modelId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   microversionId: OnshapeMicroversionId,
@@ -119,6 +137,10 @@ const savedModel = {
 const ThreadModels = Schema.Struct({
   threadId: ThreadId,
   synced: Schema.NullOr(Schema.Struct(savedModel)),
+  /** What `synced` is of, also when that has nothing to draw. Absent in records from before it was kept. */
+  syncedBase: Schema.optionalKey(Schema.NullOr(CadModelBase)),
+  /** When that was. */
+  syncedStoredAt: Schema.optionalKey(Schema.String),
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
@@ -132,6 +154,16 @@ const ThreadModels = Schema.Struct({
 type ThreadModels = typeof ThreadModels.Type;
 /** Both were compared with the synced model, and go with it. */
 const NOTHING_LOCAL = { local: null, milestone: null };
+const matchOf = ({ synced, syncedBase }: ThreadModels, base: CadModelBase | null): SyncedMatch => {
+  if (syncedBase === undefined)
+    return synced === null || synced.microversionId === base?.microversionId
+      ? "not-noted"
+      : "other";
+  return syncedBase?.elementId === base?.elementId &&
+    syncedBase?.microversionId === base?.microversionId
+    ? "same"
+    : "other";
+};
 const ThreadModelsJson = Schema.fromJsonString(ThreadModels);
 const encodeDetails = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeThreadModels = Schema.decodeUnknownEffect(ThreadModelsJson);
@@ -335,11 +367,18 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         const saved = modelId === null ? null : { modelId, microversionId };
         if (saved) yield* publish(output, modelPath(saved.modelId));
+        const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
         // Last, because once it is recorded the save has happened.
         const described = saved && (yield* describe({ ...saved, source }));
         yield* update(threadId, (models) =>
           source._tag === "synced"
-            ? { ...models, synced: saved, ...NOTHING_LOCAL }
+            ? {
+                ...models,
+                synced: saved,
+                syncedBase: source.base,
+                syncedStoredAt,
+                ...NOTHING_LOCAL,
+              }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
         );
         return described;
@@ -362,14 +401,25 @@ const make = Effect.gen(function* () {
       Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
     );
 
-  const dropSynced = Effect.fn("CadModels.dropSynced")(function* ({ threadId }: CadThreadInput) {
-    yield* update(threadId, (models) =>
-      models.synced === null && !models.local && !models.milestone
-        ? models
-        : { ...models, synced: null, ...NOTHING_LOCAL },
-    ).pipe(files.withPermit);
-    yield* cleanUp;
-  }, Effect.catch(dropFailed));
+  const dropSynced: CadModels["Service"]["dropSynced"] = Effect.fn("CadModels.dropSynced")(
+    function* ({ threadId, base }) {
+      const syncedBase = base && {
+        elementId: base.elementId,
+        microversionId: base.microversionId,
+      };
+      const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
+      yield* update(threadId, (models) =>
+        models.synced === null &&
+        !models.local &&
+        !models.milestone &&
+        matchOf(models, base) === "same"
+          ? models
+          : { ...models, synced: null, syncedBase, syncedStoredAt, ...NOTHING_LOCAL },
+      ).pipe(files.withPermit);
+      yield* cleanUp;
+    },
+    Effect.catch(dropFailed),
+  );
 
   const dropBatch = Effect.fn("CadModels.dropBatch")(function* ({
     threadId,
@@ -389,13 +439,23 @@ const make = Effect.gen(function* () {
       Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
     );
 
-  const readShapes = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const readShapes = Effect.fnUntraced(function* (threadId: ThreadId, base: CadModelBase | null) {
     const recordPath = yield* threadPath(threadId);
     if (!(yield* fs.exists(recordPath)))
-      return { onshapePath: null, localRevision: null, milestoneId: null };
-    const { synced, local, milestone } = yield* readThreadModels(recordPath);
+      return {
+        onshapePath: null,
+        synced: "not-noted" as const,
+        storedAt: null,
+        localRevision: null,
+        milestoneId: null,
+      };
+    const models = yield* readThreadModels(recordPath);
+    const { local, milestone } = models;
+    const synced = matchOf(models, base);
     return {
-      onshapePath: synced && modelPath(synced.modelId),
+      onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
+      synced,
+      storedAt: (synced === "same" && models.syncedStoredAt) || null,
       localRevision: local?.draftRevision ?? null,
       milestoneId: milestone?.milestoneId ?? null,
     };
@@ -406,10 +466,11 @@ const make = Effect.gen(function* () {
     threadId,
     source,
     modelPath: output,
+    base,
     comparedWith,
   }) {
     const isSaved = yield* Effect.gen(function* () {
-      if ((yield* readShapes(threadId)).onshapePath !== comparedWith) return false;
+      if ((yield* readShapes(threadId, base)).onshapePath !== comparedWith) return false;
       // Before a thread's first model there is no folder yet.
       yield* fs.makeDirectory(modelsDir, { recursive: true });
       const { modelId } = source;
@@ -434,12 +495,15 @@ const make = Effect.gen(function* () {
     );
   }, Effect.catch(localFailed));
 
-  const read = Effect.fn("CadModels.read")(
-    function* ({ threadId, source }: CadReadModelInput) {
+  const read: CadModels["Service"]["read"] = Effect.fn("CadModels.read")(
+    function* ({ threadId, source }) {
       const recordPath = yield* threadPath(threadId);
       if (!(yield* fs.exists(recordPath)))
         return yield* new CadRequestError({ reason: "no-model" });
-      const { synced, batch, local, milestone } = yield* readThreadModels(recordPath);
+      const models = yield* readThreadModels(recordPath);
+      const { synced, batch, local, milestone } = models;
+      if (source._tag === "synced" && matchOf(models, source.base) === "other")
+        return yield* new CadRequestError({ reason: "no-model" });
       if (source._tag === "local" || source._tag === "milestone") {
         const { modelId } = source;
         const kept = source._tag === "local" ? local : milestone;

@@ -136,6 +136,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     choice,
     // Not the version: at the same one, another tab can be opened, and ids can come that were missing.
     localCopy.data?.copy?.onshape?.syncedAt ?? null,
+    lookingAt?.isWanted === true,
   );
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
   const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);

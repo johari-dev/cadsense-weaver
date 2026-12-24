@@ -308,11 +308,18 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (signal.aborted) return;
       // Loading may have to drop the model on screen to make room.
       if (live) view = viewer.camera() ?? view;
-      await models.load(file, (model) => input.download(thread, model, signal), signal);
-      if (live?.request && !models.has(live.modelId)) {
+      /** The viewer drops models before it asks for the next one, or once it knows that one's real size. */
+      const noteDropped = () => {
+        if (!live?.request || models.has(live.modelId)) return;
         live = { ...live, request: null };
         waitForNext();
-      }
+      };
+      const download = (model: CadModelFile) => {
+        noteDropped();
+        return input.download(thread, model, signal);
+      };
+      await models.load(file, download, signal);
+      noteDropped();
       if (signal.aborted) return;
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;

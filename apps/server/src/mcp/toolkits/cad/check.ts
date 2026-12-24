@@ -2,15 +2,13 @@ import * as NodeZlib from "node:zlib";
 
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 
+import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import { parseExpression } from "./expression.ts";
 import { allInputs, inputsOf, isObject, type JsonObject } from "./feature.ts";
 import { incompleteInputs, type InputProblem, newProblems, rulesFor } from "./requiredInputs.ts";
 import { backwardsDimensions } from "./sketchDimensions.ts";
 
 type Features = ReadonlyArray<OnshapeFeature>;
-
-/** Every Part Studio starts with these, and the feature list leaves them out. */
-export const BUILT_IN: ReadonlySet<string> = new Set(["Origin", "Top", "Front", "Right"]);
 
 export interface CadProblem extends InputProblem {
   readonly featureId: string;

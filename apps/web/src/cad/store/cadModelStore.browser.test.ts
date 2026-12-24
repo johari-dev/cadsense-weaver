@@ -23,7 +23,7 @@ const COLORS = {
 } as const;
 type Color = keyof typeof COLORS;
 
-const synced: CadModelSource = { _tag: "synced" };
+const synced: CadModelSource = { _tag: "synced", base: null };
 const batch = { _tag: "batch", batchId: "b" } as CadModelSource;
 const thread = (id: string) => ({
   environmentId: EnvironmentId.make("env"),
@@ -216,7 +216,23 @@ async function setUp(options: { readonly limit?: number } = {}) {
 
   let opened: OpenCadModel | null = null;
   const states: Array<CadModelState["phase"]> = [];
+  /** The revision that the store says is on screen, and the last one it was asked for. */
+  const told: { onScreen: string | null; asked: string } = { onScreen: null, asked: "" };
+  const listen = (state: CadModelState) => {
+    states.push(state.phase);
+    const isAsked = state.phase === "live" || state.phase === "still";
+    told.onScreen = isAsked
+      ? told.asked
+      : state.phase === "loading"
+        ? (state.onScreen?.revision ?? null)
+        : null;
+  };
+  const show = (source: CadModelSource, revision: string) => {
+    told.asked = revision;
+    opened!.show(source, revision);
+  };
   return {
+    told,
     host,
     models,
     fakeSizes,
@@ -243,8 +259,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
       // As the panel does when its thread changes.
       opened?.close();
       states.length = 0;
-      opened = store.open(thread(id), host, ({ phase }) => states.push(phase));
-      opened.show(source, revision);
+      opened = store.open(thread(id), host, listen);
+      show(source, revision);
     },
     /** A second panel in the page, as a popped-out thread has. */
     openBeside: (id: string, page = document) => {
@@ -264,7 +280,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         },
       };
     },
-    show: (source: CadModelSource, revision = "1") => opened!.show(source, revision),
+    show: (source: CadModelSource, revision = "1") => show(source, revision),
     close: () => opened!.close(),
     /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
     answerAtOnce: () => void (answersAtOnce = true),
@@ -382,6 +398,47 @@ it("switches between a thread's own model and its batch's in place", async () =>
   app.show(batch);
   await app.until("empty");
   expect(app.seen()).toBe(null);
+});
+
+it("P4 says which model was drawn last, also when another was asked for before that", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a", synced, "red");
+  await app.until("live");
+  const answer = app.fake.holdAnswers();
+  app.show(batch, "green");
+  await app.fake.drew("green");
+  const release = app.holdDownloads();
+  app.models.set("a", "blue");
+  app.show(synced, "blue");
+  answer();
+  while (app.told.onScreen !== "green") await frame();
+  expect(app.seen()).toBe("green");
+  release();
+  await app.until("live");
+  expect([app.seen(), app.told.onScreen]).toEqual(["blue", "blue"]);
+});
+
+it("P5 says that nothing is on screen once the model has made room or lost its viewer", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("a:batch", "green").set("b", "blue");
+  app.open("a", synced, "red");
+  await app.until("live");
+  const release = app.holdDownloads();
+  app.show(batch, "green");
+  expect(app.told.onScreen).toBe("red");
+  while (app.fake.loaded.has("red")) await frame();
+  while (app.told.onScreen !== null) await frame();
+  release();
+  await app.until("live");
+  expect(app.told.onScreen).toBe("green");
+
+  const beside = app.openBeside("b");
+  await beside.until("live");
+  app.models.set("a", "red");
+  app.show(synced, "never seen");
+  expect([app.seen(), app.told.onScreen]).toEqual([null, null]);
+  beside.close();
 });
 
 it("keeps the view when a thread's two models do not fit side by side", async () => {

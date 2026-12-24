@@ -24,13 +24,15 @@ export interface MilestoneChoice {
 
 /**
  * Has the server rebuild a milestone for as long as the user looks at it, which can take minutes. It
- * keeps one shape for a thread, so every choice asks again, and so does each sync.
+ * keeps one shape for a thread, so every choice asks again, and so does each sync while it is wanted.
  */
 export function useMilestoneShape(
   { environmentId, threadId }: ScopedThreadRef,
   choice: MilestoneChoice | null,
   /** Another one whenever what the draft starts from may have changed. A milestone starts from it too. */
-  base: string | null,
+  latestBase: string | null,
+  /** While another shape is chosen, nobody waits for this one, and its rebuild would hold up the draft's. */
+  isWanted: boolean,
 ): { readonly result: CadLocalResult | null; readonly failure: unknown } {
   const command = useAtomCommand(cadEnvironment.rebuildMilestone, { reportFailure: false });
   const [answer, setAnswer] = useState<{
@@ -39,6 +41,8 @@ export function useMilestoneShape(
     readonly result: CadLocalResult | null;
     readonly failure: unknown;
   } | null>(null);
+  const [base, setBase] = useState(latestBase);
+  if (isWanted && base !== latestBase) setBase(latestBase);
   // Not a dependency below: a new function must not start minutes of work over.
   const rebuild = useEffectEvent(command);
   const id = choice?.id;
