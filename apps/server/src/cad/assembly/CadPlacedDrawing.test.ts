@@ -1,0 +1,286 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  type CadAssemblyStatus,
+  type CadOperation,
+  type CadPlaceablePart,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeFeature,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import * as CadModels from "../models/CadModels.ts";
+import { cadModelPath } from "../models/modelPath.ts";
+import { readModelHeader } from "../models/readModelHeader.ts";
+import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
+import * as CadPlacedParts from "./CadPlacedParts.ts";
+import { draftBodies } from "./draftBodies.ts";
+
+// The failures (S1 to S8) are in the lane's list for drawing placed parts. The draft, the engine that rebuilds
+// it and the robot's file are real. Onshape is stood in for, with a robot of one plate.
+
+const id = (digit: string) => digit.repeat(24);
+const threadId = ThreadId.make("thread-placed-drawing");
+const [DOCUMENT, WORKSPACE, ROBOT, PLATE] = [id("d"), id("9"), id("a"), id("4")];
+const bracket = Schema.decodeSync(Schema.Array(OnshapeFeature))(recorded.features);
+const BASE = bracket.find(({ featureType }) => featureType === "extrude")!.featureId;
+const decodeFeature = Schema.decodeSync(Schema.fromJsonString(OnshapeFeature));
+/** The variable that the thickness of the bracket's base follows. */
+const thickness = (expression: string): CadOperation => {
+  const variable = bracket.find(({ name }) => name.includes("thk"))!;
+  return {
+    _tag: "update-feature",
+    feature: decodeFeature(JSON.stringify(variable).replace('"12 mm"', JSON.stringify(expression))),
+  };
+};
+
+const brace = { _tag: "draft", madeBy: BASE, nth: 0 } satisfies CadPlaceablePart;
+const plate = (partId = "PART") =>
+  ({
+    _tag: "known",
+    source: {
+      documentId: OnshapeDocumentId.make(DOCUMENT),
+      elementId: OnshapeElementId.make(PLATE),
+      // As it was when it was placed. The robot goes on.
+      microversionId: OnshapeMicroversionId.make(id("1")),
+      versionId: null,
+      configuration: "default",
+    },
+    partId,
+  }) satisfies CadPlaceablePart;
+
+const makeWorld = Effect.gen(function* () {
+  const { mirror, editAsUser, drawAsUser } = yield* importParts(new Map([[threadId, []]]));
+  const onshape = { now: id("1"), length: 0.2, calls: 0 };
+  const shape = () =>
+    syntheticTessellation([
+      {
+        id: "PART",
+        size: [onshape.length, 0.05, 0.01],
+        holes: 0,
+        segments: 8,
+        position: [0, 0, 0],
+      },
+    ]);
+  const answer = (path: string) => {
+    const place = { documentId: DOCUMENT, documentMicroversion: onshape.now };
+    if (path.startsWith("/assemblies/")) {
+      const piece = { type: "Part", suppressed: false, partId: "PART", elementId: PLATE };
+      const instances = [{ ...place, ...piece, id: "Own", name: "Plate <1>" }];
+      const occurrences = [
+        { path: ["Own"], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+      ];
+      return {
+        body: {
+          rootAssembly: { ...place, elementId: ROBOT, instances, occurrences },
+          subAssemblies: [],
+        },
+      };
+    }
+    if (path.endsWith("/elements")) return { body: [{ id: ROBOT, name: "Practice robot" }] };
+    if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shape().faces) };
+    if (path.endsWith("/tessellatededges"))
+      return { bytes: new TextEncoder().encode(JSON.stringify(shape().edges)) };
+    return { body: [] };
+  };
+  const layerBridge = Layer.succeed(OnshapeBridge.OnshapeBridge)({
+    call: ({ path }) =>
+      Effect.sync(() => {
+        onshape.calls += 1;
+        return { status: 200, headers: {}, ...answer(path) };
+      }),
+    session: Stream.make({ _tag: "signed-in", accountId: id("c"), name: "Someone" } as never),
+  });
+  const services = yield* Layer.build(
+    CadPlacedParts.layer.pipe(
+      Layer.provideMerge(CadAssemblies.layer),
+      Layer.provideMerge(CadLocalRebuilds.layer),
+      Layer.provideMerge(Layer.succeed(CadMirror.CadMirror)(mirror)),
+      Layer.provideMerge(CadModels.layer),
+      Layer.provide(layerBridge),
+      Layer.provide(AssetSigner.layer),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(SqlitePersistence.layerMemory),
+      Layer.provide(NodeCrypto.layer),
+    ),
+  );
+  const assemblies = Context.get(services, CadAssemblies.CadAssemblies);
+  const placed = Context.get(services, CadPlacedParts.CadPlacedParts);
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  yield* assemblies.open({
+    threadId,
+    url: `https://cad.onshape.com/documents/${DOCUMENT}/w/${WORKSPACE}/e/${ROBOT}`,
+  });
+  const robotWhen = (is: (robot: NonNullable<CadAssemblyStatus["robot"]>) => boolean) =>
+    assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => !!status?.robot && !status.isLoading && is(status.robot)),
+      Stream.runHead,
+      Effect.map((status) => Option.getOrThrow(status)!.robot!),
+    );
+  yield* robotWhen(() => true);
+  return {
+    onshape,
+    assemblies,
+    placed,
+    models: Context.get(services, CadModels.CadModels),
+    editAsUser,
+    drawAsUser,
+    robotWhen,
+    /** Starts the service. A second time is as after a restart. */
+    start: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
+      Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
+      Effect.provide(services),
+    ),
+    place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
+      const { on, revision } = yield* placed.read({ threadId });
+      const at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 1];
+      const edits = [{ _tag: "place", name, part, place: at }] as const;
+      const { parts } = yield* placed.edit({ threadId, on, revision, edits }, "agent");
+      return parts.at(-1)!.placedId;
+    }),
+    /** How large a part of the robot's file is, in millimeters, the shortest side first. */
+    sizeOf: Effect.fn("sizeOf")(function* (partId: string) {
+      const robot = yield* robotWhen(() => true);
+      const file = cadModelPath(path, stateDir, robot.modelId);
+      const { parts, meshes } = yield* readModelHeader(file);
+      const { min, max } = meshes[parts.find((part) => part.partId === partId)!.mesh]!.bounds;
+      const sides = max.map((side, axis) => Math.round((side - min[axis]!) * 1_000));
+      return sides.toSorted((a, b) => a - b);
+    }),
+  };
+});
+type World = Effect.Success<typeof makeWorld>;
+const live = <A, E>(
+  name: string,
+  test: (world: World) => Effect.Effect<A, E, Effect.Services<typeof makeWorld>>,
+) =>
+  it.live(name, () =>
+    makeWorld.pipe(
+      Effect.flatMap(test),
+      Effect.scoped,
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "cad-placed-drawing-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+const has =
+  (...ids: ReadonlyArray<string>) =>
+  ({ placed }: NonNullable<CadAssemblyStatus["robot"]>) =>
+    placed.length === ids.length && ids.every((id) => placed.some((one) => one.placedId === id));
+
+live("S1 S2 S6 a part of the draft follows its edits, and comes back with undo", (world) =>
+  Effect.gen(function* () {
+    const { onshape, robotWhen } = world;
+    yield* world.drawAsUser(threadId, bracket);
+    const placedId = yield* world.place("Brace", brace);
+    const callsBefore = onshape.calls;
+    // It was placed before anybody looked, as after a restart.
+    const drawing = yield* world.start;
+    yield* Effect.forkScoped(Stream.runDrain(drawing.follow({ threadId })));
+    const { modelId } = yield* robotWhen(has(placedId));
+    const before = yield* world.sizeOf(placedId);
+
+    yield* world.editAsUser(threadId, [thickness("20 mm")]);
+    yield* robotWhen((robot) => robot.modelId !== modelId && has(placedId)(robot));
+    const after = yield* world.sizeOf(placedId);
+    expect(after.map((side, axis) => side - before[axis]!)).toEqual([8, 0, 0]);
+
+    // The draft makes nothing any more. The part keeps its place and has no shape.
+    yield* world.editAsUser(
+      threadId,
+      bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+    );
+    yield* robotWhen(has());
+    expect((yield* world.placed.read({ threadId })).parts).toHaveLength(1);
+    yield* world.drawAsUser(threadId, bracket);
+    yield* robotWhen(has(placedId));
+    expect(yield* world.sizeOf(placedId)).toEqual(before);
+    expect(onshape.calls).toBe(callsBefore);
+  }),
+);
+
+live("S4 S5 S8 a copy of the robot's own part follows its syncs, and needs no draft", (world) =>
+  Effect.gen(function* () {
+    const { onshape, robotWhen } = world;
+    yield* world.drawAsUser(threadId, bracket);
+    const copy = yield* world.place("Plate", plate());
+    // Neither is there, and neither takes the other one away.
+    yield* world.place("Ghost", plate("NOBODY"));
+    const drawing = yield* world.start;
+    yield* Effect.forkScoped(Stream.runDrain(drawing.follow({ threadId })));
+    const robot = yield* robotWhen(has(copy));
+    expect(robot.missing).toHaveLength(1);
+    expect((yield* world.sizeOf(copy)).at(-1)).toBe(200);
+    // Nobody asked for the draft's shape.
+    expect((yield* world.models.shapesOf(threadId, null)).localRevision).toBeNull();
+
+    onshape.now = id("2");
+    onshape.length = 0.3;
+    yield* world.assemblies.sync({ threadId });
+    yield* robotWhen((next) => next.modelId !== robot.modelId && has(copy)(next));
+    expect((yield* world.sizeOf(copy)).at(-1)).toBe(300);
+  }),
+);
+
+live("S1 draws once for an agent, with the draft as it is by then", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    const placedId = yield* world.place("Brace", brace);
+    yield* drawing.draw({ threadId });
+    expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
+    yield* world.drawAsUser(threadId, bracket);
+    yield* drawing.draw({ threadId });
+    expect(has(placedId)(yield* world.robotWhen(() => true))).toBe(true);
+  }),
+);
+
+it("S3 names a body by the earliest feature that made a face of it", () => {
+  const [first, second, cut] = ["sketch-1", "sketch-2", "cut"].map((name) =>
+    OnshapeFeatureId.make(name),
+  ) as [OnshapeFeatureId, OnshapeFeatureId, OnshapeFeatureId];
+  const body = (partId: string, ...faceFeatureIds: ReadonlyArray<Array<OnshapeFeatureId>>) =>
+    ({ partId, name: partId, faceFeatureIds }) as never;
+  const parts = [
+    body("B", [cut], [second]),
+    body("A", [second, first]),
+    body("C", [second]),
+    // Nobody knows what made it, or what did is gone from the draft.
+    body("?", []),
+    body("X", [OnshapeFeatureId.make("gone")]),
+  ];
+  const names = draftBodies({ parts }, [first, second, cut]).map(({ partId, part }) => [
+    partId,
+    part.madeBy,
+    part.nth,
+  ]);
+  expect(names).toEqual([
+    ["B", second, 0],
+    ["A", first, 0],
+    ["C", second, 1],
+  ]);
+});

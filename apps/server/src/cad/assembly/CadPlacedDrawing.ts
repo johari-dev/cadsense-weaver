@@ -1,0 +1,162 @@
+import type {
+  CadAssemblyPiece,
+  CadLocalError,
+  CadLocalResult,
+  CadPlacedPart,
+  CadThreadInput,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import { sameJson } from "../mirror/featureList.ts";
+import * as CadModels from "../models/CadModels.ts";
+import { cadModelPath } from "../models/modelPath.ts";
+import { readModelHeader } from "../models/readModelHeader.ts";
+import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadPlacedParts from "./CadPlacedParts.ts";
+import { draftBodies } from "./draftBodies.ts";
+
+/**
+ * Has the parts that were placed on a thread's assembly drawn with it, each in the shape it has now.
+ * `CadAssemblyStatus.robot` says which of them are in its file. The others have no shape at the moment, such
+ * as a part that the draft no longer makes. Never contacts Onshape.
+ */
+export class CadPlacedDrawing extends Context.Service<
+  CadPlacedDrawing,
+  {
+    /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
+    readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
+    /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
+    readonly follow: (input: CadThreadInput) => Stream.Stream<never, CadLocalError>;
+  }
+>()("t3/cad/assembly/CadPlacedDrawing") {}
+
+const isOfDraft = ({ part }: CadPlacedPart) => part._tag === "draft";
+
+const make = Effect.gen(function* () {
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const assemblies = yield* CadAssemblies.CadAssemblies;
+  const placed = yield* CadPlacedParts.CadPlacedParts;
+  const mirror = yield* CadMirror.CadMirror;
+  const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
+  const models = yield* CadModels.CadModels;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  /**
+   * The bodies of the open part. As rebuilt here, also when that is not of the newest edit yet, or as Onshape
+   * had them at the last sync. Null when there is no part, or none with a shape.
+   */
+  const bodiesOf = Effect.fn("CadPlacedDrawing.bodiesOf")(
+    function* (threadId: ThreadId, result: CadLocalResult | null) {
+      const { manifest, workingFeatures } = yield* mirror.readDraft({ threadId });
+      const synced =
+        manifest === null
+          ? Effect.succeed(null)
+          : models.read({ threadId, source: { _tag: "synced", base: manifest.source } }).pipe(
+              Effect.map(({ modelId }) => modelId),
+              Effect.orElseSucceed(() => null),
+            );
+      const modelId = result?.modelId ?? (yield* synced);
+      if (modelId === null) return null;
+      const header = yield* readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      const order = workingFeatures.map(({ featureId }) => featureId);
+      return { modelId, bodies: draftBodies(header, order) };
+    },
+    // The other parts are drawn without it.
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not look into the shape of a CAD draft.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  const drawAs = Effect.fn("CadPlacedDrawing.drawAs")(function* (
+    threadId: ThreadId,
+    result: CadLocalResult | null,
+  ) {
+    const { on, parts } = yield* placed.read({ threadId });
+    const draft = parts.some(isOfDraft) ? yield* bodiesOf(threadId, result) : null;
+    const shapes: Array<string> = [];
+    const pieces: Array<CadAssemblyPiece> = [];
+    for (const { placedId, part, name, place } of parts) {
+      const found =
+        part._tag === "known"
+          ? {
+              modelId: yield* assemblies.shapeOf({ threadId, source: part.source }),
+              partId: part.partId,
+            }
+          : {
+              modelId: draft?.modelId ?? null,
+              partId: draft?.bodies.find((body) => sameJson(body.part, part))?.partId,
+            };
+      const { modelId, partId } = found;
+      if (modelId === null || partId === undefined) continue;
+      if (!shapes.includes(modelId)) shapes.push(modelId);
+      pieces.push({
+        path: [placedId],
+        name,
+        kind: "part",
+        state: "shown",
+        isHidden: false,
+        transform: place,
+        shape: { source: shapes.indexOf(modelId), partId },
+      });
+    }
+    yield* assemblies.drawWith({ threadId, on, extra: { pieces, shapes } });
+  });
+
+  const draw: CadPlacedDrawing["Service"]["draw"] = Effect.fn("CadPlacedDrawing.draw")(function* ({
+    threadId,
+  }) {
+    const { parts } = yield* placed.read({ threadId });
+    const rebuilt = rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null));
+    yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt : null);
+  });
+
+  const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
+    const placing = placed.status({ threadId });
+    /** Rebuilds the draft only while one of its parts is placed. */
+    const results = placing.pipe(
+      Stream.map((now) => now?.parts.some(isOfDraft) ?? false),
+      Stream.changes,
+      Stream.switchMap((isNeeded) =>
+        isNeeded
+          ? rebuilds.watch({ threadId }).pipe(Stream.map(({ result }) => result))
+          : Stream.make(null),
+      ),
+    );
+    /** A sync can bring another shape of an own part. */
+    const syncs = assemblies.status({ threadId }).pipe(
+      Stream.map((status) => status && [status.revision, status.isLoading]),
+      Stream.changesWith(sameJson),
+    );
+    return Stream.zipLatestAll(placing, results, syncs).pipe(
+      // Only the newest state matters, and a large robot takes a while to put together.
+      Stream.buffer({ capacity: 1, strategy: "sliding" }),
+      Stream.mapEffect(([now, result]) =>
+        now === null
+          ? Effect.void
+          : drawAs(threadId, result).pipe(
+              // Another assembly was opened meanwhile, which brings the next round.
+              Effect.catch((cause) => Effect.logDebug("Could not draw placed parts.", { cause })),
+            ),
+      ),
+      Stream.drain,
+    );
+  };
+
+  return CadPlacedDrawing.of({ draw, follow });
+});
+
+export const layer = Layer.effect(CadPlacedDrawing, make);
