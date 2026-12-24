@@ -7479,19 +7479,28 @@ tableScenario("O3 a feature that main says nothing about is not taken for a brok
   }),
 );
 
-tableScenario("O3 one that somebody deleted from main meanwhile cannot break there", (world) =>
-  Effect.gen(function* () {
-    const { onshape } = world;
-    onshape.addStudio(breaksSide);
-    onshape.interfere({
-      on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.main().id),
-      answer: { status: 404, body: { message: "Not found." } },
-    });
-    world.changeVariable();
-    yield* world.apply;
-    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-  }),
-);
+for (const hasMoved of [true, false])
+  tableScenario(
+    hasMoved
+      ? "O3 one that somebody deleted from main meanwhile cannot break there"
+      : "O3 a main that says it lacks one, and has not changed, excuses nothing",
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.addStudio(breaksSide);
+        onshape.interfere({
+          on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.main().id),
+          before: Effect.sync(() => hasMoved && onshape.editElsewhere(onshape.main().id)),
+          answer: { status: 404, body: { message: "Not found." } },
+        });
+        world.changeVariable();
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (hasMoved) return assert.strictEqual(state._tag, "ready-to-merge");
+        const failure = { _tag: "other-part-studio", name: "Side plate", problems: [] } as const;
+        assert.deepEqual(state, { _tag: "failed", failure });
+      }),
+  );
 
 tableScenario("O4 a table whose contents nobody can tell apart stops the send", (world) =>
   Effect.gen(function* () {
