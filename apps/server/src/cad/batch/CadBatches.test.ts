@@ -393,6 +393,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     parts: [] as ReadonlyArray<CadPlacedPart>,
     /** The robot as of the last sync. */
     robot: { sources: [], pieces: [] } as Robot,
+    robotAt: OnshapeMicroversionId.make("0".repeat(24)),
+    /** This computer could build all of the draft. */
+    isWhole: true,
     /** Null for one body for each extrude, on both sides. */
     here: null as ReadonlyArray<DraftBody> | null,
     inOnshape: null as ReadonlyArray<DraftBody> | null,
@@ -439,6 +442,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               assembly: "Robot",
               parts: inDraft,
               robot,
+              robotAt: placing.robotAt,
+              isWhole: placing.isWhole,
               bodies: here ?? own,
             });
           }),
@@ -464,6 +469,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             const isKnown = new Set(extrudes.map(({ featureId }) => featureId));
             return placing.inOnshape ?? bodiesOf(buildOrder.filter((id) => isKnown.has(id)));
           }),
+        refresh: () => Effect.sync(() => void (placing.syncs += 1)),
         settle: ({ sent }) =>
           Effect.sync(() => {
             const isSent = (one: CadPlacedPart) =>
@@ -636,7 +642,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Puts parts on the robot, as the user sees it after a sync. */
     place: Effect.fn("place")(function* (...parts: ReadonlyArray<CadPlacedPart>) {
       const { workspaceId, ...tab } = on;
-      placing.robot = yield* readPieces({ bridge, accountId, tab: { ...tab, workspaceId } });
+      const robot = yield* readPieces({ bridge, accountId, tab: { ...tab, workspaceId } });
+      placing.robot = robot;
+      placing.robotAt = robot.microversionId;
       const news = parts.map((one) =>
         one.part._tag === "draft" ? { ...one, part: { ...one.part, since: historySince } } : one,
       );
@@ -9724,8 +9732,10 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     );
     yield* world.apply;
     const ready = yield* world.settled;
-    const nothing = { changedSinceSync: [], alsoChanged: [], otherSize: [] };
-    assert.deepEqual(placedIn(ready.state), { count: 4, others: 2, ...nothing });
+    const nothing = { changedSinceSync: [], alsoChanged: [], maybeDifferent: [] };
+    // The draft is of the Part Studio that the wheel is from, and may change it.
+    const maybeDifferent = ["Spare wheel"];
+    assert.deepEqual(placedIn(ready.state), { count: 4, others: 2, ...nothing, maybeDifferent });
     assert.deepEqual(world.robotInMain(), untouched);
     const own = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
     const whole = { isAssembly: false, isWholePartStudio: false };
@@ -9930,9 +9940,38 @@ placing("B5 a part that came out in another size than on screen is named on the 
       placedAt("Spare base", known("Extrude/1+0"), 0.5),
     );
     yield* world.apply;
-    assert.deepEqual(placedIn((yield* world.settled).state)?.otherSize, ["Long spacer"]);
+    assert.deepEqual(placedIn((yield* world.settled).state)?.maybeDifferent, ["Long spacer"]);
   }),
 );
+
+for (const [title, prepare, expected] of [
+  ["a draft that is built here is as drawn", () => undefined, []],
+  [
+    "one that is not is named, also when its size is the same",
+    (world) => (world.placing.isWhole = false),
+    ["Brace"],
+  ],
+  [
+    "a copy of a part that this very send changes is named",
+    (world) => world.change(setValue("Boss", "depth", "9 mm")),
+    ["Spare wheel"],
+  ],
+] satisfies ReadonlyArray<readonly [string, (world: World) => void, ReadonlyArray<string>]>) {
+  placing(`B5 what the robot cannot show for sure is on the card: ${title}`, (world) =>
+    Effect.gen(function* () {
+      const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0") };
+      prepare(world);
+      yield* world.place(
+        placedAt("Brace", part, 0.4),
+        placedAt("Spare wheel", known("Boss"), 0.5),
+        placedAt("Motor", known("JHD", BOUGHT), 0.6),
+      );
+      yield* world.apply;
+      assert.deepEqual(placedIn((yield* world.settled).state)?.maybeDifferent, expected);
+      assert.strictEqual(world.placing.syncs, 0);
+    }),
+  );
+}
 
 for (const [title, here, inOnshape, expected] of [
   // Somebody replaced the feature in Onshape by another one, which also makes one body.
@@ -10491,6 +10530,8 @@ placing(
       const first = placedIn((yield* world.settled).state);
       assert.deepEqual(first?.changedSinceSync, [moved, added]);
       assert.strictEqual(first?.others, 3);
+      // So that the robot on screen has it too.
+      assert.strictEqual(world.placing.syncs, 1);
 
       // Somebody goes on after the check, so the user has to look again.
       onshape.editRobot(onshape.mainId, ROBOT, (copies) =>
