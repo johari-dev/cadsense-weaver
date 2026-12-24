@@ -6772,7 +6772,7 @@ scenario(
       world.onshape.addAssembly(twoSpacers);
       world.change(remove("Boss"));
       yield* world.apply;
-      const ready = { _tag: "ready-to-merge", problems: [], assemblies: spacersLost };
+      const ready = { _tag: "ready-to-merge" as const, problems: [], assemblies: spacersLost };
       assert.deepEqual((yield* world.settled).state, ready);
       assert.isNotNull(world.shape());
 

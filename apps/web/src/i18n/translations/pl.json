@@ -2818,6 +2818,50 @@
   ],
   "e1609479ef833e4e": "Konflikty",
   "8da2cb2319c96a81": "Odrzuć",
+  "c43ae77689b329eb": [["assembly"], " traci część."],
+  "c71f8adb8b38bafd": "Złożenia tracą części.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Twoje zmiany usuwają ",
+          ["name"],
+          ". Kopia w ",
+          ["assembly"],
+          " pozostanie bez części."
+        ],
+        "few": [
+          "Twoje zmiany usuwają ",
+          ["name"],
+          ". ",
+          ["count"],
+          " kopie w ",
+          ["assembly"],
+          " pozostaną bez części."
+        ],
+        "many": [
+          "Twoje zmiany usuwają ",
+          ["name"],
+          ". ",
+          ["count"],
+          " kopii w ",
+          ["assembly"],
+          " pozostanie bez części."
+        ],
+        "other": [
+          "Twoje zmiany usuwają ",
+          ["name"],
+          ". ",
+          ["count"],
+          " kopii w ",
+          ["assembly"],
+          " pozostanie bez części."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Po scaleniu te operacje przestały działać w głównym obszarze roboczym Onshape: ",
     ["names"],
@@ -4414,6 +4458,7 @@
   "3fb9aa59d0f30584": "Twoje zmiany nie spowodowały nowych błędów w tym Part Studio.",
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
+  "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
   "1646208e61508e73": "Po scaleniu nie ma nowych błędów w tym Part Studio. Inne karty nie zostały sprawdzone.",

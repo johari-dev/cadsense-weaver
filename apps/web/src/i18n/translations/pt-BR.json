@@ -2653,6 +2653,32 @@
   ],
   "e1609479ef833e4e": "Conflitos",
   "8da2cb2319c96a81": "Descartar",
+  "c43ae77689b329eb": [["assembly"], " perde uma peça."],
+  "c71f8adb8b38bafd": "Há montagens que perdem peças.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Suas alterações removem ",
+          ["name"],
+          ". A cópia em ",
+          ["assembly"],
+          " continua lá sem peça."
+        ],
+        "other": [
+          "Suas alterações removem ",
+          ["name"],
+          ". As ",
+          ["count"],
+          " cópias em ",
+          ["assembly"],
+          " continuam lá sem peça."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Após a mesclagem, estes recursos quebraram no espaço de trabalho principal do Onshape: ",
     ["names"],
@@ -4180,6 +4206,7 @@
   "3fb9aa59d0f30584": "Suas alterações não causaram novos erros neste Part Studio.",
   "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
+  "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "a9a190b01e92c420": "A mesclagem chegou ao seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
   "1646208e61508e73": "Após a mesclagem, não há novos erros neste Part Studio. As outras abas não foram verificadas.",

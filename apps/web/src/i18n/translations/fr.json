@@ -2637,6 +2637,32 @@
   ],
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
+  "c43ae77689b329eb": [["assembly"], " perd une pièce."],
+  "c71f8adb8b38bafd": "Des assemblages perdent des pièces.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Vos modifications suppriment ",
+          ["name"],
+          ". Sa copie dans ",
+          ["assembly"],
+          " reste en place sans pièce."
+        ],
+        "other": [
+          "Vos modifications suppriment ",
+          ["name"],
+          ". Ses ",
+          ["count"],
+          " copies dans ",
+          ["assembly"],
+          " restent en place sans pièce."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Après la fusion, ces fonctions sont passées en erreur dans l'espace de travail principal d'Onshape : ",
     ["names"],
@@ -4181,6 +4207,7 @@
   "3fb9aa59d0f30584": "Vos modifications n'ont causé aucune nouvelle erreur dans ce Part Studio.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
+  "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "1646208e61508e73": "Après la fusion, il n'y a aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",

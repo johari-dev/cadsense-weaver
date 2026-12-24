@@ -2654,6 +2654,32 @@
   ],
   "e1609479ef833e4e": "Konflikte",
   "8da2cb2319c96a81": "Verwerfen",
+  "c43ae77689b329eb": [["assembly"], " verliert ein Teil."],
+  "c71f8adb8b38bafd": "Baugruppen verlieren Teile.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Deine Änderungen entfernen ",
+          ["name"],
+          ". Die Kopie davon in ",
+          ["assembly"],
+          " bleibt ohne Teil stehen."
+        ],
+        "other": [
+          "Deine Änderungen entfernen ",
+          ["name"],
+          ". Die ",
+          ["count"],
+          " Kopien davon in ",
+          ["assembly"],
+          " bleiben ohne Teil stehen."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Nach dem Zusammenführen sind diese Features im Hauptarbeitsbereich von Onshape kaputtgegangen: ",
     ["names"],
@@ -4194,6 +4220,7 @@
   "3fb9aa59d0f30584": "Deine Änderungen haben in diesem Part Studio keine neuen Fehler verursacht.",
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
+  "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
   "1646208e61508e73": "Nach dem Zusammenführen gibt es in diesem Part Studio keine neuen Fehler. Andere Tabs wurden nicht geprüft.",

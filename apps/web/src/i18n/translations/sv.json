@@ -2632,6 +2632,32 @@
   ],
   "e1609479ef833e4e": "Konflikter",
   "8da2cb2319c96a81": "Kassera",
+  "c43ae77689b329eb": [["assembly"], " förlorar en del."],
+  "c71f8adb8b38bafd": "Sammanställningar förlorar delar.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Dina ändringar tar bort ",
+          ["name"],
+          ". Kopian i ",
+          ["assembly"],
+          " blir kvar utan del."
+        ],
+        "other": [
+          "Dina ändringar tar bort ",
+          ["name"],
+          ". De ",
+          ["count"],
+          " kopiorna i ",
+          ["assembly"],
+          " blir kvar utan del."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Efter sammanslagningen gick de här funktionerna sönder i Onshapes huvudarbetsyta: ",
     ["names"],
@@ -4155,6 +4181,7 @@
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
+  "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "1646208e61508e73": "Efter sammanslagningen finns inga nya fel i den här Part Studion. Andra flikar kontrollerades inte.",

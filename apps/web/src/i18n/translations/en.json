@@ -2627,6 +2627,32 @@
   ],
   "e1609479ef833e4e": "Conflicts",
   "8da2cb2319c96a81": "Discard",
+  "c43ae77689b329eb": [["assembly"], " loses a part."],
+  "c71f8adb8b38bafd": "Assemblies lose parts.",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Your changes remove ",
+          ["name"],
+          ". Its copy in ",
+          ["assembly"],
+          " stays there without a part."
+        ],
+        "other": [
+          "Your changes remove ",
+          ["name"],
+          ". Its ",
+          ["count"],
+          " copies in ",
+          ["assembly"],
+          " stay there without a part."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "After merging, these features broke in Onshape's main workspace: ",
     ["names"],
@@ -4123,6 +4149,7 @@
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
+  "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "1646208e61508e73": "There are no new errors in this Part Studio after the merge. Other tabs were not checked.",
