@@ -101,6 +101,8 @@ const runTurn = async (threadId, turnId, prompt) => {
   notify("turn/started", { threadId, turn: { ...turn, status: "inProgress", completedAt: null } });
 
   const call = mcpClient(servers.get(threadId));
+  /** The last picture that a tool gave, which a model would look at. */
+  let picture;
   const use = async (tool, input) => {
     const base = {
       type: "mcpToolCall",
@@ -119,6 +121,7 @@ const runTurn = async (threadId, turnId, prompt) => {
       durationMs: 1,
     });
     if (result.isError) throw new Error(JSON.stringify(result.content));
+    picture = result.content.find(({ type }) => type === "image") ?? picture;
     return result.structuredContent ?? JSON.parse(result.content[0].text);
   };
 
@@ -129,6 +132,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const part = /build (\S+\.json)( as a new part)?/i.exec(prompt);
     // "Save the milestone Wider".
     const milestone = /save the milestone (.+)/i.exec(prompt);
+    // "Look at Arm plate on the robot". The picture goes into the project's folder.
+    const look = /look at (.+) on the robot/i.exec(prompt);
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
@@ -175,6 +180,13 @@ const runTurn = async (threadId, turnId, prompt) => {
       const { revision } = await use("cad_read", {});
       await use("cad_milestone", { revision, name });
       await say(`I saved the milestone ${name}.`);
+    } else if (look) {
+      const [, name] = look;
+      const { parts } = await use("cad_read_robot", { search: name });
+      const { notes } = await use("cad_view_robot", { highlight: [name] });
+      const file = NodePath.join(folders.get(threadId), "robot.jpg");
+      await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
+      await say(["I looked at the robot.", ...parts, ...notes].join("\n\n"));
     } else if (long) {
       const line = "The bracket carries the load through its base, so the thickness matters most. ";
       const words = Number(long[1]) * 40;

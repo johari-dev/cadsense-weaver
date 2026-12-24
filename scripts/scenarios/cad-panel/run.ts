@@ -1646,6 +1646,17 @@ chapter("The whole robot", async () => {
     await button("Back to Practice robot").click();
     await seesLiveModel(page);
   });
+  await step("The agent looks at the robot too, and reads nothing from Onshape", async (page) => {
+    const before = onshape.asked();
+    await sendMessage("Look at Arm plate on the robot");
+    await agentSaid(page, "I looked at the robot.");
+    await agentSaid(page, `2 x "Arm plate"; in "Arm <1>"; the user's own`);
+    NodeFS.copyFileSync(
+      NodePath.join(home.project, "robot.jpg"),
+      NodePath.join(report.folder, "agent-robot.jpg"),
+    );
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
   await step("The next time it is there at once", async (page) => {
     const { asked } = onshape;
     const before = asked();
