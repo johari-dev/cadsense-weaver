@@ -33,6 +33,7 @@ it("notices another size or place of any face, and accepts the same shape", asyn
       features: decodeFeatures(features),
       references: [],
       mayFail: [],
+      variables: [],
     });
     assert.isNull(stop, JSON.stringify(stop));
     return model!;
@@ -67,6 +68,7 @@ it("is as strict on a long part, and finds a row of equal fins in any order", as
       features: decodeFeatures(features),
       references: [],
       mayFail: [],
+      variables: [],
     }).model!;
   const long = text.replace('"80 mm"', '"1000 mm"');
   assert.notStrictEqual(long, text);

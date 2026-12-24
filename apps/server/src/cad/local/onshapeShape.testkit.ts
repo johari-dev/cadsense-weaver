@@ -1,4 +1,4 @@
-import type { CadLocalError, OnshapeFeature, ThreadId } from "@t3tools/contracts";
+import type { CadDraft, CadLocalError, ThreadId } from "@t3tools/contracts";
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,11 +7,16 @@ import * as Path from "effect/Path";
 import type { CadMirror } from "../mirror/CadMirror.ts";
 import { makeBuilder } from "./buildDraft.ts";
 
+type Unedited = Pick<CadDraft, "baseFeatures" | "variableTables">;
+
 /** The same for the same part, whoever read it. */
-const keyOf = (features: ReadonlyArray<OnshapeFeature>, sketchText: string | null) =>
-  JSON.stringify([features, sketchText]);
+const keyOf = ({ baseFeatures, variableTables }: Unedited, sketchText: string | null) =>
+  JSON.stringify([baseFeatures, variableTables, sketchText]);
 let engine: Promise<FeatureScriptRuntime> | undefined;
-const builtHere = async (features: ReadonlyArray<OnshapeFeature>, sketchText: string | null) => {
+const builtHere = async (
+  { baseFeatures: features, variableTables }: Unedited,
+  sketchText: string | null,
+) => {
   const build = makeBuilder(await (engine ??= FeatureScriptRuntime.withGeometry()), {
     onFeature: () => undefined,
     onDrawing: () => undefined,
@@ -23,7 +28,11 @@ const builtHere = async (features: ReadonlyArray<OnshapeFeature>, sketchText: st
       return []; // Text that cannot be read counts as none.
     }
   };
-  return build({ draft: "onshape", features, references: references(), mayFail: [] }).model;
+  const variables = variableTables.flatMap((table) =>
+    table.variableStudioReference ? table.variables : [],
+  );
+  const draft = { draft: "onshape", features, variables, references: references(), mayFail: [] };
+  return build(draft).model;
 };
 
 /**
@@ -43,11 +52,11 @@ export const makeOnshapeShape = Effect.fn("makeOnshapeShape")(function* (
     sketchText: string | null = null,
   ): Effect.Effect<string | null, CadLocalError> =>
     Effect.gen(function* () {
-      const { baseFeatures } = yield* mirror.readDraft({ threadId });
-      const key = keyOf(baseFeatures, sketchText);
+      const draft = yield* mirror.readDraft({ threadId });
+      const key = keyOf(draft, sketchText);
       const known = files.get(key);
       if (known !== undefined) return known;
-      const model = yield* Effect.promise(() => builtHere(baseFeatures, sketchText));
+      const model = yield* Effect.promise(() => builtHere(draft, sketchText));
       const file = model && path.join(folder, `${++count}.cadm`);
       if (file !== null) yield* fs.writeFile(file, model!).pipe(Effect.orDie);
       files.set(key, file);

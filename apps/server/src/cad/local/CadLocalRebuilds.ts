@@ -62,7 +62,10 @@ const SETTLE_TIME = "400 millis";
 type Features = ReadonlyArray<OnshapeFeature>;
 
 /** Everything the comparison of the unedited part with Onshape's shape depends on. */
-type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText" | "onshape">;
+type BaseRequest = Pick<
+  BuildRequest,
+  "features" | "variables" | "mayFail" | "sketchText" | "onshape"
+>;
 
 type OnshapeShape = Pick<
   Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
@@ -125,6 +128,15 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
   });
 };
 
+/**
+ * What the part gets from Variable Studios. Its own variables are listed beside them, but those are
+ * features here, and only count from their place in the list on.
+ */
+const tableVariables = ({ variableTables }: Pick<CadDraft, "variableTables">) =>
+  variableTables
+    .filter(({ variableStudioReference }) => variableStudioReference)
+    .flatMap(({ variables }) => variables.map(({ name, value }) => ({ name, value })));
+
 const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
   featureId,
   status: "NOT_BUILT",
@@ -166,7 +178,10 @@ const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): Cad
   const why =
     comparison?.result === "differs"
       ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
-      : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+      : comparison?.result === "same"
+        ? // Then its shape was there, and was dropped again.
+          "The part changed while this computer was building it."
+        : "This computer could not rebuild the original part completely and compare it with Onshape's.";
   if (draftStop === null) {
     const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
     return { featureId: null, reason, message: why };
@@ -212,6 +227,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly threadId: ThreadId;
     readonly modelPath: string;
     readonly features: Features;
+    readonly variables: BuildRequest["variables"];
     readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
     readonly sketchText: BuildRequest["sketchText"];
   }
@@ -262,11 +278,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
-  /** False once another part has taken the place of the one that had this revision. */
-  const isInHistory = (threadId: ThreadId, revision: number) =>
-    mirror
-      .readHistory({ threadId })
-      .pipe(Effect.map((history) => history.some((version) => version.revision === revision)));
+  /** False once another part has taken the place of this one, or its Variable Studios have changed. */
+  const isCurrent = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { revision, ...draft }: CadDraft,
+  ) {
+    const history = yield* mirror.readHistory({ threadId });
+    if (!history.some((version) => version.revision === revision)) return false;
+    return sameJson(tableVariables(yield* mirror.readDraft({ threadId })), tableVariables(draft));
+  });
 
   /**
    * Rebuilds what `draft` holds, and keeps its shape, as the one of `of`, if it may be shown. The
@@ -282,7 +302,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
   ) {
     const { baseFeatures, workingFeatures, revision } = draft;
-    const { sketchText, onshape, mayFail } = base.request;
+    const { sketchText, onshape, mayFail, variables } = base.request;
     const inBase = wordlessReferences(baseFeatures);
     const inDraft = wordlessReferences(workingFeatures);
     const changed = changedIds(draft);
@@ -296,6 +316,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       threadId,
       modelPath,
       features: workingFeatures,
+      variables,
       mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
       // The text says what the base referred to, which is wrong for a reference that was changed.
       sketchText: sketchText && {
@@ -324,8 +345,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         base: draft.manifest?.source ?? null,
         comparedWith: onshape?.path ?? null,
       });
-      // Two parts without a base are compared with the same nothing, so that cannot tell them apart.
-      if (isTrusted && of._tag === "local" && !(yield* isInHistory(threadId, revision))) {
+      // Parts without a base are compared with the same nothing, so that cannot tell them apart.
+      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, "local");
         isTrusted = false;
       }
@@ -348,13 +369,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    { baseFeatures: features, manifest }: CadDraft,
+    draft: CadDraft,
     { onshapePath, synced }: OnshapeShape,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
+    const { baseFeatures: features, manifest } = draft;
     const wordless = wordlessReferences(features);
     const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
     return {
       features,
+      variables: tableVariables(draft),
       mayFail: features
         .map(({ featureId }) => featureId)
         .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),

@@ -31,12 +31,17 @@ const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
  */
 export const importParts = Effect.fn("importParts")(function* (
   parts: ReadonlyMap<ThreadId, unknown>,
+  /** What Onshape answers when asked for a part's variables, for each of them. */
+  variableTables: ReadonlyArray<unknown> = [],
 ) {
   const lists = [...parts.values()];
   const calls: Array<string> = [];
+  let version = 3;
+  let tables: ReadonlyArray<unknown> = variableTables;
   const answer = (path: string): unknown => {
     const element = /\/e\/([0-9a-f]{24})/.exec(path)?.[1];
-    if (path.endsWith("/currentmicroversion")) return { microversion: hexId(3) };
+    if (path.endsWith("/currentmicroversion")) return { microversion: hexId(version) };
+    if (path.endsWith("/variables")) return tables;
     if (path.endsWith("/elements"))
       return lists.map((_, index) => ({
         id: hexId(index),
@@ -127,6 +132,12 @@ export const importParts = Effect.fn("importParts")(function* (
     calls,
     editAsUser,
     importInto,
+    /** Someone changes only the Variable Studio in Onshape, and the user syncs. */
+    syncTables: (threadId: ThreadId, changed: ReadonlyArray<unknown>) => {
+      version += 100;
+      tables = changed;
+      return real.sync({ threadId });
+    },
     /** Adds every feature as the user, for a draft whose base has none of them. */
     drawAsUser: (threadId: ThreadId, features: unknown) => {
       const list = decodeFeatures(features);

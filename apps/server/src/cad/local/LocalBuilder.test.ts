@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import * as LocalBuilder from "./LocalBuilder.ts";
+import type { BuildRequest } from "./workerMessages.ts";
 
 // Failures these guard against, by their names in the lane's list: P1 a feature never ends, P2 memory
 // is never given back, P3 the worker dies, P5 it stays when nobody needs it, S2 the wrong feature is
@@ -56,8 +57,20 @@ const setUp = Effect.fn("setUp")(function* (
     ...rest,
   });
   const modelPath = path.join(folder, "model.cadm");
-  const build = (draft: string, features: ReadonlyArray<OnshapeFeature> = []) =>
-    builder.build({ draft, features, sketchText: null, mayFail: [], modelPath, onshape: null });
+  const build = (
+    draft: string,
+    features: ReadonlyArray<OnshapeFeature> = [],
+    variables: BuildRequest["variables"] = [],
+  ) =>
+    builder.build({
+      draft,
+      features,
+      variables,
+      sketchText: null,
+      mayFail: [],
+      modelPath,
+      onshape: null,
+    });
   /** Waits until the worker is in such a state. */
   const until = (isSo: (state: LocalBuilder.WorkerState) => boolean) =>
     builder.state.pipe(Stream.filter(isSo), Stream.runHead, Effect.timeout("10 seconds"));
@@ -89,6 +102,12 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       const second = yield* build("bracket", bracket.features.slice(0, -1));
       if (second.type !== "built") return assert.fail(second.reason);
       assert.strictEqual(second.reused, bracket.features.length - 1);
+      // Values from a Variable Studio go first, and are no features to be counted.
+      const table = [{ name: "unused", value: "0.01 meter" }];
+      const withTable = yield* build("bracket", bracket.features, table);
+      assert.strictEqual(withTable.type === "built" && withTable.reused, 0);
+      const again = yield* build("bracket", bracket.features.slice(0, -1), table);
+      assert.strictEqual(again.type === "built" && again.reused, bracket.features.length - 1);
       const other = yield* build("another draft", bracket.features);
       assert.strictEqual(other.type === "built" && other.reused, 0);
     }),
