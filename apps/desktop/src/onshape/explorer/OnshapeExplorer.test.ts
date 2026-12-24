@@ -64,6 +64,7 @@ describe("OnshapeExplorer", () => {
       ADD,
       `POST ${STUDIO}/features/updates`,
       `POST ${STUDIO}/features/rollback`,
+      `POST ${STUDIO.replace("partstudios", "variables")}/variables`,
       `POST ${STUDIO}/features/featureid/Fa%2Fb%2Bc_0`,
       `DELETE ${STUDIO}/features/featureid/Fa%2Fb%2Bc_0`,
       `POST ${STUDIO}/featurescript`,
@@ -98,6 +99,8 @@ describe("OnshapeExplorer", () => {
       seen.climbingIdRefused,
       seen.climbingInsideIdRefused,
       seen.missingBodyRefused,
+      seen.listElsewhereRefused,
+      seen.tableWithoutListRefused,
       seen.unexpectedBodyRefused,
     ];
     expect(seen.oddIdsRefused.sent).toEqual([]);

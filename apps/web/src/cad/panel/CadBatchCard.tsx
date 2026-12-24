@@ -61,6 +61,8 @@ function useFailureTitle() {
     switch (step) {
       case "create-branch":
         return gt`Onshape did not create the temporary branch`;
+      case "variables":
+        return gt`Onshape refused a new value`;
       case "operation":
         return gt`Onshape refused a change`;
       case "check":
@@ -394,6 +396,9 @@ function conflictValue(value: unknown): string | null {
     : null;
 }
 
+const conflictName = ({ _tag, name }: CadConflict) =>
+  _tag === "variable-value" ? `#${name}` : name;
+
 function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
   switch (conflict._tag) {
     case "edit-versus-delete":
@@ -402,6 +407,18 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
       ) : (
         <T>You edited it, and it was deleted in Onshape.</T>
       );
+    case "variable-value": {
+      const { table, local, main } = conflict;
+      return main === null ? (
+        <T>
+          You changed it in <Var>{table}</Var>, and it was deleted in Onshape.
+        </T>
+      ) : (
+        <T>
+          in <Var>{table}</Var> is <Var>{local}</Var> here and <Var>{main}</Var> in Onshape.
+        </T>
+      );
+    }
     case "same-field": {
       const field = fieldLabel(conflict.field);
       const local = conflictValue(conflict.local);
@@ -1082,7 +1099,7 @@ export function CadBatchCard(props: BatchCardProps) {
             <>
               <AskAgent
                 isOfOtherPart={props.isOfOtherPart}
-                text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(({ name }) => name).join(", ") }}. Help me resolve it.`}
+                text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(conflictName).join(", ") }}. Help me resolve it.`}
               />
               <DiscardButton
                 batch={batch}
@@ -1099,10 +1116,14 @@ export function CadBatchCard(props: BatchCardProps) {
           <ul tabIndex={0} aria-label={gt`Conflicts`} className={LIST_CLASS}>
             {state.conflicts.map((conflict) => (
               <li
-                key={`${conflict.featureId}:${conflict._tag === "same-field" ? conflict.field : ""}`}
+                key={
+                  conflict._tag === "variable-value"
+                    ? `${conflict.table} ${conflict.name}`
+                    : `${conflict.featureId}:${conflict._tag === "same-field" ? conflict.field : ""}`
+                }
               >
                 <span className="font-medium text-foreground" dir={textDirection(conflict.name)}>
-                  {conflict.name}
+                  {conflictName(conflict)}
                 </span>{" "}
                 <ConflictText conflict={conflict} />
               </li>

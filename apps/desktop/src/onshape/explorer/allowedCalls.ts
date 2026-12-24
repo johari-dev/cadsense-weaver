@@ -19,6 +19,9 @@ const PLACEHOLDERS: Readonly<Record<string, RegExp>> = {
   fid: /^[A-Za-z0-9_+/-]+$/,
 };
 
+/** The only call whose body is a list. */
+const TABLE_WRITE = "/variables/d/{did}/w/{wid}/e/{eid}/variables";
+
 /** Everything the apply route may send, as paths of Onshape's own API description. */
 const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: string]> = [
   ["GET", "/documents/d/{did}/workspaces"],
@@ -32,6 +35,8 @@ const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: st
   ["DELETE", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}"],
   // Moves the rollback bar, which is how a feature is added before existing ones.
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/rollback"],
+  // Replaces the rows of a Variable Studio.
+  ["POST", TABLE_WRITE],
   // Computes without changing the document.
   ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript"],
   ["POST", "/documents/{did}/workspaces/{wid}/merge"],
@@ -79,12 +84,14 @@ export const matchOperation = ({
   body,
 }: ApplyCall): MatchedOperation | null => {
   if (query !== undefined && Object.keys(query).length > 0) return null;
-  const hasObjectBody = typeof body === "object" && body !== null && !Array.isArray(body);
-  if (method === "POST" ? !hasObjectBody : body !== undefined) return null;
+  if (method === "POST" ? typeof body !== "object" || body === null : body !== undefined)
+    return null;
   for (const [allowedMethod, template] of ALLOWED) {
     if (method !== allowedMethod) continue;
     const parameters = matchTemplate(template, path);
-    if (parameters !== null) return { template, parameters };
+    if (parameters === null) continue;
+    const takesList = template === TABLE_WRITE;
+    return method === "POST" && Array.isArray(body) !== takesList ? null : { template, parameters };
   }
   return null;
 };

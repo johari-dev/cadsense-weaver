@@ -2530,6 +2530,7 @@
   "78d84dfb70888176": "La requête à l’environnement a échoué.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
   "6e9011b6403c3131": "Onshape n'a pas créé la branche temporaire",
+  "da36ce2d114e6e91": "Onshape a refusé une nouvelle valeur",
   "c7d49a59ffcb6d97": "Onshape a refusé une modification",
   "c03f53e1fd69f1af": "Onshape n'a pas pu vérifier les modifications",
   "e7f3379a0027ad26": "Onshape a refusé la fusion",
@@ -2686,6 +2687,32 @@
   "38a0133bac4562ca": "Une autre modification du brouillon en est la cause.",
   "f9a7a4c0a2158bf3": "Vous l'avez supprimé, et il a été modifié dans Onshape.",
   "3dd92d00cc78b273": "Vous l'avez modifié, et il a été supprimé dans Onshape.",
+  "7f07d49faf014290": [
+    "Vous l'avez modifiée dans ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", et elle a été supprimée dans Onshape."
+  ],
+  "e2471461511439d5": [
+    "dans ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vaut ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ici et ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " dans Onshape."
+  ],
   "7fd3732c01edb54b": [
     {
       "i": 1,

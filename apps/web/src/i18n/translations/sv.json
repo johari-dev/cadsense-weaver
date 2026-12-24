@@ -2525,6 +2525,7 @@
   "78d84dfb70888176": "Miljöbegäran misslyckades.",
   "78a3c5c5e2ef4710": "Den här anslutningen kan inte ändra trådar eller projekt.",
   "6e9011b6403c3131": "Onshape skapade inte den tillfälliga grenen",
+  "da36ce2d114e6e91": "Onshape avvisade ett nytt värde",
   "c7d49a59ffcb6d97": "Onshape avvisade en ändring",
   "c03f53e1fd69f1af": "Onshape kunde inte kontrollera ändringarna",
   "e7f3379a0027ad26": "Onshape avvisade sammanslagningen",
@@ -2681,6 +2682,32 @@
   "38a0133bac4562ca": "En annan ändring i utkastet orsakade det.",
   "f9a7a4c0a2158bf3": "Du tog bort den, och den redigerades i Onshape.",
   "3dd92d00cc78b273": "Du redigerade den, och den togs bort i Onshape.",
+  "7f07d49faf014290": [
+    "Du ändrade det i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", och det togs bort i Onshape."
+  ],
+  "e2471461511439d5": [
+    "i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " här och ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " i Onshape."
+  ],
   "7fd3732c01edb54b": [
     "Båda sidor ändrade ",
     {

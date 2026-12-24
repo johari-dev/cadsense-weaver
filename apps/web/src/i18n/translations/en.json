@@ -2520,6 +2520,7 @@
   "78d84dfb70888176": "The environment request failed.",
   "78a3c5c5e2ef4710": "This connection cannot change threads or projects.",
   "6e9011b6403c3131": "Onshape did not create the temporary branch",
+  "da36ce2d114e6e91": "Onshape refused a new value",
   "c7d49a59ffcb6d97": "Onshape refused a change",
   "c03f53e1fd69f1af": "Onshape could not check the changes",
   "e7f3379a0027ad26": "Onshape refused the merge",
@@ -2676,6 +2677,32 @@
   "38a0133bac4562ca": "Another change in the draft caused it.",
   "f9a7a4c0a2158bf3": "You deleted it, and it was edited in Onshape.",
   "3dd92d00cc78b273": "You edited it, and it was deleted in Onshape.",
+  "7f07d49faf014290": [
+    "You changed it in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", and it was deleted in Onshape."
+  ],
+  "e2471461511439d5": [
+    "in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " here and ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " in Onshape."
+  ],
   "7fd3732c01edb54b": [
     "Both sides changed ",
     {

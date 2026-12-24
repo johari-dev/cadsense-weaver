@@ -2703,6 +2703,7 @@
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
   "6e9011b6403c3131": "Onshape nie utworzył tymczasowej gałęzi",
+  "da36ce2d114e6e91": "Onshape odrzucił nową wartość",
   "c7d49a59ffcb6d97": "Onshape odrzucił zmianę",
   "c03f53e1fd69f1af": "Onshape nie mógł sprawdzić zmian",
   "e7f3379a0027ad26": "Onshape odrzucił scalenie",
@@ -2885,6 +2886,32 @@
   "38a0133bac4562ca": "Spowodowała to inna zmiana w wersji roboczej.",
   "f9a7a4c0a2158bf3": "Ty to usuwasz, a w Onshape zostało to zmienione.",
   "3dd92d00cc78b273": "Ty to edytujesz, a w Onshape zostało to usunięte.",
+  "7f07d49faf014290": [
+    "Zmieniono ją w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", a w Onshape została usunięta."
+  ],
+  "e2471461511439d5": [
+    "w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ma tutaj wartość ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", a w Onshape ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
   "7fd3732c01edb54b": [
     {
       "i": 1,

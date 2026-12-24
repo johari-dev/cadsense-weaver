@@ -2,6 +2,8 @@ import {
   type CadPartStudioRef,
   type OnshapeCall,
   OnshapeBlockedError,
+  type CadVariableStudio,
+  type OnshapeElementId,
   OnshapeFeature,
   type OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -17,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { decodeOwnTable } from "../mirror/PartStudioReads.ts";
 
 /** Onshape answered a call with a 4xx, so the call did nothing. */
 export class OnshapeRejected extends Schema.TaggedError<OnshapeRejected>()("OnshapeRejected", {
@@ -190,6 +193,41 @@ export const make = (input: {
         path: workspaces,
         body: { name, workspaceId: mainId },
       }),
+
+    /** One table with all its rows, or null when it is gone. */
+    readTable: (workspaceId: OnshapeWorkspaceId, { elementId: tab, name }: CadVariableStudio) =>
+      input.bridge
+        .call({
+          route: "read",
+          method: "GET",
+          path: `/variables/d/${documentId}/w/${workspaceId}/e/${tab}/variables`,
+          query: { includeValuesAndReferencedVariables: "true" },
+          accountId: input.accountId,
+        })
+        .pipe(
+          Effect.flatMap(({ status, body }) => {
+            if (status === 404) return Effect.succeed(null);
+            const table = status === 200 ? decodeOwnTable(body) : Option.none();
+            if (Option.isSome(table))
+              return Effect.succeed({ elementId: tab, name, variables: table.value[0].variables });
+            const message = `Weaver cannot read the Variable Studio "${name}".`;
+            return Effect.fail(new OnshapeRejected({ status, message }));
+          }),
+        ),
+
+    /** Replaces the whole table. Onshape answers without a word, not even which version came of it. */
+    writeTable: (
+      branchId: OnshapeWorkspaceId,
+      table: OnshapeElementId,
+      rows: ReadonlyArray<Schema.JsonObject>,
+    ) =>
+      branchId === mainId
+        ? Effect.die(new Error("A CAD batch tried to write a table in the main workspace."))
+        : send({
+            method: "POST",
+            path: `/variables/d/${documentId}/w/${branchId}/e/${table}/variables`,
+            body: rows,
+          }).pipe(Effect.asVoid),
 
     /** Succeeds when the branch is already gone. */
     deleteBranch: (branchId: OnshapeWorkspaceId) =>
