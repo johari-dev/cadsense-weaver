@@ -1,5 +1,6 @@
 import {
   type CadAssembly,
+  type CadAssemblyModelFile,
   type CadBatchInput,
   CadBatchId,
   type CadColor,
@@ -158,6 +159,10 @@ export class CadShapes extends Context.Service<
       readonly pieces: CadAssembly["pieces"];
       readonly shapes: ReadonlyArray<string | null>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
+    /** The last one put together. Fails with `no-model` when there is none. */
+    readonly readAssembly: (
+      input: CadThreadInput,
+    ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly dropAssembly: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
   }
 >()("t3/cad/models/CadShapes") {}
@@ -287,20 +292,22 @@ const make = Effect.gen(function* () {
     Effect.provideService(Path.Path, path),
   );
 
-  const describe = Effect.fn("CadModels.describe")(function* (
-    model:
-      | Pick<CadOnshapeModelFile, "modelId" | "microversionId" | "source">
-      | {
-          readonly modelId: string;
-          readonly source: LocalSource | Extract<CadModelSource, { readonly _tag: "assembly" }>;
-        },
-  ) {
-    const { size } = yield* fs.stat(modelPath(model.modelId));
-    const relativeUrl = yield* issueCadModelUrl(model.modelId).pipe(
+  /** Where to download a model file, and how large it is. */
+  const locate = Effect.fn("CadModels.locate")(function* (modelId: string) {
+    const { size } = yield* fs.stat(modelPath(modelId));
+    const relativeUrl = yield* issueCadModelUrl(modelId).pipe(
       Effect.provideService(AssetSigner.AssetSigner, signer),
     );
-    return { ...model, relativeUrl, byteLength: Number(size) } satisfies CadModelFile;
+    return { modelId, relativeUrl, byteLength: Number(size) };
   });
+  const describe = (
+    model:
+      | Pick<CadOnshapeModelFile, "modelId" | "microversionId" | "source">
+      | { readonly modelId: string; readonly source: LocalSource },
+  ) =>
+    locate(model.modelId).pipe(
+      Effect.map((file) => ({ ...model, ...file }) satisfies CadModelFile),
+    );
 
   /** Runs at startup, every hour and after each change. */
   const cleanUp = Effect.gen(function* () {
@@ -562,13 +569,7 @@ const make = Effect.gen(function* () {
       if (!(yield* fs.exists(recordPath)))
         return yield* new CadRequestError({ reason: "no-model" });
       const models = yield* readThreadModels(recordPath);
-      const { synced, batch, local, milestone, assembly } = models;
-      if (source._tag === "assembly") {
-        const { modelId } = source;
-        if (assembly?.modelId !== modelId)
-          return yield* new CadRequestError({ reason: "no-model" });
-        return yield* describe({ modelId, source });
-      }
+      const { synced, batch, local, milestone } = models;
       if (source._tag === "synced" && matchOf(models, source.base) === "other")
         return yield* new CadRequestError({ reason: "no-model" });
       if (source._tag === "local" || source._tag === "milestone") {
@@ -655,6 +656,17 @@ const make = Effect.gen(function* () {
     Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
   );
 
+  const readAssembly: CadShapes["Service"]["readAssembly"] = Effect.fn("CadShapes.readAssembly")(
+    function* ({ threadId }) {
+      const recordPath = yield* threadPath(threadId);
+      const record = (yield* fs.exists(recordPath)) ? yield* readThreadModels(recordPath) : null;
+      const modelId = record?.assembly?.modelId;
+      if (!modelId) return yield* new CadRequestError({ reason: "no-model" });
+      return { ...(yield* locate(modelId)), source: { _tag: "assembly" as const } };
+    },
+    Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
+  );
+
   const dropAssembly: CadShapes["Service"]["dropAssembly"] = Effect.fn("CadShapes.dropAssembly")(
     function* ({ threadId }) {
       yield* update(threadId, (models) =>
@@ -671,7 +683,10 @@ const make = Effect.gen(function* () {
     CadModels,
     CadModels.of({ read, save, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
   ).pipe(
-    Context.add(CadShapes, CadShapes.of({ saveShape, keepShape, saveAssembly, dropAssembly })),
+    Context.add(
+      CadShapes,
+      CadShapes.of({ saveShape, keepShape, saveAssembly, readAssembly, dropAssembly }),
+    ),
   );
 });
 
