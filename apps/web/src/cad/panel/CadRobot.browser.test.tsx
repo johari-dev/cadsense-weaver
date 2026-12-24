@@ -4,6 +4,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadBatchState,
   CadContextRecord,
   CadPlacedId,
   type CadPlacedPart,
@@ -32,7 +33,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
+import { batchOf, CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -1001,4 +1002,134 @@ it("N5 a move that an agent was faster with goes back to where the agent put it,
     .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
     .toBeVisible();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_500, 0, 0]));
+});
+
+/** The open part is in the robot's own document, so both can go together. */
+const sendable = (parts: ReadonlyArray<CadPlacedPart>, operations = CHANGES) => {
+  const world = withNew(parts);
+  const draft = draftOf(operations, 3);
+  const { documentId, workspaceId } = world.assembly.status.ref;
+  const manifest = {
+    ...draft.manifest!,
+    source: { ...draft.manifest!.source, documentId, workspaceId },
+  };
+  return { ...world, draft: { ...draft, manifest } };
+};
+type Placed = NonNullable<Extract<CadBatchState, { _tag: "ready-to-merge" }>["placed"]>;
+const sentBatch = (
+  { draft, placing }: ReturnType<typeof sendable>,
+  placed: Partial<Placed> | null = {},
+  state?: CadBatchState,
+) => {
+  const { on, revision, parts } = placing;
+  const check: Placed = {
+    count: parts.length,
+    others: 9,
+    otherSize: [],
+    changedSinceSync: [],
+    alsoChanged: [],
+    ...placed,
+  };
+  return batchOf(state ?? { _tag: "ready-to-merge", problems: [], placed: check }, {
+    plan: {
+      source: draft.manifest.source,
+      draftRevision: 3,
+      operations: draft.operations,
+      placed: { on, revision, assembly: "Practice robot", count: parts.length },
+    },
+  });
+};
+const sent = (app: Awaited<ReturnType<typeof openRobot>>, method: string) =>
+  app.cad.calls.filter((call) => call.method === method);
+
+it("N13 N14 N15 sends the part and its new parts from the robot with one click, and merges both", async () => {
+  const world = sendable(BRACES);
+  await using app = await openRobot(world);
+  await expect.element(page.getByText("3 changes, 2 new parts")).toBeVisible();
+  await shot("robot-new-send");
+  await button("Apply").click();
+  const { on } = world.placing;
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([
+      { input: { revision: 3, placing: { on, revision: 7 } } },
+    ]),
+  );
+
+  const applying = sentBatch(world, null, { _tag: "applying", appliedOperations: 1 });
+  await act(() => app.cad.set({ batch: applying }));
+  await expect.element(page.getByText("Put 2 new parts on the robot")).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+
+  await act(() => app.cad.set({ batch: sentBatch(world) }));
+  const ready = page.getByRole("region", { name: "Ready to merge" });
+  await expect.element(ready.getByText("The 2 new parts are where you placed them.")).toBeVisible();
+  await expect.element(ready.getByText(/The other 9 parts are as in main\./)).toBeVisible();
+  await expect
+    .element(ready.getByText("The new parts are loose. Hold them with mates in Onshape."))
+    .toBeVisible();
+  await shot("robot-new-ready");
+  await button("Merge all").click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question.getByText("2 new parts go on Practice robot.")).toBeVisible();
+  await question.getByRole("button", { name: "Merge all" }).click();
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
+});
+
+it("N16 what others changed is orange while the card says so, with the robot faded or not", async () => {
+  const world = sendable(BRACES, []);
+  const changedSinceSync = [
+    { pieceId: "bumper", name: "Bumper <1>", change: "moved" },
+    { pieceId: "gone", name: "Old spacer <1>", change: "gone" },
+  ] as const;
+  await using app = await openRobot({ ...world, batch: sentBatch(world, { changedSinceSync }) });
+  await expect
+    .element(page.getByText(/^Somebody changed 2 parts of the robot since your last sync\./))
+    .toBeVisible();
+  expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"], marked: ["bumper", "gone"] });
+  await shot("robot-new-orange");
+  await button("Show the robot").click();
+  expect(app.asked.focus?.marked).toEqual(["bumper", "gone"]);
+  expect(app.asked.focus?.clear).toContain("arm p1");
+  // Only parts are sent, so there are no changes to count.
+  await expect.element(button("Merge 2 new parts")).toBeVisible();
+
+  const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
+  const landed = sentBatch(world, null, { _tag: "merged", ...(merged as object) } as CadBatchState);
+  await act(() => app.cad.set({ batch: landed }));
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await vi.waitFor(() => expect(app.asked.focus).toBeNull());
+});
+
+it("names what a merge would do besides, and what looks different in Onshape", async () => {
+  const world = sendable(BRACES);
+  const batch = sentBatch(world, {
+    otherSize: ["Tower brace"],
+    alsoChanged: [{ pieceId: "arm p1", name: "Arm plate <1>", change: "moved" }],
+  });
+  await using app = await openRobot({ ...world, batch });
+  await expect
+    .element(page.getByText(/Your change also moves or replaces Arm plate <1>\./))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/^In Onshape Tower brace came out in another size than you see/))
+    .toBeVisible();
+  await act(() => app.cad.set({ placing: { ...world.placing, revision: 8 } }));
+  await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();
+});
+
+it("N13 says why new parts cannot be sent, and beside the part that it sends only the part", async () => {
+  {
+    await using _app = await openRobot(withNew(BRACES));
+    await expect
+      .element(page.getByText(/To send them, open one of your parts of this robot\./))
+      .toBeVisible();
+    await expect.element(button("Apply")).not.toBeInTheDocument();
+  }
+  // One of another document.
+  await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
+  await expect.element(page.getByText(/is not in the robot's document/)).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await button(/^Back to /).click();
+  await expect.element(page.getByText(/^This sends the part only\./)).toBeVisible();
+  expect(sent(app, "apply")).toEqual([]);
 });
