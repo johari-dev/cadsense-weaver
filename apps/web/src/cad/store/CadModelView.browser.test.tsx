@@ -182,7 +182,7 @@ it("says a model is live only while that model is on screen", async () => {
   await using app = await openApp("cad-live");
   const told: Array<string> = [];
   using _slot = listen(({ revision }, phase) => {
-    const what = `${revision.endsWith(SYNCED) ? "old" : "new"} revision: ${phase}`;
+    const what = `${revision.includes(SYNCED) ? "old" : "new"} revision: ${phase}`;
     told.push(phase === "live" ? `${what} ${seen()}` : what);
   });
   app.models.set("cad-live", "red");
