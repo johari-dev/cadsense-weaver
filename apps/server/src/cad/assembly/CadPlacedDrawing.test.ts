@@ -356,6 +356,46 @@ live("S10 an older drawing never ends after a newer one", (world) =>
   }),
 );
 
+live("B8 a part of the draft follows its feature to the id that a merge gave it", (world) =>
+  Effect.gen(function* () {
+    const { placed } = world;
+    const sends = yield* world.startSends;
+    yield* world.drawAsUser(threadId, bracket);
+    const placedId = yield* world.place("Brace", brace);
+    yield* world.place("Second", brace);
+    const { on, revision } = yield* placed.read({ threadId });
+    const inOnshape = OnshapeFeatureId.make("in-onshape");
+    yield* sends.rename({ threadId, on: null, featureIds: { [BASE]: inOnshape } });
+    const madeBy = Effect.map(placed.read({ threadId }), ({ parts }) =>
+      parts.map(({ part }) => part._tag === "draft" && part.madeBy),
+    );
+    // The draft still has the old one, as when it was edited since and does not sync.
+    yield* sends.adoptIds({ threadId });
+    expect(yield* madeBy).toEqual([BASE, BASE]);
+    expect((yield* sends.take({ threadId, on, revision })).parts).toHaveLength(2);
+
+    // The sync brings the features with the ids that Onshape gave them.
+    yield* world.editAsUser(
+      threadId,
+      bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+    );
+    const synced = bracket.map((feature) =>
+      decodeFeature(JSON.stringify(feature).replaceAll(`"${BASE}"`, `"${inOnshape}"`)),
+    );
+    yield* world.drawAsUser(threadId, synced);
+    // Nobody is refused for it: the list is the one that the user saw.
+    const taken = yield* sends.take({ threadId, on, revision });
+    expect(yield* madeBy).toEqual([inOnshape, inOnshape]);
+    expect(taken.bodies.map(({ part }) => part)).toContainEqual(taken.parts[0]!.part);
+    // Undo and redo too.
+    yield* placed.step({ threadId, on, revision, step: "undo" });
+    expect(yield* madeBy).toEqual([inOnshape]);
+    // An agent may give a new feature the old id. That one is another part.
+    yield* sends.adoptIds({ threadId });
+    expect((yield* placed.read({ threadId })).parts[0]?.placedId).toBe(placedId);
+  }),
+);
+
 live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off the list", (world) =>
   Effect.gen(function* () {
     const { onshape, placed } = world;

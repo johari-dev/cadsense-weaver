@@ -8,6 +8,7 @@ import {
   type CadPlacingEdit,
   CadRequestError,
   NonNegativeInt,
+  OnshapeFeatureId,
   type ThreadId,
   type CadThreadInput,
 } from "@t3tools/contracts";
@@ -35,6 +36,8 @@ const MAX_PARTS = 1_000;
 const MAX_STEPS = 50;
 
 interface PlacedOn extends CadThreadInput, Pick<CadPlacing, "on"> {}
+
+type FeatureIds = Readonly<Record<OnshapeFeatureId, OnshapeFeatureId>>;
 
 /** The list that an edit was made on. */
 interface SeenPlacing extends CadThreadInput, Pick<CadPlacing, "on" | "revision"> {}
@@ -72,6 +75,20 @@ export class CadPlacedParts extends Context.Service<
     readonly settle: (
       input: PlacedOn & { readonly sent: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<void, CadLocalError>;
+    /**
+     * A merge gave features of the draft other ids, by the ones they had. They count once `adoptIds` finds
+     * them in the draft, which gets them with its next sync.
+     */
+    readonly rename: (
+      input: PlacedOn & { readonly featureIds: FeatureIds },
+    ) => Effect.Effect<void, CadLocalError>;
+    /**
+     * Parts of the draft follow its features to their new ids, in every step, or they would be of nothing.
+     * Written down for good, because somebody may give a new feature the old id. The revision stays.
+     */
+    readonly adoptIds: (
+      input: PlacedOn & { readonly inDraft: ReadonlySet<OnshapeFeatureId> },
+    ) => Effect.Effect<void, CadLocalError>;
     /** The current state first, null without an assembly, then the newest one after changes. */
     readonly status: (input: CadThreadInput) => Stream.Stream<CadPlacing | null, CadLocalError>;
   }
@@ -87,6 +104,8 @@ const Saved = Schema.fromJsonString(
     before: Schema.Array(Parts),
     after: Schema.Array(Parts),
     movedTooLate: Schema.optionalKey(Parts),
+    /** See `rename`. */
+    newIds: Schema.optionalKey(Schema.Record(OnshapeFeatureId, OnshapeFeatureId)),
   }),
 );
 type Saved = typeof Saved.Type;
@@ -288,6 +307,44 @@ const make = Effect.gen(function* () {
     (effect, { threadId }) => lock.withLock(threadId, effect),
   );
 
+  const rename: CadPlacedParts["Service"]["rename"] = Effect.fn("CadPlacedParts.rename")(
+    function* ({ threadId, on, featureIds }) {
+      const { file, saved } = yield* loadOn({ threadId, on });
+      const newIds = { ...saved.newIds, ...featureIds };
+      if (sameJson(newIds, saved.newIds ?? {})) return;
+      yield* save(threadId, file, { ...saved, newIds });
+    },
+    Effect.uninterruptible,
+    (effect, { threadId }) => lock.withLock(threadId, effect),
+  );
+
+  const adoptIds: CadPlacedParts["Service"]["adoptIds"] = Effect.fn("CadPlacedParts.adoptIds")(
+    function* ({ threadId, on, inDraft }) {
+      const { file, saved } = yield* loadOn({ threadId, on });
+      const known = Object.entries(saved.newIds ?? {}).map(
+        ([from, to]) => [OnshapeFeatureId.make(from), to] as const,
+      );
+      const adopted = new Map(known.filter(([from, to]) => !inDraft.has(from) && inDraft.has(to)));
+      if (adopted.size === 0) return;
+      const renamed = (list: Saved["parts"]) =>
+        list.map((one) => {
+          const madeBy = one.part._tag === "draft" ? adopted.get(one.part.madeBy) : undefined;
+          return madeBy === undefined || one.part._tag !== "draft"
+            ? one
+            : { ...one, part: { ...one.part, madeBy } };
+        });
+      yield* save(threadId, file, {
+        ...saved,
+        parts: renamed(saved.parts),
+        before: saved.before.map(renamed),
+        after: saved.after.map(renamed),
+        newIds: Object.fromEntries(known.filter(([from]) => !adopted.has(from))),
+      });
+    },
+    Effect.uninterruptible,
+    (effect, { threadId }) => lock.withLock(threadId, effect),
+  );
+
   const status: CadPlacedParts["Service"]["status"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.map(PubSub.subscribe(changes), (announced) => {
@@ -312,7 +369,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return CadPlacedParts.of({ read, edit, step, partsOn, settle, status });
+  return CadPlacedParts.of({ read, edit, step, partsOn, settle, rename, adoptIds, status });
 });
 
 export const layer = Layer.effect(CadPlacedParts, make);

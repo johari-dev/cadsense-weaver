@@ -220,6 +220,13 @@ const SavedBatch = Schema.Struct({
   ),
   /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
   unsureInserts: Schema.optionalKey(Schema.Array(UnsureInsert)),
+  /**
+   * The user was asked about these, with the list at that revision. Sending just that again is the answer. After
+   * any other change of the list they are asked again, because undo can bring back what they took away.
+   */
+  askedAbout: Schema.optionalKey(
+    Schema.Struct({ revision: Schema.Int, placedIds: Schema.Array(CadPlacedId) }),
+  ),
   /** The same of all earlier batches. */
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
   /** The manifest's, when the user clicked Apply. */
@@ -1585,19 +1592,21 @@ const make = Effect.gen(function* () {
       return yield* stopped("already-placed", null, earlier.name);
     }
     // Nobody can tell a part that came by a lost insert from one that a teammate added. So the user looks.
-    const { unsureInserts = [] } = job.saved;
+    const { unsureInserts = [], askedAbout } = job.saved;
+    const answered = askedAbout?.revision === placed.revision ? askedAbout.placedIds : [];
     const doubtful = new Set(unsureInserts.flatMap((one) => mayBeThere(start, one)));
-    const doubts = places.parts.filter(({ placedId }) => doubtful.has(placedId));
+    const doubts = places.parts.filter(
+      ({ placedId }) => doubtful.has(placedId) && !answered.includes(placedId),
+    );
     if (doubts.length > 0) {
       const part = doubts.map(({ name }) => name).join(", ");
       const failure = { _tag: "stopped", reason: "maybe-placed", part } as const;
-      // With the answer, in one save: only what the user is asked about here is settled by going on.
       yield* job.set({
         ...withState(job.saved, { _tag: "failed", failure }),
-        unsureInserts: unsureInserts.map((one) => ({
-          ...one,
-          parts: one.parts.filter(({ placedId }) => !doubts.some((it) => it.placedId === placedId)),
-        })),
+        askedAbout: {
+          revision: placed.revision,
+          placedIds: [...answered, ...doubts.map(({ placedId }) => placedId)],
+        },
       });
       return false;
     }
@@ -1692,7 +1701,11 @@ const make = Effect.gen(function* () {
     yield* job.set({
       ...job.saved,
       places: { ...places, isSending: true, inserted },
-      unsureInserts,
+      // These are known by their ids from now on.
+      unsureInserts: unsureInserts.map((one) => ({
+        ...one,
+        parts: one.parts.filter(({ placedId }) => !placedIds.includes(placedId)),
+      })),
     });
     yield* job.setState({ _tag: "checking" });
     // Onshape does not say which version came of it, as with tables.
@@ -2067,8 +2080,20 @@ const make = Effect.gen(function* () {
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
     }
-    // Those that are there leave the list, or they would be sent again.
     const { placed } = job.saved.batch.plan;
+    // Whichever branch they came from. Parts can have been placed since, also when none was sent.
+    const { madeFor = {} } = job.saved;
+    const featureIds = Object.fromEntries(
+      idsOf(main.features).flatMap((id) => {
+        const before = madeFor[id];
+        return before === undefined ? [] : [[before, id] as const];
+      }),
+    );
+    if (Object.keys(featureIds).length > 0)
+      yield* placedSends
+        .rename({ threadId: job.threadId, on: placed?.on ?? null, featureIds })
+        .pipe(logOnly("Could not keep the new ids for placed parts"));
+    // Those that are there leave the list, or they would be sent again.
     if (placed !== undefined) {
       const inMain = yield* placedInMain(job);
       const isMissing =
@@ -2174,6 +2199,9 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
+      yield* placedSends
+        .adoptIds({ threadId })
+        .pipe(logOnly("Placed parts did not follow the draft to its new ids"));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
       }
@@ -2621,6 +2649,7 @@ const make = Effect.gen(function* () {
         ...(previous && {
           earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
           unsureInserts: previous.unsureInserts ?? [],
+          ...(previous.askedAbout && { askedAbout: previous.askedAbout }),
         }),
         mergeSentAt: null,
       };
