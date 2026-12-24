@@ -1473,7 +1473,9 @@ for (const [title, lines] of [
         const { branchWorkspaceId } = yield* world.settled;
         onshape.edit(branchWorkspaceId!, title, draw(...lines));
         yield* world.apply;
-        assert.include(describeState((yield* world.settled).state), '"reason":"branch-changed"');
+        const text = describeState((yield* world.settled).state);
+        assert.include(text, '"reason":"branch-changed"');
+        assert.include(text, '"field":"entities"', "not only another version");
       }),
     [...plate, outline([a, b, c, d])],
   );
@@ -1484,9 +1486,9 @@ scenario(
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
-      const same = draw(a, b, c, d, line("e", 1));
-      world.change(all(same, setValue("Fillet", "radius", "4 mm")));
-      onshape.edit(onshape.mainId, "adds the same line", same);
+      const withLine = (index: number) => draw(a, b, c, d, line("e", index));
+      world.change(all(withLine(1), setValue("Fillet", "radius", "4 mm")));
+      onshape.edit(onshape.mainId, "adds the same line", withLine(5));
       yield* world.apply;
       const { state } = yield* world.settled;
       assert.strictEqual(state._tag, "ready-to-merge", describeState(state));

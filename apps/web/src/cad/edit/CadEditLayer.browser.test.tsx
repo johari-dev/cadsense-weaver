@@ -37,7 +37,7 @@ import type {
   UpdateDraft,
 } from "./cadEditing";
 import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
-import { setSize } from "./cadFeatures";
+import { draftOperations, setSize } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
 
@@ -94,12 +94,15 @@ class StandInServer {
         workingFeatures: features,
         variableTables: [],
         revision: this.#versions.length,
-        operations: [],
+        operations: this.seesNoChange ? [] : draftOperations(bracket, features),
         workingFilesProblem: null,
       }),
       history: this.#history(),
     };
   }
+
+  /** As when only something changed that Onshape sets itself, like the numbers of a sketch's lines. */
+  seesNoChange = false;
 
   /** Undo pointers by the server's own rule: each follows from the entry before. */
   #history(): ReadonlyArray<CadDraftVersionSummary> {
@@ -332,6 +335,18 @@ const open = async (readOnly = false) => {
   const screen = await render(<Panel readOnly={readOnly} server={server} viewer={viewer} />);
   return { server, viewer, screen, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
 };
+
+it("promises nothing after Apply when the server sees no change", async () => {
+  await using panel = await open();
+  const { screen, server, viewer } = panel;
+  server.seesNoChange = true;
+  await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9.5 mm")));
+  await viewer.clickFace([BORE]);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Bore Diameter" }))
+    .toHaveValue("9.5 mm");
+  await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
+});
 
 it("types a size on the clicked face, keeps its unit and marks the shape as old", async () => {
   await using panel = await open();
@@ -1252,6 +1267,27 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   await expect.element(waiting).toBeVisible();
   await expect.element(canMerge).toBeVisible();
   expect(screen.container.querySelector("[role=alert]")).toBeNull();
+});
+
+it("marks the rebuilt model as old when a size goes back to what main has", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  server.save("user", change(bracket, BORE, "holeDiameterV3", "9.5 mm"));
+  const plan = { operations: draftOperations(bracket, server.features) };
+  const built = batchOf(server, { _tag: "ready-to-merge", problems: [] }, {});
+  const batch = { ...built, plan: { ...built.plan, ...plan } };
+  await using screen = await render(
+    <Panel server={server} viewer={viewer} batch={batch} shows="batch" />,
+  );
+  await viewer.clickFace([BORE]);
+  const old = screen.getByText(/still shows the old shape/);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Bore Diameter" }))
+    .toHaveValue("9.5 mm");
+  await expect.element(old).not.toBeInTheDocument();
+  await act(() => server.save("user", bracket));
+  await expect.element(old).toBeVisible();
 });
 
 it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {
