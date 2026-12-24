@@ -1474,6 +1474,40 @@ it("warns that an assembly loses a part, and still offers the merge", async () =
   await expect.element(card.getByRole("note")).not.toBeInTheDocument();
 });
 
+it("names what else a new value changes, before the merge and when it breaks something", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const ready = (partStudios: ReadonlyArray<string>, notChecked: ReadonlyArray<string>) =>
+    during({ _tag: "ready-to-merge", problems: [], alsoChanges: { partStudios, notChecked } });
+  using cad = installFakeCad(ready(["Side plate", "Cover"], ["Assembly 1"]));
+  await using _app = await openPanel(WIDE);
+  const card = page.getByRole("region", { name: "Ready to merge" });
+  await expect
+    .element(card)
+    .toMatchTextContent(
+      /Also changes Side plate, Cover\. That caused no new errors there, but Weaver does not show it\. Not checked: Assembly 1\./,
+    );
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await act(() => cad.set(ready(["A", "B", "C", "D", "E", "F"], [])));
+  await expect.element(card).toMatchTextContent(/Also changes A, B, C, D and 2 more\./);
+  await expect.element(card).not.toMatchTextContent(/Not checked/);
+
+  const name = "Side plate";
+  await act(() =>
+    cad.set(failed({ _tag: "other-part-studio", name, problems: [problem("Slot", "It is too thin.")] })),
+  );
+  const broken = page.getByRole("region", { name: "Side plate would break in Onshape" });
+  await expect.element(broken).toMatchTextContent(/It uses the values you changed\..*Slot It is too thin\./);
+  await expect.element(button("Ask agent")).toBeVisible();
+  await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
+
+  await act(() => cad.set(failed({ _tag: "other-part-studio", name, problems: [] })));
+  await expect
+    .element(page.getByRole("region", { name: "Weaver could not check Side plate" }))
+    .toBeVisible();
+  await expect.element(button("Try again")).toBeVisible();
+});
+
 it("shows how far a large send is", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
