@@ -34,6 +34,21 @@ const decodeTables = Schema.decodeUnknownOption(
   ),
 );
 
+/** The tables of this document that a tab's answer names, or null when it does not say. */
+const usesIn = (body: unknown, documentId: string): ReadonlyArray<string> | null => {
+  const tables = Option.getOrNull(decodeTables(body));
+  if (tables === null) return null;
+  const references = tables.flatMap(({ variableStudioReference }) => variableStudioReference ?? []);
+  // One table is the tab's own. Another without a name may come from anywhere.
+  if (tables.length - references.length > 1) return null;
+  return references.flatMap((used) =>
+    // A fixed version stays as it is.
+    used.referenceVersionId || (used.referenceDocumentId || documentId) !== documentId
+      ? []
+      : used.referenceElementId,
+  );
+};
+
 type Uses = ReadonlyArray<{
   readonly tab: Tab;
   /** The Variable Studios it uses, or null when Onshape does not say. */
@@ -76,18 +91,7 @@ export const readUses = Effect.fn("readUses")(function* (input: {
       }).pipe(
         Effect.map(({ status, body }) => ({
           tab,
-          uses:
-            status !== 200
-              ? null
-              : (Option.getOrNull(decodeTables(body))?.flatMap(
-                  ({ variableStudioReference: used }) =>
-                    used === null ||
-                    // A fixed version stays as it is.
-                    used.referenceVersionId ||
-                    (used.referenceDocumentId || documentId) !== documentId
-                      ? []
-                      : [used.referenceElementId],
-                ) ?? null),
+          uses: status === 200 ? usesIn(body, documentId) : null,
         })),
       ),
     { concurrency: 4 },

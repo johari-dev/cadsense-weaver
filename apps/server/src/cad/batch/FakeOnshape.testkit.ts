@@ -62,14 +62,6 @@ export interface FakeAssembly {
   readonly others?: ReadonlyArray<Readonly<Record<string, Schema.Json>>>;
 }
 
-/** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
-export interface FakeAssembly {
-  readonly name: string;
-  readonly copies: ReadonlyArray<{ readonly name: string; readonly madeBy: OnshapeFeatureId }>;
-  /** As Onshape lists them, without `partId`: main has one, and branches have lost it. */
-  readonly others?: ReadonlyArray<Readonly<Record<string, Schema.Json>>>;
-}
-
 type Answer = Partial<OnshapeResponse> & { readonly status: number };
 
 /** Interferes with the next call that matches, once. */
