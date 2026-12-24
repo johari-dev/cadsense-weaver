@@ -881,6 +881,37 @@ it.each([
   },
 );
 
+it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {
+  const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
+  await using app = await openPanel(
+    { draft: later, milestones, ...rebuilt(rebuiltHere(30)) },
+    { width, theme: "light" },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const section = toolbar.getByRole("button", { name: "Section" });
+  const bar = page.getByRole("group", { name: "Section" });
+  await section.click();
+  await page.getByRole("slider", { name: "Position of the cut" }).element().focus();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
+  await gears.click();
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2) } }));
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
+  await expect.element(section).toHaveAttribute("aria-pressed", "true");
+  // Clear of the notes, which are as wide as a narrow panel.
+  const across = page.getByRole("button", { name: "Cut across X" }).element();
+  await vi.waitFor(() => {
+    const { x, y, width, height } = across.getBoundingClientRect();
+    expect(document.elementFromPoint(x + width / 2, y + height / 2)).toBe(across);
+  });
+  await app.panel.screenshot({ path: `__screenshots__/cad-panel/milestone-section-${width}.png` });
+  // There is no editing layer here, which listens for Escape elsewhere.
+  if (width === 380) await userEvent.keyboard("{Escape}");
+  else await section.click();
+  await expect.element(bar).not.toBeInTheDocument();
+});
+
 it("asks for one milestone at a time, and gives up the one the user leaves", async () => {
   const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
   await using app = await openPanel({ draft: later, milestones, ...rebuilt(rebuiltHere(30)) });

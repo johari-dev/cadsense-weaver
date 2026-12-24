@@ -27,6 +27,8 @@ import {
   OnshapeUserId,
   OnshapeWorkspaceId,
   type ThreadId,
+  OnshapeApiVersion,
+  type CadDraft,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -135,6 +137,7 @@ const SavedBatch = Schema.Struct({
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds"])),
   accountId: OnshapeUserId,
+  /** Of the lists. A version of Weaver that speaks another one starts over instead of going on. */
   apiVersion: Schema.String,
   /** The draft's two lists when the user clicked Apply. */
   baseFeatures: Features,
@@ -479,6 +482,17 @@ const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
   });
 };
 
+/** What another version of Weaver saved can be in another version of Onshape's API. */
+const isOfThisApp = ({ apiVersion }: { readonly apiVersion: string }) =>
+  apiVersion === OnshapeApiVersion.literal;
+
+/** It stopped partway for a reason that may be over, so applying the same draft again goes on from there. */
+const isCutOff = (state: CadBatchState) =>
+  (state._tag === "interrupted" && state.during === "applying") ||
+  (state._tag === "failed" &&
+    (state.failure._tag === "onshape" ||
+      (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
+
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
 
 /** The changes that never reached the branch, as problems. */
@@ -667,19 +681,25 @@ const make = Effect.gen(function* () {
       const record = decodeRecord(line);
       return Option.isSome(record) ? withRecord(known, record.value) : known;
     }, lastFull);
-    switch (saved.batch.state._tag) {
-      // The process that was doing this is gone.
-      case "applying":
-      case "checking": {
-        // At the latest now.
-        const lostAt = saved.lostAt ?? (yield* Clock.currentTimeMillis);
-        return { ...withState(saved, { _tag: "interrupted", during: "applying" }), lostAt };
+    const now = yield* Clock.currentTimeMillis;
+    const asLeft = (): SavedBatch => {
+      switch (saved.batch.state._tag) {
+        // The process that was doing this is gone, at the latest now.
+        case "applying":
+        case "checking": {
+          const lostAt = saved.lostAt ?? now;
+          return { ...withState(saved, { _tag: "interrupted", during: "applying" }), lostAt };
+        }
+        case "merging":
+          return withState(saved, { _tag: "interrupted", during: "merging" });
+        default:
+          return saved;
       }
-      case "merging":
-        return withState(saved, { _tag: "interrupted", during: "merging" });
-      default:
-        return saved;
-    }
+    };
+    const left = asLeft();
+    if (isOfThisApp(left) || !isCutOff(left.batch.state)) return left;
+    const failure = { _tag: "stopped", reason: "other-app" } as const;
+    return withState(left, { _tag: "failed", failure });
   }, Effect.catch(storageFailed));
 
   const open = (threadId: ThreadId) =>
@@ -716,7 +736,6 @@ const make = Effect.gen(function* () {
       bridge,
       source: first.batch.plan.source,
       accountId: first.accountId,
-      apiVersion: first.apiVersion,
     });
     let current = first;
     let shownAt = Number.NEGATIVE_INFINITY;
@@ -1560,12 +1579,19 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible,
     );
 
-  const startApply = (job: Job, next: SavedBatch, wait = 0) =>
-    startWork(
+  const startApply = Effect.fn("CadBatches.startApply")(function* (
+    job: Job,
+    next: SavedBatch,
+    wait = 0,
+  ) {
+    // Its lists are as that version of the API writes them, and may mean something else in this one.
+    if (!isOfThisApp(next)) return yield* requestError("batch-of-other-app");
+    return yield* startWork(
       job,
       withState(next, { _tag: "applying", appliedOperations: appliedOperations(next) }),
       settle(job, applyBatch(job, wait)),
     );
+  });
 
   /** Steps main already had are not sent, so the count of steps is not the count of operations. */
   const appliedOperations = (saved: SavedBatch) =>
@@ -1596,8 +1622,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     ref: Ref,
     previous: SavedBatch,
-    { accountId, apiVersion }: CadManifest,
-  ) => jobFor(threadId, ref, { ...previous, accountId, apiVersion });
+    { accountId }: CadManifest,
+  ) => jobFor(threadId, ref, { ...previous, accountId });
 
   /** Whether main holds the part, or some of it, from any batch. False when main's Part Studio is gone. */
   const isPartInMain = (job: Job) => {
@@ -1669,6 +1695,32 @@ const make = Effect.gen(function* () {
     (effect, { threadId }) => actions.withLock(threadId, effect),
   );
 
+  /**
+   * The draft to send. One that another version of Weaver read is read again first, which keeps its edits
+   * unless the features have changed in Onshape as well.
+   */
+  const asThisAppReadsIt = Effect.fn("CadBatches.asThisAppReadsIt")(function* (
+    threadId: ThreadId,
+    draft: CadDraft & { readonly manifest: CadManifest },
+  ) {
+    if (isOfThisApp(draft.manifest)) return draft;
+    // Nothing was read into it yet, and only the check of its place says that something is there by now.
+    if (draft.baseFeatures.length === 0)
+      return { ...draft, manifest: { ...draft.manifest, apiVersion: OnshapeApiVersion.literal } };
+    yield* mirror.sync({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "draft-has-edits",
+        () => Effect.fail(requestError("draft-of-other-app")),
+      ),
+    );
+    const { manifest, ...now } = yield* mirror.readDraft({ threadId });
+    // Someone edited it in between, and nobody has clicked Apply on that.
+    if (manifest === null || now.revision !== draft.revision + 1)
+      return yield* requestError("draft-changed");
+    if (now.workingFilesProblem !== null) return yield* requestError("invalid-edit");
+    return { ...now, manifest };
+  });
+
   const apply = Effect.fn("CadBatches.apply")(
     function* ({ threadId, revision }: CadApplyInput) {
       const ref = yield* open(threadId);
@@ -1678,19 +1730,14 @@ const make = Effect.gen(function* () {
       if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
-      const { source, accountId, apiVersion } = manifest;
+      const { source } = manifest;
 
       let earlierFeatureIds: SavedBatch["createdFeatureIds"] = [];
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
         const sameSource = isFrom(previous, source);
-        const cutOff =
-          (state._tag === "interrupted" && state.during === "applying") ||
-          (state._tag === "failed" &&
-            (state.failure._tag === "onshape" ||
-              (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
-        if (cutOff && sameSource && plan.draftRevision === revision) {
+        if (isCutOff(state) && sameSource && plan.draftRevision === revision) {
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           const now = yield* Clock.currentTimeMillis;
@@ -1714,28 +1761,29 @@ const make = Effect.gen(function* () {
         }
       }
 
+      const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
       const operations = yield* Effect.fromResult(
-        diffFeatures(draft.baseFeatures, draft.workingFeatures),
+        diffFeatures(now.baseFeatures, now.workingFeatures),
       );
       if (operations.length === 0) return yield* requestError("nothing-to-apply");
       const next: SavedBatch = {
         formatVersion: 1,
         batch: {
           batchId: CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-          plan: { source, draftRevision: revision, operations },
+          plan: { source: now.manifest.source, draftRevision: now.revision, operations },
           state: { _tag: "draft" },
           branchWorkspaceId: null,
           checkedAgainst: null,
           featureIds: {},
           createdAt: DateTime.formatIso(yield* DateTime.now),
         },
-        accountId,
-        apiVersion,
-        baseFeatures: draft.baseFeatures,
-        workingFeatures: draft.workingFeatures,
+        accountId: now.manifest.accountId,
+        apiVersion: now.manifest.apiVersion,
+        baseFeatures: now.baseFeatures,
+        workingFeatures: now.workingFeatures,
         start: null,
-        ...(manifest.unseenReferences && { unseenReferences: manifest.unseenReferences }),
-        statuses: manifest.featureStatuses,
+        ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
+        statuses: now.manifest.featureStatuses,
         movedRollbackBar: false,
         landedSteps: 0,
         checked: null,
@@ -1850,6 +1898,7 @@ const make = Effect.gen(function* () {
         .microversion(job.mainId)
         .pipe(BatchOnshape.refusedMeansBlocked);
       if (mainNow !== checkedAgainst) {
+        if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
         // The lost merge may have landed only just now.
         if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
         yield* dropShape(job);

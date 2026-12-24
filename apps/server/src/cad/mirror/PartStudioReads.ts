@@ -4,6 +4,7 @@ import {
   type CadPartStudioRef,
   CadRequestError,
   OnshapeApiVersion,
+  OnshapeVersionMismatchError,
   type OnshapeCall,
   OnshapeDocumentId,
   OnshapeElementId,
@@ -165,6 +166,9 @@ export const make = (
     microversionId: OnshapeMicroversionId,
   ) {
     const { body, headers } = yield* get(`${pinned(microversionId)}/features`);
+    const expected = OnshapeApiVersion.literal;
+    const actual = headers["x-api-version"] ?? expected;
+    if (actual !== expected) return yield* new OnshapeVersionMismatchError({ expected, actual });
     const list = yield* decodeFeatureList(body).pipe(Effect.catch(unexpected));
     const featureStatuses = yield* decodeFeatureStatuses(
       Object.fromEntries(
@@ -179,7 +183,7 @@ export const make = (
       featureStatuses,
       serializationVersion: list.serializationVersion,
       libraryVersion: list.libraryVersion,
-      apiVersion: headers["x-api-version"] ?? OnshapeApiVersion.literal,
+      apiVersion: actual,
     };
   });
 

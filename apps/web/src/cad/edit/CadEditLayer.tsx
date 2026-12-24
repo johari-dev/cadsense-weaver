@@ -108,6 +108,8 @@ export interface CadEditLayerProps {
   readonly measuring: boolean;
   /** The user picked one of the tools here. */
   readonly onStopMeasuring: () => void;
+  /** For Escape when no tool is on. Returns whether there was something to close. */
+  readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly updateDraft: UpdateDraft;
@@ -183,6 +185,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   /** The model version being circled, null while the circle tool is off. */
   const [circling, setCircling] = useState<string | null>(null);
+  const [circlePrompt, setCirclePrompt] = useState<HTMLElement | null>(null);
   const composerRef = useComposerHandleContext();
   /** In a narrow window the panel lies over the chat. */
   const coversChat = useRightPanelSheetLayout();
@@ -556,6 +559,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       setCircling(null);
       return;
     }
+    if (inside && event.key === "Escape") {
+      // Otherwise the same key would stop the agent too.
+      if (props.onEscape?.()) event.preventDefault();
+      return;
+    }
     const mac = isMacPlatform(navigator.platform);
     const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     const key = event.key.toLowerCase();
@@ -711,6 +719,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             )
           }
           onClose={() => setCircling(null)}
+          prompt={circlePrompt}
           viewer={viewer}
         />
       ) : null}
@@ -823,6 +832,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           </p>
         )}
         {props.notes}
+        {circling === null ? null : <div ref={setCirclePrompt} className="empty:hidden" />}
         {notice === null ? null : (
           <div
             className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
