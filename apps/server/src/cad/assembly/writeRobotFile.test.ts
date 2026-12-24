@@ -193,6 +193,20 @@ it("R3.2 R3.7 leaves out what is not shown, and names what its file does not hav
   assert.deepEqual(missing, [gone]);
 });
 
+it("R3.5 reads files as the disk gives them, wherever they lie in memory", () => {
+  const pieces = [piece("A", 0, "JHD"), piece("B", 1, "JHD", TURNED)];
+  const wanted = writeRobotFile({ pieces }, (source) => files[source]!).file;
+  for (const shift of [0, 1, 4]) {
+    const fromDisk = files.map((bytes) =>
+      Buffer.concat([Buffer.alloc(shift), bytes, Buffer.alloc(9, 0x7f)]).subarray(
+        shift,
+        shift + bytes.length,
+      ),
+    );
+    assert.deepEqual(writeRobotFile({ pieces }, (source) => fromDisk[source]!).file, wanted);
+  }
+});
+
 it("R3.8 R3.9 gives the same bytes for the same robot, and none for nothing", () => {
   const pieces = [piece("A", 0, "JHD"), piece("B", 1, "JHD", TURNED)];
   const write = () => writeRobotFile({ pieces }, (source) => files[source]!).file;
