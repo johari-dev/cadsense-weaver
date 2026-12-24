@@ -695,7 +695,7 @@ const didLand = (saved: SavedBatch, main: Features): boolean | "unclear" => {
     // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
     !sameFeaturesButForIds(saved.start, saved.checked.features) &&
     isAllInMain(saved, main);
-  return mayHave && !showsReferences(planIn(saved, main)) ? "unclear" : mayHave;
+  return mayHave && showsReferences(planIn(saved, main));
 };
 
 const make = Effect.gen(function* () {
@@ -1435,7 +1435,11 @@ const make = Effect.gen(function* () {
         : { _tag: "merged", ...merged },
     );
     yield* dropShape(job);
-    return !isBlocked && isAllInMain(job.saved, main.features);
+    // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
+    // changed them back since.
+    const hasReferences =
+      !merged.unchecked || showsReferences(planIn(job.saved, main.features)) === true;
+    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */

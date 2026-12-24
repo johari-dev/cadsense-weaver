@@ -143,13 +143,25 @@ const isEmptyReference = (value: JsonObject) =>
   (value.queryStatement === undefined || value.queryStatement === null);
 
 /**
- * A pick that says nothing at all: no query, no sketch, and not even an empty list of ids. Onshape never
- * writes one, so an edit of the file has left them out.
+ * A pick that says nothing at all, not even with an empty list of ids. Onshape never writes one, so
+ * someone has left them out of the file.
  */
 const isWithoutIds = (value: JsonObject) =>
-  value.deterministicIds === undefined &&
-  value.featureId === undefined &&
-  isEmptyReference({ ...value, deterministicIds: [] });
+  Object.entries(value).every(
+    ([key, item]) =>
+      key === "btType" ||
+      key === "nodeId" ||
+      item === null ||
+      (typeof item === "string" && item.trim() === ""),
+  );
+
+/** Whether a feature has a pick like that. */
+const hasPickWithoutIds = (feature: OnshapeFeature) =>
+  holds(
+    feature,
+    ({ queries }) =>
+      Array.isArray(queries) && queries.some((one: Json) => isJsonObject(one) && isWithoutIds(one)),
+  );
 
 /** A reference that is nothing but its ids, and still has them. */
 const isIdReference = (value: JsonObject) => hasIds(value) && !hasQuery(value);
@@ -252,7 +264,7 @@ export const planSteps = (input: {
   readonly steps: ReadonlyArray<BatchStep>;
   /** Features to update whose references main's list left out. Not to be sent. */
   readonly unreadable: ReadonlyArray<OnshapeFeatureId>;
-  /** An updated feature has a reference without ids that main does not have at all. */
+  /** A feature has a reference without ids that main does not have at all. */
   readonly hasMissingPick: boolean;
 } => {
   const baseById = byId(input.base);
@@ -265,6 +277,7 @@ export const planSteps = (input: {
 
   input.operations.forEach((operation, operationIndex) => {
     if (operation._tag === "add-feature") {
+      if (hasPickWithoutIds(operation.feature)) hasMissingPick = true;
       steps.push({ _tag: "add", operationIndex, feature: operation.feature });
       return;
     }
@@ -670,35 +683,35 @@ const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
 };
 
 /**
- * Whether main shows the sketch references that the draft changed, where it holds the plan otherwise. They
- * are nothing but ids, and a list can come without those, so main may as well never have got them.
+ * Whether main has the sketch references of every field the draft edited, as the checked branch has them.
+ * They are nothing but ids, and a list can come without those: then it is `unclear`.
  */
-export const showsReferences = (input: Parameters<typeof holdsPlan>[0]) => {
+export const showsReferences = (input: Parameters<typeof holdsPlan>[0]): boolean | "unclear" => {
   const [base, checked, main] = [byId(input.base), byId(input.checked), byId(input.main)];
-  return input.operations.every((operation) => {
-    if (operation._tag !== "update-feature") return true;
+  const isBranchUnread = lacksIds(input.checked);
+  const answers = input.operations.flatMap((operation) => {
+    if (operation._tag !== "update-feature") return [];
     const { feature } = operation;
     const [before, onBranch] = [base.get(feature.featureId), checked.get(feature.featureId)];
     const inMain = main.get(feature.featureId);
-    if (before === undefined || onBranch === undefined || inMain === undefined) return false;
+    if (before === undefined || onBranch === undefined || inMain === undefined) return [false];
     const edited = editedFields(before, feature).map((field) =>
-      field.in === "parameters" ? `parameters,${field.name}` : field.name,
+      field.in === "parameters" ? `parameters,${field.name},` : `${field.name},`,
     );
-    return picksOf(onBranch).every(({ node, path }) => {
-      const at = path.join();
-      if (hasQuery(node) || !edited.some((field) => `${at},`.startsWith(`${field},`))) return true;
-      const [old, drafted] = [nodeAt(before, path), nodeAt(feature, path)];
-      if (old !== undefined && drafted !== undefined && !isEdited(old, drafted)) return true;
-      // The branch may have been read without ids as well. Then the draft says what it was sent.
-      const wanted = hasIds(node) ? node : drafted;
+    return picksOf(onBranch).flatMap(({ node, path }): ReadonlyArray<boolean | "unclear"> => {
+      const at = `${path.join()},`;
+      if (hasQuery(node) || !edited.some((field) => at.startsWith(field))) return [];
+      // One that is dead on the branch says nothing.
+      if (!hasIds(node) && !isBranchUnread) return [];
+      // When the branch was read without ids, the draft says what was sent.
+      const wanted = hasIds(node) ? node : nodeAt(feature, path);
       const found = nodeAt(inMain, path);
-      return (
-        hasIds(wanted) &&
-        hasIds(found) &&
-        sameFeatureJson(wanted?.deterministicIds, found?.deterministicIds)
-      );
+      if (!hasIds(wanted) || !hasIds(found)) return ["unclear"];
+      return [sameFeatureJson(wanted?.deterministicIds, found?.deterministicIds)];
     });
   });
+  if (answers.includes(false)) return false;
+  return answers.includes("unclear") ? "unclear" : true;
 };
 
 /** The input a pick belongs to, wherever it stands in its lists. */

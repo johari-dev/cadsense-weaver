@@ -1972,6 +1972,118 @@ scenario(
   [...plate, drawnSketch],
 );
 
+/** Its sketch keeps only one of two references, counted from 0. */
+const keepReference =
+  (kept: number): Change =>
+  (features) =>
+    features.map((one) => {
+      if (one.featureId !== "Drawn") return one;
+      const [projected] = one.parameters as ReadonlyArray<{ readonly queries: Array<Schema.Json> }>;
+      return withParameter(one, "projected", { queries: [projected!.queries[kept]!] });
+    });
+
+scenario(
+  "L10 R15 a lost merge removes one reference, and someone removes the other one in main",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // Then the draft itself cannot tell the two apart.
+      world.forgetIds();
+      world.change(all(radius, keepReference(1)));
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      onshape.edit(onshape.mainId, "removes the other one", all(radius, keepReference(0)));
+      onshape.answerNextListUnread();
+      assert.deepEqual((yield* world.merge).state, unclear);
+      assert.strictEqual((yield* world.merge).state._tag, "ready-to-merge");
+      assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+    }),
+  [
+    ...plate,
+    feature("Drawn", "newSketch", "On a face", [
+      {
+        parameterId: "projected",
+        queries: ["JA", "JB"].map((id) => ({
+          nodeId: `N${id}`,
+          queryString: "",
+          deterministicIds: [id],
+        })),
+      },
+    ]),
+  ],
+);
+
+scenario(
+  "L10 R15 the branch was read without ids, and main shows another reference than the draft",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(radius, drawnWith("JB")));
+      onshape.edit(onshape.mainId, "picks JB as well", drawnWith("JB"));
+      let lists = 0;
+      onshape.interfere({
+        on: (call) => isListRead(call) && ++lists === 2,
+        before: Effect.sync(() => onshape.answerNextListUnread()),
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      onshape.edit(
+        onshape.mainId,
+        "makes only the edit of the radius",
+        all(radius, drawnWith("JDC")),
+      );
+      assert.strictEqual((yield* world.merge).state._tag, "ready-to-merge");
+    }),
+  [...plate, drawnSketch],
+);
+
+scenario(
+  "L10 R15 a merge landed for sure, and someone has undone its sketch edit since",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(pocket, drawnWith("JB")));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "answer" });
+      yield* world.merge;
+      yield* world.settled;
+      onshape.edit(onshape.mainId, "picks JDC again", drawnWith("JDC"));
+      onshape.answerNextListUnread();
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      // Each as slow as a save of Weaver's, so that a refresh of the draft has its turn.
+      for (let turn = 0; turn < 20; turn += 1)
+        yield* Effect.promise(() =>
+          NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+        );
+      assert.notInclude(onshape.events, "Weaver: refreshes the draft from main");
+      assert.include(JSON.stringify(world.draft().workingFeatures), "JB");
+    }),
+  [...plate, drawnSketch],
+);
+
+scenario("L7 a new sketch has a reference without the field for its ids", (world) =>
+  Effect.gen(function* () {
+    const blank = JSON.stringify(constrained(["JA", "JB"])).replace(
+      ',"deterministicIds":["JB"]',
+      "",
+    );
+    world.change(addLast(decodeFeature({ ...JSON.parse(blank), featureId: "new-sketch" })));
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "pick-missing" },
+    });
+  }),
+);
+
 const boss = 'query=qCreatedBy(makeId("Boss"), EntityType.EDGE);';
 const nth = "query=qNthElement(qEverything(EntityType.EDGE), 7);";
 for (const [title, queries, isHonest] of [
