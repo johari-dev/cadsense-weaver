@@ -311,7 +311,7 @@ export const planSteps = (input: {
     }
     const { feature } = operation;
     // Left out, Onshape would keep a feature suppressed, but the draft shows it as active.
-    const isLeftOut = base.suppressed !== undefined && feature.suppressed === undefined;
+    const isLeftOut = base.suppressed === true && feature.suppressed === undefined;
     const local = isLeftOut ? { ...feature, suppressed: false } : feature;
     let to = main;
     let hidesReferences = false;
