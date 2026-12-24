@@ -1,5 +1,6 @@
 import {
   CAD_WS_METHODS,
+  CadAssemblyRpcGroup,
   CadBatchRpcGroup,
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
@@ -9,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as CadAssemblies from "./assembly/CadAssemblies.ts";
 import * as CadBatches from "./batch/CadBatches.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
@@ -67,10 +69,28 @@ export const layer = Layer.mergeAll(
       }),
     ),
   ),
+  CadAssemblyRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const assemblies = yield* CadAssemblies.CadAssemblies;
+      const shapes = yield* CadModels.CadShapes;
+      return CadAssemblyRpcGroup.of({
+        [CAD_WS_METHODS.openAssembly]: (input) => assemblies.open(input),
+        [CAD_WS_METHODS.syncAssembly]: (input) => assemblies.sync(input),
+        [CAD_WS_METHODS.closeAssembly]: (input) => assemblies.close(input),
+        [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
+        [CAD_WS_METHODS.readAssemblyModel]: (input) => shapes.readAssembly(input),
+        [CAD_WS_METHODS.subscribeAssembly]: (input) => assemblies.status(input),
+      });
+    }),
+  ),
 );
 
 /** The CAD services behind the RPCs and the agent tools, one instance each for the whole server. */
-export const layerServices = Layer.mergeAll(CadBatches.layer, CadLocalRebuilds.layer).pipe(
+export const layerServices = Layer.mergeAll(
+  CadAssemblies.layer,
+  CadBatches.layer,
+  CadLocalRebuilds.layer,
+).pipe(
   Layer.provideMerge(CadMirror.layer),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),
