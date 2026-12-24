@@ -132,19 +132,24 @@ const runTurn = async (threadId, turnId, prompt) => {
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
-      const { revision, features } = await use("cad_read", { search: `#${name}` });
+      const { revision, features, variables = [] } = await use("cad_read", { search: `#${name}` });
       const featureId = /F\w+_\d|own-[\w-]+/.exec(features.join("\n"))?.[0];
-      if (!featureId) throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
-      await use("cad_edit", {
+      const table = /\(in "([^"]+)"/.exec(variables.join("\n"))?.[1];
+      if (!featureId && !table)
+        throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
+      const { changes } = await use("cad_edit", {
         revision,
         edits: [
-          {
-            action: "update",
-            featureId,
-            changes: { parameters: [{ parameterId: "lengthValue", expression: value }] },
-          },
+          featureId
+            ? {
+                action: "update",
+                featureId,
+                changes: { parameters: [{ parameterId: "lengthValue", expression: value }] },
+              }
+            : { action: "set_variable", table, name, expression: value },
         ],
       });
+      if (table) await say(changes.join("\n"));
       const { problems } = await use("cad_check", {});
       await say(
         problems.length === 0

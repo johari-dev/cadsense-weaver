@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- a TLS server and its certificate, outside the app
 /**
- * A local Onshape for the CAD panel run: one bracket whose shape follows its sizes, and two documents
- * with an empty Part Studio. The documents, their branches and merges are the batch tests' stand-in,
+ * A local Onshape for the CAD panel run: one bracket whose shape follows its sizes, one that gets its
+ * width from a Variable Studio, and two documents with an empty Part Studio. The documents, their branches and merges are the batch tests' stand-in,
  * behind the desktop tests' TLS site.
  */
 import * as NodeChildProcess from "node:child_process";
@@ -30,6 +30,12 @@ const linkTo = (documentId: string) =>
 export const PART_STUDIO_LINK = linkTo(DID);
 const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
 export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
+const SHARED = "3".repeat(24);
+export const SHARED_LINK = linkTo(SHARED);
+/** The Variable Studio of that document, and a Part Studio that breaks when the plate gets too wide. */
+const SIZES = { tab: "b".repeat(24), name: "Sizes" } as const;
+const SIDE_PLATE = { tab: "7".repeat(24), name: "Side plate", widest: 150 } as const;
+const PLATE_WIDTH = "plate_width";
 export const FEATURES = {
   width: "FXgBGO8gfl9rvYX_0",
   thickness: "F5AxEyxIiaK465S_0",
@@ -76,6 +82,27 @@ export const sizeOf = (features: Features, name: keyof typeof FEATURES) => {
   if (!Number.isFinite(size)) throw new Error(`${featureId} has no size in ${parameterId}.`);
   return size;
 };
+
+type Tables = ReturnType<ReturnType<typeof Fake.makeFakeOnshape>["main"]>["tables"];
+/** What a size in the Variable Studio comes to, in millimeters. It knows `80 mm` and `#other / 2`. */
+const sharedSize = (tables: Tables, name: string): number => {
+  const expression = tables[SIZES.tab]?.find((row) => row.name === name)?.expression ?? "";
+  const [, other, divisor] = /^#(\w+) \/ (\d+)$/.exec(expression) ?? [];
+  return other === undefined
+    ? Number.parseFloat(expression)
+    : sharedSize(tables, other) / Number(divisor);
+};
+/** The features with the width as a plain size, which is all that the shape here can follow. */
+const withSharedSizes = (features: Features, tables: Tables): Features =>
+  tables[SIZES.tab] === undefined
+    ? features
+    : features.map((feature) =>
+        Fake.valueOf(feature, PARAMETERS.width) === `#${PLATE_WIDTH}`
+          ? Fake.withParameter(feature, PARAMETERS.width, {
+              expression: `${sharedSize(tables, PLATE_WIDTH)} mm`,
+            })
+          : feature,
+      );
 
 const SEGMENTS = 32;
 /** Holes that were added on top of the plate: where, how wide, and the feature that made them. */
@@ -214,19 +241,43 @@ export const makeCertificate = (folder: string) => {
   return { key, cert };
 };
 
+const sharedDocument = () => {
+  const fake = Fake.makeFakeOnshape(
+    decodeFeatures(recordedFeatures).map((feature) =>
+      feature.featureId === FEATURES.width
+        ? Fake.withParameter(feature, PARAMETERS.width, { expression: `#${PLATE_WIDTH}` })
+        : feature,
+    ),
+  );
+  const length = (name: string, expression: string) =>
+    ({ name, type: "LENGTH", expression, description: "" }) as const;
+  fake.editTable(fake.mainId, SIZES.tab, () => [
+    length(PLATE_WIDTH, "80 mm"),
+    length("half_width", `#${PLATE_WIDTH} / 2`),
+  ]);
+  fake.addStudio({
+    ...SIDE_PLATE,
+    uses: [SIZES.tab],
+    status: (tables) => (sharedSize(tables, PLATE_WIDTH) > SIDE_PLATE.widest ? "ERROR" : "OK"),
+  });
+  fake.addAssembly({ name: "Gearbox", copies: [] });
+  return fake;
+};
+
 export const start = async (options: { readonly folder: string; readonly port: number }) => {
   const documents = {
     [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
     [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
     [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
+    [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
   };
   const { fake } = documents[DID]!;
   /** Every state that ever was, since the app reads the model at a fixed one. */
   const states = new Map<string, Features>();
   const remember = () => {
     for (const [documentId, { fake }] of Object.entries(documents)) {
-      for (const { microversion, studio } of [fake.main(), ...fake.branches()]) {
-        states.set(`${documentId} ${microversion}`, studio.features);
+      for (const { microversion, studio, tables } of [fake.main(), ...fake.branches()]) {
+        states.set(`${documentId} ${microversion}`, withSharedSizes(studio.features, tables));
       }
     }
   };
@@ -261,7 +312,16 @@ export const start = async (options: { readonly folder: string; readonly port: n
       if (features !== undefined && !path.endsWith("/features")) {
         reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
         if (path.endsWith("/elements")) {
-          return answer([{ id: EID, name, elementType: "PARTSTUDIO" }, ...fake.assemblyTabs()]);
+          return answer([
+            { id: EID, name, elementType: "PARTSTUDIO" },
+            ...(documentId === SHARED
+              ? [
+                  { id: SIZES.tab, name: SIZES.name, elementType: "VARIABLESTUDIO" },
+                  { id: SIDE_PLATE.tab, name: SIDE_PLATE.name, elementType: "PARTSTUDIO" },
+                ]
+              : []),
+            ...fake.assemblyTabs(),
+          ]);
         }
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");
@@ -283,16 +343,33 @@ export const start = async (options: { readonly folder: string; readonly port: n
           return site.json(response, 429, { message: "Too many requests.", status: 429 }, limit);
         }
       }
-      if (path.endsWith("/variables")) {
-        const isBracket = documentId === DID;
-        const variables = (isBracket ? (["width", "thickness"] as const) : []).map((name) => ({
+      const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(path)?.[1];
+      if (request.method === "GET" && (tab === EID || tab === SIZES.tab)) {
+        const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1] ?? "";
+        const { studio, tables } =
+          fake.workspace(OnshapeWorkspaceId.make(workspaceId)) ?? fake.main();
+        const shared = (tables[SIZES.tab] ?? []).map((row) => ({
+          ...row,
+          value: `${sharedSize(tables, row.name) / 1000} meter`,
+        }));
+        if (tab === SIZES.tab)
+          return answer([{ variableStudioReference: null, variables: shared }]);
+        const features = withSharedSizes(studio.features, tables);
+        const hasBracket = documentId === DID || documentId === SHARED;
+        const variables = (hasBracket ? (["width", "thickness"] as const) : []).map((name) => ({
           name: name === "width" ? "width" : "thk",
           type: "LENGTH",
           description: "",
-          expression: `${sizeOf(fake.main().studio.features, name)} mm`,
-          value: `${sizeOf(fake.main().studio.features, name) / 1000} meter`,
+          expression: `${sizeOf(features, name)} mm`,
+          value: `${sizeOf(features, name) / 1000} meter`,
         }));
-        return answer([{ variableStudioReference: null, variables }]);
+        const reference = { referenceElementId: SIZES.tab, referenceVersionId: "" };
+        return answer([
+          ...(shared.length === 0
+            ? []
+            : [{ variableStudioReference: reference, variables: shared }]),
+          { variableStudioReference: null, variables },
+        ]);
       }
       // The document's stand-in knows workspaces only, which is where a fixed state still is or was.
       const holder = [fake.main(), ...fake.branches()].find((one) => one.microversion === pinned);
@@ -339,6 +416,20 @@ export const start = async (options: { readonly folder: string; readonly port: n
     fake,
     /** The two documents that start with an empty Part Studio. */
     empty: { first: documents[EMPTY.first]!.fake, second: documents[EMPTY.second]!.fake },
+    /** The document whose bracket gets its width from a Variable Studio. */
+    shared: {
+      fake: documents[SHARED]!.fake,
+      /** The plate's width in main, as the table has it. */
+      width: () => sharedSize(documents[SHARED]!.fake.main().tables, PLATE_WIDTH),
+      /** Someone else types another width into the table. */
+      editWidth: (expression: string) => {
+        const { fake } = documents[SHARED]!;
+        fake.editTable(fake.mainId, SIZES.tab, (rows) =>
+          rows.map((row) => (row.name === PLATE_WIDTH ? { ...row, expression } : row)),
+        );
+        remember();
+      },
+    },
     reads,
     /** How many calls the app has made, to any document. */
     asked: () => asked,

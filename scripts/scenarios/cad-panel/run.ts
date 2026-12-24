@@ -217,7 +217,7 @@ const sendMessage = async (text: string) => {
   await running.page.keyboard.press("Enter");
 };
 /** The agent changes a size, which is the quickest way to a draft with one change. */
-const draftSize = async (name: "width" | "thk", size: string) => {
+const draftSize = async (name: "width" | "thk" | "plate_width", size: string) => {
   await sendMessage(`Set #${name} to ${size}`);
   await button("Apply").waitFor();
 };
@@ -1468,6 +1468,88 @@ chapter("An assembly loses a part", async () => {
     await confirm("Merge 1 change");
     await card("Merged").waitFor();
     return [check("In main", namesIn(onshape.fake.main()).includes("Root fillet"), false)];
+  });
+});
+
+chapter("A size that parts share", async () => {
+  const { shared } = onshape;
+  const sizes = () => panel().getByRole("region", { name: "Sizes", exact: true });
+  const width = () => panel().getByLabel("#plate_width Value");
+  await step("The bracket opens, and says who shares its sizes", async () => {
+    await openThread("Shared sizes");
+    await openCadPanel();
+    await panel().getByLabel("Onshape Part Studio link").fill(Onshape.SHARED_LINK);
+    await button("Open").click();
+    await button("14 features").click();
+    await button("Variables").click();
+    await sizes().getByText("Also used by Side plate").waitFor();
+  });
+  let narrow = 0;
+  await step("A new width shows at once, built on this computer", async (page) => {
+    narrow = await widthOnScreen(page);
+    await width().fill("100");
+    await width().press("Enter");
+    await sees("1 change");
+    await sees("On this computer");
+    await until("the wider shape", async () => (await widthOnScreen(page)) > narrow + 2);
+    return [
+      `The bracket's width on screen is ${await widthOnScreen(page)}% of the view's height, before ${narrow}%`,
+      check("Main's width", shared.width(), 80),
+    ];
+  });
+  await step("Undo and redo", async () => {
+    await button("Undo: #plate_width = 100 mm").click();
+    await button("Apply").waitFor({ state: "detached" });
+    await button("Redo: #plate_width = 100 mm").click();
+    await button("Apply").waitFor();
+    await until("the field to follow", async () => (await width().inputValue()) === "100 mm");
+  });
+  await step("The change is listed with its table", async () => {
+    await button("1 change").click();
+    const change = panel().getByRole("list", { name: "Changes" }).getByRole("listitem");
+    await change.getByText("#plate_width").waitFor();
+    await change.getByText("Sizes").waitFor();
+    await button("1 change").click();
+  });
+  await step("Before the merge, the card says what else changes", async (page) => {
+    await panel().getByRole("button", { name: "Close", exact: true }).click();
+    await apply();
+    const ready = card("Ready to merge");
+    await ready.getByText(/Also changes Side plate\./).waitFor();
+    await ready.getByText(/Not checked: Gearbox\./).waitFor();
+    await seesLiveModel(page);
+    return [check("Main's width", shared.width(), 80)];
+  });
+  await step("The question before the merge lists it", async () => {
+    await mergeOpened();
+    await dialog().getByText("#plate_width").waitFor();
+  });
+  await step("Merged", async () => {
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    await until("the branch to be deleted", () => shared.fake.branches().length === 0);
+    return [check("Main's width", shared.width(), 100)];
+  });
+  await step("An agent sets the next one, too wide for the other part", async () => {
+    await button("Done").click();
+    await draftSize("plate_width", "200 mm");
+    await running.page
+      .getByText(/also used by Side plate/)
+      .first()
+      .waitFor();
+    await apply();
+    await card("Side plate would break in Onshape").waitFor();
+    return [check("Main's width", shared.width(), 100)];
+  });
+  await step("Somebody else changes the same size", async () => {
+    await backToDraft();
+    shared.editWidth("90 mm");
+    await apply();
+    const conflict = card("1 conflict with Onshape");
+    await conflict
+      .getByText("#plate_width in Sizes is 200 mm here and 90 mm in Onshape.")
+      .waitFor();
+    return [check("Main's width", shared.width(), 90)];
   });
 });
 
