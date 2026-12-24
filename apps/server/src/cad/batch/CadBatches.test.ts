@@ -3248,27 +3248,97 @@ for (const isTouched of [false, true]) {
   );
 }
 
+const isVersionRead = ({ path }: { readonly path: string }) =>
+  path.endsWith("/currentmicroversion");
+
 for (const isTouched of [false, true]) {
+  const andThen = isTouched ? ", and someone works in another tab until the user goes on" : "";
+  /** What someone did in the first branch stays there, and the user merges another one. */
+  const mergesOnlyItsOwn = Effect.fn("mergesOnlyItsOwn")(function* (
+    world: World,
+    first: string | null,
+  ) {
+    const { state, branchWorkspaceId } = yield* world.settled;
+    assert.strictEqual(state._tag, "ready-to-merge");
+    assert.strictEqual(branchWorkspaceId === first, !isTouched);
+    const { left } = yield* mergeAfterMainMoved(world);
+    assert.deepEqual(left, isTouched ? [first] : []);
+  });
+
+  scenario(`M12 only the last move of the bar is refused${andThen}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+      let moves = 0;
+      onshape.interfere({ on: (call) => isBarMove(call) && ++moves === 2, fail: limited });
+      yield* world.apply;
+      const { state, branchWorkspaceId } = yield* world.settled;
+      assert.strictEqual(state._tag, "failed");
+      if (isTouched) yield* workInAnotherTab(onshape);
+      yield* world.apply;
+      yield* mergesOnlyItsOwn(world, branchWorkspaceId);
+    }),
+  );
+
+  scenario(`M12 M4 the first look at the branch runs into a limit${andThen}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(everyKind);
+      onshape.interfere({
+        on: (call) => isVersionRead(call) && onshape.calls.some(isDeleteFeature),
+        fail: limited,
+      });
+      yield* world.apply;
+      const { state, branchWorkspaceId } = yield* world.settled;
+      assert.strictEqual(state._tag, "failed");
+      if (isTouched) yield* workInAnotherTab(onshape);
+      yield* world.restart;
+      yield* world.apply;
+      yield* mergesOnlyItsOwn(world, branchWorkspaceId);
+    }),
+  );
+
   scenario(
-    `M12 only the last move of the bar is refused${isTouched ? ", and someone works in another tab until the user goes on" : ""}`,
+    `M12 M4 the bar is moved late, and the look after it runs into a limit${andThen}`,
     (world) =>
       Effect.gen(function* () {
         const { onshape } = world;
         world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
         let moves = 0;
-        onshape.interfere({
-          on: (call) => isBarMove(call) && ++moves === 2,
-          fail: new OnshapeBlockedError({ reason: "limited" }),
-        });
+        onshape.interfere({ on: (call) => isBarMove(call) && ++moves === 2, fail: limited });
         yield* world.apply;
         assert.strictEqual((yield* world.settled).state._tag, "failed");
+        onshape.interfere({
+          on: (call) => isVersionRead(call) && onshape.calls.filter(isBarMove).length === 3,
+          fail: limited,
+        });
+        yield* world.apply;
+        const { state, branchWorkspaceId } = yield* world.settled;
+        assert.strictEqual(state._tag, "failed");
         if (isTouched) yield* workInAnotherTab(onshape);
         yield* world.apply;
-        const { first, left } = yield* mergeAfterMainMoved(world);
-        assert.deepEqual(left, isTouched ? [first] : []);
+        yield* mergesOnlyItsOwn(world, branchWorkspaceId);
       }),
   );
 }
+
+scenario(
+  "GO only the answer to a look at the branch gets lost, so nothing is waited for",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addAfter("Sketch", extrude("mid", "Mid", "Sketch", "1 mm")));
+      onshape.interfere({
+        on: (call) => isListRead(call) && onshape.calls.filter(isBarMove).length === 2,
+        lose: "answer",
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      // With a wait for a late request, this takes longer than a scenario may.
+      yield* world.applyAtOnce;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    }),
+);
 
 scenario("M12 R10 a new branch is edited before Weaver learns that it exists", (world) =>
   Effect.gen(function* () {
@@ -3695,7 +3765,7 @@ scenario("SV every answer is on record, and only the check is left after a crash
     yield* Deferred.await(reached);
     // As if the save that says "checking" had come too late.
     const full = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
-    const { answers, createdFeatureIds, batch } = full;
+    const { answers, createdFeatureIds, batch, versionAfter } = full;
     const records = [
       { _tag: "updated", answer: answers.Vheight },
       { _tag: "added", placeholder: "new", answer: answers[createdFeatureIds[0]] },
@@ -3704,7 +3774,7 @@ scenario("SV every answer is on record, and only the check is left after a crash
         batchId: batch.batchId,
         branchId: batch.branchWorkspaceId,
         index,
-        version: null,
+        version: versionAfter,
         result,
       }),
     );

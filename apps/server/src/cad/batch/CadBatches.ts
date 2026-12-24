@@ -1257,24 +1257,29 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Whether the steps that are left can go to the same branch: it is exactly as Onshape's last answer
-   * left it. So a request whose answer was lost never arrived, and nobody has changed anything. One that
-   * arrives even later than this lands twice, which the check of the branch finds.
+   * The version of a branch that Weaver has not looked at since its last write, or null if it is not
+   * exactly as Onshape's last answer left it. If it is, a request whose answer was lost never arrived, and
+   * nobody has changed anything, in any tab. One that arrives even later is found by the check.
    */
-  const canGoOn = Effect.fn("CadBatches.canGoOn")(function* (job: Job, wait: number) {
+  const findAsLeft = Effect.fn("CadBatches.findAsLeft")(function* (job: Job, wait: number) {
     const { branchWorkspaceId, checkedAgainst } = job.saved.batch;
     const { versionAfter: asLeft = checkedAgainst } = job.saved;
-    if (branchWorkspaceId === null || asLeft === null) return false;
+    if (branchWorkspaceId === null || asLeft === null) return null;
     yield* Effect.sleep(wait);
-    return (yield* job.onshape.microversion(branchWorkspaceId).pipe(rejected("check"))) === asLeft;
+    const now = yield* job.onshape.microversion(branchWorkspaceId).pipe(rejected("check"));
+    return now === asLeft ? now : null;
   });
 
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
-    if (hasStepsLeft(job.saved)) {
-      if (!(yield* canGoOn(job, wait))) yield* job.set(startedOver(job.saved));
-      // The last move of the bar may be on its way still.
-    } else if (job.saved.movedRollbackBar) yield* Effect.sleep(wait);
+    if (job.saved.start !== null && job.saved.firstSeen === undefined) {
+      const isAllSent = !hasStepsLeft(job.saved);
+      // Then only the last move of the bar can still be on its way.
+      const isSettled = isAllSent && !job.saved.movedRollbackBar;
+      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait);
+      if (asLeft === null) yield* job.set(startedOver(job.saved));
+      else if (isAllSent) yield* job.set({ ...job.saved, firstSeen: asLeft });
+    }
     if (job.saved.lostAt !== undefined) {
       const { lostAt: _, ...settled } = job.saved;
       yield* job.set(settled);
