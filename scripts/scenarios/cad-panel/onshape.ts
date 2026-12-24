@@ -23,15 +23,19 @@ import * as Fake from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts
 import { syntheticGlb } from "../../../apps/server/src/cad/models/syntheticTessellation.ts";
 import recordedFeatures from "../../../apps/web/src/cad/edit/fixtures/bracket-features.json" with { type: "json" };
 import bracket from "./bracket.json" with { type: "json" };
+import { makeRobot, ROBOT_TAB } from "./robot.ts";
 
 const { DID, EID, WID } = Site;
-const linkTo = (documentId: string) =>
-  `https://cad.onshape.com/documents/${documentId}/w/${WID}/e/${EID}`;
+const linkTo = (documentId: string, tab: string = EID) =>
+  `https://cad.onshape.com/documents/${documentId}/w/${WID}/e/${tab}`;
 export const PART_STUDIO_LINK = linkTo(DID);
 const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
 export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
 const SHARED = "3".repeat(24);
 export const SHARED_LINK = linkTo(SHARED);
+const ROBOT = "4".repeat(24);
+/** The assembly of a document whose first Part Studio is the bracket. */
+export const ROBOT_LINK = linkTo(ROBOT, ROBOT_TAB.id);
 /** The Variable Studio of that document, and a Part Studio that breaks when the plate gets too wide. */
 const SIZES = { tab: "b".repeat(24), name: "Sizes" } as const;
 const SIDE_PLATE = { tab: "7".repeat(24), name: "Side plate", widest: 150 } as const;
@@ -265,13 +269,20 @@ const sharedDocument = () => {
   return fake;
 };
 
-export const start = async (options: { readonly folder: string; readonly port: number }) => {
+export const start = async (options: {
+  readonly folder: string;
+  readonly port: number;
+  /** How many bolts the robot has beside its larger parts. */
+  readonly bolts?: number;
+}) => {
   const documents = {
     [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
     [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
     [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
     [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
+    [ROBOT]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
   };
+  const robot = makeRobot({ documentId: ROBOT, tab: EID, partId: bracket.body }, options.bolts);
   const { fake } = documents[DID]!;
   /** Every state that ever was, since the app reads the model at a fixed one. */
   const states = new Map<string, Features>();
@@ -288,6 +299,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
   let refusesScripts = false;
   let cutNextWrite: (() => void) | undefined;
   let asked = 0;
+  let robotDelay = 0;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
 
@@ -303,10 +315,23 @@ export const start = async (options: { readonly folder: string; readonly port: n
       asked += 1;
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
+      if (documentId === ROBOT || documentId === robot.shopId) {
+        const found = robot.answerTo(path);
+        if (found !== null) {
+          await new Promise((resolve) => setTimeout(resolve, robotDelay));
+          reads.push(path.split("/").at(-1)!);
+          if ("json" in found) return site.json(response, 200, found.json, headers);
+          const type = { "content-type": "model/gltf-binary", "x-api-version": "v17" };
+          response.writeHead(200, { ...type, ...headers });
+          return void response.end(found.glb);
+        }
+      }
       const { name, fake } = documents[documentId]!;
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
+      if (documentId === ROBOT && path.startsWith("/assemblies/"))
+        return answer(robot.definition(fake.main().microversion));
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
       }
@@ -321,6 +346,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
                   { id: SIDE_PLATE.tab, name: SIDE_PLATE.name, elementType: "PARTSTUDIO" },
                 ]
               : []),
+            ...(documentId === ROBOT ? robot.tabs : []),
             ...fake.assemblyTabs(),
           ]);
         }
@@ -430,6 +456,13 @@ export const start = async (options: { readonly folder: string; readonly port: n
         );
         remember();
       },
+    },
+    robot: {
+      partCount: robot.partCount,
+      kindCount: robot.kindCount,
+      fake: documents[ROBOT]!.fake,
+      /** Every answer about one of its parts takes this long from now on. */
+      slowDown: (milliseconds: number) => void (robotDelay = milliseconds),
     },
     reads,
     /** How many calls the app has made, to any document. */

@@ -201,7 +201,7 @@ try {
     await page.getByLabel(`Message ${title}`).waitFor();
     await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("button", { name: /^CAD/ }).click();
-    await page.getByLabel("Onshape Part Studio link").waitFor();
+    await page.getByLabel("Onshape link").waitFor();
   }
   await page.evaluate((link) => void (location.hash = link), links.get("Plain one")!);
   await page.getByLabel("Message Plain one").waitFor();

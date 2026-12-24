@@ -207,7 +207,7 @@ const openBracket = async (title: string, featureCount = 14) => {
   removeBranches(onshape.fake);
   await openThread(title);
   await openCadPanel();
-  await panel().getByLabel("Onshape Part Studio link").fill(Onshape.PART_STUDIO_LINK);
+  await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
   await button("Open").click();
   await button(`${featureCount} features`).waitFor();
 };
@@ -358,15 +358,15 @@ chapter("The ordinary way", async () => {
   });
   await step("CAD asks for a link", async (page) => {
     await page.getByRole("button", { name: /^CAD/ }).click();
-    await panel().getByLabel("Onshape Part Studio link").waitFor();
+    await panel().getByLabel("Onshape link").waitFor();
   });
   await step("Another link is refused", async () => {
-    await panel().getByLabel("Onshape Part Studio link").fill("https://cad.onshape.com/documents");
+    await panel().getByLabel("Onshape link").fill("https://cad.onshape.com/documents");
     await button("Open").click();
-    await sees("This link does not open an Onshape Part Studio.");
+    await sees("This link does not open an Onshape Part Studio or assembly.");
   });
   await step("The Part Studio opens", async () => {
-    await panel().getByLabel("Onshape Part Studio link").fill(Onshape.PART_STUDIO_LINK);
+    await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
     await button("Open").click();
     await button("14 features").waitFor();
     return [
@@ -1478,7 +1478,7 @@ chapter("A size that parts share", async () => {
   await step("The bracket opens, and says who shares its sizes", async () => {
     await openThread("Shared sizes");
     await openCadPanel();
-    await panel().getByLabel("Onshape Part Studio link").fill(Onshape.SHARED_LINK);
+    await panel().getByLabel("Onshape link").fill(Onshape.SHARED_LINK);
     await button("Open").click();
     await button("14 features").click();
     await button("Variables").click();
@@ -1550,6 +1550,71 @@ chapter("A size that parts share", async () => {
       .getByText("#plate_width in Sizes is 200 mm here and 90 mm in Onshape.")
       .waitFor();
     return [check("Main's width", shared.width(), 90)];
+  });
+});
+
+chapter("The whole robot", async () => {
+  const { robot } = onshape;
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
+  const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
+  await step(
+    "An assembly opens from its link, and its parts arrive one after another",
+    async () => {
+      robot.slowDown(700);
+      await openThread("Practice robot");
+      await openCadPanel();
+      await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+      await button("Open").click();
+      await loading().waitFor();
+      await until("a few of its parts", async () => {
+        const done = await loading().getAttribute("aria-valuenow");
+        return Number(done) >= 4;
+      });
+      // Whatever has a file by now is on screen, and can be turned.
+      await untilShows(running.page, "live");
+      return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
+    },
+  );
+  await step("All of it is there", async (page) => {
+    robot.slowDown(0);
+    await loading().waitFor({ state: "detached" });
+    await sees("Mates are not checked");
+    await seesLiveModel(page);
+    return [
+      `${robot.partCount} parts of ${robot.kindCount} kinds`,
+      check("Reads of a shape", onshape.reads.filter((one) => one === "gltf").length >= 11, true),
+    ];
+  });
+  await step("A row lights up its part, and says where it is", async () => {
+    await button("Open Arm").click();
+    await row("Arm plate <2>").click();
+    await sees("In Arm. Yours.");
+  });
+  await step("A click on the model finds the row", async (page) => {
+    const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    const lit = () => parts().getByRole("button", { pressed: true });
+    await row("Arm plate <2>").click();
+    await until("nothing to be lit up", async () => (await lit().count()) === 0);
+    await until("a part under the pointer", async () => {
+      await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
+      await page.waitForTimeout(150);
+      return (await lit().count()) === 1;
+    });
+    return [`It is ${await lit().textContent()}`];
+  });
+  await step("The search finds the motors", async () => {
+    await parts().getByRole("searchbox").fill("motor");
+    await row(/^Drive motor/).click();
+    await until("all four", async () => (await panel().getByText("In Drivetrain.").count()) === 0);
+  });
+  await step("The next time it is there at once", async (page) => {
+    const { asked } = onshape;
+    const before = asked();
+    await openThread("Something else");
+    await showThread("Practice robot");
+    await seesLiveModel(page);
+    return [check("Calls to Onshape since", asked() - before, 0)];
   });
 });
 
