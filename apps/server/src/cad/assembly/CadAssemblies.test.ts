@@ -966,10 +966,9 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
     const [one, two] = [yield* extraOf(world, ["new-1"]), yield* extraOf(world, ["new-2"], 0.4)];
-    yield* Effect.all(
-      [one, two].map((extra) => assemblies.drawWith({ threadId, extra })),
-      { concurrency: 2 },
-    );
+    yield* Effect.forEach([one, two], (extra) => assemblies.drawWith({ threadId, extra }), {
+      concurrency: 2,
+    });
     const last = yield* settled(assemblies);
     assert.deepEqual(placedIn(last), ["new-2"]);
     assert.deepEqual((yield* world.drawn).slice(4), ["new-2"]);

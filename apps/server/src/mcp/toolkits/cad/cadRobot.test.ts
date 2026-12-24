@@ -144,6 +144,7 @@ const connect = Effect.fn("connect")(function* (
             open: () => Effect.die("An agent opens nothing."),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
+            drawWith: () => Effect.die("unused"),
             status: ({ threadId }) =>
               Stream.make(threadId === mine ? (world?.status ?? null) : THEIRS.status),
             read: ({ threadId }) =>
