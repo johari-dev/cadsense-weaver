@@ -39,9 +39,6 @@ import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { useComposerHandleContext } from "~/composerHandleContext";
-import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
-import { useRightPanelStore } from "~/rightPanelStore";
 import { cn, isMacPlatform } from "~/lib/utils";
 
 import {
@@ -86,6 +83,7 @@ import {
 import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
 import type { SizeHint } from "./sizeHints";
+import { useAskInChat } from "./useAskInChat";
 import { type TypedSize, useSizeHint } from "./useSizeHint";
 
 export interface CadEditLayerProps {
@@ -190,9 +188,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   /** The model version being circled, null while the circle tool is off. */
   const [circling, setCircling] = useState<string | null>(null);
   const [circlePrompt, setCirclePrompt] = useState<HTMLElement | null>(null);
-  const composerRef = useComposerHandleContext();
-  /** In a narrow window the panel lies over the chat. */
-  const coversChat = useRightPanelSheetLayout();
+  const ask = useAskInChat(props.threadRef);
   if (readOnly && deleting !== null) setDeleting(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each saved draft to the queue of edits waiting for it
@@ -317,31 +313,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     closeTool();
     setCircling(circling === null ? modelVersion : null);
   };
-  /** Puts a chip for what the user points at in the chat box, where they send it themselves. */
-  const askInChat = (selected: CadSelected, request = "") => {
-    const isAdded =
-      composerRef?.current?.addContextAtEnd(cadContextRecord(selected, draft, local), request) ??
-      false;
-    if (!isAdded) {
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: gt`If the chat box asks you a question, answer that first. Otherwise try again.`,
-      });
-      return false;
-    }
-    // Otherwise the panel hides the chat box, and the request would seem to be sent.
-    const { close, setMaximized } = useRightPanelStore.getState();
-    setMaximized(props.threadRef, false);
-    if (coversChat) close(props.threadRef);
-    return true;
-  };
+  const askInChat = (selected: CadSelected, request?: string) =>
+    ask?.(cadContextRecord(selected, draft, local), request) ?? false;
   const askButton = (selected: CadSelected) => {
     const isKnown =
       local === null
         ? selected.found.length === 0 || shows === "synced"
         : selected.featureIds.length > 0;
-    if (composerRef === null || !isKnown) return null;
+    if (ask === null || !isKnown) return null;
     return (
       <IconButton
         icon={MessageSquareIcon}
@@ -790,7 +769,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         />
       ) : null}
       {viewer !== null &&
-      composerRef !== null &&
+      ask !== null &&
       shows === "synced" &&
       selection?.from === "model" &&
       selection.pick.kind === "edge" ? (
@@ -929,7 +908,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               label={gt`Select`}
               onClick={() => chooseTool(null)}
             />
-            {composerRef === null ? null : (
+            {ask === null ? null : (
               <ToolButton
                 active={circling !== null}
                 disabled={viewer === null || shows === "batch"}

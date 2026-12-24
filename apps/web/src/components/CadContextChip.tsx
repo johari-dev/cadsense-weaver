@@ -9,7 +9,7 @@ export function CadContextChip(props: {
   readonly record: CadContextRecord;
   readonly copyMarkdown?: string;
 }) {
-  const { label, features, faceIds, edgeIds, leftOut, localShape } = props.record;
+  const { label, features, faceIds, edgeIds, leftOut, localShape, robotPart } = props.record;
   const gt = useGT();
   const picked =
     localShape === undefined
@@ -22,11 +22,17 @@ export function CadContextChip(props: {
       icon={<BoxSelectIcon />}
       kind="mention"
       label={label}
-      tooltip={[
-        ...features.map(({ name }) => name),
-        picked,
-        ...(leftOut > 0 ? [gt`${{ count: leftOut }} more left out`] : []),
-      ].join("\n")}
+      tooltip={(robotPart === undefined
+        ? [
+            ...features.map(({ name }) => name),
+            picked,
+            ...(leftOut > 0 ? [gt`${{ count: leftOut }} more left out`] : []),
+          ]
+        : [
+            robotPart.robot,
+            ...(robotPart.group === null ? [] : [gt`In ${{ group: robotPart.group }}.`]),
+          ]
+      ).join("\n")}
     />
   );
 }
