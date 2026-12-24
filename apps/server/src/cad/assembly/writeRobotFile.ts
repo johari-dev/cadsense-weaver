@@ -51,12 +51,9 @@ const combined = (outer: ReadonlyArray<number>, inner: ReadonlyArray<number>) =>
   });
 
 /**
- * Puts the shapes of an assembly's sources together in one model file, the same way it was written for
- * one Part Studio: every mesh once, and a copy of it for each piece that is shown. A piece is named by its
- * path there, because all copies of a part have the same id. The same robot always gives the same bytes.
- *
- * `shapeOf` gives a source's own model file, or null while it is not there. `missing` are the pieces whose
- * file has no such part. Without anything to draw there is no file.
+ * One model file of all shown pieces: every mesh once, and a copy for each piece, named by its path. The
+ * same robot gives the same bytes. `shapeOf` is null while a source's own file is not there. `missing` are
+ * pieces whose file has no such part. Without anything to draw there is no file.
  */
 export function writeRobotFile(
   { pieces }: Pick<CadAssembly, "pieces">,
