@@ -256,7 +256,7 @@ const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStat
       syncedAt: draft.manifest.syncedAt,
     },
     draftRevision: draft.revision,
-    operationCount: draft.operations.length,
+    operationCount: draft.operations.length + draft.variableChanges.length,
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
     shapeStoredAt,

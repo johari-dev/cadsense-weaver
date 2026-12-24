@@ -24,7 +24,7 @@ import { hasSameTables } from "./variableChanges.ts";
 const StoredMilestone = Schema.Struct({
   formatVersion: Schema.Literal(1),
   milestone: Schema.Struct(Struct.omit(CadMilestone.fields, ["canRestore"])),
-  draft: CadMilestoneDraft,
+  draft: Schema.Struct(Struct.omit(CadMilestoneDraft.fields, ["variableChanges"])),
   /** Changed values, with the tables they were made on. Only when there are any. */
   variables: Schema.optionalKey(
     Schema.Struct({

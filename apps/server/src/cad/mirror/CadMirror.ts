@@ -11,6 +11,7 @@ import {
   type CadMilestone,
   type CadMilestoneDraft,
   CadMilestoneId,
+  type CadPartStudioRef,
   type CadReadDraftVersionInput,
   type CadReadMilestoneInput,
   CadRequestError,
@@ -23,12 +24,14 @@ import {
   type CadThreadInput,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
+  type OnshapeElementId,
   type OnshapeMicroversionId,
   OnshapeSignedOutError,
   type OnshapeUserId,
   type ThreadId,
   OnshapeApiVersion,
 } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -52,6 +55,7 @@ import {
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { readUses, usersOf } from "../variableUsers.ts";
 import {
   applyOperations,
   contentIdOf,
@@ -66,6 +70,9 @@ import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
+
+/** A document can have many tabs, and a sync does not wait for all of them. */
+const TABLE_USERS_TIMEOUT = "8 seconds";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -283,6 +290,36 @@ const make = Effect.gen(function* () {
     return session?._tag === "signed-in" ? session.accountId : yield* new OnshapeSignedOutError();
   });
 
+  /** Who else a new value changes. Good to know, but the check before a merge asks again. */
+  const findTableUsers = Effect.fn("CadMirror.findTableUsers")(
+    function* (
+      source: CadPartStudioRef,
+      accountId: OnshapeUserId,
+      tables: ReadonlyArray<OnshapeElementId>,
+    ) {
+      if (tables.length === 0) return () => ({});
+      const { workspaceId, microversionId } = source;
+      const { uses } = yield* readUses({
+        bridge,
+        source,
+        accountId,
+        workspaceId,
+        microversionId,
+        tables,
+      });
+      return (table: OnshapeElementId) => {
+        const { users, unread } = usersOf(uses, [table]);
+        return unread === null ? { usedBy: users.map(({ name }) => name) } : {};
+      };
+    },
+    Effect.timeout(TABLE_USERS_TIMEOUT),
+    Effect.catch((error) =>
+      Effect.logWarning("Could not find out who uses a Variable Studio.", { error }).pipe(
+        Effect.as(() => ({})),
+      ),
+    ),
+  );
+
   /** Main at one microversion, without its shapes. */
   const readMain = Effect.fn("CadMirror.readMain")(function* (
     studio: PartStudioReads.PartStudio,
@@ -297,7 +334,7 @@ const make = Effect.gen(function* () {
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables, studioTables } = yield* reads.variables(
+    const { microversionId, variableTables, studioTables, tablesRead } = yield* reads.variables(
       current,
       neededTables,
     );
@@ -307,12 +344,23 @@ const make = Effect.gen(function* () {
       microversionId,
       studioTables.map(({ elementId }) => elementId),
     );
+    const source = { ...studio, microversionId };
+    const [{ features, ...list }, usedBy] = yield* Effect.all(
+      [
+        reads.features(microversionId),
+        findTableUsers(
+          source,
+          accountId,
+          studioTables.map(({ elementId }) => elementId),
+        ),
+      ],
+      { concurrency: 2 },
+    );
     const variableStudios = studioTables.map((table) => ({
       ...table,
       name: nameOf(table.elementId),
+      ...usedBy(table.elementId),
     }));
-    const { features, ...list } = yield* reads.features(microversionId);
-    const source = { ...studio, microversionId };
     const manifest = {
       formatVersion: 1,
       name,
@@ -321,7 +369,7 @@ const make = Effect.gen(function* () {
       ...list,
       ...(lacksIds(features) ? { idsMissing: true as const } : {}),
     } as const;
-    return { features, variableTables, variableStudios, manifest };
+    return { features, variableTables, variableStudios, tablesRead, manifest };
   });
 
   /**
@@ -342,7 +390,7 @@ const make = Effect.gen(function* () {
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
     const { threadId, studio, discardRevision } = input;
-    const { features, variableTables, variableStudios, manifest } = yield* readMain(
+    const { features, variableTables, variableStudios, tablesRead, manifest } = yield* readMain(
       studio,
       input.accountId,
       input.current,
@@ -433,6 +481,7 @@ const make = Effect.gen(function* () {
           variableTables,
           variableStudios,
           variableChanges,
+          tablesRead,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
             : faceFeatureIds !== null,
@@ -486,6 +535,7 @@ const make = Effect.gen(function* () {
           variableTables: [],
           variableStudios: [],
           variableChanges: [],
+          tablesRead: true,
           faceMakersKnown: true,
         },
         { author, history: "start over" },
@@ -537,6 +587,7 @@ const make = Effect.gen(function* () {
             manifest,
             variableTables: main.variableTables,
             variableStudios: main.variableStudios,
+            tablesRead: main.tablesRead,
           },
           { author: "user", history: "continue" },
         );
@@ -558,7 +609,10 @@ const make = Effect.gen(function* () {
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
       const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
       const hasShape = synced === "same";
-      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape)
+      const lacksTables =
+        !opened.tablesRead &&
+        opened.variableTables.some((table) => changeableStudioOf(table) !== null);
+      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape || lacksTables)
         return yield* replaceCopy({
           threadId,
           studio,
@@ -805,15 +859,19 @@ const make = Effect.gen(function* () {
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(
-      Effect.map(({ draft: { baseFeatures, workingFeatures } }) => ({
+      Effect.map(({ draft: { baseFeatures, workingFeatures, variableChanges } }) => ({
         baseFeatures,
         workingFeatures,
+        variableChanges,
       })),
       // Milestones outlive a damaged copy.
       Effect.catch(() =>
-        copyLock
-          .withLock(input.threadId, findMilestone(input))
-          .pipe(Effect.map(({ draft }) => draft)),
+        copyLock.withLock(input.threadId, findMilestone(input)).pipe(
+          Effect.map(({ draft, variables }) => ({
+            ...draft,
+            variableChanges: variables?.changes ?? [],
+          })),
+        ),
       ),
     );
 

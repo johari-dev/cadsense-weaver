@@ -69,6 +69,8 @@ export const CadVariableStudio = Schema.Struct({
   elementId: OnshapeElementId,
   name: Schema.String,
   variables: Schema.Array(OnshapeVariable),
+  /** The other Part Studios a new value changes, by name, as of the last sync. Absent when nobody knows. */
+  usedBy: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type CadVariableStudio = typeof CadVariableStudio.Type;
 

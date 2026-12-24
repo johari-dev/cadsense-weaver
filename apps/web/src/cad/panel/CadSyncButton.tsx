@@ -4,6 +4,7 @@ import { RefreshCwIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { changeCount } from "./cadChanges";
 import { CadConfirm } from "./CadConfirm";
 import { type CadActions, wouldDropWork } from "./useCadActions";
 
@@ -44,7 +45,7 @@ export function CadSyncButton(props: {
   const { draft, actions, merged } = props;
   const gt = useGT();
   const synced = useRelativeTimeState(props.syncedAt);
-  const count = draft.operations.length;
+  const count = changeCount(draft);
   const time = synced.status === "relative" ? synced.label : null;
 
   const ask = (isHistory: boolean) =>

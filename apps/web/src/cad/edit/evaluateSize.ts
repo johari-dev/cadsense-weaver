@@ -1,6 +1,10 @@
-import type { CadDraft } from "@t3tools/contracts";
-
-import { readExpression, type ExpressionToken, sizesOf, variablesOf } from "./cadFeatures";
+import {
+  readExpression,
+  type ExpressionToken,
+  sizesOf,
+  type VariableSource,
+  variablesOf,
+} from "./cadFeatures";
 
 /** A number in meters and radians, with how often each is multiplied into it. */
 interface Quantity {
@@ -106,9 +110,7 @@ const calculate = (
   return at === tokens.length ? result : null;
 };
 
-type Variables = Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">;
-
-const quantityOf = (expression: string, draft: Variables, above: number): Quantity | null => {
+const quantityOf = (expression: string, draft: VariableSource, above: number): Quantity | null => {
   const tokens = readExpression(expression);
   return (
     tokens &&
@@ -140,7 +142,7 @@ const quantityOf = (expression: string, draft: Variables, above: number): Quanti
  */
 export const evaluateSize = (
   expression: string,
-  draft: Variables,
+  draft: VariableSource,
   above: number,
   kind: "length" | "angle",
 ): number | null => {

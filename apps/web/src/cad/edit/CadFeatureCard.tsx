@@ -1,27 +1,33 @@
 import type {
   CadDraft,
   CadDraftVersionSummary,
+  CadVariableChange,
+  CadVariableStudio,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeVariableTable,
 } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
   DiamondIcon,
   EyeIcon,
   EyeOffIcon,
+  LockIcon,
   type LucideIcon,
   PencilIcon,
   RefreshCwIcon,
   Repeat2Icon,
   SquareRoundCornerIcon,
+  TablePropertiesIcon,
   Trash2Icon,
   TriangleAlertIcon,
   VariableIcon,
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ReactNode, Suspense, useState } from "react";
+import { type ReactNode, Suspense, useId, useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { Button } from "~/components/ui/button";
@@ -33,6 +39,7 @@ import type { ReadVersion, VersionCache } from "./cadEditing";
 import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
 import { CadStepName } from "./CadStepName";
 import { SIZE_SYMBOLS } from "./CadSizeField";
+import { sharedSizes, valueChanges } from "./sharedSizes";
 
 const TABS = [
   { id: "features", label: msg("Features") },
@@ -114,6 +121,8 @@ interface CardProps {
   readonly versions: VersionCache;
   /** The features of the model on screen. */
   readonly modelFeatures: ReadonlyArray<OnshapeFeature>;
+  /** The new values for Variable Studios that it has. */
+  readonly modelValues: ReadonlyArray<CadVariableChange>;
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
@@ -125,6 +134,11 @@ interface CardProps {
   readonly onRestore: (revision: number) => void;
   readonly onClose: () => void;
   readonly renderSize: (feature: OnshapeFeature, size: FeatureSize) => ReactNode;
+  /** The field for one row of a table. */
+  readonly renderShared: (
+    studio: CadVariableStudio,
+    row: ReturnType<typeof sharedSizes>[number],
+  ) => ReactNode;
   readonly renderDetails: (feature: OnshapeFeature) => ReactNode;
 }
 
@@ -232,51 +246,183 @@ function Features(props: CardProps) {
   );
 }
 
-function Variables(props: CardProps) {
-  const variables = variablesOf(props.draft);
-  const features = new Map(
-    props.draft.workingFeatures.map((feature) => [feature.featureId, feature]),
+/** One variable, and what it is or a field to change it. */
+function VariableRow(props: {
+  readonly name: string;
+  readonly note?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <li className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs">
+      <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-mono text-2xs">#{props.name}</span>
+        {props.note}
+      </span>
+      {props.children}
+    </li>
   );
+}
+
+const PlainValue = ({ expression }: { readonly expression: string }) => (
+  <span className="max-w-32 truncate text-muted-foreground tabular-nums">{expression}</span>
+);
+
+/** The variables of one place, under its name. */
+function VariableGroup(props: {
+  readonly icon: LucideIcon;
+  readonly name: string;
+  /** What kind of place it is, when the name does not say. */
+  readonly kind?: string | undefined;
+  readonly note?: string | null;
+  readonly children: ReactNode;
+}) {
+  const Icon = props.icon;
+  const headingId = useId();
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="border-t border-border/60 pt-1.5 pb-1 first:border-t-0"
+    >
+      <h3 className="flex items-center gap-2 px-2.5 text-xs font-medium [&>svg]:size-3.5">
+        <Icon aria-hidden className="shrink-0 text-muted-foreground" />
+        <span id={headingId} className="min-w-0 flex-1 truncate">
+          {props.name}
+        </span>
+        {props.kind === undefined ? null : (
+          <span className="shrink-0 font-normal text-muted-foreground">{props.kind}</span>
+        )}
+      </h3>
+      {props.note ? (
+        <p className="pr-2.5 pl-8 text-muted-foreground text-xs leading-snug wrap-anywhere">
+          {props.note}
+        </p>
+      ) : null}
+      <ul className="pt-0.5">{props.children}</ul>
+    </section>
+  );
+}
+
+/** More names than this would push the sizes out of sight. */
+const NAMED_USERS = 3;
+
+const usersText = (gt: ReturnType<typeof useGT>, { usedBy }: CadVariableStudio) => {
+  if (usedBy === undefined) return gt`Other Part Studios may use it too.`;
+  const [first, ...others] = usedBy.slice(0, NAMED_USERS);
+  if (first === undefined) return null;
+  const rest = usedBy.length - NAMED_USERS;
+  if (rest > 0)
+    return gt`Also used by ${{ names: [first, ...others].join(", ") }} and ${{ count: rest }} more`;
+  const last = others.pop();
+  return last === undefined
+    ? gt`Also used by ${{ name: first }}`
+    : gt`Also used by ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
+};
+
+const isOfOtherDocument = ({ variableStudioReference: studio }: OnshapeVariableTable) =>
+  typeof studio === "object" &&
+  studio !== null &&
+  "referenceDocumentId" in studio &&
+  Boolean(studio.referenceDocumentId);
+
+function Variables(props: CardProps) {
+  const { draft } = props;
+  const gt = useGT();
+  // Its own table can also list variables that no feature here defines.
+  const own = variablesOf({
+    ...draft,
+    variableTables: draft.variableTables.filter((table) => !table.variableStudioReference),
+  });
+  const isSuppressed = new Set(
+    draft.workingFeatures.flatMap((one) => (one.suppressed === true ? one.featureId : [])),
+  );
+  const ownNames = new Set(
+    own.flatMap(({ name, featureId }) =>
+      featureId !== null && isSuppressed.has(featureId) ? [] : name,
+    ),
+  );
+  const isEditable = new Set(draft.variableStudios.map(({ elementId }) => elementId));
+  /** The ones that can only be changed where they are. */
+  const fixed = draft.variableTables.filter((table) => {
+    const elementId = changeableStudioOf(table);
+    return table.variableStudioReference && (elementId === null || !isEditable.has(elementId));
+  });
+  const features = new Map(draft.workingFeatures.map((feature) => [feature.featureId, feature]));
   const synced = new Map(
-    variablesOf({ ...props.draft, workingFeatures: props.modelFeatures }).map((variable) => [
+    variablesOf({ ...draft, workingFeatures: props.modelFeatures }).map((variable) => [
       variable.featureId,
       variable.expression,
     ]),
   );
-  const isChanged = variables.some(
-    ({ featureId, expression }) => featureId !== null && synced.get(featureId) !== expression,
-  );
-  if (variables.length === 0) {
+  const isChanged =
+    own.some(
+      ({ featureId, expression }) => featureId !== null && synced.get(featureId) !== expression,
+    ) || valueChanges(draft.variableStudios, draft.variableChanges, props.modelValues).length > 0;
+  if (own.length + fixed.length + draft.variableStudios.length === 0) {
     return (
       <p className="px-2.5 py-3 text-muted-foreground text-xs">
         <T>This Part Studio has no variables.</T>
       </p>
     );
   }
+  const ownRows = own.map((variable) => {
+    const feature = variable.featureId === null ? undefined : features.get(variable.featureId);
+    return (
+      <VariableRow key={variable.featureId ?? variable.name} name={variable.name}>
+        {feature === undefined || variable.size === null ? (
+          <PlainValue expression={variable.expression} />
+        ) : (
+          props.renderSize(feature, variable.size)
+        )}
+      </VariableRow>
+    );
+  });
+  const overridden = (name: string) =>
+    ownNames.has(name) ? (
+      <span className="text-2xs text-muted-foreground leading-snug">
+        <T>This part sets its own.</T>
+      </span>
+    ) : null;
   return (
     <>
-      <ul className="py-1">
-        {variables.map((variable) => {
-          const feature =
-            variable.featureId === null ? undefined : features.get(variable.featureId);
-          return (
-            <li
-              key={variable.featureId ?? variable.name}
-              className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs"
-            >
-              <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate font-mono text-2xs">#{variable.name}</span>
-              {feature === undefined || variable.size === null ? (
-                <span className="max-w-32 truncate text-muted-foreground tabular-nums">
-                  {variable.expression}
-                </span>
-              ) : (
-                props.renderSize(feature, variable.size)
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {draft.variableStudios.map((studio) => (
+        <VariableGroup
+          key={studio.elementId}
+          icon={TablePropertiesIcon}
+          kind={gt`Variable Studio`}
+          name={studio.name}
+          note={usersText(gt, studio)}
+        >
+          {sharedSizes(draft, studio).map((row) => (
+            <VariableRow key={row.name} name={row.name} note={overridden(row.name)}>
+              {props.renderShared(studio, row)}
+            </VariableRow>
+          ))}
+        </VariableGroup>
+      ))}
+      {ownRows.length === 0 ? null : draft.variableStudios.length + fixed.length === 0 ? (
+        <ul className="py-1">{ownRows}</ul>
+      ) : (
+        <VariableGroup icon={BoxIcon} name={gt`This part`}>
+          {ownRows}
+        </VariableGroup>
+      )}
+      {fixed.map((table, index) => (
+        <VariableGroup
+          // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
+          key={index}
+          icon={LockIcon}
+          kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
+          name={gt`Variable Studio`}
+          note={gt`These can only be changed in Onshape.`}
+        >
+          {table.variables.map(({ name, expression }) => (
+            <VariableRow key={name} name={name} note={overridden(name)}>
+              <PlainValue expression={expression} />
+            </VariableRow>
+          ))}
+        </VariableGroup>
+      ))}
       {isChanged ? (
         <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
           <T>The model still shows the old shape. It updates after Apply.</T>
@@ -321,7 +467,12 @@ function Versions(props: CardProps) {
                   <Suspense fallback={<T>Loading</T>}>
                     <CadStepName
                       fallback={<T>Change could not be loaded</T>}
-                      step={versions.step(before.revision, version.revision, readVersion)}
+                      step={versions.step(
+                        before.revision,
+                        version.revision,
+                        readVersion,
+                        props.draft.variableStudios,
+                      )}
                     />
                   </Suspense>
                 )}

@@ -41,6 +41,8 @@ const draft = (workingFeatures = bracket) => ({
   baseFeatures: bracket,
   workingFeatures,
   variableTables: [],
+  variableStudios: [],
+  variableChanges: [],
 });
 const added = (tool: FeatureTool, features = bracket) => {
   const result = finishTool(tool, draft(features));

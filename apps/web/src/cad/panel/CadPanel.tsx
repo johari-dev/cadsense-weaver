@@ -33,6 +33,7 @@ import {
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
@@ -59,7 +60,7 @@ import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { lengthUnit } from "./cadChanges";
+import { changeCount, lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
@@ -744,7 +745,7 @@ function OpenedPartStudio(props: {
       ) : props.onCompare === null &&
         !props.hasRow &&
         draft !== null &&
-        draft.operations.length > 0 &&
+        changeCount(draft) > 0 &&
         phase === "live" ? (
         <p className={cn(CAD_NOTE_CLASS, "text-muted-foreground")}>
           <T>The model does not show your changes yet.</T>
@@ -836,7 +837,7 @@ function OpenedPartStudio(props: {
           history={history ?? []}
           readVersion={async (revision) => {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
-            return result._tag === "Success" ? result.value.workingFeatures : null;
+            return result._tag === "Success" ? result.value : null;
           }}
           readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
@@ -964,7 +965,7 @@ function DraftControls(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const count = draft.operations.length;
+  const count = changeCount(draft);
   const canSend = !signedOut && syncedAt !== null;
   const sync = !canSend ? null : (
     <CadSyncButton
@@ -1008,7 +1009,11 @@ function DraftControls(props: {
           id={listId}
           className={cn(CAD_SURFACE_CLASS, "z-20 flex w-75 max-w-full flex-col gap-1 py-1.5")}
         >
-          <CadChangeList operations={draft.operations} baseFeatures={draft.baseFeatures} />
+          <CadChangeList
+            operations={draft.operations}
+            baseFeatures={draft.baseFeatures}
+            values={valueChanges(draft.variableStudios, draft.variableChanges)}
+          />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}
             {syncedAt !== null && draft.baseFeatures.length === 0 && props.canApply ? (

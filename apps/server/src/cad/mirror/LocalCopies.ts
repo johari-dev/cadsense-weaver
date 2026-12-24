@@ -44,6 +44,8 @@ const StoredCopy = Schema.Struct({
   /** Neither is in a copy that an older Weaver saved. */
   variableStudios: CadDraft.fields.variableStudios.pipe(Schema.withDecodingDefault(noneYet)),
   variableChanges: CadDraft.fields.variableChanges.pipe(Schema.withDecodingDefault(noneYet)),
+  /** False when a table that can be changed could not be reached, or an older Weaver did not look. */
+  tablesRead: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   faceMakersKnown: Schema.Boolean,
   /** Newest first. Each version's edits are in `versions`, under their `contentId`. */
   history: Schema.Array(CadDraftVersionSummary),
@@ -97,6 +99,7 @@ export interface OpenCopy extends Pick<
   | "variableTables"
   | "variableStudios"
   | "variableChanges"
+  | "tablesRead"
   | "faceMakersKnown"
   | "history"
 > {
@@ -125,6 +128,7 @@ export type NextCopy = Pick<
   | "variableTables"
   | "variableStudios"
   | "variableChanges"
+  | "tablesRead"
   | "faceMakersKnown"
 >;
 
@@ -499,6 +503,7 @@ export const make = Effect.gen(function* () {
       variableTables: next.variableTables,
       variableStudios: next.variableStudios,
       variableChanges: next.variableChanges,
+      tablesRead: next.tablesRead,
       faceMakersKnown: next.faceMakersKnown,
       history: history === "continue" ? (previous?.history ?? []) : [],
       revision,

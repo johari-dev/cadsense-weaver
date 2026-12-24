@@ -291,10 +291,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       }),
     );
 
-  const statusesOf = (studio: Studio) => {
+  /** Every table is one that this Part Studio uses. */
+  const sharedNames = (tables: Tables) =>
+    Object.values(tables).flatMap((rows) => rows.map(({ name }) => name));
+  const statusesOf = (studio: Studio, tables: Tables) => {
     // Every Part Studio starts with these.
     const earlier = new Set<string>(["Origin", "Top", "Front", "Right"]);
-    const variables = new Set<string>();
+    const variables = new Set(sharedNames(tables));
     return new Map(
       studio.features.map((feature): [string, OnshapeFeatureStatus] => {
         const body = text(feature.parameters ?? []);
@@ -590,7 +593,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         rollbackIndex: studio.rollbackIndex + (barStaysBeforeNew ? 0 : 1),
       };
       const { microversion } = save(workspace, next);
-      const featureStatus = statusesOf(next).get(added.featureId);
+      const featureStatus = statusesOf(next, workspace.tables).get(added.featureId);
       return ok({
         feature: resolved(added),
         featureState: { featureStatus, inactive: false },
@@ -611,7 +614,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       const place = studio.features.findIndex(({ featureId }) => featureId === update.featureId);
       // Nobody has seen what real Onshape does here, so Weaver must never try.
       if (place >= studio.rollbackIndex) return refuse(400, "The feature is below the bar.");
-      const variables = new Set(studio.features.map((feature) => valueOf(feature, "name")));
+      const variables = new Set([
+        ...studio.features.map((feature) => valueOf(feature, "name")),
+        ...sharedNames(workspace.tables),
+      ]);
       const unknown = [...text(update.parameters).matchAll(/"expression":"[^"]*#(\w+)/g)].find(
         ([, name]) => !variables.has(name),
       );
@@ -649,7 +655,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
     if (call.path.endsWith("/features")) {
-      const states = [...statusesOf(studio)].filter(([key]) => !hiddenStates.has(key));
+      const states = [...statusesOf(studio, workspace.tables)].filter(
+        ([key]) => !hiddenStates.has(key),
+      );
       const isUnread = unreadLists > 0;
       if (isUnread) unreadLists -= 1;
       return ok({
@@ -863,7 +871,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     /** What a sync would save about main. */
     reportedStatuses: () =>
       Object.fromEntries(
-        [...statusesOf(workspaces.get(mainId)!.studio)].filter(([id]) => !hiddenStates.has(id)),
+        [...statusesOf(workspaces.get(mainId)!.studio, workspaces.get(mainId)!.tables)].filter(
+          ([id]) => !hiddenStates.has(id),
+        ),
       ),
   };
 };

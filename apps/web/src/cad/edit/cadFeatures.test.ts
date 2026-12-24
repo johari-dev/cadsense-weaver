@@ -191,6 +191,8 @@ describe("variables", () => {
   const draft = {
     baseFeatures: bracket,
     workingFeatures: bracket.slice(1),
+    variableStudios: [],
+    variableChanges: [],
     variableTables: [
       {
         variables: [

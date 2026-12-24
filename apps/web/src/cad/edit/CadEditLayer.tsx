@@ -6,6 +6,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
+  CadVariableStudio,
 } from "@t3tools/contracts";
 import {
   CylinderIcon,
@@ -48,6 +49,7 @@ import {
   type CadEditViewer,
   DraftWriter,
   type ReadVersion,
+  changedElsewhere,
   saveProblem,
   type UpdateDraft,
   VersionCache,
@@ -65,8 +67,10 @@ import {
   setSize,
   sizesOf,
   undefinedVariable,
+  unknownInTable,
   unknownVariable,
 } from "./cadFeatures";
+import { sharedSizes, sharedValue, withValue } from "./sharedSizes";
 import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
 import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
@@ -260,6 +264,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     local === null
       ? featuresOnModel(draft, shows === "batch" ? props.batch : null)
       : draft.workingFeatures;
+  /** The new values that the model on screen has. */
+  const modelValues =
+    local !== null
+      ? draft.variableChanges
+      : shows === "batch"
+        ? (props.batch?.plan.variableChanges ?? [])
+        : [];
   /** The draft's id and, for a feature that an Apply added, Onshape's. The model knows one of them. */
   const lightUp = (featureId: string) => {
     const built = Object.entries(props.batch?.featureIds ?? {}).find(([id]) => id === featureId);
@@ -432,6 +443,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const findIn = (features: ReadonlyArray<OnshapeFeature>, featureId: string | null) =>
     features.find((feature) => feature.featureId === featureId);
 
+  const changedMeanwhile = (value: string) =>
+    gt`This changed to ${{ value }} while you were typing. Press Enter to replace it.`;
+
   const saveSize = (
     feature: OnshapeFeature,
     size: FeatureSize,
@@ -442,24 +456,38 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       const current = findIn(latest.workingFeatures, feature.featureId);
       const now = current && sizesOf(current).sizes.find(({ key }) => key === size.key);
       if (current === undefined || now === undefined) return gone();
-      if (now.expression !== expected) {
-        return {
-          problem: gt`This changed to ${{ value: now.expression }} while you were typing. Press Enter to replace it.`,
-        };
-      }
-      return [{ _tag: "update-feature", feature: setSize(current, size.key, expression) }];
+      if (now.expression !== expected) return { problem: changedMeanwhile(now.expression) };
+      return {
+        operations: [{ _tag: "update-feature", feature: setSize(current, size.key, expression) }],
+      };
+    });
+
+  const saveShared = (
+    { elementId }: CadVariableStudio,
+    name: string,
+    expression: string,
+    expected: string,
+  ) =>
+    edit(({ draft: latest }) => {
+      const now = sharedValue(latest, elementId, name);
+      if (now === null) return { problem: gt`This size is no longer in the Variable Studio.` };
+      if (now !== expected) return { problem: changedMeanwhile(now) };
+      const change = { elementId, name, expression };
+      return { operations: [], variableChanges: withValue(latest.variableChanges, change) };
     });
 
   const suppress = (feature: OnshapeFeature) =>
     void editOrNotify(({ draft: latest }) => {
       const current = findIn(latest.workingFeatures, feature.featureId);
       if (current === undefined) return gone();
-      return [
-        {
-          _tag: "update-feature",
-          feature: { ...current, suppressed: feature.suppressed !== true },
-        },
-      ];
+      return {
+        operations: [
+          {
+            _tag: "update-feature",
+            feature: { ...current, suppressed: feature.suppressed !== true },
+          },
+        ],
+      };
     });
 
   /** Deletes the feature, or asks first when that would affect others that the user has not accepted. */
@@ -478,13 +506,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       );
       if (affected.every((each) => known.has(each.featureId))) {
         const pointId = pointOfNewHole(latest, feature);
-        return [
-          { _tag: "delete-feature", featureId },
-          ...(pointId === null ? [] : [{ _tag: "delete-feature", featureId: pointId } as const]),
-        ];
+        return {
+          operations: [
+            { _tag: "delete-feature", featureId },
+            ...(pointId === null ? [] : [{ _tag: "delete-feature", featureId: pointId } as const]),
+          ],
+        };
       }
       setDeleting({ feature, dependents: found.dependents, unreadable });
-      return [];
+      return { operations: [] };
     });
 
   const addFeature = async (adding: OpenTool, by: "enter" | "click") => {
@@ -508,7 +538,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           rememberHole(added, adding.tool.pick);
         }
       }
-      return finished.operations;
+      return { operations: finished.operations };
     });
     const isOpen = latestOpen.current?.id === adding.id;
     if (problem !== null) {
@@ -532,20 +562,31 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     root.current?.querySelector<HTMLElement>(`[data-feature="${addedId}"]`)?.focus();
   }, [addedId]);
 
-  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) =>
+  const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) => {
+    // The draft and its versions arrive on their own, so only what both show has been seen.
+    const onScreen = Math.min(draft.revision, history[0]?.revision ?? draft.revision);
     void editOrNotify(
       async (shown) => {
         const revision = choose(shown.history);
-        if (revision === null) return [];
+        if (revision === null) return { operations: [] };
         // A sync starts the history over, and the version chosen before it would undo that sync.
         const isKept = shown.history.some((version) => version.revision === revision);
         if (!isKept) return { problem: gt`That version is no longer in the history.` };
-        const features = await versions.load(revision, readVersion);
-        if (features === null) return { problem: gt`That version could not be loaded. Try again.` };
-        return draftOperations(shown.draft.workingFeatures, features);
+        // Going to a version replaces the whole draft, and nobody has seen what is newer than the screen.
+        const isUnseen = shown.history.some(
+          ({ revision }) => revision > onScreen && !shown.isOwn(revision),
+        );
+        if (isUnseen) return { problem: changedElsewhere(gt) };
+        const version = await versions.load(revision, readVersion);
+        if (version === null) return { problem: gt`That version could not be loaded. Try again.` };
+        return {
+          operations: draftOperations(shown.draft.workingFeatures, version.workingFeatures),
+          variableChanges: version.variableChanges,
+        };
       },
       { historyProblem: gt`The version list did not load. Try again.` },
     );
+  };
   const current = history[0];
   const undoTo = current?.undoTo ?? null;
   const redoTo = current?.redoTo ?? null;
@@ -631,6 +672,26 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       />
     );
   };
+
+  const renderShared = (
+    studio: CadVariableStudio,
+    { name, was, size }: ReturnType<typeof sharedSizes>[number],
+  ) => (
+    <CadSizeField
+      key={`${studio.elementId} ${name}`}
+      featureName={`#${name}`}
+      isShared
+      onLost={reportLost}
+      onTyping={startTyping}
+      // Only a feature's own size can be drawn on the model while it is typed.
+      onSizeChange={() => {}}
+      onSave={(expression, expected) => saveShared(studio, name, expression, expected)}
+      readOnly={readOnly}
+      size={size}
+      unknownVariable={(expression) => unknownInTable(studio, name, expression)}
+      was={was}
+    />
+  );
 
   const renderSizes = (feature: OnshapeFeature) => {
     const { sizes, typeKnown } = sizesOf(feature);
@@ -807,6 +868,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               {renderSizes(feature)}
             </>
           )}
+          modelValues={modelValues}
+          renderShared={renderShared}
           renderSize={renderSize}
           selectedId={selected?.featureId ?? null}
           versions={versions}
@@ -897,7 +960,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               step={
                 current === undefined || undoTo === null
                   ? null
-                  : versions.step(undoTo, current.revision, readVersion)
+                  : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
               }
             />
             <StepButton
@@ -907,7 +970,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               step={
                 current === undefined || redoTo === null
                   ? null
-                  : versions.step(current.revision, redoTo, readVersion)
+                  : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
               }
             />
           </div>

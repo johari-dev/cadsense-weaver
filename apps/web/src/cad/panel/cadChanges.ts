@@ -1,4 +1,4 @@
-import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, CadPlan, OnshapeFeature } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -57,6 +57,12 @@ export const fieldLabel = (field: string) =>
     .replace(/V\d+$/, "")
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .toLowerCase();
+
+/** How many changes a draft, or what Apply sent of it, has. */
+export const changeCount = ({
+  operations,
+  variableChanges = [],
+}: Pick<CadPlan, "operations" | "variableChanges">) => operations.length + variableChanges.length;
 
 export interface CadChange {
   readonly featureId: string;

@@ -1,15 +1,17 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { PencilIcon, PlusIcon, Trash2Icon, VariableIcon } from "lucide-react";
+
+import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
+import type { ValueChange } from "../edit/sharedSizes";
 import { type CadChange, cadChanges, fieldLabel } from "./cadChanges";
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
 /** Everything the change does, a line for each part. */
 function ChangeDetail({ change }: { readonly change: CadChange }) {
-  const gt = useGT();
   switch (change.kind) {
     case "added":
       return <T>Added</T>;
@@ -19,10 +21,9 @@ function ChangeDetail({ change }: { readonly change: CadChange }) {
       return (
         <>
           {change.values.map(({ field, from, to }) => (
-            <span key={field} className="block truncate">
+            <span key={field} className="block wrap-anywhere">
               {change.values.length > 1 ? `${fieldLabel(field)} ` : null}
-              <span className="sr-only">{gt`Was ${{ value: from }}`}</span>
-              <del aria-hidden>{from}</del> <span className="text-foreground">{to}</span>
+              <FromTo from={from} to={to} />
             </span>
           ))}
           {change.suppressed === null ? null : (
@@ -40,10 +41,31 @@ function ChangeDetail({ change }: { readonly change: CadChange }) {
   }
 }
 
+const ROW_CLASS =
+  "flex min-h-7 items-center gap-2 px-3 py-1 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]";
+const DETAIL_CLASS = "ms-auto max-w-3/5 shrink-0 text-end text-muted-foreground tabular-nums";
+
+const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
+  const gt = useGT();
+  return (
+    <>
+      {from === null ? null : (
+        <>
+          <span className="sr-only">{gt`Was ${{ value: from }}`}</span>
+          <del aria-hidden>{from}</del>{" "}
+        </>
+      )}
+      <span className="text-foreground">{to ?? <T>Not in the draft now</T>}</span>
+    </>
+  );
+};
+
 /** Every change in the draft, in the order Apply sends them, whether a person or an agent made it. */
 export function CadChangeList(props: {
   readonly operations: ReadonlyArray<CadOperation>;
   readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
+  /** What it does to sizes in Variable Studios. */
+  readonly values: ReadonlyArray<ValueChange>;
 }) {
   const gt = useGT();
   return (
@@ -53,19 +75,35 @@ export function CadChangeList(props: {
       tabIndex={0}
       className="max-h-56 min-h-0 overflow-y-auto overscroll-contain rounded-md text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
+      {props.values.map(({ elementId, table, name, from, to }) => (
+        <li key={`${elementId} ${name}`} className={ROW_CLASS}>
+          <VariableIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className="truncate">#{name}</span>
+            {table === null ? null : (
+              <span className="truncate text-2xs text-muted-foreground" dir={textDirection(table)}>
+                {table}
+              </span>
+            )}
+          </span>
+          <span className={cn(DETAIL_CLASS, "wrap-anywhere")}>
+            <FromTo from={from} to={to} />
+          </span>
+        </li>
+      ))}
       {cadChanges(props.operations, props.baseFeatures).map((change) => {
         const Icon = KIND_ICONS[change.kind];
         return (
           <li
             // A feature that changed place is deleted and added.
             key={`${change.kind} ${change.featureId}`}
-            className="flex min-h-7 items-center gap-2 px-3 py-1 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]"
+            className={ROW_CLASS}
           >
             <Icon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
             <span className="min-w-0 truncate" dir={textDirection(change.name)}>
               {change.name}
             </span>
-            <span className="ms-auto max-w-3/5 shrink-0 text-end text-muted-foreground tabular-nums">
+            <span className={DETAIL_CLASS}>
               <ChangeDetail change={change} />
             </span>
           </li>

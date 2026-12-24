@@ -1,9 +1,4 @@
-import {
-  type CadDraft,
-  type CadOperation,
-  type OnshapeFeature,
-  OnshapeFeatureId,
-} from "@t3tools/contracts";
+import { type CadOperation, type OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 
 import { randomUUID } from "~/lib/utils";
 
@@ -14,6 +9,7 @@ import {
   sizesOf,
   typedExpression,
   undefinedVariable,
+  type VariableSource,
 } from "./cadFeatures";
 import {
   newChamfer,
@@ -184,7 +180,7 @@ const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "com
  */
 export const finishTool = (
   tool: FeatureTool,
-  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  draft: VariableSource,
 ): { readonly problem: ToolProblem } | { readonly operations: ReadonlyArray<CadOperation> } => {
   const features = draft.workingFeatures;
   const add = (feature: OnshapeFeature, afterFeatureId: OnshapeFeatureId | null): CadOperation => ({

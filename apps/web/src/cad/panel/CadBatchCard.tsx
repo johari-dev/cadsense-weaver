@@ -15,8 +15,9 @@ import { Button } from "../../components/ui/button";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { valueChanges } from "../edit/sharedSizes";
 import { type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
-import { fieldLabel } from "./cadChanges";
+import { changeCount, fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -281,10 +282,13 @@ const BAR_FROM = 20;
 function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   const gt = useGT();
   const { state, plan } = batch;
-  const total = plan.operations.length;
+  const total = changeCount(plan);
+  /** Values go first, all before the first operation. */
+  const applied = (operations: number) =>
+    operations === 0 ? 0 : operations + (total - plan.operations.length);
   const branched = batch.branchWorkspaceId !== null;
   const checking = state._tag === "checking";
-  const sent = checking ? total : state._tag === "applying" ? state.appliedOperations : 0;
+  const sent = checking ? total : state._tag === "applying" ? applied(state.appliedOperations) : 0;
   return (
     <ol className="flex flex-col gap-1.5 tabular-nums">
       <Step done={branched} now={!branched}>{gt`Create a temporary branch`}</Step>
@@ -318,10 +322,11 @@ const LIST_CLASS =
 
 function ProblemList({
   problems,
-  merged = false,
+  hasOtherCause = false,
 }: {
   readonly problems: ReadonlyArray<CadFeatureProblem>;
-  readonly merged?: boolean;
+  /** The draft's own features need not be to blame: they are in main, or in another Part Studio. */
+  readonly hasOtherCause?: boolean;
 }) {
   const gt = useGT();
   if (problems.length === 0) return null;
@@ -338,7 +343,7 @@ function ProblemList({
           {names.length > 0 && !cause.brokenBefore && !isNewFailure(cause) ? (
             <T>Only a warning.</T>
           ) : null}{" "}
-          <ProblemReason problem={cause} merged={merged} />
+          <ProblemReason problem={cause} hasOtherCause={hasOtherCause} />
           {affected.length === 0 ? null : (
             <details>
               <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
@@ -371,10 +376,10 @@ function ProblemList({
 
 function ProblemReason({
   problem,
-  merged,
+  hasOtherCause,
 }: {
   readonly problem: CadFeatureProblem;
-  readonly merged: boolean;
+  readonly hasOtherCause: boolean;
 }) {
   if (problem.brokenBefore) return <T>Onshape already had this problem before this check.</T>;
   return (
@@ -382,7 +387,7 @@ function ProblemReason({
       {problem.reason ?? <T>Onshape gave no reason.</T>}{" "}
       {/* On main it may as well be what someone else saved. Weaver's own warnings say what they know. */}
       {problem.operationIndex === null &&
-      !merged &&
+      !hasOtherCause &&
       (problem.status !== "WARNING" || problem.reason === null) ? (
         <T>Another change in the draft caused it.</T>
       ) : null}
@@ -722,12 +727,13 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
-  const { operations } = batch.plan;
+  const { operations, variableChanges = [] } = batch.plan;
+  const count = changeCount(batch.plan);
   const label = gt`${plural(
-    { count: operations.length },
+    { count },
     {
-      one: part`Merge ${{ count: operations.length }} change`,
-      other: part`Merge ${{ count: operations.length }} changes`,
+      one: part`Merge ${{ count }} change`,
+      other: part`Merge ${{ count }} changes`,
     },
   )}`;
   return (
@@ -755,7 +761,11 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
         variant="default"
         onConfirm={() => void actions.merge(asked)}
       >
-        <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
+        <CadChangeList
+          operations={operations}
+          baseFeatures={draft?.baseFeatures ?? []}
+          values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+        />
       </CadConfirm>
     </>
   );
@@ -971,6 +981,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                 failure.operationIndex + 1,
               )}
               baseFeatures={props.draft?.baseFeatures ?? []}
+              values={[]}
             />
           )}
           {props.notices}
@@ -1005,7 +1016,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             )}{" "}
             <MainUntouched />
           </p>
-          <ProblemList problems={problems} />
+          <ProblemList problems={problems} hasOtherCause />
           {props.notices}
         </Card>
       );
@@ -1294,7 +1305,7 @@ export function CadBatchCard(props: BatchCardProps) {
               anything saved after it.
             </T>
           </p>
-          <ProblemList problems={state.problems} merged />
+          <ProblemList problems={state.problems} hasOtherCause />
           <MixedMerge batch={batch} />
           <LeftToDo batch={batch} draft={draft} />
           {notices}
