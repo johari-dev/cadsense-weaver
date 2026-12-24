@@ -563,7 +563,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }, [addedId]);
 
   const goTo = (choose: (shown: ReadonlyArray<CadDraftVersionSummary>) => number | null) => {
-    const onScreen = history[0]?.revision ?? 0;
+    // The draft and its versions arrive on their own, so only what both show has been seen.
+    const onScreen = Math.min(draft.revision, history[0]?.revision ?? draft.revision);
     void editOrNotify(
       async (shown) => {
         const revision = choose(shown.history);

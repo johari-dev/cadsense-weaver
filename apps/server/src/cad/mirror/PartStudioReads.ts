@@ -188,7 +188,7 @@ export const make = (
           : ownTable(table).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("A Variable Studio could not be read.", { error }).pipe(
-                  Effect.as(null),
+                  Effect.as("unread" as const),
                 ),
               ),
             ),
@@ -198,7 +198,9 @@ export const make = (
         return {
           microversionId: after,
           variableTables,
-          studioTables: own.filter((table) => table !== null),
+          studioTables: own.filter((table) => table !== null && table !== "unread"),
+          /** False when one could not be reached. One that cannot be changed from here never can. */
+          tablesRead: !own.includes("unread"),
         };
       before = after;
     }
