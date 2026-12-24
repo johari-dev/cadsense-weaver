@@ -8,14 +8,22 @@ import type {
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as Schema from "effect/Schema";
 
-/** For the model worker. `shapes` are the sources' model files by path, null for one that is not there. */
+/**
+ * For the model worker. `shapes` are the sources' model files by path, null for one that is not there.
+ * `movable` are ids of pieces whose place can change without a new file.
+ */
 export interface RobotRequest extends Pick<CadAssembly, "pieces"> {
   readonly shapes: ReadonlyArray<string | null>;
+  readonly movable: ReadonlyArray<string>;
 }
-/** `modelId` is the hash of the file, null when there is nothing to draw. `missing` are ids of pieces. */
+/**
+ * `modelId` is the hash of the file, null when there is nothing to draw. `missing` are ids of pieces. `own`
+ * is how each movable piece in the file lies in its own shape, column by column.
+ */
 export const RobotAnswer = Schema.Struct({
   modelId: Schema.NullOr(Schema.String),
   missing: Schema.Array(Schema.String),
+  own: Schema.Record(Schema.String, Schema.Array(Schema.Finite)),
 });
 export type RobotAnswer = typeof RobotAnswer.Type;
 
@@ -66,11 +74,16 @@ const combined = (outer: ReadonlyArray<number>, inner: ReadonlyArray<number>) =>
  * One model file of all shown pieces, or null without any: every mesh once, and a copy for each piece,
  * named by its path. Faces and edges have the same ids in all copies, so only whole parts can be picked.
  * `shapeOf` is null while a source's file is not there. `missing` are pieces their file has no part for.
+ * `own` has the transform that each drawn piece's part has in that file, by the piece's id.
  */
 export function writeRobotFile(
   { pieces }: Pick<CadAssembly, "pieces">,
   shapeOf: (source: number) => Uint8Array | null,
-): { readonly file: Uint8Array | null; readonly missing: ReadonlyArray<CadAssemblyPiece> } {
+): {
+  readonly file: Uint8Array | null;
+  readonly missing: ReadonlyArray<CadAssemblyPiece>;
+  readonly own: ReadonlyMap<string, CadPart["transform"]>;
+} {
   const files = new Map<number, ShapeFile | null>();
   const fileOf = (source: number) => {
     const known = files.get(source);
@@ -85,6 +98,7 @@ export function writeRobotFile(
   const meshAt = new Map<CadMesh, number>();
   const parts: Array<CadPart> = [];
   const missing: Array<CadAssemblyPiece> = [];
+  const own = new Map<string, CadPart["transform"]>();
   for (const piece of pieces) {
     if (piece.state !== "shown" || piece.shape === null || piece.transform === null) continue;
     const { source, partId } = piece.shape;
@@ -101,9 +115,11 @@ export function writeRobotFile(
       meshAt.set(mesh, at);
       meshes.push({ from, mesh });
     }
+    const id = pieceId(piece.path);
+    own.set(id, part.transform);
     parts.push({
       ...part,
-      partId: pieceId(piece.path),
+      partId: id,
       name: piece.name,
       mesh: at,
       transform: combined(piece.transform, part.transform),
@@ -111,7 +127,7 @@ export function writeRobotFile(
       faceFeatureIds: part.faceIds.map(() => []),
     });
   }
-  if (parts.length === 0) return { file: null, missing };
+  if (parts.length === 0) return { file: null, missing, own };
 
   const next = { positions: 0, indices: 0, faces: 0, edgePoints: 0, edges: 0 };
   const laidOut = meshes.map(({ mesh }): CadMesh => {
@@ -167,7 +183,7 @@ export function writeRobotFile(
         sections[name].byteOffset + spanOf(name, laidOut[index]!).start * BYTES_PER_ELEMENT;
       file.set(from.bytesOf(name, mesh), start + to);
     }
-  return { file, missing };
+  return { file, missing, own };
 }
 
 /** Around the points themselves. A box around a turned part's own box would be too large to frame. */
