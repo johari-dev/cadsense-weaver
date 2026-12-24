@@ -27,6 +27,7 @@ import {
   OnshapeSignedOutError,
   type OnshapeUserId,
   type ThreadId,
+  OnshapeApiVersion,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -479,10 +480,12 @@ const make = Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
-      const { accountId } = opened.manifest;
+      const { accountId, apiVersion, idsMissing } = opened.manifest;
       const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
       yield* requireMain(current, expectedMicroversionId);
-      if (current !== microversionId || opened.manifest.idsMissing)
+      // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
+      const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
+      if (current !== microversionId || idsMissing || isOfOlderApp)
         return yield* replaceCopy({
           threadId,
           studio,

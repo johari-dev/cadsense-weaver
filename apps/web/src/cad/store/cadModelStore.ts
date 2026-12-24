@@ -251,6 +251,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live === null) return;
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
+      // A cut is this panel's own. The next one could show the same model, which would keep it.
+      live.viewer.setSection(null);
       live = null;
       const page = host.ownerDocument;
       left = page.defaultView && { page, painted: painted(page.defaultView) };

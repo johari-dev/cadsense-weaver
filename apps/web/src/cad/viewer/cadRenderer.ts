@@ -102,7 +102,8 @@ const hexToRgb = (hex: string) =>
 /**
  * Draws models on one canvas. A model costs one pass over its triangles and one over its edges per
  * frame, and one more over the triangles of the parts that a section cuts. Shadows are drawn again
- * only when the model, explode or section changes, never for the camera.
+ * only when the model, explode or section changes, never for the camera. While a section is on, a
+ * capture draws the whole model in between, which changes it twice.
  */
 export function createCadRenderer(canvas: OffscreenCanvas) {
   const context = canvas.getContext("webgl2", {

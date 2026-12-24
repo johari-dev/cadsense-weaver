@@ -188,6 +188,8 @@ export const CadBatchFailure = Schema.Union([
       "picks-unreadable",
       /** An edited feature has a pick that names nothing, and Onshape has none to match it. */
       "pick-missing",
+      /** A version of Weaver for another version of Onshape's API began this, and only it could go on. */
+      "other-app",
     ]),
     /** For `unexpected-result` and `branch-changed`, unless only the rollback bar is off. */
     mismatch: Schema.optionalKey(CadMismatch),
