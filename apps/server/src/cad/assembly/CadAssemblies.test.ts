@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -33,9 +35,10 @@ import * as CadModels from "../models/CadModels.ts";
 import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
+import { keyOf } from "./readAssembly.ts";
 
 // A stand-in for Onshape's answers, with the real store and the real model worker behind it. The failures
-// (R2.1 to R2.11 and R4.1 to R4.15) are in the lane's list for the service.
+// (R2.1 to R2.11 and R4.1 to R4.18) are in the lane's list for the service.
 
 const id = (digit: string) => digit.repeat(24);
 const [DOCUMENT, OTHER, WORKSPACE, VERSION] = ["d", "e", "9", "3"].map(id) as [
@@ -141,7 +144,22 @@ const makeOnshape = () => {
   return { onshape, bridge, shapeReads };
 };
 
+/** Holds what the store does after it has recorded something, while it is set. */
+let cleanupGate: Effect.Effect<void> = Effect.void;
+const layerHeldFiles = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.map(FileSystem.FileSystem, (fs) =>
+    FileSystem.FileSystem.of({
+      ...fs,
+      readDirectoryEntries: (folder, ...rest) =>
+        Effect.suspend(() => cleanupGate).pipe(
+          Effect.andThen(fs.readDirectoryEntries(folder, ...rest)),
+        ),
+    }),
+  ),
+);
 const layerStore = CadModels.layer.pipe(
+  Layer.provide(layerHeldFiles),
   Layer.provideMerge(AssetSigner.layer),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -167,6 +185,16 @@ const makeWorld = Effect.gen(function* () {
     shapes,
     fs,
     fileOf,
+    holdCleanup: Effect.gen(function* () {
+      const released = yield* Deferred.make<void>();
+      cleanupGate = Deferred.await(released);
+      const release = Effect.suspend(() => {
+        cleanupGate = Effect.void;
+        return Deferred.succeed(released, undefined);
+      });
+      yield* Effect.addFinalizer(() => release);
+      return { release };
+    }),
     /** Starts the service. A second time is as after a restart. */
     start: Layer.build(Layer.fresh(CadAssemblies.layer)).pipe(
       Effect.map(Context.get(CadAssemblies.CadAssemblies)),
@@ -688,16 +716,23 @@ robotTest("R4.14 a file that nobody can read counts as no assembly", (world) =>
   }),
 );
 
+/** Loses the file of a shape that is kept for `tab`. */
+const loseShape = Effect.fnUntraced(function* ({ fs, fileOf }: World, tab: string) {
+  const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/shapes");
+  const file = `${folder}/${createHash("sha256").update(tab).digest("hex")}.json`;
+  const { modelId } = JSON.parse(yield* fs.readFileString(file));
+  yield* fs.remove(fileOf(modelId));
+  return modelId as string;
+});
+
 robotTest("R4.15 a shape whose file is gone is read again with a sync", (world) =>
   Effect.gen(function* () {
     const { fs, shapes, fileOf, shapeReads } = world;
     const assemblies = yield* world.start;
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
-    const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/shapes");
-    const [name] = yield* fs.readDirectory(folder);
-    const { modelId } = JSON.parse(yield* fs.readFileString(`${folder}/${name}`));
-    yield* fs.remove(fileOf(modelId));
+    const { sources } = (yield* assemblies.read({ threadId })).assembly;
+    const modelId = yield* loseShape(world, keyOf(sources[0]!));
     assert.isFalse(yield* shapes.keepShape({ threadId, modelId }));
     yield* assemblies.sync({ threadId });
     const after = yield* settled(assemblies);
@@ -705,4 +740,83 @@ robotTest("R4.15 a shape whose file is gone is read again with a sync", (world) 
     assert.lengthOf(shapeReads(), 4);
     assert.isTrue(yield* fs.exists(fileOf(modelId)));
   }),
+);
+
+robotTest("R4.16 a shape that somebody else got meanwhile is not read again", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const other = ThreadId.make("other");
+    const last = id("8");
+    onshape.assemblies[SECOND] = [{ name: "Only", tab: last }];
+    const released = yield* Deferred.make<void>();
+    const isHeld = (path: string) => path.endsWith("/gltf") && !path.includes(last);
+    onshape.before = (path) => (isHeld(path) ? Deferred.await(released) : Effect.void);
+    // Three at a time, so its turn comes only after the others.
+    onshape.assemblies[ROBOT] = [PLATE, ARM, MOTOR, last].map((tab) => ({ name: tab, tab }));
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* assemblies.open({ threadId: other, url: linkTo(SECOND) });
+    yield* settled(assemblies, other);
+    yield* Deferred.succeed(released, undefined);
+    assert.deepEqual((yield* settled(assemblies)).shapes, ["ready", "ready", "ready", "ready"]);
+    assert.lengthOf(shapeReads(), 4);
+  }),
+);
+
+robotTest("R4.17 a whole robot stays when a lost shape cannot be read again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const { sources } = (yield* assemblies.read({ threadId })).assembly;
+    yield* loseShape(world, keyOf(sources[1]!));
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    onshape.fails = (path) => (path.includes("/partstudios/") ? limited : null);
+    yield* assemblies.sync({ threadId });
+    const status = yield* settled(assemblies);
+    assert.deepInclude(status, { stoppedBy: limited, shapes: ["ready", "waiting", "ready"] });
+    assert.deepEqual(status.robot, before.robot);
+    assert.lengthOf(yield* world.drawn, 4);
+    onshape.fails = () => null;
+    yield* assemblies.sync({ threadId });
+    assert.deepEqual((yield* settled(assemblies)).robot, before.robot);
+  }),
+);
+
+robotTest(
+  "R4.18 the status and the file are of the same robot, wherever a load is cut off",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, holdCleanup } = world;
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      // The next robot is recorded, and the store is still tidying up after it.
+      onshape.now = id("7");
+      onshape.lengths[PLATE] = 0.5;
+      const before = (yield* assemblies.readModel({ threadId })).modelId;
+      const held = yield* holdCleanup;
+      yield* assemblies.sync({ threadId });
+      const recorded = assemblies
+        .readModel({ threadId })
+        .pipe(Effect.map(({ modelId }) => modelId !== before));
+      yield* recorded.pipe(
+        Effect.repeat({ until: (isIt) => isIt, schedule: Schedule.spaced("5 millis") }),
+        TestClock.withLive,
+      );
+      const during = (yield* statusOf(assemblies))!;
+      assert.strictEqual(
+        during.robot?.modelId,
+        (yield* assemblies.readModel({ threadId })).modelId,
+      );
+      onshape.now = id("8");
+      onshape.fails = (path) =>
+        path.includes("/partstudios/") ? new OnshapeBlockedError({ reason: "limited" }) : null;
+      const next = yield* assemblies.sync({ threadId }).pipe(Effect.forkChild);
+      yield* held.release;
+      yield* Fiber.join(next);
+      const { robot: shown } = yield* settled(assemblies);
+      assert.strictEqual(shown?.modelId, (yield* assemblies.readModel({ threadId })).modelId);
+    }),
 );
