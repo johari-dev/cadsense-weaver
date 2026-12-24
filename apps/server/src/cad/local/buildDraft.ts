@@ -123,44 +123,34 @@ const linesOf = (
   return { ids, points, ends };
 };
 
-/** A number, a length or an angle. Onshape's other values, such as lists, cannot be written in an input. */
-const READABLE_VALUE = /^[-+]?[\d.]+(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/;
+/** A number, a length or an angle, as Onshape writes them. Others, such as lists, have no form an input takes. */
+const isReadable = (value: string) =>
+  /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/.test(value) &&
+  Number.isFinite(Number.parseFloat(value));
 
 /**
  * Variable features that set the table's values. They go before the part's own, so a variable feature
  * with the same name still has the last word, as in Onshape.
  */
-const featuresOf = (variables: ReadonlyArray<TableVariable>): FeatureListJson["features"] =>
-  variables
-    .filter(({ value }) => READABLE_VALUE.test(value))
-    .map(({ name, value }, index) => ({
-      btType: "BTMFeature-134",
-      featureId: `Variable Studio row ${index}`,
-      featureType: "assignVariable",
-      name: `#${name}`,
-      namespace: "",
-      suppressed: false,
-      parameters: [
-        { btType: "BTMParameterString-149", parameterId: "name", value: name },
-        {
-          btType: "BTMParameterEnum-145",
-          parameterId: "variableType",
-          enumName: "VariableType",
-          value: "ANY",
-        },
-        { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
-      ],
-    }));
-
-/** Says what is really missing when a feature stops for a value that was left out above. */
-const withUnreadable = (message: string, variables: ReadonlyArray<TableVariable>) => {
-  const missing = variables.findLast(
-    ({ name, value }) => !READABLE_VALUE.test(value) && message.includes(`"${name}"`),
-  );
-  return missing === undefined
-    ? message
-    : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
-};
+const rowsOf = (variables: Iterable<TableVariable>) =>
+  Array.from(variables, ({ name, value }, index): FeatureListJson["features"][number] => ({
+    btType: "BTMFeature-134",
+    featureId: `Variable Studio row ${index}`,
+    featureType: "assignVariable",
+    name: `#${name}`,
+    namespace: "",
+    suppressed: false,
+    parameters: [
+      { btType: "BTMParameterString-149", parameterId: "name", value: name },
+      {
+        btType: "BTMParameterEnum-145",
+        parameterId: "variableType",
+        enumName: "VariableType",
+        value: "ANY",
+      },
+      { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
+    ],
+  }));
 
 const readable = (code: string) => {
   const words = code.replaceAll("_", " ").toLowerCase();
@@ -181,7 +171,18 @@ export const makeBuilder = (
   return ({ draft, features, variables, references, mayFail }: DraftToBuild): BuiltDraft => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
     const sketchReferences: SketchReferences = new Map(references);
-    const rows = featuresOf(variables);
+    // Of two with one name the last counts, whether it can be read or not.
+    const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
+    const rows = rowsOf(table.filter(({ value }) => isReadable(value)));
+    /** Says what is really missing when a feature stops for a value that was left out. */
+    const explained = (message: string) => {
+      const missing = table.find(
+        ({ name, value }) => !isReadable(value) && message.includes(`Variable "${name}" not found`),
+      );
+      return missing === undefined
+        ? message
+        : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
+    };
     const rebuild = current.studio.rebuild(
       // The engine checks what it reads, and stops at anything it does not know.
       { features: [...rows, ...(features as unknown as FeatureListJson["features"])] },
@@ -219,11 +220,10 @@ export const makeBuilder = (
       ? {
           featureId: last.featureId as OnshapeFeatureId,
           reason: last.fault ? "not-supported" : "failed",
-          message: withUnreadable(
+          message: explained(
             last.fault?.message.replace(/^Uncaught: /, "") ??
               last.message ??
               (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
-            variables,
           ),
         }
       : null;

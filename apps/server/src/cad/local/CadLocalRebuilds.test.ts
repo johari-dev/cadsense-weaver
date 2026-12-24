@@ -1086,6 +1086,7 @@ const studioTable = (...rows: ReadonlyArray<Row>) =>
 const ownTable = (...rows: ReadonlyArray<Row>) => tableOf(null, rows);
 const width = ["width", "80 mm", "0.08 meter"] as const;
 const thk = ["thk", "#width * 0.15", "0.012 meter"] as const;
+const thicker = [studioTable(width, ["thk", "20 mm", "0.02 meter"]), ownTable()];
 
 it.live("T1 T5 T7 a part with its sizes in a Variable Studio is built like one with its own", () =>
   run(
@@ -1154,14 +1155,70 @@ it.live("T4 a sync that changes only the table is built with the new values", ()
         variableTables: [studioTable(width, thk), ownTable()],
       });
       yield* world.rebuild();
-      const before = world.saved.get(mine)!.bytes;
-      yield* world.syncTables(mine, [
-        studioTable(width, ["thk", "20 mm", "0.02 meter"]),
-        ownTable(),
-      ]);
+      yield* world.syncTables(mine, thicker);
       const result = yield* world.rebuild();
       assert.isNull(result.stop, JSON.stringify(result.stop));
-      assert.notStrictEqual(world.saved.get(mine)!.bytes, before);
+
+      const own = yield* startWorld();
+      yield* own.edit(mine, [thickness("20 mm")]);
+      yield* own.rebuild();
+      assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+    }),
+  ),
+);
+
+it.live("T6 a table is not blamed for a mistake in a feature", () =>
+  run(
+    Effect.gen(function* () {
+      const list = "[ 1 , 2 ]";
+      const world = yield* startWorld([[mine, bracket]], {
+        variableTables: [studioTable(["depth", list, list]), ownTable(width, thk)],
+      });
+      yield* world.edit(mine, [thickness("depth")]);
+      const { stop } = yield* world.rebuild();
+      assert.strictEqual(stop?.featureId, bracket[1]!.featureId);
+      assert.notMatch(stop!.message, /Variable Studio/);
+    }),
+  ),
+);
+
+it.live("T4 new values are compared again with the same shape of Onshape's", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk), ownTable()],
+      });
+      yield* world.rebuild();
+      yield* world.onshapeHas(mine);
+      assert.isNull((yield* world.rebuild()).stop);
+      yield* world.syncTables(mine, thicker);
+      const result = yield* world.rebuild();
+      assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
+      assert.isNull(result.modelId);
+    }),
+  ),
+);
+
+it.live("T4 a shape of the old values is not kept when the table changes while it is saved", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, []]], {
+        variableTables: [studioTable(width, thk), ownTable()],
+      });
+      // Nothing in Onshape's shape can tell the two apart.
+      world.onshapeHasNone();
+      yield* world.edit(
+        mine,
+        withoutSizes.map((feature, index) => ({
+          _tag: "add-feature" as const,
+          feature,
+          afterFeatureId: withoutSizes[index - 1]?.featureId ?? null,
+        })),
+      );
+      world.afterSave(world.syncTables(mine, thicker).pipe(Effect.orDie));
+      const old = yield* world.rebuild();
+      assert.isNull(old.modelId);
+      assert.isUndefined(world.saved.get(mine));
     }),
   ),
 );
@@ -1170,8 +1227,12 @@ it.live("T6 a value that cannot be read stops only what uses it, and is named", 
   run(
     Effect.gen(function* () {
       const list = "[ 1 , 2 ]";
+      const odd = [list, "+1", "1.2.3", ".", "1e999 meter", "NaN", "0.1 meter ^ 2"];
       const unused = yield* startWorld([[mine, withoutSizes]], {
-        variableTables: [studioTable(width, thk, ["sizes", list, list]), ownTable()],
+        variableTables: [
+          studioTable(width, thk, ...odd.map((value, at) => [`odd${at}`, value, value] as const)),
+          ownTable(),
+        ],
       });
       const fine = yield* unused.rebuild();
       assert.isNull(fine.stop, JSON.stringify(fine.stop));
@@ -1182,6 +1243,14 @@ it.live("T6 a value that cannot be read stops only what uses it, and is named", 
       const { stop } = yield* used.rebuild();
       assert.strictEqual(stop?.featureId, named("Base").featureId);
       assert.match(stop!.message, /cannot read the value of #thk/);
+
+      // The last table counts, so its value must not be replaced by an older one.
+      const hidden = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk), studioTable(["thk", list, list]), ownTable()],
+      });
+      const result = yield* hidden.rebuild();
+      assert.match(result.stop!.message, /cannot read the value of #thk/);
+      assert.isNull(result.modelId);
     }),
   ),
 );

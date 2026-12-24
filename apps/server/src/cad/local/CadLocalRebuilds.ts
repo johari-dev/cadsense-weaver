@@ -132,7 +132,7 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
  * What the part gets from Variable Studios. Its own variables are listed beside them, but those are
  * features here, and only count from their place in the list on.
  */
-const tableVariables = ({ variableTables }: CadDraft) =>
+const tableVariables = ({ variableTables }: Pick<CadDraft, "variableTables">) =>
   variableTables
     .filter(({ variableStudioReference }) => variableStudioReference)
     .flatMap(({ variables }) => variables.map(({ name, value }) => ({ name, value })));
@@ -275,11 +275,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
-  /** False once another part has taken the place of the one that had this revision. */
-  const isInHistory = (threadId: ThreadId, revision: number) =>
-    mirror
-      .readHistory({ threadId })
-      .pipe(Effect.map((history) => history.some((version) => version.revision === revision)));
+  /** False once another part has taken the place of this one, or its Variable Studios have changed. */
+  const isCurrent = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { revision, ...draft }: CadDraft,
+  ) {
+    const history = yield* mirror.readHistory({ threadId });
+    if (!history.some((version) => version.revision === revision)) return false;
+    return sameJson(tableVariables(yield* mirror.readDraft({ threadId })), tableVariables(draft));
+  });
 
   /**
    * Rebuilds what `draft` holds, and keeps its shape, as the one of `of`, if it may be shown. The
@@ -338,8 +342,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         base: draft.manifest?.source ?? null,
         comparedWith: onshape?.path ?? null,
       });
-      // Two parts without a base are compared with the same nothing, so that cannot tell them apart.
-      if (isTrusted && of._tag === "local" && !(yield* isInHistory(threadId, revision))) {
+      // Parts without a base are compared with the same nothing, so that cannot tell them apart.
+      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, "local");
         isTrusted = false;
       }
