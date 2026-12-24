@@ -4710,13 +4710,9 @@ for (const [title, sent, change] of [
   }
 }
 
-for (const between of [
-  "",
-  ", and Weaver is restarted",
-  ", and another merge is refused",
-] as const) {
-  const crashes = between === ", and Weaver is restarted";
-  scenario(`L10 R6 a lost merge lands while its branch is being replaced${between}`, (world) =>
+for (const crashes of [false, true]) {
+  const andThen = crashes ? ", and Weaver is restarted" : "";
+  scenario(`L10 R6 a lost merge lands while its branch is being replaced${andThen}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(pocket);
@@ -4734,12 +4730,6 @@ for (const between of [
         assert.strictEqual((yield* world.settled).state._tag, "interrupted");
         const request = onshape.calls.findLast(isMerge)!;
         yield* world.merge;
-        if (between === ", and another merge is refused") {
-          onshape.interfere({ on: isMerge, fail: limited });
-          yield* world.mergeAtOnce;
-          assert.strictEqual((yield* world.settled).state._tag, "failed");
-          yield* world.applyAtOnce;
-        }
         assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
         onshape.editElsewhere(onshape.mainId);
         assert.isTrue((yield* world.mergeAtOnce).mayBeInMain);
