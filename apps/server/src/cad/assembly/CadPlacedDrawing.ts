@@ -67,6 +67,8 @@ export class CadPlacedDrawing extends Context.Service<
       {
         readonly parts: ReadonlyArray<CadPlacedPart>;
         readonly bodies: ReadonlyArray<DraftBody>;
+        /** This is how the draft looks. False when this computer could not build all of its changes. */
+        readonly isWhole: boolean;
       },
       CadLocalError
     >;
@@ -108,6 +110,8 @@ const make = Effect.gen(function* () {
         baseFeatures,
         historySince: since,
         revision,
+        operations,
+        variableChanges,
       } = yield* mirror.readDraft({ threadId });
       const synced =
         manifest === null
@@ -124,8 +128,11 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
       );
       const order = workingFeatures.map(({ featureId }) => featureId);
+      const isUnchanged = operations.length === 0 && variableChanges.length === 0;
+      const isBuilt = result !== null && result.stop === null && result.modelId === modelId;
       return {
         modelId,
+        isWhole: isBuilt || (isUnchanged && result?.modelId !== modelId),
         revision,
         since,
         fromOnshape: new Set(baseFeatures.map(({ featureId }) => featureId)),
@@ -245,7 +252,7 @@ const make = Effect.gen(function* () {
 
   const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
     function* ({ threadId, parts, draftRevision }) {
-      if (!parts.some(isOfDraft)) return { parts, bodies: [] };
+      if (!parts.some(isOfDraft)) return { parts, bodies: [], isWhole: true };
       const result = yield* rebuilt(threadId);
       const draft = yield* bodiesOf(threadId, result);
       const built = result?.draftRevision ?? draftRevision;
@@ -255,6 +262,7 @@ const make = Effect.gen(function* () {
       return {
         parts: found.map(({ partId: _, ...part }) => part),
         bodies: draft?.bodies ?? [],
+        isWhole: draft?.isWhole ?? false,
       };
     },
   );

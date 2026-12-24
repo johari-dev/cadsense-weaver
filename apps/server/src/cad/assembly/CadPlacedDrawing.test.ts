@@ -221,6 +221,10 @@ const makeWorld = Effect.gen(function* () {
     /** What hands placed parts to a send. */
     startSends: Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
       Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
+      Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
+        ...rebuilds,
+        rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
+      }),
       Effect.provide(services),
     ),
     gate,
@@ -476,7 +480,14 @@ live("B5 a send takes nothing from a draft that changed since the click", (world
     const { on, revision } = yield* world.placed.read({ threadId });
     const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
     const take = sends.take({ threadId, on, revision, draftRevision });
-    expect((yield* take).parts).toHaveLength(1);
+    expect(yield* take).toMatchObject({ parts: [{ name: "Brace" }], isWhole: true });
+    // Onshape's shape of the last sync is all there is, and the draft has changed since.
+    yield* world.saveSynced(BASE);
+    const stop = { reason: "not-supported", featureId: BASE, message: "Not here." } as const;
+    const built = { draftRevision, features: [], stop, leftOut: [], modelId: null };
+    world.gate.rebuilt = Effect.succeed(built);
+    expect(yield* take).toMatchObject({ parts: [{ name: "Brace" }], isWhole: false });
+    world.gate.rebuilt = null;
     yield* world.editAsUser(threadId, [thickness("20 mm")]);
     const refused = yield* Effect.flip(take);
     expect(refused).toMatchObject({ reason: "draft-changed" });
