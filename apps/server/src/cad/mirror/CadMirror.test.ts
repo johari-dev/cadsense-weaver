@@ -101,7 +101,7 @@ const row = (name: string, expression: string, value = "0.01 meter") => ({
   description: "",
 });
 type Row = ReturnType<typeof row>;
-const SIZES = [row("width", "40 mm"), row("height", "20 mm"), row("half", "#width / 2")];
+const SIZES = [row("width", "40 mm "), row("height", "20 mm"), row("half", "#width / 2")];
 const change = (name: string, expression: string) => ({ elementId: TABLE, name, expression });
 
 /** Onshape's main workspace, as the bridge would answer for it. */
@@ -1048,7 +1048,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         ]);
 
         // Its old value again is no change.
-        yield* world.setValues(undone.revision, change("width", "40 mm"));
+        yield* world.setValues(undone.revision, change("width", " 40 mm "));
         expect((yield* world.draft).variableChanges).toEqual([]);
         expect(yield* count(world)).toBe(0);
       }),
@@ -1098,11 +1098,25 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const world = yield* withTable;
         yield* world.setValues(world.start.revision, change("width", "50 mm"));
         // Another tab changed. A finished value may be written another way.
-        world.onshape.editTable([row("width", "40 mm", "0.04 meter"), ...SIZES.slice(1)]);
+        world.onshape.editTable([row("width", "40 mm ", "0.04 meter"), ...SIZES.slice(1)]);
         yield* world.sync();
         const draft = yield* world.draft;
         expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
         expect(draft.manifest?.source.microversionId).toBe(version(2));
+      }),
+    );
+
+    it.effect("D2 stay, with the reason, when the table cannot be reached for a sync", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        const draft = yield* world.draft;
+        world.onshape.edit(base);
+        const failure = new OnshapeUnavailableError({ maybeSent: true });
+        world.onshape.fails = ({ path }) =>
+          path.endsWith(`/e/${TABLE}/variables`) ? failure : null;
+        expect(yield* Effect.flip(world.sync())).toEqual(failure);
+        expect(yield* world.draft).toEqual(draft);
       }),
     );
 
@@ -1202,11 +1216,16 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       ["with a configuration", { configurationIdToValue: { size: "large" } }],
       ["with another one inside", { nested: true }],
       ["that cannot be read", { status: 403 }],
+      ["that cannot be reached", { failure: new OnshapeUnavailableError({ maybeSent: true }) }],
+      ["that is too large", { failure: new OnshapeTooLargeError({ limitBytes: 1 }) }],
     ] as const)("S3 A2 leave out a table %s, and the part opens", ([, about]) =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
         world.onshape.table = SIZES;
         if ("nested" in about) world.onshape.nested = true;
+        else if ("failure" in about)
+          world.onshape.fails = ({ path }) =>
+            path.endsWith(`/e/${TABLE}/variables`) ? about.failure : null;
         else if ("status" in about)
           world.onshape.status = (path) =>
             path.endsWith(`/e/${TABLE}/variables`) ? about.status : 200;

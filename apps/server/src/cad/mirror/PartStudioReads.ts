@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { changeableStudioOf } from "./variableChanges.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
 export type PartStudio = Omit<CadPartStudioRef, "microversionId">;
@@ -49,17 +50,6 @@ const Elements = Schema.Array(
   Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
 );
 const VariableTables = Schema.Array(OnshapeVariableTable);
-/**
- * How a Part Studio names a Variable Studio it uses. One of another document or version is fixed, and
- * one with a configuration has other values for each.
- */
-const ChangeableReference = Schema.Struct({
-  referenceElementId: OnshapeElementId,
-  referenceDocumentId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
-  referenceVersionId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
-  configurationIdToValue: Schema.optionalKey(Schema.Null),
-});
-const decodeReference = Schema.decodeUnknownOption(ChangeableReference);
 /** A second table in the answer would be another studio inside this one. */
 const OwnTable = Schema.Tuple([
   Schema.Struct({
@@ -169,17 +159,18 @@ export const make = (
     );
     const tables = status === 200 ? decodeOwnTable(body) : Option.none();
     if (Option.isSome(tables)) return { elementId, variables: tables.value[0].variables };
-    // The part is complete without it. Its values just cannot be changed here.
     yield* Effect.logWarning("A Variable Studio cannot be changed from here.", { status });
     return null;
   });
 
   /**
    * Onshape serves variables for a workspace only, so main is checked again after reading them.
-   * Returns the microversion they belong to, which is where the other reads must be pinned.
+   * Returns the microversion they belong to, which is where the other reads must be pinned. Without
+   * `needsTables`, a Variable Studio that cannot be reached is left out: the part is complete without it.
    */
   const variables = Effect.fn("PartStudioReads.variables")(function* (
     current: OnshapeMicroversionId,
+    { needsTables }: { readonly needsTables: boolean },
   ) {
     let before = current;
     for (let attempt = 0; attempt < VARIABLE_READ_ATTEMPTS; attempt += 1) {
@@ -187,14 +178,18 @@ export const make = (
         includeValuesAndReferencedVariables: "true",
       });
       const variableTables = yield* decodeVariableTables(body).pipe(Effect.catch(unexpected));
-      const used = new Set(
-        variableTables.flatMap(({ variableStudioReference }) =>
-          Option.toArray(decodeReference(variableStudioReference)).map(
-            ({ referenceElementId }) => referenceElementId,
-          ),
-        ),
+      const used = new Set(variableTables.flatMap((table) => changeableStudioOf(table) ?? []));
+      const own = yield* Effect.forEach(used, (table) =>
+        needsTables
+          ? ownTable(table)
+          : ownTable(table).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("A Variable Studio could not be read.", { error }).pipe(
+                  Effect.as(null),
+                ),
+              ),
+            ),
       );
-      const own = yield* Effect.forEach(used, ownTable);
       const after = yield* microversion;
       if (after === before)
         return {

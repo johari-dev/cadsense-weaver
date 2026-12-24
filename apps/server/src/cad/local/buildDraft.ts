@@ -26,6 +26,8 @@ export type TableVariable = { readonly name: string } & (
   | {
       /** To be worked out here. It may refer to variables before it in the list. */
       readonly formula: string;
+      /** Onshape's own word for what it may be, such as `LENGTH`. */
+      readonly type: string;
       /** The name the user knows it by. */
       readonly shownAs: string;
     }
@@ -149,31 +151,43 @@ const inputOf = (variable: TableVariable) =>
  * with the same name still has the last word, as in Onshape.
  */
 const rowsOf = (
-  inputs: ReadonlyArray<{ readonly name: string; readonly expression: string }>,
+  inputs: ReadonlyArray<{
+    readonly name: string;
+    readonly expression: string;
+    readonly type?: string;
+  }>,
   features: DraftToBuild["features"],
 ): FeatureListJson["features"] => {
   // The engine knows an id only by its letters, digits and underscores. None may be a feature's.
   let prefix = "VariableStudioRow";
   while (features.some(({ featureId }) => featureId.replace(/\W/g, "_").startsWith(prefix)))
     prefix += "_";
-  return inputs.map(({ name, expression }, index) => ({
-    btType: "BTMFeature-134",
-    featureId: `${prefix}${index}`,
-    featureType: "assignVariable",
-    name: `#${name}`,
-    namespace: "",
-    suppressed: false,
-    parameters: [
-      { btType: "BTMParameterString-149", parameterId: "name", value: name },
-      {
-        btType: "BTMParameterEnum-145",
-        parameterId: "variableType",
-        enumName: "VariableType",
-        value: "ANY",
-      },
-      { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression },
-    ],
-  }));
+  return inputs.map(({ name, expression, type = "" }, index) => {
+    // Without it, a length of 20 degrees would only be noticed by the feature that uses it.
+    const kind = ["LENGTH", "ANGLE", "NUMBER"].includes(type) ? type : "ANY";
+    return {
+      btType: "BTMFeature-134",
+      featureId: `${prefix}${index}`,
+      featureType: "assignVariable",
+      name: `#${name}`,
+      namespace: "",
+      suppressed: false,
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "name", value: name },
+        {
+          btType: "BTMParameterEnum-145",
+          parameterId: "variableType",
+          enumName: "VariableType",
+          value: kind,
+        },
+        {
+          btType: "BTMParameterQuantity-147",
+          parameterId: `${kind.toLowerCase()}Value`,
+          expression,
+        },
+      ],
+    };
+  });
 };
 
 const readable = (code: string) => {

@@ -1,11 +1,33 @@
-import type { CadDraft, CadVariableChange, CadVariableStudio } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadVariableChange,
+  type CadVariableStudio,
+  OnshapeElementId,
+  type OnshapeVariableTable,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import type { TableVariable } from "../local/buildDraft.ts";
 import { sameJson } from "./featureList.ts";
 
 type Studios = ReadonlyArray<CadVariableStudio>;
 type Changes = ReadonlyArray<CadVariableChange>;
+
+/** One of another document or version is fixed, and one with a configuration has other values for each. */
+const ChangeableReference = Schema.Struct({
+  referenceElementId: OnshapeElementId,
+  referenceDocumentId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
+  referenceVersionId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
+  configurationIdToValue: Schema.optionalKey(Schema.Null),
+});
+const decodeReference = Schema.decodeUnknownOption(ChangeableReference);
+/** The tab of the Variable Studio a part's table comes from, or null when it cannot be changed from here. */
+export const changeableStudioOf = ({ variableStudioReference }: OnshapeVariableTable) =>
+  Option.match(decodeReference(variableStudioReference), {
+    onNone: () => null,
+    onSome: ({ referenceElementId }) => referenceElementId,
+  });
 
 /**
  * `changes` in the order of the rows, without those that change nothing, so that equal drafts are
@@ -25,7 +47,7 @@ export const variableChangesOn = (studios: Studios, changes: Changes): Changes |
   if (known.length < changes.length || known.some(({ expression }) => expression === ""))
     return null;
   return known
-    .filter(({ expression, before }) => expression !== before)
+    .filter(({ expression, before }) => expression !== before.trim())
     .map(({ before: _before, ...change }) => change);
 };
 
@@ -42,9 +64,10 @@ export const sameTables = (left: Studios, right: Studios) => {
 const REFERENCE = /#([A-Za-z_]\w*)/g;
 
 /**
- * What the part gets from Variable Studios with the draft's changes. A table without any has the values
- * Onshape worked out. One with some is worked out here, row by row, under names that no feature can mean:
- * the part may not have all of its rows. The part's own variables are left out, because they are features.
+ * What the part gets from Variable Studios, for a rebuild on this computer. Its own variables are features.
+ * A value that no change reaches is the one
+ * Onshape worked out. The others are worked out here, row by row, under names that no feature can mean:
+ * the part may not have all the rows they need.
  */
 export const insertedVariables = ({
   variableTables,
@@ -62,33 +85,37 @@ export const insertedVariables = ({
     ]),
   );
   /** The rows that a change reaches. */
-  const workedOut = new Set<string>();
-  const rows = variableStudios
-    .filter(({ elementId }) => variableChanges.some((change) => change.elementId === elementId))
-    .flatMap(({ elementId, variables }) => {
-      return variables.map(({ name, expression: before, value }): TableVariable => {
-        const row = inTable(elementId, name);
-        const change = changed.get(row);
-        const expression = change ?? before;
-        const refersToChange = Array.from(expression.matchAll(REFERENCE)).some(([, other]) =>
-          workedOut.has(inTable(elementId, other!)),
-        );
-        if (change === undefined && !refersToChange) return { name: row, value };
-        workedOut.add(row);
-        const formula = expression.replaceAll(
-          REFERENCE,
-          (_reference, other: string) => `#${inTable(elementId, other)}`,
-        );
-        return { name: row, formula, shownAs: name };
-      });
-    });
-  const inserted = variableTables.flatMap(({ variableStudioReference, variables }) => {
-    if (!isJsonObject(variableStudioReference)) return [];
-    const elementId = String(variableStudioReference.referenceElementId);
-    return variables.map(({ name, value }): TableVariable => {
+  const reached = new Set<string>();
+  const rows = variableStudios.flatMap(({ elementId, variables }) =>
+    variables.map(({ name, type, expression: before, value }) => {
       const row = inTable(elementId, name);
-      return workedOut.has(row) ? { name, formula: `#${row}`, shownAs: name } : { name, value };
+      const expression = changed.get(row) ?? before;
+      const needs = Array.from(expression.matchAll(REFERENCE), ([, other]) =>
+        inTable(elementId, other!),
+      );
+      if (!changed.has(row) && !needs.some((other) => reached.has(other)))
+        return { row, needs: [], variable: { name: row, value } };
+      reached.add(row);
+      const formula = expression.replaceAll(
+        REFERENCE,
+        (_reference, other: string) => `#${inTable(elementId, other)}`,
+      );
+      return { row, needs, variable: { name: row, formula, type, shownAs: name } };
+    }),
+  );
+  const inserted = variableTables.flatMap((table) => {
+    if (!table.variableStudioReference) return [];
+    const elementId = changeableStudioOf(table);
+    return table.variables.map(({ name, type, value }): TableVariable => {
+      const row = elementId === null ? "" : inTable(elementId, name);
+      return reached.has(row) ? { name, formula: `#${row}`, type, shownAs: name } : { name, value };
     });
   });
-  return [...rows, ...inserted];
+  // One that the part does without may hold what cannot be worked out here. A row needs only earlier ones.
+  const needed = new Set(
+    inserted.flatMap((variable) => ("formula" in variable ? variable.formula.slice(1) : [])),
+  );
+  for (const { row, needs } of rows.toReversed())
+    if (needed.has(row)) for (const other of needs) needed.add(other);
+  return [...rows.flatMap(({ row, variable }) => (needed.has(row) ? variable : [])), ...inserted];
 };

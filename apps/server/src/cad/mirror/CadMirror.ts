@@ -280,10 +280,15 @@ const make = Effect.gen(function* () {
     studio: PartStudioReads.PartStudio,
     accountId: OnshapeUserId,
     current: OnshapeMicroversionId,
-    expected?: OnshapeMicroversionId,
+    {
+      needsTables,
+      expected,
+    }: { readonly needsTables: boolean; readonly expected?: OnshapeMicroversionId | undefined },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables, studioTables } = yield* reads.variables(current);
+    const { microversionId, variableTables, studioTables } = yield* reads.variables(current, {
+      needsTables,
+    });
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
     const { partStudio: name, nameOf } = yield* reads.names(
@@ -329,7 +334,12 @@ const make = Effect.gen(function* () {
       studio,
       input.accountId,
       input.current,
-      input.expectedMicroversionId,
+      {
+        // A draft with values must not look as if its table was gone.
+        needsTables:
+          input.opened !== null && discardRevision === undefined && changesVariables(input.opened),
+        expected: input.expectedMicroversionId,
+      },
     );
     const { microversionId } = manifest.source;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
@@ -491,7 +501,9 @@ const make = Effect.gen(function* () {
       yield* copyLock.withLock(threadId, openNew);
       const accountId = yield* signedInAccount;
       const current = yield* PartStudioReads.make(bridge, studio.value, accountId).microversion;
-      const main = yield* readMain(studio.value, accountId, current);
+      const main = yield* readMain(studio.value, accountId, current, {
+        needsTables: false,
+      });
       if (main.features.length > 0)
         return yield* new CadTargetNotEmptyError({ featureCount: main.features.length });
       const syncedAt = DateTime.formatIso(yield* DateTime.now);

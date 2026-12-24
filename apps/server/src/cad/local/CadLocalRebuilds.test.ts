@@ -1320,8 +1320,10 @@ it.live("R1 R4 a new value reaches every formula, also through a row the part do
         width,
         // Nothing uses it, and no change reaches it.
         ["sizes", "[1, 2]", "[ 1 , 2 ]"],
+        // The part does not have it, so it does not matter that this cannot be worked out here.
+        ["choices", "[#gone, #gone * 2]", "[ 0.03 meter , 0.06 meter ]"],
       ];
-      const table = studioTable(width, part, whole.at(-1)!);
+      const table = studioTable(width, part, whole.at(-2)!);
       const world = yield* startWorld([[mine, withoutSizes]], {
         variableTables: [{ ...table, whole: studioTable(...whole).variables }, ownTable()],
       });
@@ -1353,6 +1355,9 @@ it.live("R2 R3 a value that cannot be worked out is named, and no feature is bla
         ["width", { width: "#thk * 2" }],
         ["thk", { thk: "1 1/2 in" }],
         ["thk", { thk: "#nothing" }],
+        ["thk", { thk: "20 deg" }],
+        ["thk", { thk: "1 / 0 * mm" }],
+        ["thk", { thk: "20" }],
       ] as const) {
         yield* setValues(world, values);
         const result = yield* world.rebuild();
