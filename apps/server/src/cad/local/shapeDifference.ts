@@ -13,8 +13,12 @@ const AREA_SQUARE_METERS = 1e-8;
 const CURVE_MARGIN = 2;
 /** Of an arc's height in its chord. Both meshes have a vertex at least every 20 degrees. */
 const MAX_ARC_SHARE = 0.05;
-/** So many distances are worked out at most, for one part against another. A second or so. */
-const MAX_DISTANCES = 5e7;
+/** In radians. A curve turns by less from one chord to the next, and a corner by more. */
+const MAX_CURVE_TURN = 0.45;
+/** How much longer one chord of a curve is at most than the next. A line that ends in an arc is not one. */
+const MAX_CHORD_RATIO = 3;
+/** So many pieces are looked at one by one. */
+const LEAF_SIZE = 8;
 
 type Vector = readonly [number, number, number];
 interface Face {
@@ -46,6 +50,11 @@ const once = <A>(make: () => A) => {
   return () => (made ??= { value: make() }).value;
 };
 const distance = (a: Vector, b: Vector) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const cross = (a: Vector, b: Vector): Vector => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
 const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const middleOf = (all: ReadonlyArray<Vector>) =>
   ([0, 1, 2] as const).map(
@@ -61,8 +70,8 @@ const SIDES = [
 interface Chord {
   readonly from: Vector;
   readonly to: Vector;
-  /** Of the edge over it, as far as the turns at its ends tell. A short arc has only this one, and none. */
-  readonly height: number;
+  /** By how much the edge turns at its ends, on into the next piece or the next edge. */
+  readonly turns: Array<number>;
   /** The faces that meet here: how high each is over the chord, along its normal. */
   readonly beside: Array<{ readonly height: number; readonly normal: Vector }>;
 }
@@ -85,28 +94,31 @@ const keysAround = (at: Vector) => {
  */
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
-/** Of an edge over its chord. It lies on both faces, so it is where both heights are right. */
-const heightBeside = ({ from, to, beside }: Chord) => {
-  let highest = 0;
-  for (const [at, one] of beside.entries()) {
-    highest = Math.max(highest, Math.abs(one.height));
-    for (const other of beside.slice(at + 1)) {
+/**
+ * Of an edge over its chord. It lies on both of its faces, so it is where both heights are right. Only
+ * where the faces pass into each other they say the same, and then the turns of the edge have to tell.
+ */
+const heightOfEdge = ({ from, to, turns, beside }: Chord) => {
+  const length = distance(from, to);
+  const heights = beside.flatMap((one, at) =>
+    beside.slice(at + 1).flatMap((other) => {
       const together = dot(one.normal, other.normal);
       const apart = 1 - together * together;
-      // Where they pass into each other, they say the same.
-      if (apart < 1e-4) continue;
+      if (apart < 1e-4) return [];
       const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
-      highest = Math.max(highest, Math.sqrt(Math.max(0, square) / apart));
-    }
-  }
-  return Math.min(highest, MAX_ARC_SHARE * distance(from, to));
+      return [Math.min(Math.sqrt(Math.max(0, square) / apart), MAX_ARC_SHARE * length)];
+    }),
+  );
+  if (heights.length > 0) return Math.max(...heights);
+  // The height of an arc over its chord.
+  const byTurn = (length / 2) * Math.tan(Math.max(0, ...turns) / 4);
+  return Math.max(byTurn, ...beside.map(({ height }) => Math.abs(height)));
 };
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
-  const [ax, ay, az] = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
-  const [bx, by, bz] = [after[0] - at[0], after[1] - at[1], after[2] - at[2]];
-  const across = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
-  return Math.atan2(across, ax * bx + ay * by + az * bz);
+  const one: Vector = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
+  const other: Vector = [after[0] - at[0], after[1] - at[1], after[2] - at[2]];
+  return Math.atan2(Math.hypot(...cross(one, other)), dot(one, other));
 };
 
 /** Every face of every part where it stands in the Part Studio, from the bytes of a model file. */
@@ -190,6 +202,15 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
     const chords: Array<Chord> = [];
     /** Chords by where their middle is, to find the sides of triangles that lie along them. */
     const byMiddle = new Map<string, Array<Chord>>();
+    /** The first and last chord of every edge, by where it ends, with its other end. */
+    const byEnd = new Map<string, Array<{ readonly at: Vector; readonly other: Vector }>>();
+    const note = <A>(map: Map<string, Array<A>>, at: Vector, value: A) => {
+      for (const key of keysAround(at)) {
+        const known = map.get(key);
+        if (known === undefined) map.set(key, [value]);
+        else known.push(value);
+      }
+    };
     const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
     for (let edge = 0; edge < own.edges.count; edge += 1) {
       const first = edge === 0 ? 0 : lineEnds[own.edges.start + edge - 1]!;
@@ -203,17 +224,26 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
         edges.places.push(...place(from), 0);
         const to = line[at + 1];
         if (to === undefined) continue;
-        const turn = Math.max(turns[at]!, turns[at + 1]!);
-        const height = (distance(from, to) / 2) * Math.tan(turn / 4);
-        const chord: Chord = { from, to, height, beside: [] };
+        const chord: Chord = { from, to, turns: [turns[at]!, turns[at + 1]!], beside: [] };
         chords.push(chord);
-        for (const key of keysAround(middleOf([from, to]))) {
-          const known = byMiddle.get(key);
-          if (known === undefined) byMiddle.set(key, [chord]);
-          else known.push(chord);
-        }
+        note(byMiddle, middleOf([from, to]), chord);
+        if (at === 0) note(byEnd, from, { at: from, other: to });
+        if (at === line.length - 2) note(byEnd, to, { at: to, other: from });
       }
     }
+    // An edge can be cut into arcs so short that each is a single chord.
+    for (const { from, to, turns } of chords)
+      for (const [at, other] of [
+        [from, to],
+        [to, from],
+      ] as const)
+        for (const next of byEnd.get(keyOf(at)) ?? []) {
+          const [length, nextLength] = [distance(at, other), distance(next.at, next.other)];
+          const turn = turnAt(other, at, next.other);
+          const isAlike =
+            Math.max(length, nextLength) <= MAX_CHORD_RATIO * Math.min(length, nextLength);
+          if (isAlike && turn < MAX_CURVE_TURN) turns.push(turn);
+        }
 
     const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
     const used = new Set<number>();
@@ -230,9 +260,13 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
           normalsHere[other]!,
         );
         highest = Math.max(highest, Math.abs(height));
-        const middle = middleOf([three[one]!, three[other]!]);
-        for (const { beside } of byMiddle.get(keyOf(middle)) ?? [])
+        const [here, there] = [three[one]!, three[other]!];
+        for (const { from, to, beside } of byMiddle.get(keyOf(middleOf([here, there]))) ?? []) {
+          // Other lines can cross in the middle.
+          const apart = Math.min(distance(here, from), distance(here, to));
+          if (apart > SAME_PLACE_METERS) continue;
           beside.push({ height, normal: middleOf([normalsHere[one]!, normalsHere[other]!]) });
+        }
       }
       // In the middle of a triangle the surface is at most a third higher than over its sides.
       const slack = CURVE_MARGIN * (4 / 3) * highest;
@@ -246,7 +280,7 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
     }
 
     for (const chord of chords) {
-      const slack = CURVE_MARGIN * Math.max(chord.height, heightBeside(chord));
+      const slack = CURVE_MARGIN * heightOfEdge(chord);
       const [from, to] = [place(chord.from), place(chord.to)];
       edges.pieces.push(...from, ...to, ...to, slack);
       edges.places.push(...middleOf([from, to]), slack);
@@ -348,9 +382,11 @@ const squaredDistance = (
 
 /** Whether every place of one shape is on the other, as far as that one's pieces can tell. */
 const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "pieces">) => {
-  // The box around each piece, as far as the true shape can be from it. Most places are outside most.
-  const boxes = new Float64Array((pieces.length / 10) * 6);
-  for (let piece = 0; piece * 10 < pieces.length; piece += 1)
+  const count = pieces.length / 10;
+  if (count === 0) return places.length === 0;
+  // The box around each piece, as far as the true shape can be from it.
+  const boxes = new Float64Array(count * 6);
+  for (let piece = 0; piece < count; piece += 1)
     for (const axis of [0, 1, 2]) {
       const at = piece * 10 + axis;
       const reach = pieces[piece * 10 + 9]! + LENGTH_METERS;
@@ -358,31 +394,71 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
       boxes[piece * 6 + axis] = Math.min(a, b, c) - reach;
       boxes[piece * 6 + 3 + axis] = Math.max(a, b, c) + reach;
     }
-  const count = places.length / 4;
-  // Of a huge part only every so many places, spread over all of its faces.
-  const step = Math.ceil((count * (pieces.length / 10)) / MAX_DISTANCES) | 1;
-  for (let place = 0; place < count; place += step) {
-    const [x, y, z, own] = [0, 1, 2, 3].map((at) => places[place * 4 + at]!) as unknown as [
-      ...Vector,
-      number,
+
+  // A tree of boxes, each around those below it, so that a place is held against few pieces.
+  const order = Uint32Array.from({ length: count }, (_, piece) => piece);
+  const nodes: Array<number> = [];
+  const build = (start: number, end: number): number => {
+    const node = nodes.length;
+    const [low, high] = [
+      [Infinity, Infinity, Infinity],
+      [-Infinity, -Infinity, -Infinity],
     ];
-    let isOn = false;
-    for (let at = 0; at < boxes.length && !isOn; at += 6) {
+    for (let at = start; at < end; at += 1)
+      for (const axis of [0, 1, 2]) {
+        low[axis] = Math.min(low[axis]!, boxes[order[at]! * 6 + axis]!);
+        high[axis] = Math.max(high[axis]!, boxes[order[at]! * 6 + 3 + axis]!);
+      }
+    // The box, then the range of pieces, then the second child. The first one follows at once.
+    nodes.push(...low, ...high, start, end, 0);
+    if (end - start <= LEAF_SIZE) return node;
+    const sizes = [0, 1, 2].map((axis) => high[axis]! - low[axis]!);
+    const axis = sizes.indexOf(Math.max(...sizes));
+    const middleAt = (piece: number) => boxes[piece * 6 + axis]! + boxes[piece * 6 + 3 + axis]!;
+    order.subarray(start, end).sort((one, other) => middleAt(one) - middleAt(other));
+    const half = (start + end) >> 1;
+    build(start, half);
+    nodes[node + 8] = build(half, end);
+    return node;
+  };
+  build(0, count);
+
+  const isOn = (piece: number, x: number, y: number, z: number, own: number) => {
+    const reach = LENGTH_METERS + own + pieces[piece * 10 + 9]!;
+    return squaredDistance(pieces, piece * 10, x, y, z) <= reach * reach;
+  };
+  let last = 0;
+  const open: Array<number> = [];
+  const find = (x: number, y: number, z: number, own: number) => {
+    // The next place is mostly near the last one.
+    if (isOn(last, x, y, z, own)) return true;
+    open.length = 0;
+    open.push(0);
+    for (let node = open.pop(); node !== undefined; node = open.pop()) {
       if (
-        x + own < boxes[at]! ||
-        y + own < boxes[at + 1]! ||
-        z + own < boxes[at + 2]! ||
-        x - own > boxes[at + 3]! ||
-        y - own > boxes[at + 4]! ||
-        z - own > boxes[at + 5]!
+        x + own < nodes[node]! ||
+        y + own < nodes[node + 1]! ||
+        z + own < nodes[node + 2]! ||
+        x - own > nodes[node + 3]! ||
+        y - own > nodes[node + 4]! ||
+        z - own > nodes[node + 5]!
       )
         continue;
-      const piece = (at / 6) * 10;
-      const reach = LENGTH_METERS + own + pieces[piece + 9]!;
-      isOn = squaredDistance(pieces, piece, x, y, z) <= reach * reach;
+      const [start, end, second] = [nodes[node + 6]!, nodes[node + 7]!, nodes[node + 8]!];
+      if (second !== 0) {
+        open.push(second, node + 9);
+        continue;
+      }
+      for (let at = start; at < end; at += 1)
+        if (isOn(order[at]!, x, y, z, own)) {
+          last = order[at]!;
+          return true;
+        }
     }
-    if (!isOn) return false;
-  }
+    return false;
+  };
+  for (let at = 0; at < places.length; at += 4)
+    if (!find(places[at]!, places[at + 1]!, places[at + 2]!, places[at + 3]!)) return false;
   return true;
 };
 
@@ -395,7 +471,7 @@ const hasSameSurface = (ours: Part, theirs: Part) => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
   const isWithin = (inner: typeof one, outer: typeof one) =>
     liesOn(inner.edges, outer.edges) &&
-    liesOn(inner.surface, { pieces: [...outer.surface.pieces, ...outer.edges.pieces] });
+    liesOn(inner.surface, { pieces: outer.surface.pieces.concat(outer.edges.pieces) });
   return isWithin(one, other) && isWithin(other, one);
 };
 

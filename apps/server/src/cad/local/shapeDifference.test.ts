@@ -271,6 +271,100 @@ it.each<readonly [string, Solid]>([
     );
 });
 
+/**
+ * A round solid around the axis, by the line of each of its faces: how far out and how high, for 0 to 1.
+ * The circles between them are its edges, each cut into so many.
+ */
+const revolved = (
+  lines: ReadonlyArray<(along: number) => readonly [number, number]>,
+  {
+    sides,
+    steps,
+    cuts = 1,
+  }: { readonly sides: number; readonly steps: number; readonly cuts?: number },
+  swell = (_angle: number, _height: number) => 0,
+) => {
+  const at = (line: (along: number) => readonly [number, number], along: number, side: number) => {
+    const angle = (side / sides) * 2 * Math.PI;
+    const [out, height] = line(along);
+    const radius = out + swell(angle, height);
+    return [radius * Math.cos(angle), radius * Math.sin(angle), height] as const;
+  };
+  const corner = (
+    line: (along: number) => readonly [number, number],
+    along: number,
+    side: number,
+  ) => {
+    const small = 1e-5;
+    const from = [Math.max(0, along - small), Math.min(1, along + small)] as const;
+    const [low, high] = [at(line, from[0], side), at(line, from[1], side)];
+    // At the axis all sides are one place, so its neighbors tell.
+    const near = Math.min(1 - 1e-3, Math.max(1e-3, along));
+    const [left, right] = [at(line, near, side - small), at(line, near, side + small)];
+    const [ux, uy, uz] = [high[0] - low[0], high[1] - low[1], high[2] - low[2]];
+    const [vx, vy, vz] = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+    const normal = [vy * uz - vz * uy, vz * ux - vx * uz, vx * uy - vy * ux];
+    return [...at(line, along, side), ...normal.map((value) => value / Math.hypot(...normal))];
+  };
+  const faces = lines.map((line) =>
+    Array.from({ length: steps * sides }, (_, index): Quad => {
+      const [step, side] = [Math.floor(index / sides), index % sides];
+      return [
+        corner(line, step / steps, side),
+        corner(line, step / steps, side + 1),
+        corner(line, (step + 1) / steps, side + 1),
+        corner(line, (step + 1) / steps, side),
+      ];
+    }),
+  );
+  const edges = lines
+    .slice(1)
+    .flatMap((line) =>
+      Array.from({ length: cuts }, (_, cut) =>
+        Array.from({ length: sides / cuts + 1 }, (_, side) =>
+          at(line, 0, (cut * sides) / cuts + side),
+        ),
+      ),
+    );
+  return fileOf(faces, { isSolid: true, edges });
+};
+const cylinder = [
+  (along: number) => [0.1 * along, 0] as const,
+  (along: number) => [0.1, 0.5 * along] as const,
+  (along: number) => [0.1 * (1 - along), 0.5] as const,
+];
+const roundedDisk = [
+  (along: number) => [0.032 * along, 0] as const,
+  (along: number) => [0.032, 0.008 * along] as const,
+  (along: number) => {
+    const angle = (along * Math.PI) / 2;
+    return [0.03 + 0.002 * Math.cos(angle), 0.008 + 0.002 * Math.sin(angle)] as const;
+  },
+  (along: number) => [0.03 * (1 - along), 0.01] as const,
+];
+
+it("notices a swelling in the middle of a face, in whatever order its triangles come", () => {
+  const swellAt = (around: number) => (angle: number, height: number) => {
+    const away = Math.hypot(0.1 * (angle - around), height - 0.25) / 0.025;
+    return away < 1 ? 0.004 * Math.cos((away * Math.PI) / 2) ** 2 : 0;
+  };
+  const plain = revolved(cylinder, { sides: 96, steps: 60 });
+  for (const around of [0.5, 1.3, 3]) {
+    const swollen = revolved(cylinder, { sides: 96, steps: 60 }, swellAt(around));
+    assert.isString(shapeDifference(swollen, plain));
+    assert.isString(shapeDifference(plain, swollen));
+  }
+});
+
+it("accepts a round edge that is cut into single chords where its faces pass into each other", () => {
+  const whole = revolved(roundedDisk, { sides: 96, steps: 8 });
+  for (const cuts of [1, 12, 24]) {
+    const other = revolved(roundedDisk, { sides: 24, steps: 6, cuts });
+    assert.isNull(shapeDifference(whole, other), `${cuts} cuts`);
+    assert.isNull(shapeDifference(other, whole), `${cuts} cuts`);
+  }
+});
+
 it("takes little time and memory for thousands of long thin triangles across all axes", () => {
   const ripples: Outline = (angle) => {
     const radius = 0.075 + 0.00005 * Math.cos(700 * angle);
