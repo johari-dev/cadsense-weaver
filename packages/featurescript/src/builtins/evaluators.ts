@@ -723,6 +723,14 @@ export const EVALUATOR_BUILTINS = {
       candidates.every((one) => one.type === "FACE" && flatNormal(input.oc, one.shape))
     )
       return call.fail("CANNOT_RESOLVE_AXIS: flat faces have no axis.");
+    // Onshape also throws for a hole's two rims and for two lines that run the same way.
+    // A saved pick names one edge, though it may be in several pieces here.
+    const picked = untag(axis);
+    const isOne = picked instanceof FsMap && picked.getField("savedPick") === true;
+    if (candidates.length > 1 && !isOne && candidates.every((one) => one.type === "EDGE"))
+      return input.model.exact
+        ? call.unsupported("An axis is picked as several edges, which Onshape refuses. Pick one.")
+        : call.fail("CANNOT_RESOLVE_AXIS: axis resolves to several edges.");
     const entity = resolveFirst(call, input.model, input.oc, axis, { pieces: true });
     if (!entity) return call.fail("CANNOT_RESOLVE_AXIS: axis resolves to nothing.");
     // With allowSketchPoints, a sketch point's axis runs along its sketch's normal (std's Hole

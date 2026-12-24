@@ -222,6 +222,15 @@ const BY_ID = new Set([
   "OP_HOLE_PROFILE",
 ]);
 /**
+ * Whether a pick names an extrude that cuts. Onshape counts none of its faces and edges as ends, as
+ * recorded for a pocket and a hole right through: `qCapEntity` finds nothing.
+ */
+function isCut(env: QueryEnv, map: FsMap): boolean {
+  const builtins = env.named?.(env.locate(idOf(map.getField("featureId"))))?.builtins ?? [];
+  return builtins.length === 2 && builtins[0] === "opExtrude" && builtins[1] === "cut";
+}
+
+/**
  * Whether a pick of a feature's ends says for certain which they are: the ends of an extrude that
  * made a new part, or the end faces of an extrude or revolve, also of one added to a part. For others it isn't known
  * what Onshape counts as their ends (a cut's floor that joined another's, the edges along a boss's
@@ -320,7 +329,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     const says = `${env.pick}, ${type} of ${id}`;
     const key = `${env.pick} ${formatValue(map)}`;
     if (type === "CAP_ENTITY") {
-      const certain = endsCertain(env, map, found);
+      const certain = isCut(env, map) || endsCertain(env, map, found);
       const known = env.named?.(env.locate(idOf(map.getField("featureId"))));
       if (known?.builtins.length && !certain)
         return env.unsupported(
@@ -518,6 +527,19 @@ export function inOrder(env: QueryEnv, query: FsValue | undefined, pieces = fals
   }
 }
 
+/** Whether the first `n + 1` of what a `qUnion` finds come from members that are {@link inOrder}. */
+function startKnown(env: QueryEnv, query: FsValue | undefined, n: number): boolean {
+  const map = untag(query);
+  if (n < 0 || !(map instanceof FsMap) || text(map.getField("queryType")) !== "UNION") return false;
+  const found = new Set<string>();
+  for (const part of untag(map.getField("subqueries")) as FsArray) {
+    if (!inOrder(env, part)) return false;
+    for (const { id } of evaluateQuery({ ...env, pick: undefined }, part)) found.add(id);
+    if (found.size > n) return true;
+  }
+  return false;
+}
+
 /** `entities` in groups: those of one body that share an edge or vertex, directly or by others. */
 function grouped(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): Entity[][] {
   const left = new Set(entities);
@@ -541,9 +563,13 @@ function grouped(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): En
   return groups;
 }
 
-/** Whether what bounds some of `faces`, those that hang together, isn't one simple loop. */
+/**
+ * Whether what bounds several of `faces` that hang together isn't one simple loop. For one face
+ * alone, Onshape counts its holes' edges too, as recorded.
+ */
 function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
   return grouped(env.oc, faces, "EDGE").some((group) => {
+    if (group.length === 1) return false;
     const edges = loopEdges(env, group);
     if (grouped(env.oc, edges, "VERTEX").length > 1) return true;
     // Loops that touch at a corner hang together too. A closed edge has both its ends at one.
@@ -590,7 +616,9 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     if (env.pick === undefined)
       // Outside a replay, the likeliest answer.
       return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
-    if (all((entity) => wanted(entity) && maybe(entity) && !its(entity)).length)
+    // An edge that ran on from another may be the other's alone.
+    const unsure = (entity: Entity) => maybe(entity) && (!its(entity) || entity.type === "EDGE");
+    if (all((entity) => wanted(entity) && unsure(entity)).length)
       return env.unsupported(
         `Whether Onshape counts what ${name} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
       );
@@ -746,11 +774,15 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "NTH_ELEMENT": {
       const results = sub();
-      if (env.pick !== undefined && !inOrder(env, map.getField("subquery")))
+      const n = Number(field(map, "n"));
+      if (
+        env.pick !== undefined &&
+        !inOrder(env, map.getField("subquery")) &&
+        !startKnown(env, map.getField("subquery"), n)
+      )
         return env.unsupported(
           "Which of these Onshape counts as the first or last isn't known: std calls the order arbitrary. Pick by direction or shape, or from a qUnion of single picks.",
         );
-      const n = Number(field(map, "n"));
       const entity = results.at(n < 0 ? results.length + n : n);
       return entity && (n >= 0 ? n < results.length : -n <= results.length) ? [entity] : [];
     }
@@ -761,6 +793,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     case "CAP_ENTITY": {
       const made = madeBy("featureId");
       const capType = text(map.getField("capType"));
+      if (env.pick !== undefined && isCut(env, map)) return [];
       const caps = all(
         (entity) =>
           entity.type === "FACE" &&
@@ -1145,7 +1178,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const faces = seeds.filter((seed) => seed.type === "FACE");
       if (env.pick !== undefined && haveHoles(env, faces))
         return env.unsupported(
-          "Whether Onshape counts the edges of a face's holes in qLoopEdges isn't known: std speaks of its outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
+          "Whether Onshape counts the edges of the holes in several faces that meet in qLoopEdges isn't known: std speaks of their outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
         );
       return loopEdges(env, seeds);
     }
