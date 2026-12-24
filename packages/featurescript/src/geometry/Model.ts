@@ -5,6 +5,7 @@ import {
   fromList,
   planeFacing,
   seamEdges,
+  shapeKind,
   ShapeSet,
   runOn,
   subShapes,
