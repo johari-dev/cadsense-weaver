@@ -93,6 +93,8 @@ class StandInServer {
         baseFeatures: bracket,
         workingFeatures: features,
         variableTables: [],
+        variableStudios: [],
+        variableChanges: [],
         revision: this.#versions.length,
         operations: [],
         workingFilesProblem: null,

@@ -315,6 +315,8 @@ const startWorld = Effect.fn("startWorld")(function* (
       baseFeatures: features,
       workingFeatures: features,
       variableTables: [],
+      variableStudios: [],
+      variableChanges: [],
       revision,
       operations: [],
       workingFilesProblem: null,

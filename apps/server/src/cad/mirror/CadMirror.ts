@@ -65,6 +65,7 @@ import {
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
+import { sameTables, variableChangesOn } from "./variableChanges.ts";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -154,22 +155,31 @@ const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionI
 const noted = (unseenReferences: References) =>
   Object.keys(unseenReferences).length === 0 ? {} : { unseenReferences };
 
-const operationsOf = (copy: CadMilestoneDraft) =>
+const operationsOf = (copy: Pick<CadDraft, "baseFeatures" | "workingFeatures">) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
 
 /** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
 const hasEdits = (copy: LocalCopies.OpenCopy) =>
-  copy.hasRefusedEdits || operationsOf(copy).length > 0;
+  copy.hasRefusedEdits || operationsOf(copy).length > 0 || copy.variableChanges.length > 0;
 
 /** Edits, or versions with another content that undo or redo still leads to. */
 const holdsWork = (copy: LocalCopies.OpenCopy) =>
   hasEdits(copy) || copy.history.some(({ contentId }) => contentId !== copy.history[0]?.contentId);
+
+/**
+ * Whether the draft, or a version that undo or redo leads to, has a value for one of the tables. Then they
+ * are part of what the draft was made from: on other tables, it could replace somebody else's value unseen.
+ */
+const changesVariables = (copy: LocalCopies.OpenCopy) =>
+  copy.history.some((version) => version.changesVariables);
 
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
   baseFeatures: copy.baseFeatures,
   workingFeatures: copy.workingFeatures,
   variableTables: copy.variableTables,
+  variableStudios: copy.variableStudios,
+  variableChanges: copy.variableChanges,
   revision: copy.revision,
   operations: operationsOf(copy),
   workingFilesProblem: copy.problem,
@@ -273,10 +283,17 @@ const make = Effect.gen(function* () {
     expected?: OnshapeMicroversionId,
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables } = yield* reads.variables(current);
+    const { microversionId, variableTables, studioTables } = yield* reads.variables(current);
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
-    const name = yield* reads.name(microversionId);
+    const { partStudio: name, nameOf } = yield* reads.names(
+      microversionId,
+      studioTables.map(({ elementId }) => elementId),
+    );
+    const variableStudios = studioTables.map((table) => ({
+      ...table,
+      name: nameOf(table.elementId),
+    }));
     const { features, ...list } = yield* reads.features(microversionId);
     const source = { ...studio, microversionId };
     const manifest = {
@@ -287,7 +304,7 @@ const make = Effect.gen(function* () {
       ...list,
       ...(lacksIds(features) ? { idsMissing: true as const } : {}),
     } as const;
-    return { features, variableTables, manifest };
+    return { features, variableTables, variableStudios, manifest };
   });
 
   /**
@@ -308,7 +325,7 @@ const make = Effect.gen(function* () {
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
     const { threadId, studio, discardRevision } = input;
-    const { features, variableTables, manifest } = yield* readMain(
+    const { features, variableTables, variableStudios, manifest } = yield* readMain(
       studio,
       input.accountId,
       input.current,
@@ -325,6 +342,7 @@ const make = Effect.gen(function* () {
       const startOver = {
         baseFeatures,
         workingFeatures: baseFeatures,
+        variableChanges: [],
         unseen: {},
         history: "start over",
       } as const;
@@ -333,10 +351,15 @@ const make = Effect.gen(function* () {
       if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
       // The base stays the one they were made on, apart from ids it was missing.
-      if (known !== null && sameFeatureJson(known, features))
+      if (
+        known !== null &&
+        sameFeatureJson(known, features) &&
+        (!changesVariables(copy) || sameTables(copy.variableStudios, variableStudios))
+      )
         return {
           baseFeatures: withIdsFrom(features, known),
           workingFeatures: copy.workingFeatures,
+          variableChanges: copy.variableChanges,
           // At another version, someone may have changed what this base does not know.
           unseen: joinReferences([
             copy.manifest?.unseenReferences,
@@ -361,7 +384,8 @@ const make = Effect.gen(function* () {
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
-      const { baseFeatures, workingFeatures, unseen, history } = yield* nextDraft(latest);
+      const { baseFeatures, workingFeatures, variableChanges, unseen, history } =
+        yield* nextDraft(latest);
       if (geometry !== null) {
         yield* models.save({
           threadId,
@@ -381,6 +405,8 @@ const make = Effect.gen(function* () {
           baseFeatures,
           workingFeatures,
           variableTables,
+          variableStudios,
+          variableChanges,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
             : faceFeatureIds !== null,
@@ -432,6 +458,8 @@ const make = Effect.gen(function* () {
           baseFeatures: [],
           workingFeatures: [],
           variableTables: [],
+          variableStudios: [],
+          variableChanges: [],
           faceMakersKnown: true,
         },
         { author, history: "start over" },
@@ -469,11 +497,19 @@ const make = Effect.gen(function* () {
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openNew;
+        // The values were for tables of the place it goes away from.
+        if (changesVariables(copy) && !sameTables(copy.variableStudios, main.variableStudios))
+          return yield* refuse("draft-has-edits");
         const manifest = { ...main.manifest, syncedAt };
         return yield* copies.save(
           threadId,
           copy,
-          { ...copy, manifest, variableTables: main.variableTables },
+          {
+            ...copy,
+            manifest,
+            variableTables: main.variableTables,
+            variableStudios: main.variableStudios,
+          },
           { author: "user", history: "continue" },
         );
       }).pipe((save) => copyLock.withLock(threadId, save));
@@ -521,6 +557,7 @@ const make = Effect.gen(function* () {
             // Whoever draws on it from here sees what it shows now.
             manifest: { ...manifest, syncedAt },
             workingFeatures: latest.baseFeatures,
+            variableChanges: [],
           },
           { author: "user", history: "start over" },
         );
@@ -535,7 +572,7 @@ const make = Effect.gen(function* () {
   });
 
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
-    function* ({ threadId, revision, operations }, author) {
+    function* ({ threadId, revision, operations, variableChanges: wanted }, author) {
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
         if (copy.revision !== revision) return yield* refuse("draft-changed");
@@ -543,10 +580,15 @@ const make = Effect.gen(function* () {
         if (Result.isFailure(workingFeatures)) return yield* refuse(workingFeatures.failure);
         if (workingListProblem(copy.baseFeatures, workingFeatures.success) !== null)
           return yield* refuse("invalid-edit");
+        const variableChanges = variableChangesOn(
+          copy.variableStudios,
+          wanted ?? copy.variableChanges,
+        );
+        if (variableChanges === null) return yield* refuse("invalid-edit");
         return yield* copies.save(
           threadId,
           copy,
-          { ...copy, workingFeatures: workingFeatures.success },
+          { ...copy, workingFeatures: workingFeatures.success, variableChanges },
           { author, history: "continue" },
         );
       }).pipe((edit) => copyLock.withLock(threadId, edit));
@@ -575,8 +617,8 @@ const make = Effect.gen(function* () {
       const { history, baseFeatures } = yield* openExisting(threadId);
       const version = history.find((candidate) => candidate.revision === revision);
       if (version === undefined) return yield* refuse("unknown-version");
-      const saved = yield* copies.readVersion(threadId, version.contentId);
-      return { ...version, workingFeatures: regainIds(baseFeatures, saved) };
+      const { features, variableChanges } = yield* copies.readVersion(threadId, version.contentId);
+      return { ...version, workingFeatures: regainIds(baseFeatures, features), variableChanges };
     }).pipe((read) => copyLock.withLock(threadId, read));
   });
 
@@ -597,7 +639,7 @@ const make = Effect.gen(function* () {
           syncedAt: copy.manifest.syncedAt,
         },
         draftRevision: copy.revision,
-        operationCount: operationsOf(copy).length,
+        operationCount: operationsOf(copy).length + copy.variableChanges.length,
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
         shapeStoredAt,
@@ -649,18 +691,21 @@ const make = Effect.gen(function* () {
     Effect.logError("The CAD milestones could not be read or saved.", { cause }).pipe(
       Effect.andThen(Effect.fail(refuse("storage-failed"))),
     );
-  const baseOf = ({ manifest, baseFeatures }: LocalCopies.OpenCopy) => ({
+  const baseOf = ({ manifest, baseFeatures, variableStudios }: LocalCopies.OpenCopy) => ({
     source: manifest?.source ?? null,
     baseFeatures,
+    variableStudios,
   });
 
   /** Keeps the draft in `copy`. The caller holds the thread's lock, and announces it. */
   const keep = Effect.fn("CadMirror.keep")(function* (
     threadId: ThreadId,
-    { revision, manifest, baseFeatures, workingFeatures }: LocalCopies.OpenCopy,
+    copy: LocalCopies.OpenCopy,
     name: string | null,
     author: CadDraftAuthor,
   ) {
+    const { revision, manifest, baseFeatures, workingFeatures } = copy;
+    const { variableStudios: studios, variableChanges: changes } = copy;
     // Until its first merge a part can still go to another Part Studio, and its milestones go along.
     const home = baseFeatures.length === 0 ? null : manifest;
     const milestone = {
@@ -677,6 +722,7 @@ const make = Effect.gen(function* () {
       .add(copies.milestonesDirectory(threadId), {
         milestone,
         draft: { baseFeatures, workingFeatures },
+        ...(changes.length > 0 && { variables: { studios, changes } }),
         ...(manifest?.unseenReferences && { unseenReferences: manifest.unseenReferences }),
       })
       .pipe(Effect.catch(milestonesFailed));
@@ -712,16 +758,14 @@ const make = Effect.gen(function* () {
       const now = copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? copy : null;
       const features =
         now === null
-          ? found.draft
-          : {
-              baseFeatures: now.baseFeatures,
-              workingFeatures: Milestones.draftOn(found, baseOf(now)),
-            };
+          ? { ...found.draft, variableChanges: found.variables?.changes ?? [] }
+          : { baseFeatures: now.baseFeatures, ...Milestones.draftOn(found, baseOf(now)) };
       return {
         draft: {
           ...features,
           manifest: now?.manifest ?? null,
           variableTables: now?.variableTables ?? [],
+          variableStudios: now?.variableStudios ?? found.variables?.studios ?? [],
           revision: found.milestone.draftRevision,
           operations: operationsOf(features),
           workingFilesProblem: null,
@@ -757,7 +801,7 @@ const make = Effect.gen(function* () {
       const all = yield* kept
         .list(copies.milestonesDirectory(threadId), baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
-      const present = contentIdOf(copy.baseFeatures, copy.workingFeatures);
+      const present = contentIdOf(copy.baseFeatures, copy.workingFeatures, copy.variableChanges);
       // The draft was made on the milestone's base. What that did not know, or only this one does not,
       // may be someone else's by the time it is known.
       const [unknownThen, unknownNow] = [found.draft, copy].map(({ baseFeatures }) =>
@@ -779,7 +823,7 @@ const make = Effect.gen(function* () {
         {
           ...copy,
           manifest: copy.manifest && { ...copy.manifest, ...noted(unseenReferences) },
-          workingFeatures: Milestones.draftOn(found, baseOf(copy)),
+          ...Milestones.draftOn(found, baseOf(copy)),
         },
         { author: "user", history: "continue" },
       );

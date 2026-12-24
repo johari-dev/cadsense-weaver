@@ -36,6 +36,8 @@ const draftOf = (working: ReadonlyArray<OnshapeFeature>, base = bracket) =>
     baseFeatures: base,
     workingFeatures: working,
     variableTables: [],
+    variableStudios: [],
+    variableChanges: [],
     revision: 2,
     operations: [],
     workingFilesProblem: null,

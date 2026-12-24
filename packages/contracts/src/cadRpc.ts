@@ -11,6 +11,7 @@ import {
   CadDraftVersion,
   CadDraftVersionSummary,
   CadOperation,
+  CadVariableChange,
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
@@ -211,6 +212,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   ...CadThreadInput.fields,
   revision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** Every changed value the draft has afterwards. Without it they stay as they are. */
+  variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
 });
 export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
 

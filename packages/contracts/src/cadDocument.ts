@@ -61,6 +61,17 @@ export type OnshapeVariable = typeof OnshapeVariable.Type;
 export const OnshapeVariableTable = onshapeJson({ variables: Schema.Array(OnshapeVariable) });
 export type OnshapeVariableTable = typeof OnshapeVariableTable.Type;
 
+/**
+ * A Variable Studio the part uses, whole and as its own tab has it. Onshape's write replaces the whole
+ * table, so what a Part Studio shows of it, which can be single variables, is not enough to change it.
+ */
+export const CadVariableStudio = Schema.Struct({
+  elementId: OnshapeElementId,
+  name: Schema.String,
+  variables: Schema.Array(OnshapeVariable),
+});
+export type CadVariableStudio = typeof CadVariableStudio.Type;
+
 /** Describes a thread's local copy. A copy without one is an unfinished import. */
 export const CadManifest = Schema.Struct({
   formatVersion: Schema.Literal(1),

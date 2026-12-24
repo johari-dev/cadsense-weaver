@@ -18,11 +18,18 @@ import {
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 
-export interface TableVariable {
-  readonly name: string;
-  /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
-  readonly value: string;
-}
+export type TableVariable = { readonly name: string } & (
+  | {
+      /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
+      readonly value: string;
+    }
+  | {
+      /** To be worked out here. It may refer to variables before it in the list. */
+      readonly formula: string;
+      /** The name the user knows it by. */
+      readonly shownAs: string;
+    }
+);
 
 export interface DraftToBuild {
   /** Names the draft. Another draft than the last one is built from its first feature. */
@@ -128,12 +135,16 @@ const isReadable = (value: string) =>
   /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/.test(value) &&
   Number.isFinite(Number.parseFloat(value));
 
+/** Null for a value that cannot be read. */
+const inputOf = (variable: TableVariable) =>
+  "formula" in variable ? variable.formula : isReadable(variable.value) ? variable.value : null;
+
 /**
  * Variable features that set the table's values. They go before the part's own, so a variable feature
  * with the same name still has the last word, as in Onshape.
  */
-const rowsOf = (variables: Iterable<TableVariable>) =>
-  Array.from(variables, ({ name, value }, index): FeatureListJson["features"][number] => ({
+const rowsOf = (inputs: ReadonlyArray<{ readonly name: string; readonly expression: string }>) =>
+  inputs.map(({ name, expression }, index): FeatureListJson["features"][number] => ({
     btType: "BTMFeature-134",
     featureId: `Variable Studio row ${index}`,
     featureType: "assignVariable",
@@ -148,7 +159,7 @@ const rowsOf = (variables: Iterable<TableVariable>) =>
         enumName: "VariableType",
         value: "ANY",
       },
-      { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
+      { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression },
     ],
   }));
 
@@ -173,11 +184,16 @@ export const makeBuilder = (
     const sketchReferences: SketchReferences = new Map(references);
     // Of two with one name the last counts, whether it can be read or not.
     const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
-    const rows = rowsOf(table.filter(({ value }) => isReadable(value)));
+    const inputs = table.flatMap((variable) => {
+      const expression = inputOf(variable);
+      return expression === null ? [] : [{ ...variable, expression }];
+    });
+    const rows = rowsOf(inputs);
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(
-        ({ name, value }) => !isReadable(value) && message.includes(`Variable "${name}" not found`),
+        (variable) =>
+          inputOf(variable) === null && message.includes(`Variable "${variable.name}" not found`),
       );
       return missing === undefined
         ? message
@@ -197,7 +213,9 @@ export const makeBuilder = (
     const last = rebuild.complete ? undefined : rebuild.features.at(-1);
     const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
     const reused = Math.max(0, rebuild.reused - rows.length);
-    let isPastStop = false;
+    /** The row that ended it. Only one with a formula can. */
+    const failed = last && inputs[rebuild.features.length - 1];
+    let isPastStop = failed !== undefined;
 
     const states = features.map(({ featureId: id }): CadLocalFeature => {
       const featureId = id as OnshapeFeatureId;
@@ -216,17 +234,23 @@ export const makeBuilder = (
         parameterId: run?.faultyParameters[0] ?? null,
       };
     });
-    const stop: CadLocalStop | null = last
+    const stop: CadLocalStop | null = failed
       ? {
-          featureId: last.featureId as OnshapeFeatureId,
-          reason: last.fault ? "not-supported" : "failed",
-          message: explained(
-            last.fault?.message.replace(/^Uncaught: /, "") ??
-              last.message ??
-              (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
-          ),
+          featureId: null,
+          reason: "failed",
+          message: `This computer cannot work out #${"shownAs" in failed ? failed.shownAs : failed.name}, which comes from a Variable Studio.`,
         }
-      : null;
+      : last
+        ? {
+            featureId: last.featureId as OnshapeFeatureId,
+            reason: last.fault ? "not-supported" : "failed",
+            message: explained(
+              last.fault?.message.replace(/^Uncaught: /, "") ??
+                last.message ??
+                (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+            ),
+          }
+        : null;
     const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
     on.onDrawing();
     const model = modelOf(

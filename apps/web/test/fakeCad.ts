@@ -116,6 +116,8 @@ export const draftOf = (
   baseFeatures: BASE,
   workingFeatures: BASE,
   variableTables: [],
+  variableStudios: [],
+  variableChanges: [],
   revision,
   operations,
   workingFilesProblem: null,

@@ -48,6 +48,25 @@ const Elements = Schema.Array(
   Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
 );
 const VariableTables = Schema.Array(OnshapeVariableTable);
+/**
+ * How a Part Studio names a Variable Studio it uses. One of another document or version is fixed, and
+ * one with a configuration has other values for each.
+ */
+const ChangeableReference = Schema.Struct({
+  referenceElementId: OnshapeElementId,
+  referenceDocumentId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
+  referenceVersionId: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
+  configurationIdToValue: Schema.optionalKey(Schema.Null),
+});
+const decodeReference = Schema.decodeUnknownOption(ChangeableReference);
+/** A second table in the answer would be another studio inside this one. */
+const OwnTable = Schema.Tuple([
+  Schema.Struct({
+    variableStudioReference: Schema.Null,
+    variables: OnshapeVariableTable.fields.variables,
+  }),
+]);
+const decodeOwnTable = Schema.decodeUnknownOption(OwnTable);
 const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
 /** `isComplete` is false when Onshape left features out, which must never become a base. */
 const FeatureList = Schema.Struct({
@@ -140,6 +159,20 @@ export const make = (
     Effect.map((body) => body.microversion),
   );
 
+  /** The whole table of a Variable Studio, or null when it cannot be changed from here. */
+  const ownTable = Effect.fnUntraced(function* (elementId: OnshapeElementId) {
+    const { status, body } = yield* bridge.call(
+      getCall(`/variables/${workspace}/e/${elementId}/variables`, {
+        includeValuesAndReferencedVariables: "true",
+      }),
+    );
+    const tables = status === 200 ? decodeOwnTable(body) : Option.none();
+    if (Option.isSome(tables)) return { elementId, variables: tables.value[0].variables };
+    // The part is complete without it. Its values just cannot be changed here.
+    yield* Effect.logWarning("A Variable Studio cannot be changed from here.", { status });
+    return null;
+  });
+
   /**
    * Onshape serves variables for a workspace only, so main is checked again after reading them.
    * Returns the microversion they belong to, which is where the other reads must be pinned.
@@ -152,11 +185,21 @@ export const make = (
       const { body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
         includeValuesAndReferencedVariables: "true",
       });
+      const variableTables = yield* decodeVariableTables(body).pipe(Effect.catch(unexpected));
+      const used = new Set(
+        variableTables.flatMap(({ variableStudioReference }) =>
+          Option.toArray(decodeReference(variableStudioReference)).map(
+            ({ referenceElementId }) => referenceElementId,
+          ),
+        ),
+      );
+      const own = yield* Effect.forEach(used, ownTable);
       const after = yield* microversion;
       if (after === before)
         return {
           microversionId: after,
-          variableTables: yield* decodeVariableTables(body).pipe(Effect.catch(unexpected)),
+          variableTables,
+          studioTables: own.filter((table) => table !== null),
         };
       before = after;
     }
@@ -189,15 +232,24 @@ export const make = (
     };
   });
 
-  const name = Effect.fn("PartStudioReads.name")(function* (microversionId: OnshapeMicroversionId) {
-    const { body } = yield* get(`${document}/m/${microversionId}/elements`, {
-      elementId: studio.elementId,
-    });
+  /** The name of the Part Studio, and of these other tabs. */
+  const names = Effect.fn("PartStudioReads.names")(function* (
+    microversionId: OnshapeMicroversionId,
+    others: ReadonlyArray<OnshapeElementId>,
+  ) {
+    const { body } = yield* get(
+      `${document}/m/${microversionId}/elements`,
+      others.length === 0 ? { elementId: studio.elementId } : undefined,
+    );
     const elements = yield* decodeElements(body).pipe(Effect.catch(unexpected));
     const element = elements.find((candidate) => candidate.id === studio.elementId);
     if (element?.elementType !== "PARTSTUDIO")
       return yield* new CadRequestError({ reason: "not-a-part-studio" });
-    return element.name;
+    return {
+      partStudio: element.name,
+      nameOf: (id: OnshapeElementId) =>
+        elements.find((candidate) => candidate.id === id)?.name ?? "Variable Studio",
+    };
   });
 
   /**
@@ -329,5 +381,5 @@ export const make = (
   const sketchText = (microversionId: OnshapeMicroversionId) =>
     bytes(`${pinned(microversionId)}/featurescriptrepresentation`, "application/json");
 
-  return { microversion, variables, features, name, geometry, faceMakers, sketchText };
+  return { microversion, variables, features, names, geometry, faceMakers, sketchText };
 };

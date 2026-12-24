@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  CadDraft,
   CadManifest,
   CadMilestone,
   CadMilestoneDraft,
@@ -17,12 +18,20 @@ import * as Struct from "effect/Struct";
 
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { contentIdOf, moveToBase } from "./featureList.ts";
+import { sameTables } from "./variableChanges.ts";
 
 /** A milestone with its draft, in a file of its own that is never written again. */
 const StoredMilestone = Schema.Struct({
   formatVersion: Schema.Literal(1),
   milestone: Schema.Struct(Struct.omit(CadMilestone.fields, ["canRestore"])),
   draft: CadMilestoneDraft,
+  /** Changed values, with the tables they were made on. Only when there are any. */
+  variables: Schema.optionalKey(
+    Schema.Struct({
+      studios: CadDraft.fields.variableStudios,
+      changes: CadDraft.fields.variableChanges,
+    }),
+  ),
   /** The copy's then. See the manifest. */
   unseenReferences: CadManifest.fields.unseenReferences,
 });
@@ -36,6 +45,7 @@ const encode = Schema.encodeEffect(StoredMilestoneJson);
 interface Base {
   readonly source: CadPartStudioRef | null;
   readonly baseFeatures: CadMilestoneDraft["baseFeatures"];
+  readonly variableStudios: CadDraft["variableStudios"];
 }
 
 /** What a list needs of a milestone. The drafts themselves are too large to keep in memory. */
@@ -46,23 +56,27 @@ interface Summary {
 }
 
 /** The draft that going back to a milestone gives. The base stays as Onshape was last read. */
-export const draftOn = ({ draft }: StoredMilestone, now: Base) =>
-  moveToBase(draft.baseFeatures, draft.workingFeatures, now.baseFeatures);
+export const draftOn = ({ draft, variables }: StoredMilestone, now: Base) => ({
+  workingFeatures: moveToBase(draft.baseFeatures, draft.workingFeatures, now.baseFeatures),
+  variableChanges: variables?.changes ?? [],
+});
 
 /** Of all of it, because another read of the same microversion can bring ids that were missing. */
 const digestOf = (base: Base | null) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(base)).digest("hex");
 
 /**
- * Whether a milestone's draft is one of the very features the thread has as its base now. A draft made
- * from nothing holds nothing of Onshape's, so it belongs to no Part Studio in particular.
+ * Whether a milestone's draft is one of the very features the thread has as its base now, and of the
+ * same tables if it changes any. A draft made from nothing holds nothing of Onshape's, so it belongs to
+ * no Part Studio in particular.
  */
-export const isOfBase = ({ milestone, draft }: StoredMilestone, now: Base) =>
+export const isOfBase = ({ milestone, draft, variables }: StoredMilestone, now: Base) =>
   (now.baseFeatures.length === 0 ||
     (milestone.source?.documentId === now.source?.documentId &&
       milestone.source?.workspaceId === now.source?.workspaceId &&
       milestone.source?.elementId === now.source?.elementId)) &&
-  sameFeatureJson(draft.baseFeatures, now.baseFeatures);
+  sameFeatureJson(draft.baseFeatures, now.baseFeatures) &&
+  (variables === undefined || sameTables(variables.studios, now.variableStudios));
 
 /**
  * Keeps milestones in `folder`, one file each, named so that they sort by age. There is no list to
@@ -106,9 +120,12 @@ export const make = Effect.gen(function* () {
       // `read` finds a milestone by its file's name, so a copy or a renamed file is none.
       if (stored === null || !name.endsWith(`-${stored.milestone.milestoneId}.json`)) continue;
       const canRestore = now !== null && isOfBase(stored, now);
+      const { workingFeatures = [], variableChanges = [] } = canRestore ? draftOn(stored, now) : {};
       byName.set(name, {
         milestone: { ...stored.milestone, canRestore },
-        contentId: canRestore ? contentIdOf(now.baseFeatures, draftOn(stored, now)) : null,
+        contentId: canRestore
+          ? contentIdOf(now.baseFeatures, workingFeatures, variableChanges)
+          : null,
       });
     }
     known.set(folder, { base, byName });

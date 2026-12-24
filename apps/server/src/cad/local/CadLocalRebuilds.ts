@@ -31,6 +31,7 @@ import * as ServerConfig from "../../config.ts";
 import { isEdited } from "../batch/sameFeatureJson.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
+import { insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -128,15 +129,6 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
   });
 };
 
-/**
- * What the part gets from Variable Studios. Its own variables are listed beside them, but those are
- * features here, and only count from their place in the list on.
- */
-const tableVariables = ({ variableTables }: Pick<CadDraft, "variableTables">) =>
-  variableTables
-    .filter(({ variableStudioReference }) => variableStudioReference)
-    .flatMap(({ variables }) => variables.map(({ name, value }) => ({ name, value })));
-
 const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
   featureId,
   status: "NOT_BUILT",
@@ -158,7 +150,7 @@ const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
  * Then it ended by chance. Past loading and drawing means that all of the draft was built.
  */
 const isBuiltAsInBase = (
-  { baseFeatures, workingFeatures }: CadDraft,
+  { baseFeatures, workingFeatures, variableChanges }: CadDraft,
   { features, stop }: Pick<CadLocalResult, "features" | "stop">,
   endedAt: Base["endedAt"],
 ) => {
@@ -166,6 +158,7 @@ const isBuiltAsInBase = (
   const end = baseFeatures.findIndex(({ featureId }) => featureId === endedAt) + 1;
   return (
     features[end - 1]?.status !== "NOT_BUILT" &&
+    variableChanges.length === 0 &&
     sameJson(baseFeatures.slice(0, end), workingFeatures.slice(0, end))
   );
 };
@@ -276,13 +269,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   });
 
   /** False once another part has taken the place of this one, or its Variable Studios have changed. */
-  const isCurrent = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    { revision, ...draft }: CadDraft,
-  ) {
+  const isCurrent = Effect.fnUntraced(function* (threadId: ThreadId, draft: CadDraft) {
     const history = yield* mirror.readHistory({ threadId });
-    if (!history.some((version) => version.revision === revision)) return false;
-    return sameJson(tableVariables(yield* mirror.readDraft({ threadId })), tableVariables(draft));
+    if (!history.some((version) => version.revision === draft.revision)) return false;
+    const now = yield* mirror.readDraft({ threadId });
+    return sameJson(now.variableTables, draft.variableTables);
   });
 
   /**
@@ -299,7 +290,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
   ) {
     const { baseFeatures, workingFeatures, revision } = draft;
-    const { sketchText, onshape, mayFail, variables } = base.request;
+    const { sketchText, onshape, mayFail } = base.request;
     const inBase = wordlessReferences(baseFeatures);
     const inDraft = wordlessReferences(workingFeatures);
     const changed = changedIds(draft);
@@ -313,7 +304,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       threadId,
       modelPath,
       features: workingFeatures,
-      variables,
+      variables: insertedVariables(draft),
       mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
       // The text says what the base referred to, which is wrong for a reference that was changed.
       sketchText: sketchText && {
@@ -374,7 +365,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
     return {
       features,
-      variables: tableVariables(draft),
+      variables: insertedVariables({ ...draft, variableChanges: [] }),
       mayFail: features
         .map(({ featureId }) => featureId)
         .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
