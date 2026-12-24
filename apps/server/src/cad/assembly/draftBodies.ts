@@ -32,10 +32,18 @@ export const boxAt = (transform: ReadonlyArray<number>, { min, max }: Box): Box 
   return { min: reach(Math.min), max: reach(Math.max) };
 };
 
+/** Round sides are drawn in other steps by Onshape and by this computer, so a box can differ a little. */
+const SAME_SPOT = 1e-3;
+/** Along X, or along the next axis when that says nothing. */
+const inOrder = (a: Box, b: Box) =>
+  [0, 1, 2]
+    .flatMap((axis) => [a.min[axis]! - b.min[axis]!, a.max[axis]! - b.max[axis]!])
+    .find((apart) => Math.abs(apart) > SAME_SPOT) ?? 0;
+
 /**
  * The bodies of a draft's shape, each under a name that outlives a rebuild, and that Onshape's own shape of
  * the draft gives too: the earliest feature that made any of its faces, and its number among those of that
- * feature. Without a name (`part` is null) when nobody knows what made it.
+ * feature. They are numbered by where they are, because each side lists them in an order of its own. Without a name (`part` is null) when nobody knows what made it.
  */
 export function draftBodies(
   { parts, meshes }: Pick<CadModelHeader, "parts" | "meshes">,
@@ -44,16 +52,22 @@ export function draftBodies(
   since: number,
 ) {
   const rank = new Map(buildOrder.map((featureId, at) => [featureId, at]));
-  const made = new Map<OnshapeFeatureId, number>();
-  return parts.map(({ partId, name, mesh, transform, faceFeatureIds }) => {
+  const bodies = parts.map(({ partId, name, mesh, transform, faceFeatureIds }) => {
     const box = boxAt(transform, meshes[mesh]!.bounds);
     const [madeBy] = faceFeatureIds
       .flat()
       .filter((featureId) => rank.has(featureId))
       .toSorted((a, b) => rank.get(a)! - rank.get(b)!);
+    return { partId, name, box, madeBy };
+  });
+  const alike = Map.groupBy(bodies, ({ madeBy }) => madeBy);
+  const byPlace = new Map(
+    [...alike].map(([madeBy, some]) => [madeBy, some.toSorted((a, b) => inOrder(a.box, b.box))]),
+  );
+  return bodies.map((body) => {
+    const { madeBy, partId, name, box } = body;
     if (madeBy === undefined) return { partId, name, box, part: null };
-    const nth = made.get(madeBy) ?? 0;
-    made.set(madeBy, nth + 1);
+    const nth = byPlace.get(madeBy)!.indexOf(body);
     const part = { _tag: "draft", madeBy, nth, since } satisfies CadPlaceablePart;
     return { partId, name, box, part };
   });

@@ -97,9 +97,12 @@ const make = Effect.gen(function* () {
    */
   const bodiesOf = Effect.fn("CadPlacedDrawing.bodiesOf")(
     function* (threadId: ThreadId, result: CadLocalResult | null) {
-      const { manifest, workingFeatures, baseFeatures } = yield* mirror.readDraft({ threadId });
-      // The oldest version that is kept is always the one that the history began with.
-      const since = (yield* mirror.readHistory({ threadId })).at(-1)?.revision ?? 0;
+      const {
+        manifest,
+        workingFeatures,
+        baseFeatures,
+        historySince: since,
+      } = yield* mirror.readDraft({ threadId });
       const synced =
         manifest === null
           ? Effect.succeed(null)

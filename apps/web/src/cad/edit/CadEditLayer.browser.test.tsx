@@ -103,6 +103,7 @@ class StandInServer {
         variableChanges: values,
         revision: this.#versions.length,
         operations: this.seesNoChange ? [] : draftOperations(bracket, features),
+        historySince: 1,
         workingFilesProblem: null,
       }),
       history: this.#history(),

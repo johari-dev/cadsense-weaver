@@ -636,8 +636,9 @@ function receive(message: CadViewerMessage) {
       const { diagonal, header } = shown.model.geometry;
       const { min, max } = header.bounds;
       const distance = Math.min(
-        // Parts at other places can reach much farther than the file's.
-        Math.max(diagonal, Math.hypot(...add(max, min, -1))) * 20,
+        // Parts at other places can reach much farther than the file's. Once they are back, the camera
+        // can already be farther out than this, and zooming out must not bring it closer.
+        Math.max(diagonal * 20, Math.hypot(...add(max, min, -1)) * 20, from.distance),
         Math.max(diagonal * 1e-3, from.distance * Math.exp(message.delta * 0.0015)),
       );
       const [x, y] = message.at;
