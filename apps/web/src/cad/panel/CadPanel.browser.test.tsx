@@ -1495,7 +1495,11 @@ it("names what else a new value changes, before the merge and when it breaks som
   const name = "Side plate";
   await act(() =>
     cad.set(
-      failed({ _tag: "other-part-studio", name, problems: [problem("Slot", "It is too thin.")] }),
+      failed({
+        _tag: "other-part-studio",
+        name,
+        problems: [problem({ name: "Slot", reason: "It is too thin." })],
+      }),
     ),
   );
   const broken = page.getByRole("region", { name: "Side plate would break in Onshape" });
