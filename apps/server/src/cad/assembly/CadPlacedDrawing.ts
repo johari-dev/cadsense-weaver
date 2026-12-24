@@ -53,6 +53,8 @@ export class CadPlacedDrawing extends Context.Service<
     readonly whereabouts: (
       input: CadThreadInput & { readonly ids: ReadonlyArray<string> },
     ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
+    /** Placed parts of the draft follow it when a merge gave its features other ids. */
+    readonly adoptIds: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
@@ -111,8 +113,23 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const adoptIds: CadPlacedDrawing["Service"]["adoptIds"] = Effect.fn("CadPlacedDrawing.adoptIds")(
+    function* ({ threadId }) {
+      const { on } = yield* placed.read({ threadId });
+      const { workingFeatures } = yield* mirror.readDraft({ threadId });
+      const inDraft = new Set(workingFeatures.map(({ featureId }) => featureId));
+      yield* placed.adoptIds({ threadId, on, inDraft });
+    },
+    // Without a draft there is nothing to follow.
+    Effect.catchIf(
+      (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+      () => Effect.void,
+    ),
+  );
+
   const drawAs = Effect.fn("CadPlacedDrawing.drawAs")(
     function* (threadId: ThreadId, result: CadLocalResult | null) {
+      yield* adoptIds({ threadId });
       const { on, parts } = yield* placed.read({ threadId });
       const draft = parts.some(isOfDraft) ? yield* bodiesOf(threadId, result) : null;
       const shapes: Array<string> = [];
@@ -240,7 +257,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ bodies, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({ adoptIds, bodies, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);

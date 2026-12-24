@@ -424,6 +424,12 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
             ...(lost.length === 0
               ? []
               : [`Not drawn, so nobody knows where: ${lost.map(quotedName).join(", ")}.`]),
+            ...placing.movedTooLate
+              .slice(0, MAX_PLACED_LINES)
+              .map(
+                ({ name, place }) =>
+                  `${quotedName(name)} is in Onshape where it was when the user sent it. It was moved here after that, to: ${wordsOfPlace(place)}. Only the user can move it there, in Onshape.`,
+              ),
             ...(placing.parts.length > MAX_PLACED_LINES
               ? [`${placing.parts.length - MAX_PLACED_LINES} more placed parts are not listed.`]
               : []),
