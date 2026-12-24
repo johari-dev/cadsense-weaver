@@ -798,7 +798,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
       .element(list.getByRole("button", { name: "Tower brace <2>" }))
       .toHaveAttribute("aria-pressed", "true");
     await expect.element(card("Tower brace <2>")).toBeVisible();
-    await expect.element(page.getByText("Placed by the agent.")).toBeVisible();
+    await expect.element(page.getByText(/Placed by the agent\./)).toBeVisible();
     await expect.element(button("Open part")).not.toBeInTheDocument();
     await shot("robot-new-picked");
 
