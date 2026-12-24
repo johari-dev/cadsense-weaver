@@ -7187,6 +7187,29 @@ for (const [title, before, lose, meanwhile, wanted] of [
     }),
   );
 
+tableScenario("V1 somebody's work in any tab stops the send between two tables", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const second = "c".repeat(24);
+    const unrelated = "f".repeat(24);
+    const mainId = onshape.main().id;
+    for (const table of [second, unrelated]) onshape.editTable(mainId, table, () => sizes);
+    world.sync();
+    world.changeVariable();
+    world.changeVariable("width", "60 mm", second);
+    onshape.interfere({
+      on: (call) => isTableRead(call) && onshape.calls.some(isTableWrite),
+      before: Effect.sync(() =>
+        onshape.editTable(onshape.branches()[0]!.id, unrelated, (rows) => rows.slice(1)),
+      ),
+    });
+    yield* world.apply;
+    const failure = { _tag: "stopped", reason: "branch-changed" };
+    assert.deepEqual((yield* world.settled).state, { _tag: "failed", failure } as CadBatchState);
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+  }),
+);
+
 tableScenario(
   "V1 a second table that somebody changes on the branch meanwhile is not written over",
   (world) =>
