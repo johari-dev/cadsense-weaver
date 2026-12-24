@@ -2655,7 +2655,8 @@
   "e1609479ef833e4e": "Konflikte",
   "8da2cb2319c96a81": "Verwerfen",
   "c43ae77689b329eb": [["assembly"], " verliert ein Teil."],
-  "c71f8adb8b38bafd": "Baugruppen verlieren Teile.",
+  "e992fe44772d3680": "Durch diese Änderungen bleiben Kopien in Baugruppen ohne Teil stehen.",
+  "10b3aab1494055a6": "ein Teil ohne Namen",
   "e317b5bc35159674": [
     [
       "count",

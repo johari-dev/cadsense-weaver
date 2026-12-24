@@ -111,8 +111,6 @@ export class CadBatches extends Context.Service<
   }
 >()("t3/cad/batch/CadBatches") {}
 
-/** The user waits for it, and the merge is safe without. */
-const ASSEMBLIES_TIMEOUT = "15 seconds";
 /** Past this the user gets to merge without seeing the shape. */
 const SHAPE_TIMEOUT = Duration.minutes(2);
 
@@ -1281,21 +1279,17 @@ const make = Effect.gen(function* () {
       return { ...doubt, reason: `${doubt.reason} ${also}` };
     });
     const warnings = [...doubts, ...others.values()];
+    yield* saveShape(job, branchId, microversionId);
     const { accountId, batch } = job.saved;
-    // Before the shape, because a refusal there can stop every later read.
+    // After the shape, because a refusal can stop every later read, and the shape matters more.
     const assemblies = yield* checkAssemblies({
       bridge,
       source: batch.plan.source,
       accountId,
       branchId,
       microversionId,
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: ASSEMBLIES_TIMEOUT,
-        orElse: () => Effect.succeed({ lostParts: [], isComplete: false }),
-      }),
-    );
-    yield* saveShape(job, branchId, microversionId);
+      checkedAgainst: batch.checkedAgainst,
+    });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = { problems: warnings, ...(hasNews && { assemblies }) };
     yield* job.set({

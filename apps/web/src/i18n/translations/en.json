@@ -2628,7 +2628,8 @@
   "e1609479ef833e4e": "Conflicts",
   "8da2cb2319c96a81": "Discard",
   "c43ae77689b329eb": [["assembly"], " loses a part."],
-  "c71f8adb8b38bafd": "Assemblies lose parts.",
+  "e992fe44772d3680": "These changes leave copies in assemblies without a part.",
+  "10b3aab1494055a6": "a part without a name",
   "e317b5bc35159674": [
     [
       "count",

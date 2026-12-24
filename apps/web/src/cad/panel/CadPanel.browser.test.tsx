@@ -1434,7 +1434,7 @@ it("warns that an assembly loses a part, and still offers the merge", async () =
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   const ready = (
-    lostParts: ReadonlyArray<{ assembly: string; part: string; copies: number }>,
+    lostParts: ReadonlyArray<{ assembly: string; part: string | null; copies: number }>,
     isComplete = true,
   ) => during({ _tag: "ready-to-merge", problems: [], assemblies: { lostParts, isComplete } });
   const spacer = { assembly: "Gearbox", part: "Spacer", copies: 2 };
@@ -1451,7 +1451,9 @@ it("warns that an assembly loses a part, and still offers the merge", async () =
   await card.screenshot({ path: "__screenshots__/cad-panel/lost-part.png" });
 
   await act(() => cad.set(ready([spacer, { assembly: "Drive", part: "Shaft", copies: 1 }], false)));
-  await expect.element(card.getByText("Assemblies lose parts.")).toBeVisible();
+  await expect
+    .element(card.getByText("These changes leave copies in assemblies without a part."))
+    .toBeVisible();
   await expect.element(card.getByText(/remove Shaft\. Its copy in Drive stays/)).toBeVisible();
   const notChecked = card.getByText("Weaver could not check every assembly for lost parts.");
   await expect.element(notChecked).toBeVisible();

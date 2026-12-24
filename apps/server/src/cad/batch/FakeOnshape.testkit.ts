@@ -36,7 +36,7 @@ interface Workspace {
 export interface FakeAssembly {
   readonly name: string;
   readonly copies: ReadonlyArray<{ readonly name: string; readonly madeBy: OnshapeFeatureId }>;
-  /** Copies that are not of this Part Studio, as Onshape lists them. */
+  /** As Onshape lists them, without `partId`: main has one, and branches have lost it. */
   readonly others?: ReadonlyArray<Readonly<Record<string, Schema.Json>>>;
 }
 
@@ -383,12 +383,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           name,
           type: "Part",
           suppressed: false,
-          partId: maker !== undefined && maker.suppressed !== true ? "JHD" : "",
+          partId: maker !== undefined && maker.suppressed !== true ? madeBy : "",
           documentId: asked[1]!,
           elementId: "e".repeat(24),
         };
       });
-      return ok({ rootAssembly: { instances: [...instances, ...others] }, subAssemblies: [] });
+      const partId = asked[2] === mainId ? "JXX" : "";
+      const all = [...instances, ...others.map((other) => ({ ...other, partId }))];
+      return ok({ rootAssembly: { instances: all }, subAssemblies: [{ instances }] });
     }
 
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
@@ -618,6 +620,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     /** Fewer than five fit. */
     assemblyTabs,
     addAssembly: (assembly: FakeAssembly) => void assemblies.push(assembly),
+    /** Someone takes every copy out of the assemblies, in main and so on every new branch. */
+    emptyAssemblies: () => {
+      assemblies.forEach((assembly, index) => (assemblies[index] = { ...assembly, copies: [] }));
+      editElsewhere(mainId);
+    },
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
     workspace: (id: OnshapeWorkspaceId) => workspaces.get(id),

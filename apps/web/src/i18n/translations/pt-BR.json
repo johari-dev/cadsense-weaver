@@ -2654,7 +2654,8 @@
   "e1609479ef833e4e": "Conflitos",
   "8da2cb2319c96a81": "Descartar",
   "c43ae77689b329eb": [["assembly"], " perde uma peça."],
-  "c71f8adb8b38bafd": "Há montagens que perdem peças.",
+  "e992fe44772d3680": "Estas alterações deixam cópias sem peça nas montagens.",
+  "10b3aab1494055a6": "uma peça sem nome",
   "e317b5bc35159674": [
     [
       "count",

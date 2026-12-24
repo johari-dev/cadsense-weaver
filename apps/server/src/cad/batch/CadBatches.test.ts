@@ -6789,23 +6789,71 @@ scenario(
     }),
 );
 
-scenario("L2 L3 L9 copies that this send does not touch are left out", (world) =>
-  Effect.gen(function* () {
-    const other = { type: "Part", suppressed: false, partId: "", name: "Bolt <1>" };
-    const here = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
-    world.onshape.addAssembly({
-      name: "Assembly 1",
-      copies: [{ name: "Gone before <1>", madeBy: OnshapeFeatureId.make("long-gone") }],
-      others: [
+scenario(
+  "L2 L3 L9 copies that this send does not touch are left out, and none counts twice",
+  (world) =>
+    Effect.gen(function* () {
+      const other = { type: "Part", suppressed: false, name: "Bolt <1>" };
+      const here = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
+      const others = [
         { ...other, id: "other tab", ...here, elementId: "7".repeat(24) },
         { ...other, id: "other document", ...here, documentId: "7".repeat(24) },
         { ...other, id: "fixed version", ...here, documentVersion: "7".repeat(24) },
-        { id: "inside", type: "Assembly", suppressed: false, ...here, elementId: "6".repeat(24) },
+        // Assembly 1, which is a tab of its own.
+        { ...other, id: "inside", type: "Assembly", ...here, elementId: "0".padStart(24, "5") },
+      ];
+      world.onshape.addAssembly(twoSpacers);
+      const madeBy = OnshapeFeatureId.make("long-gone");
+      const copies = [{ name: "Gone before <1>", madeBy }];
+      world.onshape.addAssembly({ name: "Robot", copies, others });
+      world.change(remove("Boss"));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies: spacersLost });
+    }),
+);
+
+scenario("L1 two parts of one name are two, and one without a name is still counted", (world) =>
+  Effect.gen(function* () {
+    const [boss, fillet] = ["Boss", "Fillet"].map((id) => OnshapeFeatureId.make(id));
+    world.onshape.addAssembly({
+      name: "Assembly 1",
+      copies: [
+        { name: "Pin <1>", madeBy: boss! },
+        { name: "Pin <2>", madeBy: fillet! },
       ],
     });
-    world.change(remove("Boss"));
+    world.onshape.addAssembly({ name: "Assembly 2", copies: [{ name: "", madeBy: boss! }] });
+    world.change((features) => remove("Fillet")(remove("Boss")(features)));
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    const { state } = yield* world.settled;
+    const pin = { assembly: "Assembly 1", part: "Pin", copies: 1 };
+    const lostParts = [pin, pin, { assembly: "Assembly 2", part: null, copies: 1 }];
+    const assemblies = { lostParts, isComplete: true };
+    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
+  }),
+);
+
+scenario("L2 a part that comes back in main meanwhile is not blamed on this send", (world) =>
+  Effect.gen(function* () {
+    const madeBy = OnshapeFeatureId.make("Late");
+    world.onshape.addAssembly({ name: "Assembly 1", copies: [{ name: "Late <1>", madeBy }] });
+    const mainId = world.onshape.main().id;
+    world.onshape.interfere({
+      on: (call) => isAssemblyRead(call) && call.path.includes(mainId),
+      before: Effect.sync(() =>
+        world.onshape.edit(
+          mainId,
+          "adds the part",
+          addLast(fillet("Late", "Late", "Boss", "1 mm")),
+        ),
+      ),
+    });
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    const assemblies = { lostParts: [], isComplete: false };
+    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
   }),
 );
 
@@ -6840,14 +6888,13 @@ for (const [title, on, isLostNamed] of [
   }
 }
 
-scenario("L7 the warning is of the last check, also when main has moved since", (world) =>
+scenario("L7 the warning goes when main has moved and the new check finds nothing", (world) =>
   Effect.gen(function* () {
     world.onshape.addAssembly(twoSpacers);
-    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.change(remove("Boss"));
     yield* world.apply;
-    assert.notProperty((yield* world.settled).state, "assemblies");
-    // Somebody else deletes the part in main. This send does not.
-    world.onshape.edit(world.onshape.main().id, "deletes the boss", remove("Boss"));
+    assert.property((yield* world.settled).state, "assemblies");
+    world.onshape.emptyAssemblies();
     yield* world.merge;
     assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
   }),

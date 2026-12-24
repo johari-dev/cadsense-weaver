@@ -638,19 +638,22 @@ function AssemblyWarning({ lostParts, isComplete }: CadAssemblyCheck) {
             <p className="text-foreground">
               {others.length === 0
                 ? gt`${{ assembly: first.assembly }} loses a part.`
-                : gt`Assemblies lose parts.`}
+                : gt`These changes leave copies in assemblies without a part.`}
             </p>
-            {lostParts.map(({ assembly, part: name, copies }) => (
-              <p key={`${assembly} ${name}`}>
-                {gt`${plural(
-                  { count: copies },
-                  {
-                    one: part`Your changes remove ${{ name }}. Its copy in ${{ assembly }} stays there without a part.`,
-                    other: part`Your changes remove ${{ name }}. Its ${{ count: copies }} copies in ${{ assembly }} stay there without a part.`,
-                  },
-                )}`}
-              </p>
-            ))}
+            {lostParts.map(({ assembly, copies, ...lost }, index) => {
+              const name = lost.part ?? gt`a part without a name`;
+              return (
+                <p key={index}>
+                  {gt`${plural(
+                    { count: copies },
+                    {
+                      one: part`Your changes remove ${{ name }}. Its copy in ${{ assembly }} stays there without a part.`,
+                      other: part`Your changes remove ${{ name }}. Its ${{ count: copies }} copies in ${{ assembly }} stay there without a part.`,
+                    },
+                  )}`}
+                </p>
+              );
+            })}
           </div>
         </div>
       )}

@@ -2633,7 +2633,8 @@
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
   "c43ae77689b329eb": [["assembly"], " pierde una pieza."],
-  "c71f8adb8b38bafd": "Hay ensamblajes que pierden piezas.",
+  "e992fe44772d3680": "Estos cambios dejan copias sin pieza en los ensamblajes.",
+  "10b3aab1494055a6": "una pieza sin nombre",
   "e317b5bc35159674": [
     [
       "count",

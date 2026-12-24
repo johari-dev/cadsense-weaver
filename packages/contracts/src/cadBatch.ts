@@ -216,7 +216,12 @@ const mergedFields = {
 export const CadAssemblyCheck = Schema.Struct({
   /** Parts that main's assemblies have and the branch's no longer do. Their copies stay there without one. */
   lostParts: Schema.Array(
-    Schema.Struct({ assembly: Schema.String, part: Schema.String, copies: NonNegativeInt }),
+    Schema.Struct({
+      assembly: Schema.String,
+      /** Null when Onshape gives the copies no name. */
+      part: Schema.NullOr(Schema.String),
+      copies: NonNegativeInt,
+    }),
   ),
   /** False when an assembly could not be read, so it may lose parts too. */
   isComplete: Schema.Boolean,

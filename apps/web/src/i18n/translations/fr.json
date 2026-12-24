@@ -2638,7 +2638,8 @@
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
-  "c71f8adb8b38bafd": "Des assemblages perdent des pièces.",
+  "e992fe44772d3680": "Ces modifications laissent des copies sans pièce dans des assemblages.",
+  "10b3aab1494055a6": "une pièce sans nom",
   "e317b5bc35159674": [
     [
       "count",
