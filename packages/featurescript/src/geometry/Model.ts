@@ -5,6 +5,7 @@ import {
   fromList,
   planeFacing,
   seamEdges,
+  shapeKind,
   ShapeSet,
   runOn,
   subShapes,
@@ -71,6 +72,12 @@ export interface Entity {
    * one that was there.
    */
   readonly maybeCreatedBy?: readonly (readonly string[])[];
+  /**
+   * An edge that two parts' or cuts' edges ran on into. Onshape gives some of those to the older
+   * feature alone and some to the newer, as recorded for a widened pocket: the floor's edges to the
+   * older, those at the top to the newer. So whose it is isn't known, whatever `createdBy` says.
+   */
+  readonly ranOn?: true;
   readonly construction: boolean;
   readonly sketch: SketchOrigin | null;
   /** Extrude caps, for `qCapEntity`. */
@@ -150,21 +157,35 @@ export function flatNormal(oc: Oc, face: Shape): readonly [number, number, numbe
   return String(face.Orientation()) === "TopAbs_REVERSED" ? [-x, -y, -z] : [x, y, z];
 }
 
-/** Whether a flat face lies in another, larger one of the same plane, without anything left over. */
-function liesWithin(oc: Oc, face: Shape, other: Shape): boolean {
-  const [area, larger] = [areaOf(oc, face), areaOf(oc, other)];
-  if (area >= larger * (1 - 1e-9)) return false;
+/**
+ * Whether a face lies in another, larger one of the same surface, or an edge in a longer one of the
+ * same curve, without anything left over.
+ */
+function liesWithin(oc: Oc, part: Shape, other: Shape): boolean {
+  const kind = shapeKind(part);
+  const sizeOf = (shape: Shape) => {
+    const properties = new oc.GProp_GProps();
+    if (kind === "FACE") oc.BRepGProp.SurfaceProperties(shape, properties, false, false);
+    else oc.BRepGProp.LinearProperties(shape, properties, false, false);
+    return Math.abs(properties.Mass());
+  };
+  if (sizeOf(part) >= sizeOf(other) * (1 - 1e-9)) return false;
   const rest = new oc.BRepAlgoAPI_Cut();
-  rest.SetArguments(toList(oc, [face]));
+  rest.SetArguments(toList(oc, [part]));
   rest.SetTools(toList(oc, [other]));
-  return !runOn(oc, rest).HasErrors() && subShapes(oc, rest.Shape(), "FACE").length === 0;
+  return !runOn(oc, rest).HasErrors() && subShapes(oc, rest.Shape(), kind).length === 0;
 }
 
-const areaOf = (oc: Oc, face: Shape): number => {
-  const properties = new oc.GProp_GProps();
-  oc.BRepGProp.SurfaceProperties(face, properties, false, false);
-  return Math.abs(properties.Mass());
-};
+/** Whether an edge is longer than the one it goes on from: a cut beside it lengthened it. */
+function isLonger(oc: Oc, edge: Shape, before: Shape): boolean {
+  if (edge.IsSame(before)) return false;
+  const [now, then] = [edge, before].map((shape) => {
+    const properties = new oc.GProp_GProps();
+    oc.BRepGProp.LinearProperties(shape, properties, false, false);
+    return properties.Mass();
+  }) as [number, number];
+  return now > then * (1 + 1e-9);
+}
 
 export const emptyGeometry: GeometryState = {
   entities: new Map(),
@@ -592,14 +613,22 @@ export function replaceBodies(
     tools: readonly Entity[],
     wasSplit: boolean,
     createdBy: readonly string[],
-  ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy"> => {
+    grew = false,
+  ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy" | "ranOn"> => {
     const type = (sources[0] ?? tools[0])?.type;
+    const ranOn =
+      [...sources, ...tools].some((source) => source.ranOn) ||
+      grew ||
+      (type === "EDGE" &&
+        (tools.length > 0
+          ? sources.length > 0
+          : replacement.boolean === "join" && sources.length > 1));
     const byBoolean = wasSplit && replacement.boolean !== undefined && type !== "BODY";
     const split = wasSplit && !byBoolean;
     const maybeCreatedBy = [
       ...[...sources, ...tools].flatMap((source) => source.maybeCreatedBy ?? []),
       ...tools.flatMap((tool) => [tool.createdBy, ...(tool.alsoCreatedBy ?? [])]),
-      ...(sources.length && tools.length ? [replacement.createdBy] : []),
+      ...((sources.length && tools.length) || grew ? [replacement.createdBy] : []),
       ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
         ? [replacement.createdBy]
         : []),
@@ -621,6 +650,7 @@ export function replaceBodies(
     return {
       ...(unique.length ? { alsoCreatedBy: unique } : {}),
       ...(maybeCreatedBy.length ? { maybeCreatedBy } : {}),
+      ...(ranOn ? { ranOn } : {}),
     };
   };
 
@@ -657,24 +687,29 @@ export function replaceBodies(
       return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0 !== tool;
     };
     /**
-     * Flat faces that add nothing where parts are joined: they lie within a larger one, like the
-     * bottom of a boss that runs through its plate. As recorded in Onshape, their feature isn't the
-     * larger face's creator.
+     * Faces and edges that add nothing where parts are joined: they lie within a larger one of an
+     * older part, like the bottom of a boss that runs through its plate. As recorded in Onshape,
+     * their feature isn't the larger one's creator. An older part's face within a newer one's stays
+     * its own too.
      */
     const within = new Set<string>();
+    const ageOf = ({ body }: Entity) => state.entities.get(body)?.order ?? 0;
     if (replacement.boolean === "join") {
       const joined = new ShapeSet<Entity[]>(oc);
       for (const entity of old)
-        if (entity.type === "FACE") {
+        if (entity.type === "FACE" || entity.type === "EDGE") {
           const modified = historyFor(entity).modified(entity.shape);
           for (const shape of modified.length ? modified : [entity.shape])
             if (present.has(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
         }
-      for (const face of faces) {
-        const sources = (joined.get(face) ?? []).filter((source) => facesOn(face, source));
-        if (sources.length < 2 || !flatNormal(oc, face)) continue;
+      for (const shape of [...faces, ...edges]) {
+        const sources = (joined.get(shape) ?? []).filter((source) => facesOn(shape, source));
         for (const source of sources)
-          if (sources.some((other) => liesWithin(oc, source.shape, other.shape)))
+          if (
+            sources.some(
+              (other) => ageOf(other) < ageOf(source) && liesWithin(oc, source.shape, other.shape),
+            )
+          )
             within.add(source.id);
       }
     }
@@ -854,6 +889,10 @@ export function replaceBodies(
             cutters,
             [...from, ...cutters].some((source) => splitEntities.has(source.id)),
             createdBy,
+            replacement.boolean !== undefined &&
+              type === "EDGE" &&
+              goesOn.length === 1 &&
+              isLonger(oc, shape, goesOn[0]!.shape),
           ),
           construction: link?.from?.construction ?? false,
           sketch: link?.from?.sketch ?? null,
