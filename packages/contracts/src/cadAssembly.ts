@@ -1,0 +1,82 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeMicroversionId,
+  OnshapeVersionId,
+  OnshapeWorkspaceId,
+} from "./cadDocument.ts";
+
+/** One assembly in one workspace, as it was at one microversion. */
+const CadAssemblyRef = Schema.Struct({
+  documentId: OnshapeDocumentId,
+  workspaceId: OnshapeWorkspaceId,
+  elementId: OnshapeElementId,
+  microversionId: OnshapeMicroversionId,
+});
+
+/**
+ * A Part Studio that pieces get their shape from, as it is in the assembly. The same one at another
+ * version or in another configuration has other shapes, so it is another source.
+ */
+export const CadShapeSource = Schema.Struct({
+  documentId: OnshapeDocumentId,
+  elementId: OnshapeElementId,
+  microversionId: OnshapeMicroversionId,
+  /** Set for a linked part, such as a bought one: it is fixed there until somebody updates the link. */
+  versionId: Schema.NullOr(OnshapeVersionId),
+  /** As Onshape writes it, `default` for a Part Studio without any. */
+  configuration: Schema.String,
+});
+export type CadShapeSource = typeof CadShapeSource.Type;
+
+/**
+ * - `shown`, `hidden` and `suppressed` are as someone set them in Onshape, and also hold for what is in
+ *   a hidden group. What is in a suppressed group is not listed.
+ * - `lost`: its part is gone from the Part Studio. Onshape keeps the piece in its place, without a shape.
+ * - `unreadable`: Onshape does not say enough to draw it.
+ */
+export const CadPieceState = Schema.Literals([
+  "shown",
+  "hidden",
+  "suppressed",
+  "lost",
+  "unreadable",
+]);
+export type CadPieceState = typeof CadPieceState.Type;
+
+/** One copy of a part, or of a group of parts, which Onshape calls a subassembly. */
+export const CadAssemblyPiece = Schema.Struct({
+  /** Onshape's ids of the groups it is in and then its own. No two pieces have the same. */
+  path: Schema.Array(TrimmedNonEmptyString),
+  /** Such as `Spacer <2>`. */
+  name: Schema.String,
+  kind: Schema.Literals(["part", "group"]),
+  state: CadPieceState,
+  /** Whether it is hidden itself. Showing its group again does not show it. */
+  isHidden: Schema.Boolean,
+  /**
+   * Column-major 4x4, rotation and translation only, in meters, from the source's space to the
+   * assembly's. The groups it is in are part of it already. Null when Onshape gives no usable place.
+   */
+  transform: Schema.NullOr(
+    Schema.Array(Schema.Finite).check(Schema.isMinLength(16), Schema.isMaxLength(16)),
+  ),
+  /** Null for a group, and for a piece whose shape is not known. `source` counts into `sources`. */
+  shape: Schema.NullOr(Schema.Struct({ source: NonNegativeInt, partId: TrimmedNonEmptyString })),
+});
+export type CadAssemblyPiece = typeof CadAssemblyPiece.Type;
+
+/** What an assembly is made of and where everything is. Mates are not in it. */
+export const CadAssembly = Schema.Struct({
+  formatVersion: Schema.Literal(1),
+  name: Schema.String,
+  ref: CadAssemblyRef,
+  /** Each once, in the order in which the pieces first need them. */
+  sources: Schema.Array(CadShapeSource),
+  /** As Onshape lists them, each group followed by what is in it. */
+  pieces: Schema.Array(CadAssemblyPiece),
+});
+export type CadAssembly = typeof CadAssembly.Type;
