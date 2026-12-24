@@ -52,6 +52,8 @@ export interface FakeStudio {
   readonly name: string;
   /** Tabs of Variable Studios. */
   readonly uses: ReadonlyArray<string>;
+  /** What its feature says, which is a use of the first size when left out. */
+  readonly feature?: Readonly<Record<string, Schema.Json>>;
   readonly status?: (tables: Tables) => OnshapeFeatureStatus;
   readonly isRolledBack?: boolean;
   /** How it names what it uses, when that is not simply a tab of this document. */
@@ -511,10 +513,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
     const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
+    const rowsIn = (id: string): ReadonlyArray<FakeRow> => [
+      ...(inside.get(id) ?? []).flatMap(rowsIn),
+      ...(workspace.tables[id] ?? []),
+    ];
     const tablesIn = (tabs: ReadonlyArray<string>, more = {}) =>
       tabs.map((id) => ({
         variableStudioReference: { referenceElementId: id, referenceVersionId: "", ...more },
-        variables: [],
+        variables: rowsIn(id).map((row) => ({ ...row, value: "worked out" })),
       }));
     const own = { variableStudioReference: null, variables: [] };
     if (other !== undefined && isTableRead(call))
@@ -534,7 +540,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
     if (other !== undefined)
       return ok({
-        features: [{ featureId: "Theirs", featureType: "extrude", name: `${other.name} extrude` }],
+        features: [
+          {
+            featureId: "Theirs",
+            featureType: "extrude",
+            name: `${other.name} extrude`,
+            namespace: "",
+            parameters: [{ parameterId: "depth", expression: "#width / 2" }],
+            ...other.feature,
+          },
+        ],
         featureStates: { Theirs: { featureStatus: other.status?.(workspace.tables) ?? "OK" } },
         rollbackIndex: other.isRolledBack ? 0 : 1,
         isComplete: true,
