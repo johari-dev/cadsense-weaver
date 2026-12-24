@@ -76,7 +76,7 @@ export interface NamedOperations {
   readonly partly: boolean;
   /** Whether faces were edited by them or since, so that not all their edges are known. */
   readonly losesEdges: boolean;
-  /** Their builtins, with `opBoolean` told apart as `union` and `cut`. */
+  /** Their builtins, with `opBoolean` told apart as `union`, `cut` and `common`. */
   readonly builtins: readonly string[];
 }
 
@@ -616,8 +616,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     if (env.pick === undefined)
       // Outside a replay, the likeliest answer.
       return all((entity) => wanted(entity) && (its(entity) || maybe(entity)));
-    // An edge that ran on from another may be the other's alone.
-    const unsure = (entity: Entity) => maybe(entity) && (!its(entity) || entity.type === "EDGE");
+    const unsure = (entity: Entity) => (its(entity) ? entity.ranOn === true : maybe(entity));
     if (all((entity) => wanted(entity) && unsure(entity)).length)
       return env.unsupported(
         `Whether Onshape counts what ${name} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,

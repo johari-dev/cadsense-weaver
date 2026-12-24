@@ -72,6 +72,12 @@ export interface Entity {
    * one that was there.
    */
   readonly maybeCreatedBy?: readonly (readonly string[])[];
+  /**
+   * An edge that two parts' or cuts' edges ran on into. Onshape gives some of those to the older
+   * feature alone and some to the newer, as recorded for a widened pocket: the floor's edges to the
+   * older, those at the top to the newer. So whose it is isn't known, whatever `createdBy` says.
+   */
+  readonly ranOn?: true;
   readonly construction: boolean;
   readonly sketch: SketchOrigin | null;
   /** Extrude caps, for `qCapEntity`. */
@@ -596,24 +602,20 @@ export function replaceBodies(
     tools: readonly Entity[],
     wasSplit: boolean,
     createdBy: readonly string[],
-  ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy"> => {
+  ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy" | "ranOn"> => {
     const type = (sources[0] ?? tools[0])?.type;
-    // Of edges that ran on from each other Onshape gives some to the older feature and some to the
-    // newer, as recorded for a widened pocket: its floor's to the older, those at the top to the newer.
     const ranOn =
-      type === "EDGE" &&
-      (tools.length > 0
-        ? sources.length > 0
-        : replacement.boolean === "join" && sources.length > 1);
+      [...sources, ...tools].some((source) => source.ranOn) ||
+      (type === "EDGE" &&
+        (tools.length > 0
+          ? sources.length > 0
+          : replacement.boolean === "join" && sources.length > 1));
     const byBoolean = wasSplit && replacement.boolean !== undefined && type !== "BODY";
     const split = wasSplit && !byBoolean;
     const maybeCreatedBy = [
       ...[...sources, ...tools].flatMap((source) => source.maybeCreatedBy ?? []),
       ...tools.flatMap((tool) => [tool.createdBy, ...(tool.alsoCreatedBy ?? [])]),
       ...(sources.length && tools.length ? [replacement.createdBy] : []),
-      ...(ranOn
-        ? sources.flatMap((source) => [source.createdBy, ...(source.alsoCreatedBy ?? [])])
-        : []),
       ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
         ? [replacement.createdBy]
         : []),
@@ -635,6 +637,7 @@ export function replaceBodies(
     return {
       ...(unique.length ? { alsoCreatedBy: unique } : {}),
       ...(maybeCreatedBy.length ? { maybeCreatedBy } : {}),
+      ...(ranOn ? { ranOn } : {}),
     };
   };
 
@@ -677,6 +680,7 @@ export function replaceBodies(
      * its own too.
      */
     const within = new Set<string>();
+    const ageOf = ({ body }: Entity) => state.entities.get(body)?.order ?? 0;
     if (replacement.boolean === "join") {
       const joined = new ShapeSet<Entity[]>(oc);
       for (const entity of old)
@@ -690,8 +694,7 @@ export function replaceBodies(
         for (const source of sources)
           if (
             sources.some(
-              (other) =>
-                rank(other.body) < rank(source.body) && liesWithin(oc, source.shape, other.shape),
+              (other) => ageOf(other) < ageOf(source) && liesWithin(oc, source.shape, other.shape),
             )
           )
             within.add(source.id);
