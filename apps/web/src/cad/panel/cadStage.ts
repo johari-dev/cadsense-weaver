@@ -178,6 +178,7 @@ export const modelRevision = (
         : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}/${copy.shapeStoredAt}`;
     case "local":
     case "milestone":
+    case "assembly":
       return source.modelId;
     case "batch":
       return batch?.checkedBranch ?? source.batchId;

@@ -112,6 +112,8 @@ const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const modelId = TrimmedNonEmptyString;
 const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt, modelId });
 const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId, modelId });
+/** All the pieces of the thread's assembly that have a shape so far. It grows while they arrive. */
+const AssemblySource = Schema.TaggedStruct("assembly", { modelId });
 
 /**
  * Which of a thread's models: the local copy as last synced, what a batch rebuilt on its branch, or
@@ -124,6 +126,7 @@ export const CadModelSource = Schema.Union([
   BatchSource,
   LocalSource,
   MilestoneSource,
+  AssemblySource,
 ]);
 export type CadModelSource = typeof CadModelSource.Type;
 
@@ -146,6 +149,9 @@ export type CadOnshapeModelFile = typeof CadOnshapeModelFile.Type;
 /** Where to download a model file. The bytes never pass through the RPC socket. */
 export const CadModelFile = Schema.Union([
   CadOnshapeModelFile,
-  Schema.Struct({ ...fileFields, source: Schema.Union([LocalSource, MilestoneSource]) }),
+  Schema.Struct({
+    ...fileFields,
+    source: Schema.Union([LocalSource, MilestoneSource, AssemblySource]),
+  }),
 ]);
 export type CadModelFile = typeof CadModelFile.Type;

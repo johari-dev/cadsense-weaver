@@ -6,6 +6,18 @@ import type {
   CadPart,
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
+import * as Schema from "effect/Schema";
+
+/** For the model worker. `shapes` are the sources' model files by path, null for one that is not there. */
+export interface RobotRequest extends Pick<CadAssembly, "pieces"> {
+  readonly shapes: ReadonlyArray<string | null>;
+}
+/** `modelId` is the hash of the file, null when there is nothing to draw. `missing` are ids of pieces. */
+export const RobotAnswer = Schema.Struct({
+  modelId: Schema.NullOr(Schema.String),
+  missing: Schema.Array(Schema.String),
+});
+export type RobotAnswer = typeof RobotAnswer.Type;
 
 /** What each section of a model file holds, and how it lies there. See `cadModel.ts`. */
 const SECTIONS = {
