@@ -130,7 +130,7 @@ export const wordsOfPlace = (place: ReadonlyArray<number>) => {
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
-export const findPlaceable = (
+const findPlaceable = (
   wanted: string,
   { pieces, sources }: CadAssembly,
   bodies: Effect.Success<ReturnType<CadPlacedDrawing.CadPlacedDrawing["Service"]["placeable"]>>,

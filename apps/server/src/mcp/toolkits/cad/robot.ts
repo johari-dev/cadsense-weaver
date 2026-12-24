@@ -21,7 +21,6 @@ import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import { combined } from "../../../cad/assembly/writeRobotFile.ts";
-import { CAD_PLACING_ENABLED } from "../../../cad/enabled.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -441,7 +440,6 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
       }),
     ),
   });
-export const layer = layerWith({ canPlace: CAD_PLACING_ENABLED });
 
 export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
   cad_view_robot: McpToolAccess.reads(
