@@ -285,7 +285,8 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     if (as !== undefined) {
       const each = untag(map.getField("replayedEach")) === true;
       // A list in one pick has an order, but only helps where std reads several.
-      const fine = query.getField("savedPick") === true || (each && inOrder(env, query));
+      const fine =
+        query.getField("savedPick") === true || (each && inOrder({ ...env, pick }, query));
       // There std goes through all of a plane's parts, and could move along two of its corners.
       const things = wholes(env.state, found, !each);
       if (!fine && !alike(env.oc, things, as)) return env.unsupported(tooMany(pick, things));

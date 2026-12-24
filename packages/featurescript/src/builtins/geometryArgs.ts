@@ -106,10 +106,11 @@ export function resolveFirst(
   if (!first || others.length === 0 || !model.exact) return first;
   const ids = new Set([first, ...others].map(({ id }) => id));
   for (const pick of picksIn(query)) {
-    const found = evaluateQuery(env, pick.query).filter(({ id }) => ids.has(id));
+    const strict = { ...env, pick: pick.label, picked: undefined };
+    const found = evaluateQuery(strict, pick.query).filter(({ id }) => ids.has(id));
     const things = wholes(model.geometry, found);
     const as = pick.as ?? (plane ? "PLANE" : "ONE");
-    if (!alike(oc, things, as) && !inOrder(env, pick.query, pieces))
+    if (!alike(oc, things, as) && !inOrder(strict, pick.query, pieces))
       return call.unsupported(tooMany(pick.label, things));
   }
   return first;

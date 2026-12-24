@@ -737,10 +737,8 @@ export const EVALUATOR_BUILTINS = {
     // A saved pick names one edge, though it may be in several pieces here.
     const [pick, ...others] = picksIn(axis);
     const isOne = others.length === 0 && pick?.query.getField("savedPick") === true;
-    const axial = wholes(input.model.geometry, candidates).filter(
-      (one) => one.type !== "FACE" || !flatNormal(input.oc, one.shape),
-    );
-    if (axial.length > 1 && !isOne && !alike(input.oc, axial, "ONE"))
+    const things = wholes(input.model.geometry, candidates);
+    if (things.length > 1 && !isOne && !alike(input.oc, things, "ONE"))
       return input.model.exact
         ? call.unsupported("An axis is picked as several things, which Onshape refuses. Pick one.")
         : call.fail("CANNOT_RESOLVE_AXIS: axis resolves to several things.");

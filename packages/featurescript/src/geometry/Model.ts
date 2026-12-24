@@ -628,7 +628,7 @@ export function replaceBodies(
     const maybeCreatedBy = [
       ...[...sources, ...tools].flatMap((source) => source.maybeCreatedBy ?? []),
       ...tools.flatMap((tool) => [tool.createdBy, ...(tool.alsoCreatedBy ?? [])]),
-      ...(sources.length && tools.length ? [replacement.createdBy] : []),
+      ...((sources.length && tools.length) || grew ? [replacement.createdBy] : []),
       ...(byBoolean && !(replacement.boolean === "cut" && type === "FACE")
         ? [replacement.createdBy]
         : []),

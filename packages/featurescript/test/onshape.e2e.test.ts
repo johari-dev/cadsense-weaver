@@ -111,17 +111,36 @@ describe("what Onshape answered", () => {
     ];
     expect(goingOn(...below)).toBe("");
     for (const query of ["qCreatedBy", "qNonCapEntity"])
-      expect(
-        goingOn(
-          ...below,
-          feature("Round_1", "fillet", [
-            written("entities", `${query}(makeId("W_old_1"), EntityType.EDGE)`),
-            choice("blendControlType", "BlendControlType", "RADIUS"),
-            amount("radius", "0.2 mm"),
-          ]),
-        ),
-        query,
-      ).toMatch(/isn't known/);
+      for (const pocket of ["W_old_1", "W_new_1"])
+        expect(
+          goingOn(
+            ...below,
+            feature("Round_1", "fillet", [
+              written("entities", `${query}(makeId("${pocket}"), EntityType.EDGE)`),
+              choice("blendControlType", "BlendControlType", "RADIUS"),
+              amount("radius", "0.2 mm"),
+            ]),
+          ),
+          `${query} ${pocket}`,
+        ).toMatch(/isn't known/);
+    // Taken loosely, the pocket's floor is an end, and the block's own faces are what's taken away.
+    const nearest = `qClosestTo(qUnion([qGeometry(qNonCapEntity(makeId("A_pocket_1"), EntityType.FACE), GeometryType.PLANE), ${made("N_next_1")}]), vector(20, 10, 6) * millimeter)`;
+    expect(
+      goingOn(
+        feature("Shift_1", "transform", [
+          written("entities", 'qCreatedBy(makeId("N_next_1"), EntityType.BODY)'),
+          choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+          amount("distance", "100 mm"),
+          flag("oppositeDirectionEntity", false),
+          flag("oppositeDirection", false),
+          flag("makeCopy", false),
+          written(
+            "transformDirection",
+            `qSubtraction(${made("N_next_1")}, qOwnedByBody(qOwnerBody(${nearest}), EntityType.FACE))`,
+          ),
+        ]),
+      ),
+    ).toMatch(/finds 6 faces where one is needed/);
   });
 
   it("takes no axis from several things, however alike they are", () => {
@@ -132,6 +151,7 @@ describe("what Onshape answered", () => {
       'qCreatedBy(makeId("A_through_1"), EntityType.EDGE)',
       `qUnion([${lines.join(", ")}])`,
       `qUnion([${lines[0]}, qCreatedBy(makeId("A_through_1"), EntityType.FACE)])`,
+      'qUnion([qCapEntity(makeId("N_next_1"), CapType.END, EntityType.FACE), qCreatedBy(makeId("A_through_1"), EntityType.FACE)])',
     ])
       expect(() => ask(`return evAxis(context, { "axis" : ${query} });`)).toThrow(/several things/);
     expect(ask(`return evAxis(context, { "axis" : ${lines[0]} }).direction[0];`)).toBeCloseTo(1, 9);
