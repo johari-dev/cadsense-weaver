@@ -208,8 +208,11 @@ const SavedBatch = Schema.Struct({
           part: Schema.NullOr(CadPlaceablePart),
         }),
       ),
-      /** The assembly as the user knew it when they clicked Apply. */
+      /** Whether the user saw the draft's parts as the draft makes them. */
+      isWhole: Schema.Boolean,
+      /** The assembly as the user knew it when they clicked Apply, and the version it was from. */
       seen: Robot,
+      seenAt: OnshapeMicroversionId,
       /** As it was on the branch before anything was written to it, which is as main had it. */
       start: Schema.NullOr(Robot),
       /** They may be on this branch, whether Onshape answered or not. They never go on it again. */
@@ -1670,7 +1673,9 @@ const make = Effect.gen(function* () {
           const found = findBody(part, bodies, inOnshape, batch.featureIds);
           if ("reason" in found) return yield* stopped(found.reason, null, name);
           const own = { ...source, microversionId, versionId: null, configuration: "default" };
-          const { partId, isAsDrawn } = found;
+          const { partId } = found;
+          // In another size, or drawn without all of the changes.
+          const isAsDrawn = found.isAsDrawn && places?.isWhole === true;
           return { source: own, partId, place, isAsDrawn } satisfies Insert & {
             isAsDrawn: boolean;
           };
@@ -1688,7 +1693,12 @@ const make = Effect.gen(function* () {
             return yield* stopped("placed-part-gone", null, name);
         }
         const { source: from, partId } = part;
-        return { source: from, partId, place, isAsDrawn: true };
+        // The robot shows it as it was at the last sync, and this very send may change it.
+        const isChanged =
+          (elementId === source.elementId && batch.plan.operations.length > 0) ||
+          (batch.plan.variableChanges ?? []).length > 0;
+        const isAsDrawn = versionId !== null || !isChanged;
+        return { source: from, partId, place, isAsDrawn };
       }),
     );
   });
@@ -1760,12 +1770,17 @@ const make = Effect.gen(function* () {
       ({ change, pieceId }) => change === "added" && ids.includes(pieceId),
     );
     if (!isAllThere || !isOnlyThat) return yield* stopped("unexpected-result");
+    // The user has to see the robot as it is by now before they merge, also when only a part's shape changed.
+    if (places.seenAt !== batch.checkedAgainst)
+      yield* placedSends.refresh({ threadId: job.threadId, on });
     return {
       microversionId,
       placed: {
         count: inserts.length,
         others: countParts(before),
-        otherSize: places.parts.flatMap(({ name }, at) => (inserts[at]!.isAsDrawn ? [] : name)),
+        maybeDifferent: places.parts.flatMap(({ name }, at) =>
+          inserts[at]!.isAsDrawn ? [] : name,
+        ),
         changedSinceSync: changesBetween(places.seen, places.start),
         alsoChanged: changesBetween(places.start, before),
       },
@@ -2661,7 +2676,9 @@ const make = Effect.gen(function* () {
             places: {
               parts: taken.parts,
               bodies: taken.bodies,
+              isWhole: taken.isWhole,
               seen: taken.robot,
+              seenAt: taken.robotAt,
               start: null,
               isSending: false,
               inserted: {},

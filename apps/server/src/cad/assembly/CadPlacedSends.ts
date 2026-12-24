@@ -7,6 +7,7 @@ import {
   CadRequestError,
   type CadThreadInput,
   type OnshapeFeatureId,
+  type OnshapeMicroversionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,8 +43,12 @@ export class CadPlacedSends extends Context.Service<
       {
         readonly assembly: string;
         readonly robot: Pick<CadAssembly, "sources" | "pieces">;
+        /** The version of the document that `robot` is from. */
+        readonly robotAt: OnshapeMicroversionId;
         readonly parts: ReadonlyArray<CadPlacedPart>;
         readonly bodies: ReadonlyArray<DraftBody>;
+        /** As in `CadPlacedDrawing.inDraft`. */
+        readonly isWhole: boolean;
       },
       CadLocalError
     >;
@@ -59,6 +64,8 @@ export class CadPlacedSends extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** As in `CadPlacedParts`. */
     readonly rename: CadPlacedParts.CadPlacedParts["Service"]["rename"];
+    /** Reads the assembly again if it is still open, without waiting for it. */
+    readonly refresh: (input: OnRobot) => Effect.Effect<void>;
     /** As in `CadPlacedParts`, and reads the assembly again, which has them now. */
     readonly settle: CadPlacedParts.CadPlacedParts["Service"]["settle"];
   }
@@ -83,15 +90,16 @@ const make = Effect.gen(function* () {
     if (now.revision !== revision || !sameJson(now.on, on))
       return yield* new CadRequestError({ reason: "places-changed" });
     const { assembly } = yield* assemblies.read({ threadId });
-    const { parts, bodies } = yield* drawing.inDraft({
+    const { parts, bodies, isWhole } = yield* drawing.inDraft({
       threadId,
       parts: now.parts,
       draftRevision,
     });
     if (parts.length < now.parts.length)
       return yield* new CadRequestError({ reason: "placed-part-gone" });
-    const { name, sources, pieces } = assembly;
-    return { assembly: name, robot: { sources, pieces }, parts, bodies };
+    const { name, sources, pieces, ref } = assembly;
+    const robot = { sources, pieces };
+    return { assembly: name, robot, robotAt: ref.microversionId, parts, bodies, isWhole };
   });
 
   const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
@@ -114,19 +122,23 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const refresh: CadPlacedSends["Service"]["refresh"] = ({ threadId, on }) =>
+    assemblies.read({ threadId }).pipe(
+      Effect.flatMap(({ assembly }) =>
+        sameJson(placeOf(assembly), on) ? assemblies.sync({ threadId }) : Effect.void,
+      ),
+      // Then the user sees it as it was until they sync, and loses nothing.
+      Effect.catch((error) =>
+        Effect.logWarning("Did not sync the assembly for a send.", { error }),
+      ),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+
   const settle: CadPlacedSends["Service"]["settle"] = Effect.fn("CadPlacedSends.settle")(
     function* ({ threadId, on, sent }) {
       yield* placed.settle({ threadId, on, sent });
-      // Without it they are gone from the screen until the user syncs, but nothing is lost.
-      yield* assemblies.read({ threadId }).pipe(
-        Effect.flatMap(({ assembly }) =>
-          sameJson(placeOf(assembly), on) ? assemblies.sync({ threadId }) : Effect.void,
-        ),
-        Effect.catch((error) =>
-          Effect.logWarning("Did not sync the assembly after a merge.", { error }),
-        ),
-        Effect.forkIn(scope),
-      );
+      yield* refresh({ threadId, on });
     },
   );
 
@@ -135,6 +147,7 @@ const make = Effect.gen(function* () {
     areAsTaken,
     rename: placed.rename,
     bodiesIn,
+    refresh,
     settle,
   });
 });
