@@ -997,14 +997,12 @@ function distance(
     // At distance 0 both sides are the same equation: one branch.
     return nearest(
       (length === 0 ? [1] : [1, -1]).map((s) => ({
-        residuals: [
-          ...[m.start, m.end].map((p) =>
-            residual(
-              [p, ...lineParts(l)],
-              (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
-            ),
+        residuals: [m.start, m.end].map((p) =>
+          residual(
+            [p, ...lineParts(l)],
+            (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
           ),
-        ],
+        ),
         off: Math.abs(middle - s * length),
       })),
     );
