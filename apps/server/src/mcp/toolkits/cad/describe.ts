@@ -111,38 +111,45 @@ export const changeLines = ({
 };
 
 /** `name = expression` for every variable, taken from the draft and not from the last sync. */
-export const variableLines = (draft: CadDraft): ReadonlyArray<string> => [
-  ...draft.workingFeatures.flatMap((feature) => {
+export const variableLines = (draft: CadDraft): ReadonlyArray<string> => {
+  const own = draft.workingFeatures.flatMap((feature) => {
     if (feature.featureType !== "assignVariable") return [];
     const name = inputsOf(feature.parameters).get("name")?.value;
-    return typeof name === "string"
-      ? [`#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`]
-      : [];
-  }),
-  ...draft.variableStudios.flatMap((studio) => [
+    return typeof name === "string" ? [{ name, feature }] : [];
+  });
+  const shared = draft.variableStudios.flatMap((studio) => [
     `Variable Studio "${studio.name}" (${studio.elementId}), ${usersOf(studio)}. Its sizes, for set_variable:`,
     ...studio.variables.map(({ name, expression: before }) => {
       const change = draft.variableChanges.find(
         (one) => one.elementId === studio.elementId && one.name === name,
       );
-      return change === undefined
-        ? `#${name}: ${before} (in "${studio.name}")`
-        : `#${name}: ${change.expression} (in "${studio.name}", ${before} in Onshape)`;
+      const notes = [
+        `in "${studio.name}"`,
+        ...(change === undefined ? [] : [`${before} in Onshape`]),
+        ...(own.some((one) => one.name === name) ? ["but this part sets its own"] : []),
+      ];
+      return `#${name}: ${change?.expression ?? before} (${notes.join(", ")})`;
     }),
-  ]),
-  ...draft.variableTables
-    .filter((table) => {
-      const elementId = changeableStudioOf(table);
-      const isListed = draft.variableStudios.some((studio) => studio.elementId === elementId);
-      return table.variableStudioReference && !isListed;
-    })
-    .flatMap((table) =>
+  ]);
+  const fixed = draft.variableTables.filter((table) => {
+    const elementId = changeableStudioOf(table);
+    const isListed = draft.variableStudios.some((studio) => studio.elementId === elementId);
+    return table.variableStudioReference && !isListed;
+  });
+  return [
+    ...own.map(
+      ({ name, feature }) =>
+        `#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`,
+    ),
+    ...shared,
+    ...fixed.flatMap((table) =>
       table.variables.map(
         ({ name, expression }) =>
           `#${name}: ${expression} (from a Variable Studio, not editable here)`,
       ),
     ),
-];
+  ];
+};
 
 const PAGE_LENGTH = 16_000;
 const LISTS = ["parameters", "entities", "constraints", "subFeatures"] as const;

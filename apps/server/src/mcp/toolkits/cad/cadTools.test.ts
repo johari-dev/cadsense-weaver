@@ -487,7 +487,7 @@ const setSpan = (expression: string, more = {}) => ({
   ...more,
 });
 
-live("G2 G3 G8 sets a shared size and names who else it changes", () =>
+live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features, [sizes]);
     const { variables, revision } = yield* agent.call("cad_read");
@@ -495,7 +495,7 @@ live("G2 G3 G8 sets a shared size and names who else it changes", () =>
       `Variable Studio "Sizes" (${SIZES}), also used by Sample part. Its sizes, for set_variable:`,
       '#span: 80 mm (in "Sizes")',
       '#half: #span / 2 (in "Sizes")',
-      '#thk: 3 mm (in "Sizes")',
+      '#thk: 3 mm (in "Sizes", but this part sets its own)',
     ]);
     const thicker = update(ids.thickness, { parameterId: "lengthValue", expression: "14 mm" });
     const edited = yield* agent.call("cad_edit", {
@@ -513,7 +513,10 @@ live("G2 G3 G8 sets a shared size and names who else it changes", () =>
       '#span: 100 mm (in "Sizes", 80 mm in Onshape)',
     );
     // An edit of features alone leaves the values, and the old value again is no change.
-    yield* agent.call("cad_edit", { revision: edited.revision, edits: [remove(ids.drill)] });
+    yield* agent.call("cad_edit", {
+      revision: edited.revision,
+      edits: [{ action: "delete", featureId: ids.drill }],
+    });
     expect(agent.drafts.get(mine)?.variableChanges).toHaveLength(1);
     const back = yield* agent.call("cad_edit", {
       revision: edited.revision + 1,
