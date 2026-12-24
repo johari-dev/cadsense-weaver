@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   OnshapeDocumentId,
   OnshapeElementId,
@@ -8,6 +8,7 @@ import {
   OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "./cadDocument.ts";
+import { OnshapeError } from "./cadOnshape.ts";
 
 /** One assembly in one workspace, as it was at one microversion. */
 const CadAssemblyRef = Schema.Struct({
@@ -80,3 +81,44 @@ export const CadAssembly = Schema.Struct({
   pieces: Schema.Array(CadAssemblyPiece),
 });
 export type CadAssembly = typeof CadAssembly.Type;
+
+/**
+ * How far the shapes of one source are. `empty` has nothing to draw. `failed` could not be read or drawn,
+ * and is tried again when the assembly is synced.
+ */
+export const CadShapeState = Schema.Literals(["waiting", "ready", "empty", "failed"]);
+export type CadShapeState = typeof CadShapeState.Type;
+
+/** The assembly a thread has open. Small, because it changes with every shape that arrives. */
+export const CadAssemblyStatus = Schema.Struct({
+  /** The link it was opened with. */
+  url: Schema.String,
+  name: Schema.String,
+  ref: CadAssemblyRef,
+  /** Another one when the pieces are to be read again. */
+  revision: NonNegativeInt,
+  syncedAt: IsoDateTime,
+  /** Whether shapes are still being read. Without it, those that are `waiting` need a sync. */
+  isLoading: Schema.Boolean,
+  /** One for each of its sources, in the same order. */
+  shapes: Schema.Array(CadShapeState),
+  /**
+   * What can be drawn, null before the first shape. `modelId` changes with every new file. Of an older
+   * `revision` it is the robot from before a sync, which stays until every shape of the new one is here.
+   * `missing` are the ids of pieces at that revision whose part Onshape names and does not draw.
+   */
+  robot: Schema.NullOr(
+    Schema.Struct({
+      modelId: Schema.String,
+      revision: NonNegativeInt,
+      missing: Schema.Array(Schema.String),
+      /** No shape was still to come when it was put together. */
+      isWhole: Schema.Boolean,
+    }),
+  ),
+  /** The shapes there are could not be put together on this computer. `robot` is the last that could. */
+  isDrawingBroken: Schema.Boolean,
+  /** What ended the reading before it was done, such as Onshape's limit. */
+  stoppedBy: Schema.NullOr(OnshapeError),
+});
+export type CadAssemblyStatus = typeof CadAssemblyStatus.Type;

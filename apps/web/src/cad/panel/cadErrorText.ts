@@ -12,6 +12,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
   switch (reason) {
     case "not-a-part-studio":
       return resolve(msg("This link does not open an Onshape Part Studio."));
+    case "not-an-assembly":
+      return resolve(msg("This link does not open an Onshape assembly."));
+    case "no-assembly":
+      return resolve(msg("Open an assembly in this thread first."));
     case "no-local-copy":
       return resolve(msg("Open a Part Studio in this thread first."));
     case "not-in-onshape":

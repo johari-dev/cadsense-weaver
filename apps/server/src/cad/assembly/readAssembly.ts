@@ -5,6 +5,7 @@ import {
   type CadShapeSource,
   OnshapeDocumentId,
   OnshapeElementId,
+  CadRequestError,
   type OnshapeError,
   OnshapeMicroversionId,
   OnshapeUnavailableError,
@@ -71,7 +72,8 @@ const sourceOf = (reference: typeof Reference.Type): CadShapeSource => ({
   versionId: reference.documentVersion ?? null,
   configuration: reference.fullConfiguration || reference.configuration || "default",
 });
-const keyOf = (source: CadShapeSource) =>
+/** The same for two sources that have the same shapes. */
+export const keyOf = (source: CadShapeSource) =>
   [
     source.documentId,
     source.elementId,
@@ -177,12 +179,16 @@ export const readAssembly = Effect.fn("readAssembly")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
   readonly tab: Omit<CadPartStudioRef, "microversionId">;
   readonly accountId: OnshapeUserId;
-}): Effect.fn.Return<CadAssembly, OnshapeError> {
+}): Effect.fn.Return<CadAssembly, OnshapeError | CadRequestError> {
   const { bridge, accountId, tab } = input;
   const { documentId, workspaceId, elementId } = tab;
   const get = Effect.fnUntraced(function* (path: string) {
     const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
-    return status === 200 ? body : yield* new OnshapeUnavailableError({ maybeSent: true });
+    if (status === 200) return body;
+    // Missing, private and of another kind all mean that the link does not lead to an assembly.
+    if (status >= 400 && status < 500)
+      return yield* new CadRequestError({ reason: "not-an-assembly" });
+    return yield* new OnshapeUnavailableError({ maybeSent: true });
   });
   const notUnderstood = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape described an assembly in a way we do not understand.", {

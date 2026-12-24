@@ -64,6 +64,8 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
   reason: Schema.Literals([
     "not-a-part-studio",
+    "not-an-assembly",
+    "no-assembly",
     "no-local-copy",
     "not-in-onshape",
     "already-in-onshape",
@@ -92,6 +94,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     switch (this.reason) {
       case "not-a-part-studio":
         return "This link does not open an Onshape Part Studio.";
+      case "not-an-assembly":
+        return "This link does not open an Onshape assembly.";
+      case "no-assembly":
+        return "No assembly is open in this thread.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":
