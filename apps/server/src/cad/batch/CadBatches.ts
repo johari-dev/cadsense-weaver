@@ -1030,15 +1030,36 @@ const make = Effect.gen(function* () {
     });
     // An earlier attempt may have left it anywhere.
     // Only the answer to a move tells how many Onshape still allows, and not always.
-    let left = job.saved.movedRollbackBar ? yield* moveBar(bar).pipe(rejected("check")) : null;
+    let hasMoved = job.saved.movedRollbackBar;
+    let left = hasMoved ? yield* moveBar(bar).pipe(rejected("check")) : null;
     let isCounted = false;
-    /** The moves for the steps from `from` on. Null at first, and again when a step was left out. */
-    let plan: { readonly from: number; readonly moves: ReturnType<typeof planBar> } | null = null;
+    /** The moves for the steps that are left. Null at first, and again when a step was left out. */
+    let plan: ReadonlyMap<BatchStep, ReturnType<typeof planBar>[number]> | null = null;
     /** New features that are not there. What needs one of them is left out as well. */
     const missing = (job.saved.notApplied ?? []).flatMap(({ index }) => {
       const step = steps[index];
       return step?._tag === "add" ? [step.feature] : [];
     });
+
+    const featureIn = (step: BatchStep) =>
+      step._tag === "add" ? step.feature : step._tag === "update" ? step.to : undefined;
+    const planFrom = (index: number) => {
+      const absent = [...missing];
+      const rest = steps.slice(index).filter((step) => {
+        const feature = featureIn(step);
+        const isLeftOut = feature && findNeeded(feature, absent, working) !== undefined;
+        if (isLeftOut && step._tag === "add") absent.push(step.feature);
+        return !isLeftOut;
+      });
+      const moves = planBar({
+        order,
+        bar,
+        working,
+        steps: rest,
+        movesFirst: !hasMoved && !isCounted,
+      });
+      return new Map(rest.map((step, at) => [step, moves[at]!]));
+    };
 
     /** Onshape's answer, or null once the step is on record as one that is not on the branch. */
     const unlessRefused = <A>(
@@ -1070,8 +1091,7 @@ const make = Effect.gen(function* () {
       const { featureIds } = job.saved.batch;
       yield* job.progress(step.operationIndex);
       const sent = rejected("operation", step.operationIndex);
-      const feature =
-        step._tag === "add" ? step.feature : step._tag === "update" ? step.to : undefined;
+      const feature = featureIn(step);
       const needed = feature && findNeeded(feature, missing, working);
       if (needed !== undefined) {
         const reason = `Not sent, because it needs "${needed.name}".`;
@@ -1079,23 +1099,23 @@ const make = Effect.gen(function* () {
         continue;
       }
 
-      plan ??= {
-        from: index,
-        moves: planBar({ order, bar, working, steps: steps.slice(index) }),
-      };
-      const { before: stop, after } = plan.moves[index - plan.from]!;
+      plan ??= planFrom(index);
+      const { before: stop, after } = plan.get(step)!;
       let stopsAt = stop;
-      let movesToCome = countMoves(plan.moves);
       // Before the first write is the time to find out that the moves do not suffice. So the bar is moved
       // even to where it already is.
-      if (!isCounted && movesToCome > 0) {
-        if (left === null) {
+      const total = countMoves([...plan.values()]);
+      if (!isCounted && total > 0) {
+        let movesToCome = total;
+        if (!hasMoved) {
           left = yield* moveBar(stop ?? bar).pipe(sent);
+          hasMoved = true;
           if (stop !== null) movesToCome -= 1;
           stopsAt = null;
         }
         if (left !== null && left < movesToCome) {
-          const barMoves = { needed: movesToCome, left };
+          // As many as trying again takes, which first puts the bar back to the end.
+          const barMoves = { needed: total + 1, left };
           const failure = { _tag: "stopped", reason: "too-few-bar-moves", barMoves } as const;
           return yield* new BatchStopped({ failure });
         }
@@ -1291,13 +1311,9 @@ const make = Effect.gen(function* () {
         return [step._tag === "update" ? step.to.featureId : step.featureId];
       }),
     );
-    // Our own moves of the bar would hide that main's was not at the end.
-    const order = idsOf(baseFeatures);
-    const working = job.saved.workingFeatures;
-    const { steps } = planned;
-    const bar = planBar({ order, bar: order.length, working, steps });
     const isUnsure =
-      (job.saved.isRolledToEnd !== true && countMoves(bar) > 0) ||
+      // Features below main's bar cannot be edited, and our own moves would hide where it was.
+      job.saved.isRolledToEnd !== true ||
       baseFeatures.some((one) => touched.has(one.featureId) && restsOnIds(one)) ||
       planned.unreadable.length > 0 ||
       (planned.hasMissingPick && lacksIds(baseFeatures));

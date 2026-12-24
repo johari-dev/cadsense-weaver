@@ -196,7 +196,7 @@ export const CadBatchFailure = Schema.Union([
        */
       "too-few-bar-moves",
     ]),
-    /** For `too-few-bar-moves`: what the send still needs, and what Onshape allows. */
+    /** For `too-few-bar-moves`: how many trying again takes, and how many Onshape allows. */
     barMoves: Schema.optionalKey(Schema.Struct({ needed: NonNegativeInt, left: NonNegativeInt })),
     /**
      * For `unexpected-result` and `branch-changed`, unless only the rollback bar is off or the change is in
