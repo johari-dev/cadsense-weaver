@@ -1,4 +1,5 @@
 import {
+  CadAssemblyCheck,
   type CadApplyInput,
   CadBatch,
   CadBatchFailure,
@@ -56,6 +57,7 @@ import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
@@ -109,6 +111,8 @@ export class CadBatches extends Context.Service<
   }
 >()("t3/cad/batch/CadBatches") {}
 
+/** The user waits for it, and the merge is safe without. */
+const ASSEMBLIES_TIMEOUT = "15 seconds";
 /** Past this the user gets to merge without seeing the shape. */
 const SHAPE_TIMEOUT = Duration.minutes(2);
 
@@ -179,6 +183,7 @@ const SavedBatch = Schema.Struct({
       microversionId: OnshapeMicroversionId,
       features: Features,
       problems: Schema.Array(CadFeatureProblem),
+      assemblies: Schema.optionalKey(CadAssemblyCheck),
     }),
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
@@ -1276,10 +1281,26 @@ const make = Effect.gen(function* () {
       return { ...doubt, reason: `${doubt.reason} ${also}` };
     });
     const warnings = [...doubts, ...others.values()];
+    const { accountId, batch } = job.saved;
+    // Before the shape, because a refusal there can stop every later read.
+    const assemblies = yield* checkAssemblies({
+      bridge,
+      source: batch.plan.source,
+      accountId,
+      branchId,
+      microversionId,
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: ASSEMBLIES_TIMEOUT,
+        orElse: () => Effect.succeed({ lostParts: [], isComplete: false }),
+      }),
+    );
     yield* saveShape(job, branchId, microversionId);
+    const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
+    const found = { problems: warnings, ...(hasNews && { assemblies }) };
     yield* job.set({
-      ...withState(job.saved, { _tag: "ready-to-merge", problems: warnings }),
-      checked: { microversionId, features: now.features, problems: warnings },
+      ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
+      checked: { microversionId, features: now.features, ...found },
     });
   });
 
@@ -1589,7 +1610,12 @@ const make = Effect.gen(function* () {
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
+      const { problems = [], assemblies } = checked ?? {};
+      yield* job.setState({
+        _tag: "ready-to-merge",
+        problems,
+        ...(assemblies === undefined ? {} : { assemblies }),
+      });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
   });

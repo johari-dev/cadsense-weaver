@@ -212,6 +212,17 @@ const mergedFields = {
   unchecked: Schema.Boolean,
 };
 
+/** What a send does to the assemblies of the same document that use this Part Studio. */
+export const CadAssemblyCheck = Schema.Struct({
+  /** Parts that main's assemblies have and the branch's no longer do. Their copies stay there without one. */
+  lostParts: Schema.Array(
+    Schema.Struct({ assembly: Schema.String, part: Schema.String, copies: NonNegativeInt }),
+  ),
+  /** False when an assembly could not be read, so it may lose parts too. */
+  isComplete: Schema.Boolean,
+});
+export type CadAssemblyCheck = typeof CadAssemblyCheck.Type;
+
 export const CadBatchState = Schema.Union([
   /** Planned; Onshape has received nothing. */
   Schema.TaggedStruct("draft", {}),
@@ -223,7 +234,11 @@ export const CadBatchState = Schema.Union([
    * `problems` holds only warnings and features that were broken before. A warning can also be Weaver's
    * own: a reference it cannot judge, such as a change that Onshape may not have taken.
    */
-  Schema.TaggedStruct("ready-to-merge", { problems: Schema.Array(CadFeatureProblem) }),
+  Schema.TaggedStruct("ready-to-merge", {
+    problems: Schema.Array(CadFeatureProblem),
+    /** Absent when there is nothing to say, and in a batch of an older version. */
+    assemblies: Schema.optionalKey(CadAssemblyCheck),
+  }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),
   /** Main has the changes, and its features have not been read back yet. */
