@@ -93,7 +93,7 @@ export interface CadCrossing {
   readonly enters: boolean;
 }
 
-/** Which parts to look at, by id. The others fade, but still hide what is behind them. */
+/** Which parts to look at, by id. The others fade, but solid ones still hide what is behind them. */
 export interface CadFocus {
   /** Drawn as usual. */
   readonly clear: ReadonlyArray<string>;

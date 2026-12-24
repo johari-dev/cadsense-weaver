@@ -26,11 +26,11 @@ import {
   zoom,
 } from "./cadCamera";
 import {
+  boxAround,
   describeCorners,
   faceOutline,
   featureBounds,
   findEntities,
-  middle,
   partCorners,
   partCrossings,
   pickModel,
@@ -243,12 +243,8 @@ function fitted(
   direction: Pick<CadCamera, "azimuth" | "elevation">,
   explode: number,
 ) {
-  return fitCamera(
-    direction,
-    middle(model.geometry.header.bounds),
-    partCorners(model.geometry, explode),
-    aspect(),
-  );
+  const corners = [...partCorners(model.geometry, explode)];
+  return fitCamera(direction, boxAround(corners).center, corners, aspect());
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -637,9 +633,11 @@ function receive(message: CadViewerMessage) {
         }
       }
       lastWheel = now;
-      const { diagonal } = shown.model.geometry;
+      const { diagonal, header } = shown.model.geometry;
+      const { min, max } = header.bounds;
       const distance = Math.min(
-        diagonal * 20,
+        // Parts at other places can reach much farther than the file's.
+        Math.max(diagonal, Math.hypot(...add(max, min, -1))) * 20,
         Math.max(diagonal * 1e-3, from.distance * Math.exp(message.delta * 0.0015)),
       );
       const [x, y] = message.at;

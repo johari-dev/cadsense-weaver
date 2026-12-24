@@ -1359,6 +1359,7 @@ it("fades parts that are not in focus, which still hide what is behind them", as
     ),
   );
   await userEvent.unhover(viewer.canvas);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
   viewer.select([]);
   await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
   viewer.select(["near"]);
@@ -1495,6 +1496,13 @@ it("fits and picks the model where its parts are now, also after a capture while
   await until(() => expect(viewer.model()?.min[1]).toBeCloseTo(0.095, 6));
   viewer.setView("fit");
   await until(() => expect(viewer.camera()!.target[1]).toBeCloseTo(0.1, 6));
+  // Exploded, a part is farther from the middle of the file, and that is where the camera turns around it.
+  viewer.setExplode(1);
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeGreaterThan(0.17));
+  const apart = viewer.project([0, 0.1, 0], "near")!;
+  expect(Math.hypot(apart.x - 200, apart.y - 150)).toBeLessThan(10);
+  viewer.setExplode(0);
   // What nobody has does not count, not even for how large the model is.
   viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
   await until(() => expect(viewer.model()).toEqual(model));
@@ -1515,6 +1523,20 @@ it("fits and picks the model where its parts are now, also after a capture while
   ]);
   expect(await viewer.pickInside(around(140))).toEqual([]);
   expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
+});
+
+it("can still zoom out once a part is far from where the file has it", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  viewer.setPlaces(new Map([["beside", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]]]));
+  viewer.setView("front");
+  viewer.setView("fit");
+  // Two meters of model in a picture a third wider than it is tall.
+  const fits = 2 / (400 / 300) / (2 * Math.tan((12 * Math.PI) / 180));
+  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(fits));
+  const { distance } = viewer.camera()!;
+  viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
+  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(distance * 1.1));
 });
 
 it("forgets a measurement of a part that moves, and no other", async () => {
