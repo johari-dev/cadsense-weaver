@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -320,8 +321,7 @@ const syncedOf = (of: CadModelBase | null) =>
   ({ _tag: "synced", base: of }) satisfies CadModelSource;
 const synced: CadModelSource = syncedOf(base);
 
-const layerTest = CadModels.layer.pipe(
-  Layer.provideMerge(AssetSigner.layer),
+const layerServices = AssetSigner.layer.pipe(
   Layer.provideMerge(WorkspacePreviewRevisions.layer),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -332,6 +332,39 @@ const layerTest = CadModels.layer.pipe(
   Layer.provideMerge(NodeCrypto.layer),
   Layer.provideMerge(NodeServices.layer),
 );
+const layerTest = CadModels.layer.pipe(Layer.provideMerge(layerServices));
+
+/** The models, where the first save that writes a file called `name` waits there until `release`. */
+const holdFirst = Effect.fnUntraced(function* (name: string) {
+  const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+  const holdIt = (filePath: string) =>
+    filePath.endsWith(name)
+      ? Deferred.succeed(reached, undefined).pipe(
+          Effect.flatMap((isFirst) => (isFirst ? Deferred.await(released) : Effect.void)),
+        )
+      : Effect.void;
+  const layerHeldFiles = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fs) =>
+      FileSystem.FileSystem.of({
+        ...fs,
+        writeFile: (filePath, ...rest) =>
+          holdIt(filePath).pipe(Effect.andThen(fs.writeFile(filePath, ...rest))),
+        writeFileString: (filePath, ...rest) =>
+          holdIt(filePath).pipe(Effect.andThen(fs.writeFileString(filePath, ...rest))),
+      }),
+    ),
+  );
+  return {
+    layer: CadModels.layer.pipe(
+      Layer.provide(layerHeldFiles),
+      Layer.provideMerge(layerServices),
+      Layer.fresh,
+    ),
+    reached: Deferred.await(reached),
+    release: Deferred.succeed(released, undefined),
+  };
+});
 
 /** Downloads through the app's own asset route. */
 const download = Effect.fn("test.download")(function* (relativeUrl: string, init?: RequestInit) {
@@ -963,6 +996,106 @@ it.layer(layerTest)("CadModels", (it) => {
       yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
       expect(yield* modelFiles).not.toContain(rail);
       expect(yield* shapes.keepShape({ threadId, modelId: rail })).toBe(false);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("S9 a slow save keeps the shapes that were asked for since", () =>
+    Effect.gen(function* () {
+      const held = yield* holdFirst("robot.json");
+      yield* Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const threadId = thread("robot");
+        yield* TestClock.setTime(yield* realNow);
+        const pieces = [pieceOf("Rail", 0, "RAIL", 0), pieceOf("Motor", 1, "MOTOR", 2)];
+        const rail = yield* saveShape("robot", "RAIL");
+        const motor = yield* saveShape("someone", "MOTOR");
+        const slow = yield* shapes
+          .saveAssembly({ threadId, pieces, shapes: [rail, null] })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* held.reached;
+        expect(yield* shapes.keepShape({ threadId, modelId: motor })).toBe(true);
+        yield* shapes.dropAssembly({ threadId: thread("someone") });
+        yield* held.release;
+        const early = yield* Fiber.join(slow);
+        expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(early.modelId);
+        yield* age;
+        yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+        expect(yield* modelFiles).toContain(motor);
+
+        // Nor does it stay for ever once a robot is saved that does without it.
+        yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] });
+        yield* age;
+        yield* save("someone", synthetic([{ ...plate, id: "LAST" }]));
+        expect(yield* modelFiles).not.toContain(motor);
+      }).pipe(Effect.provide(held.layer));
+    }),
+  );
+
+  it.effect("S7 an older robot does not replace a newer one", () =>
+    Effect.gen(function* () {
+      const held = yield* holdFirst("robot.json");
+      yield* Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const threadId = thread("robot");
+        const pieces = [pieceOf("Rail", 0, "RAIL", 0), pieceOf("Motor", 1, "MOTOR", 2)];
+        const rail = yield* saveShape("robot", "RAIL");
+        const motor = yield* saveShape("robot", "MOTOR");
+        const slow = yield* shapes
+          .saveAssembly({ threadId, pieces, shapes: [rail, null] })
+          .pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
+        yield* held.reached;
+        const whole = yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail, motor] });
+        yield* held.release;
+        expect(yield* Fiber.join(slow)).toBe("no-model");
+        expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(whole.modelId);
+      }).pipe(Effect.provide(held.layer));
+    }),
+  );
+
+  it.effect.each(["robot.json", "faces.glb"])("S8 %s: a dropped assembly stays dropped", (name) =>
+    Effect.gen(function* () {
+      const held = yield* holdFirst(name);
+      yield* Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const threadId = thread("robot");
+        yield* TestClock.setTime(yield* realNow);
+        const pieces = [pieceOf("Rail", 0, "RAIL", 0)];
+        const slow = yield* (
+          name === "faces.glb"
+            ? saveShape("robot", "RAIL")
+            : saveShape("robot", "RAIL").pipe(
+                Effect.flatMap((rail) => shapes.saveAssembly({ threadId, pieces, shapes: [rail] })),
+              )
+        ).pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
+        yield* held.reached;
+        yield* shapes.dropAssembly({ threadId });
+        yield* held.release;
+        expect(yield* Fiber.join(slow)).toBe("no-model");
+        expect(yield* reasonOf(shapes.readAssembly({ threadId }))).toBe("no-model");
+        yield* age;
+        const last = yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+        expect(yield* modelFiles).toEqual([last.modelId]);
+
+        // The chat can open one again.
+        const rail = yield* saveShape("robot", "RAIL");
+        yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail] });
+        yield* shapes.readAssembly({ threadId });
+      }).pipe(Effect.provide(held.layer));
+    }),
+  );
+
+  it.effect("S10 saving a shape makes room when the models take too much", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      yield* saveShape("robot", "RAIL");
+      const unused = "f".repeat(64);
+      yield* fs.writeFileString(`${stateDir}/cad-models/${unused}.cadm`, "");
+      yield* fs.truncate(`${stateDir}/cad-models/${unused}.cadm`, 2 * 1024 ** 3);
+      const motor = yield* saveShape("robot", "MOTOR");
+      const left = yield* modelFiles;
+      expect(left).toContain(motor);
+      expect(left).not.toContain(unused);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
