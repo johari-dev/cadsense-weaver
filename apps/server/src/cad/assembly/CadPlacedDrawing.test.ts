@@ -133,8 +133,13 @@ const makeWorld = Effect.gen(function* () {
   const placed = Context.get(services, CadPlacedParts.CadPlacedParts);
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
-  /** Holds a drawing that looks for a shape, while it is set. */
-  const gate = { before: (): Effect.Effect<void> => Effect.void };
+  const rebuilds = Context.get(services, CadLocalRebuilds.CadLocalRebuilds);
+  const gate = {
+    /** Holds a drawing that looks for a shape, while it is set. */
+    before: (): Effect.Effect<void> => Effect.void,
+    /** What a rebuild of the draft gives instead, while it is set. */
+    rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
+  };
   yield* assemblies.open({
     threadId,
     url: `https://cad.onshape.com/documents/${DOCUMENT}/w/${WORKSPACE}/e/${ROBOT}`,
@@ -158,11 +163,15 @@ const makeWorld = Effect.gen(function* () {
     /** Starts the service. A second time is as after a restart. */
     start: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
-      Effect.provide(services),
       Effect.provideService(CadAssemblies.CadAssemblies, {
         ...assemblies,
         shapeOf: (input) => Effect.andThen(Effect.suspend(gate.before), assemblies.shapeOf(input)),
       }),
+      Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
+        ...rebuilds,
+        rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
+      }),
+      Effect.provide(services),
     ),
     gate,
     place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
@@ -306,15 +315,14 @@ live("S9 a draft without a body has none, whatever Onshape had at the last sync"
       faceFeatureIds: new Map(ofOld.map((face) => [face, [BASE]])),
     });
     const drawing = yield* world.start;
+    const built = { draftRevision: 3, features: [], stop: null, leftOut: [], modelId: null };
+    const at = { featureId: BASE, message: "Not here." };
+    // This computer cannot build it, so Onshape's last shape is the best there is.
+    world.gate.rebuilt = Effect.succeed({ ...built, stop: { reason: "unsupported", ...at } });
     yield* drawing.draw({ threadId });
     expect(has(placedId)(yield* world.robotWhen(() => true))).toBe(true);
-    yield* world.editAsUser(
-      threadId,
-      bracket.map((feature) => ({
-        _tag: "update-feature",
-        feature: { ...feature, suppressed: true },
-      })),
-    );
+    // It can, and with everything suppressed there is no body.
+    world.gate.rebuilt = Effect.succeed(built);
     yield* drawing.draw({ threadId });
     expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
   }),

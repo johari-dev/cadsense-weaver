@@ -136,6 +136,8 @@ const make = Effect.gen(function* () {
       changes.pipe(
         Stream.tapError((error) => Effect.logWarning("Could not follow placed parts.", { error })),
         Stream.retry(Schedule.spaced("5 seconds")),
+        // It tries for as long as somebody looks.
+        Stream.orDie,
       );
     const placing = again(placed.status({ threadId }));
     /** Rebuilds the draft only while one of its parts is placed. */
