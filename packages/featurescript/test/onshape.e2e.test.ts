@@ -141,6 +141,21 @@ describe("what Onshape answered", () => {
         ]),
       ),
     ).toMatch(/finds 6 faces where one is needed/);
+    // Two planes for one sketch, one of them the pocket's floor.
+    const floor =
+      'qGeometry(qNonCapEntity(makeId("A_pocket_1"), EntityType.FACE), GeometryType.PLANE)';
+    const right = 'qCreatedBy(makeId("Right"), EntityType.FACE)';
+    const on = (...planes: string[]) =>
+      goingOn(
+        feature("On_1", "newSketch", [written("sketchPlane", ...planes)], {
+          btType: "BTMSketch-151",
+          entities: [circle("dot", [60, 10], 1)],
+          constraints: [],
+        }),
+      );
+    expect(on(floor)).toBe("");
+    expect(on(floor, right)).toMatch(/its 2 picks find 2 faces where one is needed/);
+    expect(on(right, floor)).toMatch(/its 2 picks find 2 faces where one is needed/);
   });
 
   it("takes no axis from several things, however alike they are", () => {

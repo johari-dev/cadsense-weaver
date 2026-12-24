@@ -301,7 +301,9 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
       env,
       map.set("replayedInput", undefined).set("replayedAs", undefined),
     );
-    const picks = picksIn(map).filter(({ query }) => evaluateQuery(env, query).length);
+    const picks = picksIn(map).filter(
+      ({ label, query }) => evaluateQuery(asPick(env, label), query).length,
+    );
     const things = wholes(env.state, found);
     if (picks.length > 1 && !alike(env.oc, things, untag(map.getField("replayedAs"))))
       return env.unsupported(
@@ -352,6 +354,16 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   }
   return found;
 }
+
+/**
+ * For reading a pick again, without its label: as strictly as the first time, but without telling
+ * what it finds. Read loosely, it could find something else.
+ */
+export const asPick = (env: QueryEnv, label: string): QueryEnv => ({
+  ...env,
+  pick: label,
+  picked: undefined,
+});
 
 /** One of a feature's picks, somewhere in a query a builtin gets (see `QueryEnv.pick`). */
 export interface PickIn {
