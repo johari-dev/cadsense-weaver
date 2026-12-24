@@ -3514,7 +3514,7 @@ scenario(
 );
 
 for (const [count, nth, moves] of [
-  [10, 9, 22],
+  [10, 9, 13],
   [40, 31, 43],
 ] as const) {
   scenario(
@@ -3557,7 +3557,7 @@ scenario(
       yield* world.settled;
       onshape.allowBarMoves(5);
       yield* world.apply;
-      assert.include(describeState((yield* world.settled).state), "limited");
+      assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
       onshape.allowBarMoves(90);
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
@@ -4095,8 +4095,8 @@ scenario("M10 main's rollback bar is not at the end", (world) =>
 const barMoves = ({ onshape }: World) => onshape.calls.filter(isBarMove).length;
 
 for (const [title, change, moves] of [
-  ["20 places the way that is known to work", addBetween(20), 40],
-  ["21 places in one pass", addBetween(21), 22],
+  ["one place with two moves", addBetween(1), 2],
+  ["20 places in one pass", addBetween(20), 21],
   ["80 places in one pass, the last one at the end", addBetween(80), 80],
   [
     "one block of 60 with two moves",
@@ -4158,14 +4158,19 @@ for (const [left, isSent] of [
         assert.deepEqual(state, {
           _tag: "failed",
           failure: {
-            _tag: "onshape",
-            error: new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 3600 }),
-            during: "applying",
+            _tag: "stopped",
+            reason: "too-few-bar-moves",
+            // One of the 61 was made to find out.
+            barMoves: { needed: 60, left: 59 },
           },
         });
         const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
         assert.deepEqual(changes, [], "sent something for nothing");
         assert.strictEqual(barMoves(world), 1);
+        // Finding out again costs one more.
+        yield* world.apply;
+        assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
+        assert.strictEqual(barMoves(world), 2);
         // Later, when Onshape allows more again.
         onshape.allowBarMoves(90);
         assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
@@ -4219,7 +4224,7 @@ scenario(
       onshape.allowBarMoves(20);
       yield* world.apply;
       const { state } = yield* world.settled;
-      assert.include(describeState(state), "limited");
+      assert.include(describeState(state), "too-few-bar-moves");
       const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
       assert.deepEqual(changes, [], "sent something for nothing");
       assert.strictEqual(barMoves(world), 1);

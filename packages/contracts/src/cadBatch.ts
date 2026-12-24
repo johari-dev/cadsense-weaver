@@ -190,7 +190,14 @@ export const CadBatchFailure = Schema.Union([
       "pick-missing",
       /** A version of Weaver for another version of Onshape's API began this, and only it could go on. */
       "other-app",
+      /**
+       * New features between others need moves of the rollback bar, and Onshape allows too few for now. Found
+       * before any of them is sent. Applying the same draft again counts them anew.
+       */
+      "too-few-bar-moves",
     ]),
+    /** For `too-few-bar-moves`: what the send still needs, and what Onshape allows. */
+    barMoves: Schema.optionalKey(Schema.Struct({ needed: NonNegativeInt, left: NonNegativeInt })),
     /**
      * For `unexpected-result` and `branch-changed`, unless only the rollback bar is off or the change is in
      * another tab.

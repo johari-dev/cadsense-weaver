@@ -387,16 +387,15 @@ interface BarMoves {
 }
 
 /**
- * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature goes in at the
- * bar. `there-and-back` returns to the end after each one, which is two moves. `one-pass` only moves
- * down the list: neighbors share a move, and an edit waits until the bar is below its feature.
+ * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature
+ * goes in at the bar, which moves down the list once, because Onshape allows about 100 moves at a time.
+ * Neighbors share a move, and an edit waits until the bar is below its feature.
  */
 export const planBar = (input: {
   readonly order: ReadonlyArray<OnshapeFeatureId>;
   readonly bar: number;
   readonly working: ReadonlyArray<OnshapeFeature>;
   readonly steps: ReadonlyArray<BatchStep>;
-  readonly way: "there-and-back" | "one-pass";
 }): ReadonlyArray<BarMoves> => {
   const { working, steps } = input;
   let current = input.order;
@@ -417,7 +416,7 @@ export const planBar = (input: {
       const edited = current.indexOf(step.to.featureId);
       const stop = nextStop(index);
       // Someone may have moved features in main, so the next place can also be above the edit.
-      if (edited >= bar || (input.way === "one-pass" && index === 0)) {
+      if (edited >= bar || index === 0) {
         wanted = stop > edited ? stop : current.length;
       }
     }
@@ -431,10 +430,8 @@ export const planBar = (input: {
       current = current.filter((id) => id !== step.featureId);
       bar = current.length;
     }
-    const returns = input.way === "there-and-back" || index === steps.length - 1;
-    const after = returns && bar !== current.length ? current.length : null;
-    if (after !== null) bar = after;
-    return { before, after };
+    const isLast = index === steps.length - 1;
+    return { before, after: isLast && bar !== current.length ? current.length : null };
   });
 };
 

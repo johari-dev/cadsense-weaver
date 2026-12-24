@@ -2536,6 +2536,7 @@
   "9a8257288a0492f3": "Onshape omitió parte de su respuesta",
   "e9a79dddb8b1c0b2": "Una selección ya no apunta a nada",
   "a92649f460e029d7": "Otra versión de Weaver empezó esto",
+  "515c1bbe319fb5f3": "Demasiadas operaciones nuevas entre otras a la vez",
   "7683681c6a90a6d1": "Los cambios no funcionan en Onshape",
   "1ff880aa9a0aabc3": [["name"], " no funciona en Onshape"],
   "5140c4d22efd080d": [["count"], " operaciones no funcionan en Onshape"],
@@ -2616,6 +2617,13 @@
   "c48605b120b24f1f": "¿Fusionar en tu espacio de trabajo principal?",
   "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
   "351e448945b7d9a3": "Eliminar rama temporal",
+  "2991857777d30ac2": [
+    "Para añadir operaciones entre otras, hay que mover la barra de retroceso de Onshape ",
+    ["needed"],
+    " veces más, y Onshape permite ",
+    ["left"],
+    " por ahora."
+  ],
   "01221f0f8bc33c79": "Volver al borrador",
   "0711163e540a8ace": [
     "Estas operaciones no funcionan en Onshape tras los cambios del borrador: ",
@@ -4138,6 +4146,7 @@
   "299449490d352e88": "Weaver no pudo leer a qué se refieren algunas selecciones. Esto pasa de vez en cuando.",
   "9151bed6f7e799cf": "Una operación que cambiaste usa una cara o arista que Onshape no encuentra. Vuelve a tu borrador y selecciónala de nuevo.",
   "52c3161d5c9dd7b2": "Esta versión no puede continuarlo. Vuelve a tu borrador y aplica los cambios de nuevo.",
+  "ef73e1929e61a47a": "Inténtalo más tarde. Si sigue sin caber, envía menos operaciones nuevas entre otras a la vez.",
   "48690f9a3cc87e66": "Corrige estos primero. Lo que falló por su causa quizá vuelva a funcionar.",
   "d31e8bf6d3330003": [
     "Onshape no dio ningún motivo (código ",
