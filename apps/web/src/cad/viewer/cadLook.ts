@@ -38,6 +38,15 @@ export interface CadLook {
   readonly section: { readonly color: string; readonly mix: number };
   readonly hover: CadHighlight;
   readonly selection: CadHighlight;
+  /** While some parts are in focus. */
+  readonly focus: {
+    /** How much of the other parts and of their lines still covers what is behind the canvas. */
+    readonly faded: number;
+    readonly fadedEdges: number;
+    /** Of a part that is faded and hovered. */
+    readonly fadedHover: number;
+    readonly marked: { readonly color: string; readonly mix: number };
+  };
   /** The casing keeps the line visible on light parts and in a light theme. */
   readonly measure: { readonly color: string; readonly width: number; readonly casing: string };
   /** What an edit would cut away or add. Lengths are in CSS pixels. */
@@ -110,6 +119,12 @@ export const CAD_LOOK: CadLook = {
   section: { color: "#4c7dff", mix: 0.3 },
   hover: { color: "#7d9fff", mix: 0.35, edgeColor: "#9db8ff", edgeWidth: 2 },
   selection: { color: "#4c7dff", mix: 0.9, edgeColor: "#9db8ff", edgeWidth: 3 },
+  focus: {
+    faded: 0.35,
+    fadedEdges: 0.6,
+    fadedHover: 0.6,
+    marked: { color: "#f08a24", mix: 0.85 },
+  },
   measure: { color: "#ffffff", width: 1.5, casing: "#05070a" },
   hint: {
     cut: { color: "#e5484d", inSight: 0.6, hidden: 0.2, dash: 7 },

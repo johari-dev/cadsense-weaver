@@ -2,7 +2,9 @@ import {
   CadViewerError,
   isCadViewerError,
   type CadCamera,
+  type CadFocus,
   type CadPickMode,
+  type CadPlaces,
   type CadSection,
 } from "./cadViewerTypes";
 import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
@@ -24,6 +26,7 @@ import {
   zoom,
 } from "./cadCamera";
 import {
+  boxAround,
   describeCorners,
   faceOutline,
   featureBounds,
@@ -32,12 +35,15 @@ import {
   partCrossings,
   pickModel,
   readCadModel,
+  withPlaces,
+  type CadGeometry,
   type CadHit,
 } from "./cadGeometry";
 import { measure } from "./cadMeasure";
 import {
   createCadRenderer,
   finish,
+  LOOKS,
   NO_HIGHLIGHTS,
   type CadGpuModel,
   type CadScene,
@@ -67,7 +73,10 @@ let pickMode: CadPickMode = "geometry";
 
 interface Shown extends CadScene {
   readonly modelId: string;
+  /** With its parts at `places`. */
   readonly model: CadGpuModel;
+  readonly places: CadPlaces | null;
+  readonly focus: CadFocus | null;
   readonly measuring: boolean;
   /** Up to two picks being measured. */
   readonly measured: ReadonlyArray<CadHit>;
@@ -78,7 +87,8 @@ let shown: Shown | null = null;
 let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas:
-  | (Omit<CadScene, "highlights"> & { readonly model: CadGpuModel; readonly size: typeof size })
+  | (Omit<CadScene, "highlights"> &
+      Pick<Shown, "modelId" | "model"> & { readonly size: typeof size })
   | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
@@ -171,32 +181,35 @@ function onFrame(now: number) {
     }
     if (showing) showing.drawn = true;
     replaced = null;
-    const { model, camera, explode, section } = shown;
-    const newModel = onCanvas?.model !== model;
-    const news =
-      newModel ||
-      onCanvas?.camera !== camera ||
-      onCanvas.explode !== explode ||
-      onCanvas.size !== size;
-    onCanvas = { model, camera, explode, section, size };
-    if (news) {
-      const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-      const { header, explodeOffsets } = model.geometry;
-      const described = newModel
-        ? {
-            ...header.bounds,
-            hasUnknownBodies: header.parts.some(({ isSolid }) => isSolid === undefined),
-            partOffsets: new Map(
-              header.parts.map(({ partId }, index) => [partId, explodeOffsets[index]!]),
-            ),
-          }
-        : null;
-      post({ type: "drawn", camera, explode, width, height, model: described });
-    }
+    reportPicture(shown);
   }
   if (settled) post({ type: "settled" });
   movedAt = now;
   if (moving() || nextView || showing?.drawn) requestFrame(false);
+}
+
+/** To be called with what was just drawn, because it decides what the canvas is asked about. */
+function reportPicture({ modelId, model, camera, explode, section }: Shown) {
+  const newModel = onCanvas?.model !== model;
+  const news =
+    newModel ||
+    onCanvas?.camera !== camera ||
+    onCanvas.explode !== explode ||
+    onCanvas.size !== size;
+  onCanvas = { modelId, model, camera, explode, section, size };
+  if (!news) return;
+  const [width, height] = [size.width / size.ratio, size.height / size.ratio];
+  const { header, explodeOffsets } = model.geometry;
+  const described = newModel
+    ? {
+        ...header.bounds,
+        hasUnknownBodies: header.parts.some(({ isSolid }) => isSolid === undefined),
+        partOffsets: new Map(
+          header.parts.map(({ partId }, index) => [partId, explodeOffsets[index]!]),
+        ),
+      }
+    : null;
+  post({ type: "drawn", camera, explode, width, height, model: described });
 }
 
 /** Goes back to what `show` replaced, because what it asked for will never be drawn. */
@@ -230,12 +243,8 @@ function fitted(
   direction: Pick<CadCamera, "azimuth" | "elevation">,
   explode: number,
 ) {
-  return fitCamera(
-    direction,
-    model.geometry.center,
-    partCorners(model.geometry, explode),
-    aspect(),
-  );
+  const corners = [...partCorners(model.geometry, explode)];
+  return fitCamera(direction, boxAround(corners).center, corners, aspect());
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -308,6 +317,20 @@ function inward({ normal, offset }: CadSection, { geometry }: CadGpuModel): CadS
   return { normal, offset: offset - reach * 1e-6 };
 }
 
+/** A loaded model with its parts at `places`. The one from `last` or the loaded one if they are there. */
+function placed(file: CadGpuModel, places: CadPlaces | null, last = file): CadGpuModel {
+  const geometry = withPlaces(file.geometry, places, last.geometry);
+  return [last, file].find((known) => known.geometry === geometry) ?? { ...file, geometry };
+}
+
+function looksOf({ header }: CadGeometry, focus: CadFocus | null) {
+  if (!focus) return null;
+  const [clear, marked] = [new Set(focus.clear), new Set(focus.marked)];
+  return Uint8Array.from(header.parts, ({ partId }) =>
+    marked.has(partId) ? LOOKS.marked : clear.has(partId) ? LOOKS.clear : LOOKS.faded,
+  );
+}
+
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -330,12 +353,15 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
+    const [places, focus] = [kept?.places ?? null, kept?.focus ?? null];
     shown = {
       modelId,
-      model,
+      model: placed(model, places),
+      places,
+      focus,
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
-      highlights: NO_HIGHLIGHTS,
+      highlights: { ...NO_HIGHLIGHTS, looks: looksOf(model.geometry, focus) },
       measuring: false,
       measured: [],
       // Until the next frame, which fits it.
@@ -404,12 +430,16 @@ function answer(message: CadViewerCall) {
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
       if (!shown || !hasSize() || waiting || shown.explode > 0)
         return post({ type: "answer", call, output: null });
-      const { camera, highlights, section } = shown;
-      renderer.draw(shown.model, { ...shown, section: null, highlights: NO_HIGHLIGHTS }, size);
+      const { modelId, camera, highlights, section, places } = shown;
+      const { hovered, selected, hint, looks } = highlights;
+      const plain = { ...shown, section: null, highlights: NO_HIGHLIGHTS };
+      renderer.draw(models.get(modelId)!, plain, size);
       const captured = createImageBitmap(canvas);
       // Put the live picture back in the same task, so the one of the whole model never shows.
-      if (section || highlights.hovered || highlights.selected.length > 0 || highlights.hint)
+      if (section || places || hovered || selected.length > 0 || hint || looks)
         renderer.draw(shown.model, shown, size);
+      // While suspended it can be ahead of the last frame.
+      reportPicture(shown);
       if (suspended) renderer.freeTargets();
       return void captured.then(
         (image) => post({ type: "answer", call, output: { image, camera } }, [image]),
@@ -468,13 +498,13 @@ function receive(message: CadViewerMessage) {
       if (!model) return;
       models.delete(message.modelId);
       renderer?.forget(model);
-      if (replaced?.scene.model === model) replaced = null;
-      if (onCanvas?.model === model) {
+      if (replaced?.scene.modelId === message.modelId) replaced = null;
+      if (onCanvas?.modelId === message.modelId) {
         onCanvas = null;
         renderer?.clear();
         post({ type: "blank" });
       }
-      if (shown?.model !== model) return;
+      if (shown?.modelId !== message.modelId) return;
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
@@ -520,6 +550,26 @@ function receive(message: CadViewerMessage) {
         },
       };
       return requestFrame();
+    case "focus": {
+      const { focus } = message;
+      const looks = looksOf(shown.model.geometry, focus);
+      shown = { ...shown, focus, highlights: { ...shown.highlights, looks } };
+      return requestFrame();
+    }
+    case "places": {
+      const { places } = message;
+      const last = shown.model;
+      const model = placed(models.get(shown.modelId)!, places, last);
+      shown = { ...shown, places, model };
+      if (model === last) return;
+      const moved = shown.measured.some(
+        ({ entity: { part } }) =>
+          model.geometry.header.parts[part] !== last.geometry.header.parts[part],
+      );
+      if (moved) setMeasured(shown.measuring, []);
+      hoverPending = true;
+      return requestFrame();
+    }
     case "hint":
       shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
       return requestFrame();
@@ -583,9 +633,12 @@ function receive(message: CadViewerMessage) {
         }
       }
       lastWheel = now;
-      const { diagonal } = shown.model.geometry;
+      const { diagonal, header } = shown.model.geometry;
+      const { min, max } = header.bounds;
       const distance = Math.min(
-        diagonal * 20,
+        // Parts at other places can reach much farther than the file's. Once they are back, the camera
+        // can already be farther out than this, and zooming out must not bring it closer.
+        Math.max(diagonal * 20, Math.hypot(...add(max, min, -1)) * 20, from.distance),
         Math.max(diagonal * 1e-3, from.distance * Math.exp(message.delta * 0.0015)),
       );
       const [x, y] = message.at;
