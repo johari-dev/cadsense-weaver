@@ -124,7 +124,8 @@ const linesOf = (
 };
 
 /** A number, a length or an angle, as Onshape writes them. Others, such as lists, have no form an input takes. */
-const isReadable = (value: string) =>
+const isReadable = ({ name, value }: TableVariable) =>
+  /^[A-Za-z_]\w*$/.test(name) &&
   /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/.test(value) &&
   Number.isFinite(Number.parseFloat(value));
 
@@ -132,10 +133,17 @@ const isReadable = (value: string) =>
  * Variable features that set the table's values. They go before the part's own, so a variable feature
  * with the same name still has the last word, as in Onshape.
  */
-const rowsOf = (variables: Iterable<TableVariable>) =>
-  Array.from(variables, ({ name, value }, index): FeatureListJson["features"][number] => ({
+const rowsOf = (
+  variables: ReadonlyArray<TableVariable>,
+  features: DraftToBuild["features"],
+): FeatureListJson["features"] => {
+  // The engine knows an id only by its letters, digits and underscores. None may be a feature's.
+  let prefix = "VariableStudioRow";
+  while (features.some(({ featureId }) => featureId.replace(/\W/g, "_").startsWith(prefix)))
+    prefix += "_";
+  return variables.map(({ name, value }, index) => ({
     btType: "BTMFeature-134",
-    featureId: `Variable Studio row ${index}`,
+    featureId: `${prefix}${index}`,
     featureType: "assignVariable",
     name: `#${name}`,
     namespace: "",
@@ -151,6 +159,7 @@ const rowsOf = (variables: Iterable<TableVariable>) =>
       { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
     ],
   }));
+};
 
 const readable = (code: string) => {
   const words = code.replaceAll("_", " ").toLowerCase();
@@ -173,11 +182,12 @@ export const makeBuilder = (
     const sketchReferences: SketchReferences = new Map(references);
     // Of two with one name the last counts, whether it can be read or not.
     const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
-    const rows = rowsOf(table.filter(({ value }) => isReadable(value)));
+    const rows = rowsOf(table.filter(isReadable), features);
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(
-        ({ name, value }) => !isReadable(value) && message.includes(`Variable "${name}" not found`),
+        (variable) =>
+          !isReadable(variable) && message.includes(`Variable "${variable.name}" not found`),
       );
       return missing === undefined
         ? message
@@ -197,7 +207,9 @@ export const makeBuilder = (
     const last = rebuild.complete ? undefined : rebuild.features.at(-1);
     const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
     const reused = Math.max(0, rebuild.reused - rows.length);
-    let isPastStop = false;
+    // No row is known to end a rebuild. If one did, no feature would be to blame.
+    const isEndedByRow = last !== undefined && rebuild.features.length <= rows.length;
+    let isPastStop = isEndedByRow;
 
     const states = features.map(({ featureId: id }): CadLocalFeature => {
       const featureId = id as OnshapeFeatureId;
@@ -218,7 +230,7 @@ export const makeBuilder = (
     });
     const stop: CadLocalStop | null = last
       ? {
-          featureId: last.featureId as OnshapeFeatureId,
+          featureId: isEndedByRow ? null : (last.featureId as OnshapeFeatureId),
           reason: last.fault ? "not-supported" : "failed",
           message: explained(
             last.fault?.message.replace(/^Uncaught: /, "") ??
