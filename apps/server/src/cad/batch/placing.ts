@@ -161,7 +161,8 @@ export const findBody = (
   /** Onshape's id for each feature that the draft added. */
   featureIds: Readonly<Record<OnshapeFeatureId, OnshapeFeatureId>>,
 ):
-  | { readonly partId: string }
+  /** `isAsDrawn` when it is as large as the one that the user has on screen, within a millimeter. */
+  | { readonly partId: string; readonly isAsDrawn: boolean }
   | { readonly reason: "placed-part-gone" | "placed-part-unclear" } => {
   const madeIn = (bodies: ReadonlyArray<Body>, featureId: OnshapeFeatureId) =>
     bodies.filter(({ part }) => part?._tag === "draft" && part.madeBy === featureId);
@@ -176,9 +177,13 @@ export const findBody = (
     return isUnknown ? unclear : { reason: "placed-part-gone" };
   }
   if (there.length !== here.length) return unclear;
-  if (there.length === 1) return there[0]!;
+  const [only] = there;
+  if (only && there.length === 1)
+    return { partId: only.partId, isAsDrawn: isSameBox(only.box, wanted.box) };
   const [first, ...others] = there.filter(({ box }) => isSameBox(box, wanted.box));
   // Another one from here that fits it as well may be the one it is.
   const isShared = here.some((one) => one !== wanted && first && isSameBox(first.box, one.box));
-  return first === undefined || others.length > 0 || isShared ? unclear : first;
+  return first === undefined || others.length > 0 || isShared
+    ? unclear
+    : { partId: first.partId, isAsDrawn: true };
 };

@@ -1670,7 +1670,10 @@ const make = Effect.gen(function* () {
           const found = findBody(part, bodies, inOnshape, batch.featureIds);
           if ("reason" in found) return yield* stopped(found.reason, null, name);
           const own = { ...source, microversionId, versionId: null, configuration: "default" };
-          return { source: own, partId: found.partId, place } satisfies Insert;
+          const { partId, isAsDrawn } = found;
+          return { source: own, partId, place, isAsDrawn } satisfies Insert & {
+            isAsDrawn: boolean;
+          };
         }
         const { documentId, elementId, versionId, configuration } = part.source;
         // How to ask for one is not known, and it would come in as the usual one.
@@ -1684,7 +1687,8 @@ const make = Effect.gen(function* () {
           if (documentId !== source.documentId || !known.includes(part.partId))
             return yield* stopped("placed-part-gone", null, name);
         }
-        return { source: part.source, partId: part.partId, place } satisfies Insert;
+        const { source: from, partId } = part;
+        return { source: from, partId, place, isAsDrawn: true };
       }),
     );
   });
@@ -1761,6 +1765,7 @@ const make = Effect.gen(function* () {
       placed: {
         count: inserts.length,
         others: countParts(before),
+        otherSize: places.parts.flatMap(({ name }, at) => (inserts[at]!.isAsDrawn ? [] : name)),
         changedSinceSync: changesBetween(places.seen, places.start),
         alsoChanged: changesBetween(places.start, before),
       },
@@ -2617,7 +2622,8 @@ const make = Effect.gen(function* () {
       );
       const { variableChanges, variableStudios } = now;
       if (previous !== null) yield* noteNewIds(threadId, previous);
-      const taken = placing && (yield* placedSends.take({ threadId, ...placing }));
+      const taken =
+        placing && (yield* placedSends.take({ threadId, ...placing, draftRevision: now.revision }));
 
       const count = taken?.parts.length ?? 0;
       if (operations.length === 0 && variableChanges.length === 0 && count === 0)

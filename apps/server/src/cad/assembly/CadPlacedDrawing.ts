@@ -54,10 +54,14 @@ export class CadPlacedDrawing extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
     /**
      * These parts as the draft names them now, without those that it does not make, and its bodies, which are
-     * rebuilt for it if any of them is a part of the draft.
+     * rebuilt for it if any of them is a part of the draft. Fails with `draft-changed` unless all of that is of
+     * this revision.
      */
     readonly inDraft: (
-      input: CadThreadInput & { readonly parts: ReadonlyArray<CadPlacedPart> },
+      input: CadThreadInput & {
+        readonly parts: ReadonlyArray<CadPlacedPart>;
+        readonly draftRevision: number;
+      },
     ) => Effect.Effect<
       {
         readonly parts: ReadonlyArray<CadPlacedPart>;
@@ -102,6 +106,7 @@ const make = Effect.gen(function* () {
         workingFeatures,
         baseFeatures,
         historySince: since,
+        revision,
       } = yield* mirror.readDraft({ threadId });
       const synced =
         manifest === null
@@ -120,6 +125,7 @@ const make = Effect.gen(function* () {
       const order = workingFeatures.map(({ featureId }) => featureId);
       return {
         modelId,
+        revision,
         since,
         fromOnshape: new Set(baseFeatures.map(({ featureId }) => featureId)),
         bodies: draftBodies(header, order, since),
@@ -237,10 +243,13 @@ const make = Effect.gen(function* () {
   );
 
   const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
-    function* ({ threadId, parts }) {
-      const draft = parts.some(isOfDraft)
-        ? yield* bodiesOf(threadId, yield* rebuilt(threadId))
-        : null;
+    function* ({ threadId, parts, draftRevision }) {
+      if (!parts.some(isOfDraft)) return { parts, bodies: [] };
+      const result = yield* rebuilt(threadId);
+      const draft = yield* bodiesOf(threadId, result);
+      const built = result?.draftRevision ?? draftRevision;
+      if (built !== draftRevision || (draft && draft.revision !== draftRevision))
+        return yield* new CadRequestError({ reason: "draft-changed" });
       const found = yield* foundIn(threadId, parts, draft);
       return {
         parts: found.map(({ partId: _, ...part }) => part),

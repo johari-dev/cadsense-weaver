@@ -32,18 +32,38 @@ export const boxAt = (transform: ReadonlyArray<number>, { min, max }: Box): Box 
   return { min: reach(Math.min), max: reach(Math.max) };
 };
 
-/** Round sides are drawn in other steps by Onshape and by this computer, so a box can differ a little. */
-const SAME_SPOT = 1e-3;
-/** Along X, or along the next axis when that says nothing. */
-const inOrder = (a: Box, b: Box) =>
-  [0, 1, 2]
-    .flatMap((axis) => [a.min[axis]! - b.min[axis]!, a.max[axis]! - b.max[axis]!])
-    .find((apart) => Math.abs(apart) > SAME_SPOT) ?? 0;
+const middleOf = ({ min, max }: Box, axis: number) => (min[axis]! + max[axis]!) / 2;
+/** In meters. Up to here two middles count as the same, and from there on as apart. */
+const [SAME, APART] = [0.5e-3, 1.5e-3];
+/**
+ * In the order of their middles along X, then Y, then Z, which is the same for each way to draw them: round
+ * sides come out a little different. Null when that is not certain, so no two sides ever number them differently.
+ */
+const inOrder = <Body extends { readonly box: Box }>(
+  bodies: ReadonlyArray<Body>,
+  axis = 0,
+): ReadonlyArray<Body> | null => {
+  if (bodies.length < 2) return bodies;
+  if (axis === 3) return null;
+  const groups: Array<Array<Body>> = [];
+  let last = Number.NEGATIVE_INFINITY;
+  for (const body of bodies.toSorted((a, b) => middleOf(a.box, axis) - middleOf(b.box, axis))) {
+    const middle = middleOf(body.box, axis);
+    const gap = middle - last;
+    if (gap > SAME && gap < APART) return null;
+    if (gap >= APART) groups.push([]);
+    groups.at(-1)!.push(body);
+    last = middle;
+  }
+  const ordered = groups.map((group) => inOrder(group, axis + 1));
+  return ordered.some((group) => group === null) ? null : ordered.flatMap((group) => group ?? []);
+};
 
 /**
  * The bodies of a draft's shape, each under a name that outlives a rebuild, and that Onshape's own shape of
  * the draft gives too: the earliest feature that made any of its faces, and its number among those of that
- * feature. They are numbered by where they are, because each side lists them in an order of its own. Without a name (`part` is null) when nobody knows what made it.
+ * feature. They are numbered by where they are, because each side lists them in an order of its own. Without a name (`part` is null) when nobody knows what made it, or which of
+ * them it is.
  */
 export function draftBodies(
   { parts, meshes }: Pick<CadModelHeader, "parts" | "meshes">,
@@ -61,13 +81,11 @@ export function draftBodies(
     return { partId, name, box, madeBy };
   });
   const alike = Map.groupBy(bodies, ({ madeBy }) => madeBy);
-  const byPlace = new Map(
-    [...alike].map(([madeBy, some]) => [madeBy, some.toSorted((a, b) => inOrder(a.box, b.box))]),
-  );
+  const byPlace = new Map([...alike].map(([madeBy, some]) => [madeBy, inOrder(some)]));
   return bodies.map((body) => {
     const { madeBy, partId, name, box } = body;
-    if (madeBy === undefined) return { partId, name, box, part: null };
-    const nth = byPlace.get(madeBy)!.indexOf(body);
+    const nth = byPlace.get(madeBy)?.indexOf(body);
+    if (madeBy === undefined || nth === undefined) return { partId, name, box, part: null };
     const part = { _tag: "draft", madeBy, nth, since } satisfies CadPlaceablePart;
     return { partId, name, box, part };
   });
