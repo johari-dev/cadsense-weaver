@@ -2981,6 +2981,21 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         ]),
       ),
     ).toMatch(/in two pieces here/);
+    // So it is when only one of the two pieces is among those asked about.
+    const nearestSlant =
+      'qClosestTo(qGeometry(qOwnedByBody(qCreatedBy(makeId("Disc_2"), EntityType.BODY), EntityType.EDGE), GeometryType.OTHER_CURVE), vector(10, 2, 7) * millimeter)';
+    expect(
+      why(
+        replay([
+          ...slanted(45, "axis", [-20, 0], [20, 0]),
+          rectangle("Cube_1", TOP, [35, 0], [45, 10]),
+          extrude("Cube_2", regionsOf("Cube_1"), "10 mm", "NEW"),
+          drop(
+            `qOwnerBody(qLargest(qUnion([${nearestSlant}, qCreatedBy(makeId("Cube_2"), EntityType.EDGE)])))`,
+          ),
+        ]),
+      ),
+    ).toMatch(/in two pieces here/);
 
     // Flat parts are measured exactly, whatever else is in the studio.
     const blocks = (...sides: number[]) =>

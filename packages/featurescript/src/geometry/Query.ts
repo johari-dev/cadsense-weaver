@@ -935,8 +935,8 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
           return env.unsupported(
             "Two of these are too close in size to tell which is the largest or smallest. Pick them by the feature that made them, by direction or by shape.",
           );
-        // A piece only counts for less than its edge: it matters when it's the smallest, or when
-        // all pieces together could be the largest.
+        // A piece only counts for less than its edge: any could be of the largest (its other piece
+        // needn't be among these), and one matters for the smallest when it is that.
         const cuts = new Map(
           [...new Set(top === 1 ? sized.map(({ entity }) => entity.body) : [])].flatMap((id) => {
             const body = env.state.entities.get(id);
@@ -946,11 +946,8 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         const pieces = sized.filter(({ entity }) =>
           subShapes(env.oc, entity.shape, "VERTEX").some((end) => cuts.get(entity.body)?.has(end)),
         );
-        const together = pieces.reduce((sum, { size }) => sum + size, 0);
         if (
-          type === "LARGEST"
-            ? pieces.length > 0 && together >= best - slack
-            : pieces.some(({ size }) => size <= best + slack)
+          type === "LARGEST" ? pieces.length > 0 : pieces.some(({ size }) => size <= best + slack)
         )
           return env.unsupported(
             "One of these edges is in two pieces here that are one edge in Onshape, so which is the largest or smallest isn't known. Pick them by the feature that made them, by direction or by shape.",
