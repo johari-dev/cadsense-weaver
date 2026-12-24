@@ -439,7 +439,7 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await expect.element(button("Back to Practice robot")).toBeVisible();
   expect(app.cad.calls).toHaveLength(1);
   await button("Back to Practice robot").click();
-  await button("Bracket").click();
+  await button("Back to Bracket").click();
   await expect.element(button("Back to Practice robot")).toBeVisible();
 });
 

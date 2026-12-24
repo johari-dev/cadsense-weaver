@@ -168,6 +168,7 @@ function OpenedRobot(props: {
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
+  const partName = copy?.onshape?.name ?? gt`New part`;
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -229,9 +230,15 @@ function OpenedRobot(props: {
       )}
       <div className="pointer-events-auto absolute top-2.5 right-2.5 flex max-w-[45%] items-center gap-1">
         {copy === null ? null : (
-          <Button size="xs" variant="ghost-muted" className="min-w-0" onClick={onShowPart}>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            className="min-w-0"
+            aria-label={gt`Back to ${{ name: partName }}`}
+            onClick={onShowPart}
+          >
             <BoxIcon aria-hidden />
-            <span className="truncate">{copy.onshape?.name ?? gt`New part`}</span>
+            <span className="truncate">{partName}</span>
           </Button>
         )}
         <SyncRobot status={status} actions={actions} />

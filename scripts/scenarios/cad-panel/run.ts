@@ -1640,7 +1640,7 @@ chapter("The whole robot", async () => {
   });
   await step("The change is still there", async (page) => {
     await confirm("Cancel");
-    await button("Bracket").click();
+    await button("Back to Bracket").click();
     await button("1 change").waitFor();
     await seesLiveModel(page);
     await button("Back to Practice robot").click();
