@@ -179,7 +179,7 @@ const connect = Effect.fn("connect")(function* (
               return Effect.void;
             }),
             (placed) => ({
-              inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [] }),
+              inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodies: () =>
                 Effect.succeed(
                   (world?.bodies ?? []).map((name, nth) => ({

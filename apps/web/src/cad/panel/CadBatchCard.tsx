@@ -696,7 +696,13 @@ function ReadyToMerge(
 }
 
 /** What a merge does to the robot. Each of the new parts was compared, and so was everything else on it. */
-function PlacedCheck({ count, others, changedSinceSync, alsoChanged, otherSize }: CadPlacedCheck) {
+function PlacedCheck({
+  count,
+  others,
+  changedSinceSync,
+  alsoChanged,
+  maybeDifferent,
+}: CadPlacedCheck) {
   const gt = useGT();
   const listed = useListed();
   const since = changedSinceSync.length;
@@ -722,9 +728,9 @@ function PlacedCheck({ count, others, changedSinceSync, alsoChanged, otherSize }
             )}`
           : gt`Your change also moves or replaces ${{ names: listed(alsoChanged.map(({ name }) => name)) }}.`}
       </p>
-      {otherSize.length === 0 ? null : (
+      {maybeDifferent.length === 0 ? null : (
         <p className="text-warning-foreground">
-          {gt`In Onshape ${{ names: listed(otherSize) }} came out in another size than you see on the robot here. Look at the rebuilt part before you merge.`}
+          {gt`${{ names: listed(maybeDifferent) }} may look different in Onshape than on the robot here. Look at the rebuilt part before you merge.`}
         </p>
       )}
       {since === 0 ? null : (

@@ -1025,7 +1025,7 @@ const sentBatch = (
   const check: Placed = {
     count: parts.length,
     others: 9,
-    otherSize: [],
+    maybeDifferent: [],
     changedSinceSync: [],
     alsoChanged: [],
     ...placed,
@@ -1103,7 +1103,7 @@ it("N16 what others changed is orange while the card says so, with the robot fad
 it("names what a merge would do besides, and what looks different in Onshape", async () => {
   const world = sendable(BRACES);
   const batch = sentBatch(world, {
-    otherSize: ["Tower brace"],
+    maybeDifferent: ["Tower brace"],
     alsoChanged: [{ pieceId: "arm p1", name: "Arm plate <1>", change: "moved" }],
   });
   await using app = await openRobot({ ...world, batch });
@@ -1111,7 +1111,7 @@ it("names what a merge would do besides, and what looks different in Onshape", a
     .element(page.getByText(/Your change also moves or replaces Arm plate <1>\./))
     .toBeVisible();
   await expect
-    .element(page.getByText(/^In Onshape Tower brace came out in another size than you see/))
+    .element(page.getByText(/^Tower brace may look different in Onshape than on the robot here\./))
     .toBeVisible();
   await act(() => app.cad.set({ placing: { ...world.placing, revision: 8 } }));
   await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();

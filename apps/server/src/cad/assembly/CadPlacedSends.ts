@@ -7,6 +7,7 @@ import {
   CadRequestError,
   type CadThreadInput,
   type OnshapeFeatureId,
+  type OnshapeMicroversionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,8 +43,12 @@ export class CadPlacedSends extends Context.Service<
       {
         readonly assembly: string;
         readonly robot: Pick<CadAssembly, "sources" | "pieces">;
+        /** The version of the document that `robot` is from. */
+        readonly robotAt: OnshapeMicroversionId;
         readonly parts: ReadonlyArray<CadPlacedPart>;
         readonly bodies: ReadonlyArray<DraftBody>;
+        /** As in `CadPlacedDrawing.inDraft`. */
+        readonly isWhole: boolean;
       },
       CadLocalError
     >;
@@ -85,15 +90,16 @@ const make = Effect.gen(function* () {
     if (now.revision !== revision || !sameJson(now.on, on))
       return yield* new CadRequestError({ reason: "places-changed" });
     const { assembly } = yield* assemblies.read({ threadId });
-    const { parts, bodies } = yield* drawing.inDraft({
+    const { parts, bodies, isWhole } = yield* drawing.inDraft({
       threadId,
       parts: now.parts,
       draftRevision,
     });
     if (parts.length < now.parts.length)
       return yield* new CadRequestError({ reason: "placed-part-gone" });
-    const { name, sources, pieces } = assembly;
-    return { assembly: name, robot: { sources, pieces }, parts, bodies };
+    const { name, sources, pieces, ref } = assembly;
+    const robot = { sources, pieces };
+    return { assembly: name, robot, robotAt: ref.microversionId, parts, bodies, isWhole };
   });
 
   const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
