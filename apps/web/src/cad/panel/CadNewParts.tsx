@@ -90,7 +90,7 @@ export function NewPartCard(props: {
           </p>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">
-              <T>Your part does not make it at the moment, so it cannot be shown.</T>
+              <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
             </p>
           )}
         </div>

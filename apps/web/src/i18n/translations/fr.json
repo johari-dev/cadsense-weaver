@@ -2100,9 +2100,6 @@
   "8ff51b08b0915a60": "Le Part Studio a changé dans Onshape depuis ce jalon. Vous pouvez voir ce qui a changé, mais pas y revenir.",
   "461c9ff56144b839": "Vos modifications ont été fusionnées dans Onshape, et votre brouillon date d'avant. Synchronisez-le d'abord.",
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
-  "3bdc5ea999fefa89": "Droite",
-  "5125a8bd4d1401a7": "Arrière",
-  "609f64f2670f5169": "Haut",
   "8455422b0528b5f2": [
     [
       "count",
@@ -2610,20 +2607,8 @@
   "3cbc97f9fabbdbea": "Abandonné",
   "86915327e6ba860b": "Créer une branche temporaire",
   "0234b76f8b489b51": "Modifications envoyées",
-  "00b2a0f192deea6a": "Envoyer les modifications",
   "e5f63f225c4e0bb1": ["Envoyer les modifications, ", ["sent"], " sur ", ["total"]],
   "df93f8f56248b1f3": "Reconstruire toutes les fonctions",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mettre ", ["count"], " nouvelle pièce sur le robot"],
-        "many": ["Mettre ", ["count"], " nouvelles pièces sur le robot"],
-        "other": ["Mettre ", ["count"], " nouvelles pièces sur le robot"]
-      }
-    ]
-  ],
   "d988300118aca95b": "Fonctions avec problèmes",
   "b2dd2461a0256116": [
     [
@@ -2657,31 +2642,8 @@
       }
     ]
   ],
-  "28a483749675ade9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Fusionner ", ["count"], " nouvelle pièce"],
-        "many": ["Fusionner ", ["count"], " nouvelles pièces"],
-        "other": ["Fusionner ", ["count"], " nouvelles pièces"]
-      }
-    ]
-  ],
-  "1c40409da2de624c": "Tout fusionner",
   "c48605b120b24f1f": "Fusionner dans votre espace de travail principal ?",
   "b1b9bdf047f19a96": "Toutes les personnes qui peuvent ouvrir ce document verront ces modifications.",
-  "facd55e537db0fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouvelle pièce va sur ", ["robot"], "."],
-        "many": [["count"], " nouvelles pièces vont sur ", ["robot"], "."],
-        "other": [["count"], " nouvelles pièces vont sur ", ["robot"], "."]
-      }
-    ]
-  ],
   "351e448945b7d9a3": "Supprimer la branche temporaire",
   "2991857777d30ac2": [
     "Pour ajouter des fonctions entre d'autres, il faut encore déplacer la barre de reprise d'Onshape ",
@@ -2713,56 +2675,6 @@
   ],
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
-  "10c32d18439ea99b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "La nouvelle pièce est là où vous l'avez placée.",
-        "many": ["Les ", ["count"], " nouvelles pièces sont là où vous les avez placées."],
-        "other": ["Les ", ["count"], " nouvelles pièces sont là où vous les avez placées."]
-      }
-    ]
-  ],
-  "13da57eaf6dc2850": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "L'autre pièce est comme dans main.",
-        "many": ["Les ", ["count"], " autres pièces sont comme dans main."],
-        "other": ["Les ", ["count"], " autres pièces sont comme dans main."]
-      }
-    ]
-  ],
-  "21e406521acc6acc": ["Votre modification déplace ou remplace aussi ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
-    ["names"],
-    " peut avoir un autre aspect dans Onshape qu'ici sur le robot. Regardez la pièce reconstruite avant de fusionner."
-  ],
-  "93a63c49aba17193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièce du robot depuis votre dernière synchronisation. Elle est maintenant orange. Vérifiez si les vôtres vont encore."
-        ],
-        "many": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
-        ],
-        "other": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
-        ]
-      }
-    ]
-  ],
   "8596753f9284469c": ["Modifie aussi ", ["names"], "."],
   "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
@@ -4404,9 +4316,6 @@
   "3fb9aa59d0f30584": "Vos modifications n'ont causé aucune nouvelle erreur dans ce Part Studio.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
-  "c3b7fd4cb1c74a89": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et appliquez à nouveau.",
-  "ac8a79370e791a81": "La nouvelle pièce est libre. Fixez-la avec des contraintes (mates) dans Onshape.",
-  "123d6c75ae9be0f1": "Les nouvelles pièces sont libres. Fixez-les avec des contraintes (mates) dans Onshape.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
@@ -4502,7 +4411,6 @@
   "a4e9d446f2be169e": "Cliquez sur une ou deux faces ou arêtes. Les courbes sont approximatives.",
   "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
   "e321d312eb7386a8": "Appliquer",
-  "de3e6e6da9ba47da": "Ceci n'envoie que la pièce. Pour envoyer aussi les nouvelles pièces du robot, appliquez depuis le robot.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Chargement du modèle",
   "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",
@@ -4520,7 +4428,7 @@
   "b433f99c466e8844": "Onshape n'en dit pas assez pour l'afficher.",
   "5fbfec0c734c31cf": "Masqué dans Onshape",
   "2afe95e18ac58b48": "Désactivé dans Onshape",
-  "403b9dad385ad2d0": "Votre pièce ne la produit pas en ce moment.",
+  "092c8763f3b0a1a4": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
   "7babc2cceaf32bd5": "Pièces",
   "8e46e326dde961df": [
     [
@@ -4574,18 +4482,6 @@
   ],
   "1f40c29145ca5402": "Ouverture",
   "5e40b66f7fcd5a6d": "Ouvrir la pièce",
-  "54f6907a4f79403e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouvelle pièce"],
-        "many": [["count"], " nouvelles pièces"],
-        "other": [["count"], " nouvelles pièces"]
-      }
-    ]
-  ],
-  "392e065b22df15f5": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
   "57c8f213ebfbd653": "Direction de la coupe",
   "2026ae903a221b82": ["Couper perpendiculairement à ", ["name"]],
   "8b680354c3f74429": "Position de la coupe",
@@ -4683,7 +4579,7 @@
   "14698c3ab01e81c9": "Afficher le robot",
   "81b714281467b343": "Nouvelle, non envoyée.",
   "5493ac1df23dbf78": "Placée par l'agent.",
-  "0306af52ade3c3f8": "Votre pièce ne la produit pas en ce moment, elle ne peut donc pas être affichée.",
+  "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
@@ -4721,8 +4617,7 @@
   "8b8d3e8f3faa2477": "Les pièces n'ont pas pu être assemblées sur cet ordinateur. Synchronisez pour réessayer.",
   "9b724fe5f9568900": "Impossible d'afficher le modèle.",
   "eabfd405fc468135": "Rien dans cet assemblage n'a de forme à afficher.",
-  "6f8245f58e16d864": "Pour les envoyer, ouvrez une de vos pièces de ce robot.",
-  "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle.",
+  "3cbbfd1c64127ac0": "Les dernières modifications des nouvelles pièces seront dessinées une fois le robot chargé.",
   "4fecf13bd3938bde": "Abandonner vos versions antérieures et synchroniser ?",
   "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
   "97aa021f60c451e1": "Abandonner vos modifications plus récentes et synchroniser ?",
@@ -8139,5 +8034,111 @@
   "228052e3752217a5": "Le rouge est enlevé",
   "b1de97cb6e284eac": "Pas d'aperçu pour un congé. Vous le verrez une fois reconstruit.",
   "1f2f723d0e2f45f0": "Pas d'aperçu pour un chanfrein. Vous le verrez une fois reconstruit.",
-  "e15df13f77603ecd": "Pas d'aperçu pour cette modification. Vous la verrez une fois reconstruite."
+  "e15df13f77603ecd": "Pas d'aperçu pour cette modification. Vous la verrez une fois reconstruite.",
+  "3bdc5ea999fefa89": "Droite",
+  "5125a8bd4d1401a7": "Arrière",
+  "609f64f2670f5169": "Haut",
+  "00b2a0f192deea6a": "Envoyer les modifications",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mettre ", ["count"], " nouvelle pièce sur le robot"],
+        "many": ["Mettre ", ["count"], " nouvelles pièces sur le robot"],
+        "other": ["Mettre ", ["count"], " nouvelles pièces sur le robot"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fusionner ", ["count"], " nouvelle pièce"],
+        "many": ["Fusionner ", ["count"], " nouvelles pièces"],
+        "other": ["Fusionner ", ["count"], " nouvelles pièces"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Tout fusionner",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce va sur ", ["robot"], "."],
+        "many": [["count"], " nouvelles pièces vont sur ", ["robot"], "."],
+        "other": [["count"], " nouvelles pièces vont sur ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La nouvelle pièce est là où vous l'avez placée.",
+        "many": ["Les ", ["count"], " nouvelles pièces sont là où vous les avez placées."],
+        "other": ["Les ", ["count"], " nouvelles pièces sont là où vous les avez placées."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "L'autre pièce est comme dans main.",
+        "many": ["Les ", ["count"], " autres pièces sont comme dans main."],
+        "other": ["Les ", ["count"], " autres pièces sont comme dans main."]
+      }
+    ]
+  ],
+  "21e406521acc6acc": ["Votre modification déplace ou remplace aussi ", ["names"], "."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " peut avoir un autre aspect dans Onshape qu'ici sur le robot. Regardez la pièce reconstruite avant de fusionner."
+  ],
+  "93a63c49aba17193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Quelqu'un a modifié ",
+          ["count"],
+          " pièce du robot depuis votre dernière synchronisation. Elle est maintenant orange. Vérifiez si les vôtres vont encore."
+        ],
+        "many": [
+          "Quelqu'un a modifié ",
+          ["count"],
+          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
+        ],
+        "other": [
+          "Quelqu'un a modifié ",
+          ["count"],
+          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
+        ]
+      }
+    ]
+  ],
+  "c3b7fd4cb1c74a89": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et appliquez à nouveau.",
+  "ac8a79370e791a81": "La nouvelle pièce est libre. Fixez-la avec des contraintes (mates) dans Onshape.",
+  "123d6c75ae9be0f1": "Les nouvelles pièces sont libres. Fixez-les avec des contraintes (mates) dans Onshape.",
+  "de3e6e6da9ba47da": "Ceci n'envoie que la pièce. Pour envoyer aussi les nouvelles pièces du robot, appliquez depuis le robot.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce"],
+        "many": [["count"], " nouvelles pièces"],
+        "other": [["count"], " nouvelles pièces"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
+  "6f8245f58e16d864": "Pour les envoyer, ouvrez une de vos pièces de ce robot.",
+  "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle."
 }

@@ -817,13 +817,26 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await expect.element(button("Fade the robot")).toBeVisible();
     expect(app.asked.focus).toBeNull();
     const { placing } = world;
-    await act(() => app.cad.set({ placing: { ...placing, revision: 8, parts: [] } }));
+    await act(() =>
+      app.cad.set({ ...withNew([]), placing: { ...placing, revision: 8, parts: [] } }),
+    );
     await expect.element(page.getByText("Mates are not checked")).toBeVisible();
     expect(app.asked.places).toBeNull();
     // The next ones stand out again.
-    await act(() => app.cad.set({ placing: { ...placing, revision: 9 } }));
+    await act(() => app.cad.set({ ...withNew(BRACES), placing: { ...placing, revision: 9 } }));
     await expect.element(button("Show the robot")).toBeVisible();
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
+    await button("Show the robot").click();
+    await expect.element(button("Fade the robot")).toBeVisible();
+  }
+  {
+    // Also when the last ones went while nobody looked.
+    await using app = await openRobot(withNew([]), 760, thread, true);
+    await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+    await act(() =>
+      app.cad.set({ ...withNew(BRACES), placing: { ...world.placing, revision: 8 } }),
+    );
+    await expect.element(button("Show the robot")).toBeVisible();
   }
 });
 
@@ -837,6 +850,7 @@ it("N6 N7 takes back the picked piece only, and brings it back", async () => {
   await button("Undo placing").click();
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
   await expect.element(button("Undo placing")).toBeDisabled();
+  expect(page.getByText(/was moved here after you sent it/).elements()).toEqual([]);
   await button("Redo placing").click();
   await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
 });
@@ -874,7 +888,57 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   await expect.element(button("Show the robot")).not.toBeInTheDocument();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await shot("robot-new-unbuilt");
-  await expect.element(page.getByText(/so it cannot be shown/)).toBeVisible();
+  await expect.element(card("Tower brace <1>").getByText(/^Not drawn now\./)).toBeVisible();
+});
+
+it("says that the model is behind while the robot from before a sync still shows what was taken back", async () => {
+  const world = withNew(BRACES);
+  const { status, pieces } = world.assembly;
+  const revision = status.revision + 1;
+  await using app = await openRobot({
+    placing: world.placing,
+    assembly: {
+      pieces: { ...pieces, revision },
+      status: { ...status, revision, shapes: ["waiting", "ready", "ready"] },
+    },
+  });
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  const behind = page.getByText(
+    "The last changes to the new parts are drawn once the robot has loaded.",
+  );
+  expect(behind.elements()).toEqual([]);
+  await app.click("placed-1");
+  await button("Take back").click();
+  await expect.element(behind).toBeVisible();
+  await app.click("placed-2");
+  await button("Take back").click();
+  await expect.element(page.getByText(/not in Onshape\./)).not.toBeInTheDocument();
+  await expect.element(behind).toBeVisible();
+  expect(page.getByText("From Onshape").elements()).toEqual([]);
+});
+
+it("brings a part back also when nothing else has a shape", async () => {
+  const { assembly, placing } = withNew([newPart(1, "Tower brace", 0.1)]);
+  await using app = await openRobot({ assembly, placing });
+  await app.click("placed-1");
+  await button("Take back").click();
+  const { status } = assembly;
+  await act(() => app.cad.set({ assembly: { ...assembly, status: { ...status, robot: null } } }));
+  await expect.element(button("Undo placing")).toBeVisible();
+  await button("Undo placing").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+});
+
+it("says that the new parts cannot be read, keeps those it knows, and tries again", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await act(() => app.cad.set({ isPlacingUnreadable: true }));
+  const retry = button("Try again");
+  await expect.element(retry).toBeVisible();
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await act(() => app.cad.set({ isPlacingUnreadable: false }));
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
 });
 
 it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {

@@ -33,7 +33,7 @@ export const PIECE_NOTES = {
   unreadable: msg("Onshape does not say enough to show it."),
   hidden: msg("Hidden in Onshape"),
   suppressed: msg("Switched off in Onshape"),
-  unbuilt: msg("Your part does not make it at the moment."),
+  unbuilt: msg("Not drawn now. It is still being built, or your part does not make it any more."),
 } satisfies Record<PieceNote, unknown>;
 const WARNINGS: ReadonlySet<PieceNote> = new Set([
   "failed",

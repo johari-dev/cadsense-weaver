@@ -2090,9 +2090,6 @@
   "8ff51b08b0915a60": "Part Studio har ändrats i Onshape sedan den här milstolpen, så du kan se vad som har ändrats men inte gå tillbaka till den.",
   "461c9ff56144b839": "Dina ändringar har slagits samman i Onshape, och ditt utkast är från innan dess. Synkronisera det först.",
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
-  "3bdc5ea999fefa89": "Höger",
-  "5125a8bd4d1401a7": "Bakåt",
-  "609f64f2670f5169": "Upp",
   "8455422b0528b5f2": [
     [
       "count",
@@ -2604,19 +2601,8 @@
   "3cbc97f9fabbdbea": "Kasserat",
   "86915327e6ba860b": "Skapa en tillfällig gren",
   "0234b76f8b489b51": "Skickade ändringar",
-  "00b2a0f192deea6a": "Skicka ändringar",
   "e5f63f225c4e0bb1": ["Skicka ändringar, ", ["sent"], " av ", ["total"]],
   "df93f8f56248b1f3": "Bygg om alla funktioner",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sätt ", ["count"], " ny del på roboten"],
-        "other": ["Sätt ", ["count"], " nya delar på roboten"]
-      }
-    ]
-  ],
   "d988300118aca95b": "Funktioner med problem",
   "b2dd2461a0256116": [
     [
@@ -2650,29 +2636,8 @@
       }
     ]
   ],
-  "28a483749675ade9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Slå samman ", ["count"], " ny del"],
-        "other": ["Slå samman ", ["count"], " nya delar"]
-      }
-    ]
-  ],
-  "1c40409da2de624c": "Slå samman allt",
   "c48605b120b24f1f": "Slå samman till din huvudarbetsyta?",
   "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
-  "facd55e537db0fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ny del hamnar på ", ["robot"], "."],
-        "other": [["count"], " nya delar hamnar på ", ["robot"], "."]
-      }
-    ]
-  ],
   "351e448945b7d9a3": "Ta bort tillfällig gren",
   "2991857777d30ac2": [
     "För att lägga till funktioner mellan andra måste återställningsfältet i Onshape flyttas ",
@@ -2704,49 +2669,6 @@
   ],
   "e1609479ef833e4e": "Konflikter",
   "8da2cb2319c96a81": "Kassera",
-  "10c32d18439ea99b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Den nya delen är där du placerade den.",
-        "other": ["De ", ["count"], " nya delarna är där du placerade dem."]
-      }
-    ]
-  ],
-  "13da57eaf6dc2850": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Den andra delen är som i main.",
-        "other": ["De andra ", ["count"], " delarna är som i main."]
-      }
-    ]
-  ],
-  "21e406521acc6acc": ["Din ändring flyttar eller ersätter också ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
-    ["names"],
-    " kan se annorlunda ut i Onshape än här på roboten. Titta på den ombyggda delen innan du slår samman."
-  ],
-  "93a63c49aba17193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Någon har ändrat ",
-          ["count"],
-          " del av roboten sedan din senaste synkronisering. Den är orange nu. Titta om dina fortfarande passar."
-        ],
-        "other": [
-          "Någon har ändrat ",
-          ["count"],
-          " delar av roboten sedan din senaste synkronisering. De är orange nu. Titta om dina fortfarande passar."
-        ]
-      }
-    ]
-  ],
   "8596753f9284469c": ["Ändrar också ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " förlorar en del."],
@@ -4367,9 +4289,6 @@
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
-  "c3b7fd4cb1c74a89": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och tillämpa igen.",
-  "ac8a79370e791a81": "Den nya delen sitter löst. Fäst den med mates i Onshape.",
-  "123d6c75ae9be0f1": "De nya delarna sitter löst. Fäst dem med mates i Onshape.",
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
@@ -4465,7 +4384,6 @@
   "a4e9d446f2be169e": "Klicka på en eller två ytor eller kanter. Kurvor är ungefärliga.",
   "5e4bd493da5d7ffe": "Modellen visar inte dina ändringar ännu.",
   "e321d312eb7386a8": "Tillämpa",
-  "de3e6e6da9ba47da": "Det här skickar bara delen. För att även skicka de nya delarna på roboten tillämpar du där.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Läser in modellen",
   "59943ef3d2b22064": "Läser in modellen. Det här är din senaste vy av den.",
@@ -4483,7 +4401,7 @@
   "b433f99c466e8844": "Onshape säger inte tillräckligt för att visa den.",
   "5fbfec0c734c31cf": "Dolt i Onshape",
   "2afe95e18ac58b48": "Avstängt i Onshape",
-  "403b9dad385ad2d0": "Din del skapar den inte just nu.",
+  "092c8763f3b0a1a4": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
   "7babc2cceaf32bd5": "Delar",
   "8e46e326dde961df": [
     [
@@ -4537,17 +4455,6 @@
   ],
   "1f40c29145ca5402": "Öppnar",
   "5e40b66f7fcd5a6d": "Öppna delen",
-  "54f6907a4f79403e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ny del"],
-        "other": [["count"], " nya delar"]
-      }
-    ]
-  ],
-  "392e065b22df15f5": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
   "57c8f213ebfbd653": "Snittets riktning",
   "2026ae903a221b82": ["Snitta tvärs ", ["name"]],
   "8b680354c3f74429": "Snittets läge",
@@ -4638,7 +4545,7 @@
   "14698c3ab01e81c9": "Visa roboten",
   "81b714281467b343": "Ny, inte skickad.",
   "5493ac1df23dbf78": "Placerad av agenten.",
-  "0306af52ade3c3f8": "Din del skapar den inte just nu, så den kan inte visas.",
+  "3f43171afdb752a5": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
@@ -4676,8 +4583,7 @@
   "8b8d3e8f3faa2477": "Delarna kunde inte sättas ihop på den här datorn. Synka för att försöka igen.",
   "9b724fe5f9568900": "Modellen kunde inte visas.",
   "eabfd405fc468135": "Inget i sammanställningen har en form att visa.",
-  "6f8245f58e16d864": "Öppna en av dina delar i den här roboten för att skicka dem.",
-  "e255c55b01306c8d": "Din öppna del finns inte i robotens dokument, så de kan inte skickas med den.",
+  "3cbbfd1c64127ac0": "De senaste ändringarna av de nya delarna ritas när roboten har lästs in.",
   "4fecf13bd3938bde": "Kasta dina tidigare versioner och synkronisera?",
   "93907bfdcd618aba": "Ersätta ditt utkast med det som finns i Onshape?",
   "97aa021f60c451e1": "Kassera dina nyare ändringar och synkronisera?",
@@ -8062,5 +7968,100 @@
   "228052e3752217a5": "Rött skärs bort",
   "b1de97cb6e284eac": "Ingen förhandsvisning för en avrundning. Du ser den när den har byggts om.",
   "1f2f723d0e2f45f0": "Ingen förhandsvisning för en fas. Du ser den när den har byggts om.",
-  "e15df13f77603ecd": "Ingen förhandsvisning för den här ändringen. Du ser den när den har byggts om."
+  "e15df13f77603ecd": "Ingen förhandsvisning för den här ändringen. Du ser den när den har byggts om.",
+  "3bdc5ea999fefa89": "Höger",
+  "5125a8bd4d1401a7": "Bakåt",
+  "609f64f2670f5169": "Upp",
+  "00b2a0f192deea6a": "Skicka ändringar",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sätt ", ["count"], " ny del på roboten"],
+        "other": ["Sätt ", ["count"], " nya delar på roboten"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slå samman ", ["count"], " ny del"],
+        "other": ["Slå samman ", ["count"], " nya delar"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Slå samman allt",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del hamnar på ", ["robot"], "."],
+        "other": [["count"], " nya delar hamnar på ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Den nya delen är där du placerade den.",
+        "other": ["De ", ["count"], " nya delarna är där du placerade dem."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Den andra delen är som i main.",
+        "other": ["De andra ", ["count"], " delarna är som i main."]
+      }
+    ]
+  ],
+  "21e406521acc6acc": ["Din ändring flyttar eller ersätter också ", ["names"], "."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " kan se annorlunda ut i Onshape än här på roboten. Titta på den ombyggda delen innan du slår samman."
+  ],
+  "93a63c49aba17193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Någon har ändrat ",
+          ["count"],
+          " del av roboten sedan din senaste synkronisering. Den är orange nu. Titta om dina fortfarande passar."
+        ],
+        "other": [
+          "Någon har ändrat ",
+          ["count"],
+          " delar av roboten sedan din senaste synkronisering. De är orange nu. Titta om dina fortfarande passar."
+        ]
+      }
+    ]
+  ],
+  "c3b7fd4cb1c74a89": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och tillämpa igen.",
+  "ac8a79370e791a81": "Den nya delen sitter löst. Fäst den med mates i Onshape.",
+  "123d6c75ae9be0f1": "De nya delarna sitter löst. Fäst dem med mates i Onshape.",
+  "de3e6e6da9ba47da": "Det här skickar bara delen. För att även skicka de nya delarna på roboten tillämpar du där.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del"],
+        "other": [["count"], " nya delar"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
+  "6f8245f58e16d864": "Öppna en av dina delar i den här roboten för att skicka dem.",
+  "e255c55b01306c8d": "Din öppna del finns inte i robotens dokument, så de kan inte skickas med den."
 }
