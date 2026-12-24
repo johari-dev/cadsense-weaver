@@ -146,7 +146,10 @@ function OpenedRobot(props: {
   const frameAnew = useEffectEvent(() => {
     const before = last.current;
     last.current = robot;
-    const hasGrown = before?.revision === robot?.revision && before?.isWhole === false;
+    const hasGrown =
+      before?.isWhole === false &&
+      before.revision === robot?.revision &&
+      before.modelId !== robot.modelId;
     if (hasGrown && !isViewTheirs.current) viewer?.setView("fit");
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer keeps its view for every new file, and draws outside React

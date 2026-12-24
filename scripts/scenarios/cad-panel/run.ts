@@ -1581,6 +1581,20 @@ chapter("The whole robot", async () => {
     await loading().waitFor({ state: "detached" });
     await sees("Mates are not checked");
     await seesLiveModel(page);
+    // It has grown since its first parts, and is framed as a whole. The list lies over its left side.
+    const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    const y = Math.round(canvas.y + canvas.height * 0.3);
+    const edge = await pixels(page, {
+      x: Math.round(canvas.x + canvas.width) - 12,
+      y,
+      width: 8,
+      height: 8,
+    });
+    check(
+      "The robot ends before the edge of the panel",
+      edge.every((_, at) => at % 4 === 3 || edge[at] === edge[at % 4]),
+      true,
+    );
     return [
       `${robot.partCount} parts of ${robot.kindCount} kinds`,
       check("Reads of a shape", onshape.reads.filter((one) => one === "gltf").length >= 11, true),
