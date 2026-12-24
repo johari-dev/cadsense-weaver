@@ -2509,9 +2509,11 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ];
     const discTop = 'qCapEntity(makeId("Disc_2"), CapType.END, EntityType.FACE)';
     const walls = `qGeometry(qAdjacent(qLoopEdges(${discTop}), AdjacencyType.EDGE, EntityType.FACE), GeometryType.CYLINDER)`;
-    for (const x of [5, 4, -5])
+    for (const x of [5, -5])
       expect(grown(disc(x), walls), `${x}`).toMatch(/these holes' edges in qLoopEdges/);
     expect(grown(disc(5).slice(0, 2), walls)).toBeCloseTo(Math.PI * 121 * 10, 6);
+    // Apart from the outside it counts, as recorded: both walls grow.
+    expect(grown(disc(4), walls)).toBeCloseTo(Math.PI * (121 * 10 + 36 * 5), 6);
 
     // Copies joined into one: a face that runs on from the first cube to the second is both's.
     const cubes = [
