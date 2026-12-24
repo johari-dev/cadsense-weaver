@@ -29,7 +29,11 @@ const STEP = 0.001;
 /** What a move along each direction is called, for a part that moves along it. */
 function useDirectionNames() {
   const gt = useGT();
-  return [gt`Right`, gt`Back`, gt`Up`] as const;
+  return [
+    gt({ context: "a direction to move a part in" })`Right`,
+    gt({ context: "a direction to move a part in" })`Back`,
+    gt({ context: "a direction to move a part in" })`Up`,
+  ] as const;
 }
 
 /** Three arrows on the model, one for each direction, to drag the part along. */
