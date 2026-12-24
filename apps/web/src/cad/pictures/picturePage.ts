@@ -99,18 +99,42 @@ const boxOf = (geometry: CadGeometry, part: CadPart) =>
   boundsOf(partCorners(withParts(geometry, [part]), 0));
 
 /**
- * Takes parts out of a model file in place, because the viewer always draws all of them. The shorter
- * header is padded with spaces, as the format allows, so nothing behind it moves.
+ * The model file with other parts in it, because the viewer draws what the file says. In place if there is
+ * room, with spaces behind the header as the format allows, so nothing after it moves.
  */
-function keepOnly(bytes: Uint8Array<ArrayBuffer>, kept: Pick<CadModelHeader, "parts" | "bounds">) {
+function withHeader(
+  bytes: Uint8Array<ArrayBuffer>,
+  changed: Pick<CadModelHeader, "parts" | "bounds">,
+) {
   const length = new DataView(bytes.buffer).getUint32(4, true);
   const header: CadModelHeader = JSON.parse(
     new TextDecoder().decode(bytes.subarray(8, 8 + length)),
   );
-  const json = new TextEncoder().encode(JSON.stringify({ ...header, ...kept }));
-  if (json.length > length) throw new Error("The model's header has no room.");
-  bytes.fill(0x20, 8, 8 + length);
-  bytes.set(json, 8);
+  const json = new TextEncoder().encode(JSON.stringify({ ...header, ...changed }));
+  if (json.length <= length) {
+    bytes.fill(0x20, 8, 8 + length);
+    bytes.set(json, 8);
+    return bytes;
+  }
+  // What follows are numbers of four bytes.
+  const room = Math.ceil(json.length / 4) * 4;
+  const longer = new Uint8Array(bytes.length - length + room);
+  longer.set(bytes.subarray(0, 4));
+  new DataView(longer.buffer).setUint32(4, room, true);
+  longer.fill(0x20, 8, 8 + room);
+  longer.set(json, 8);
+  longer.set(bytes.subarray(8 + length), 8 + room);
+  return longer;
+}
+
+/** Parts that were moved since the file was made are drawn, framed and named where they are now. */
+function movedTo(bytes: Uint8Array<ArrayBuffer>, places: NonNullable<CadPictureRequest["places"]>) {
+  const model = readCadModel(bytes.buffer);
+  const parts = model.header.parts.map((part) => {
+    const transform = places[part.partId];
+    return transform ? { ...part, transform } : part;
+  });
+  return withHeader(bytes, { parts, bounds: reachOf(withParts(model, parts)) });
 }
 
 /** Splits what was asked for into parts, by id or name, and features that made a face of this shape. */
@@ -257,7 +281,9 @@ const notMarked = (items: CadPictureRequest["highlight"]) => {
 
 async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
   const started = performance.now();
-  const bytes = await download(request.byteLength);
+  const file = await download(request.byteLength);
+  const isMoved = Object.keys(request.places ?? {}).length > 0;
+  let bytes = isMoved ? movedTo(file, request.places!) : file;
   const model = readCadModel(bytes.buffer);
   const all = model.header.parts;
 
@@ -269,7 +295,7 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
   if (parts.length === 0) return { _tag: "failed", reason: "nothing-left", detail: "" };
   const geometry = withParts(model, parts);
   const bounds = parts.length === all.length ? model.header.bounds : reachOf(geometry);
-  if (parts.length < all.length) keepOnly(bytes, { parts, bounds });
+  if (parts.length < all.length) bytes = withHeader(bytes, { parts, bounds });
 
   const [fit, highlight] = [
     find(parts, request.fit),

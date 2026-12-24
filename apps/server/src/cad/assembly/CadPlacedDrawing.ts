@@ -1,16 +1,20 @@
-import type {
-  CadAssemblyPiece,
-  CadLocalError,
-  CadLocalResult,
-  CadPlacedPart,
-  CadThreadInput,
-  ThreadId,
+import {
+  type CadAssemblyPiece,
+  type CadLocalError,
+  type CadLocalResult,
+  type CadPlace,
+  type CadPlacedPart,
+  CadRequestError,
+  type CadThreadInput,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -25,6 +29,7 @@ import { readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import { draftBodies } from "./draftBodies.ts";
+import { combined } from "./writeRobotFile.ts";
 
 /**
  * Has the parts that were placed on a thread's assembly drawn with it, each in the shape it has now.
@@ -34,12 +39,34 @@ import { draftBodies } from "./draftBodies.ts";
 export class CadPlacedDrawing extends Context.Service<
   CadPlacedDrawing,
   {
+    /** What the draft has to place, rebuilt as it is now. Empty without an open part. */
+    readonly placeable: (
+      input: CadThreadInput,
+    ) => Effect.Effect<
+      ReadonlyArray<Pick<ReturnType<typeof draftBodies>[number], "name" | "part">>,
+      CadLocalError
+    >;
+    /**
+     * Where pieces of the robot and placed parts are: their place, and the box around them in meters, which
+     * is too large for one that is turned. Those that are not drawn are left out, which during a sync is all.
+     */
+    readonly whereabouts: (
+      input: CadThreadInput & { readonly ids: ReadonlyArray<string> },
+    ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
     readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
   }
 >()("t3/cad/assembly/CadPlacedDrawing") {}
+
+export interface Whereabouts {
+  readonly id: string;
+  readonly name: string;
+  readonly place: CadPlace;
+  readonly min: ReadonlyArray<number>;
+  readonly max: ReadonlyArray<number>;
+}
 
 const isOfDraft = ({ part }: CadPlacedPart) => part._tag === "draft";
 
@@ -122,12 +149,72 @@ const make = Effect.gen(function* () {
     (effect, threadId) => drawing.withLock(threadId, effect),
   );
 
+  const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
+    "CadPlacedDrawing.whereabouts",
+  )(function* ({ threadId, ids }) {
+    const status = Option.getOrNull(
+      Option.flatten(
+        yield* assemblies
+          .status({ threadId })
+          .pipe(Stream.map(Option.fromNullishOr), Stream.runHead),
+      ),
+    );
+    const { assembly, revision } = yield* assemblies.read({ threadId });
+    const { parts } = yield* placed.read({ threadId });
+    const { modelId } = yield* assemblies.readModel({ threadId });
+    // During a sync the file is still of the robot before it, whose pieces were in other places.
+    if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return [];
+    const { parts: drawn, meshes } = yield* readModelHeader(
+      cadModelPath(path, stateDir, modelId),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.catch((cause) =>
+        Effect.logError("Could not read a robot's file.", { cause }).pipe(
+          Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+        ),
+      ),
+    );
+    const places = new Map([
+      ...assembly.pieces.map(({ path, transform }) => [pieceId(path), transform] as const),
+      ...parts.map(({ placedId, place }) => [placedId, place] as const),
+    ]);
+    const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
+    return drawn.flatMap(({ partId: id, name, mesh, transform }) => {
+      const place = places.get(id);
+      if (!place || !ids.includes(id)) return [];
+      const lies = own.has(id) ? combined(place, own.get(id)!) : transform;
+      const { min, max } = meshes[mesh]!.bounds;
+      const corners = [min[0], max[0]].flatMap((x) =>
+        [min[1], max[1]].flatMap((y) =>
+          [min[2], max[2]].map((z) =>
+            [0, 1, 2].map(
+              (axis) =>
+                lies[axis]! * x + lies[4 + axis]! * y + lies[8 + axis]! * z + lies[12 + axis]!,
+            ),
+          ),
+        ),
+      );
+      const reach = (pick: (...values: Array<number>) => number) =>
+        [0, 1, 2].map((axis) => pick(...corners.map((corner) => corner[axis]!)));
+      return [{ id, name, place, min: reach(Math.min), max: reach(Math.max) }];
+    });
+  });
+
+  /** Null without an open part, and when it could not be tried. */
+  const rebuilt = (threadId: ThreadId) =>
+    rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null));
+
   const draw: CadPlacedDrawing["Service"]["draw"] = Effect.fn("CadPlacedDrawing.draw")(function* ({
     threadId,
   }) {
     const { parts } = yield* placed.read({ threadId });
-    const rebuilt = rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null));
-    yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt : null);
+    yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt(threadId) : null);
+  });
+
+  const placeable: CadPlacedDrawing["Service"]["placeable"] = Effect.fn(
+    "CadPlacedDrawing.placeable",
+  )(function* ({ threadId }) {
+    return (yield* bodiesOf(threadId, yield* rebuilt(threadId)))?.bodies ?? [];
   });
 
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
@@ -170,7 +257,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ draw, follow });
+  return CadPlacedDrawing.of({ placeable, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);

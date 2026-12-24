@@ -138,6 +138,8 @@ const makeWorld = Effect.gen(function* () {
   const gate = {
     /** Holds a drawing that looks for a shape, while it is set. */
     before: (): Effect.Effect<void> => Effect.void,
+    /** The robot's file is still the one from before a sync. */
+    isBehind: false,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
   };
@@ -166,6 +168,16 @@ const makeWorld = Effect.gen(function* () {
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
       Effect.provideService(CadAssemblies.CadAssemblies, {
         ...assemblies,
+        status: (input) =>
+          assemblies
+            .status(input)
+            .pipe(
+              Stream.map((status) =>
+                gate.isBehind && status?.robot
+                  ? { ...status, robot: { ...status.robot, revision: status.robot.revision - 1 } }
+                  : status,
+              ),
+            ),
         shapeOf: (input) => Effect.andThen(Effect.suspend(gate.before), assemblies.shapeOf(input)),
       }),
       Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
@@ -346,6 +358,16 @@ live("S10 an older drawing never ends after a newer one", (world) =>
     yield* Fiber.join(older);
     yield* Fiber.join(newer);
     expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
+  }),
+);
+
+live("T5 T6 never says where a piece is from two versions of the robot", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    const [plate_] = yield* drawing.whereabouts({ threadId, ids: ["Own"] });
+    expect(plate_).toMatchObject({ id: "Own" });
+    world.gate.isBehind = true;
+    expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toEqual([]);
   }),
 );
 

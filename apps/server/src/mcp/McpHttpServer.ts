@@ -19,11 +19,13 @@ import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contrac
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as CadBatches from "../cad/batch/CadBatches.ts";
-import { CAD_ENABLED } from "../cad/enabled.ts";
+import { CAD_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../cad/mirror/CadMirror.ts";
 import * as CadModels from "../cad/models/CadModels.ts";
 import * as CadAssemblies from "../cad/assembly/CadAssemblies.ts";
+import * as CadPlacedDrawing from "../cad/assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -44,6 +46,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
+import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadRobot from "./toolkits/cad/robot.ts";
 import { McpServersToolkit } from "./toolkits/mcpServers/tools.ts";
 import * as McpServersHandlers from "./toolkits/mcpServers/handlers.ts";
@@ -774,7 +777,12 @@ const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () 
 });
 
 const registerCadViewRobot = Effect.fn("McpHttpServer.registerCadViewRobot")(function* () {
-  const services = yield* Effect.context<CadAssemblies.CadAssemblies | CadPictures.CadPictures>();
+  const services = yield* Effect.context<
+    | CadAssemblies.CadAssemblies
+    | CadPlacedDrawing.CadPlacedDrawing
+    | CadPlacedParts.CadPlacedParts
+    | CadPictures.CadPictures
+  >();
   const built = yield* decodeAsAdvertised(CadRobot.CadViewRobotToolkit);
   yield* registerImageTool(
     CadRobot.CadViewRobotTool,
@@ -1043,9 +1051,16 @@ export const layerCadToolkit = servedToolkitRegistration(CadToolkit, CadHandlers
 
 export const layerCadViewToolkit = imageToolRegistration(registerCadView(), CadView.layer);
 
-export const layerCadRobotToolkit = Layer.merge(
-  servedToolkitRegistration(CadRobot.CadRobotToolkit, CadRobot.layer),
-  imageToolRegistration(registerCadViewRobot(), CadRobot.layerView),
+export const cadRobotToolkitWith = (options: Parameters<typeof CadRobot.layerWith>[0]) =>
+  Layer.merge(
+    servedToolkitRegistration(CadRobot.CadRobotToolkit, CadRobot.layerWith(options)),
+    imageToolRegistration(registerCadViewRobot(), CadRobot.layerView),
+  );
+const layerCadRobotToolkit = cadRobotToolkitWith({ canPlace: CAD_PLACING_ENABLED });
+
+export const layerCadPlaceToolkit = servedToolkitRegistration(
+  CadPlace.CadPlaceToolkit,
+  CadPlace.layer,
 );
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
@@ -1066,12 +1081,13 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   CAD_ENABLED
-    ? Layer.merge(
+    ? Layer.mergeAll(
         layerCadToolkit,
         // One of them draws at a time, so both must share the service.
         Layer.merge(layerCadViewToolkit, layerCadRobotToolkit).pipe(
           Layer.provide(CadPictures.layer),
         ),
+        CAD_PLACING_ENABLED ? layerCadPlaceToolkit : Layer.empty,
       )
     : Layer.empty,
 );

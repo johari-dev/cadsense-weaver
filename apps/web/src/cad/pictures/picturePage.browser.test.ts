@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import blockUrl from "../store/fixtures/block.cadm?url";
+import { readCadModel } from "../viewer/cadGeometry";
 import { drawCadPicture } from "./picturePage";
 
 // Everything else about these pictures is tested with the built page, in the server's
@@ -34,4 +35,33 @@ it("starts no view after the first that cannot be done in time", async () => {
     timeForViewsMs: 0,
   });
   expect(result).toMatchObject({ _tag: "drawn", cameras: [{ elevation: 35.3 }] });
+});
+
+it("T6 draws and frames a part where it is now, whether its file has room for that or not", async () => {
+  const file = await (await fetch(blockUrl)).arrayBuffer();
+  using _server = serve(file);
+  const request = {
+    byteLength: file.byteLength,
+    views: ["front"] as const,
+    fit: [],
+    only: [],
+    hide: [],
+    highlight: [],
+    highlightCaption: "",
+    names: false,
+    caption: [],
+    timeForViewsMs: 0,
+  };
+  const { parts } = readCadModel(file).header;
+  const [{ partId, transform }] = parts as [(typeof parts)[number]];
+  const targetOf = async (x: number) => {
+    const places = { [partId]: transform.with(12, x) };
+    const result = await drawCadPicture({ ...request, places });
+    if (result._tag === "failed") throw new Error(result.detail);
+    return result.cameras[0]!.target![0];
+  };
+  const before = await targetOf(0);
+  // The second number is far longer than what the file has.
+  expect(await targetOf(1)).toBeCloseTo(before + 1_000, 1);
+  expect(await targetOf(1.123456789012345)).toBeCloseTo(before + 1_123.46, 1);
 });
