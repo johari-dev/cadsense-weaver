@@ -165,6 +165,8 @@ export const launch = async (input: {
         // Or the app finds the real one, and with it the keyring of whoever runs this.
         DBUS_SESSION_BUS_ADDRESS: "disabled:",
         T3CODE_HOME: data,
+        // Like the app above, for the browser that draws an agent's pictures: CI's Ubuntu blocks sandboxes.
+        T3CODE_SERVER_BROWSER_SANDBOX: "0",
         ...(input.gpu
           ? {
               GALLIUM_DRIVER: "d3d12",
