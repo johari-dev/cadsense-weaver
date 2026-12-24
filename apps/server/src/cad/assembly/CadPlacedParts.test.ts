@@ -12,6 +12,7 @@ import {
   OnshapeFeatureId,
   OnshapeMicroversionId,
   OnshapeVersionId,
+  OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -41,6 +42,11 @@ const DOCUMENT = OnshapeDocumentId.make(id("d"));
 const linkTo = (tab: string) =>
   `https://cad.onshape.com/documents/${DOCUMENT}/w/${id("9")}/e/${id(tab)}`;
 const [ROBOT, SECOND] = [linkTo("a"), linkTo("b")];
+const onTab = (tab: string) => ({
+  documentId: DOCUMENT,
+  workspaceId: OnshapeWorkspaceId.make(id("9")),
+  elementId: OnshapeElementId.make(id(tab)),
+});
 
 const plate = (documentId = DOCUMENT, versionId: OnshapeVersionId | null = null) =>
   ({
@@ -142,14 +148,20 @@ const edit = (
   revision: number,
   edits: ReadonlyArray<CadPlacingEdit>,
   author: "user" | "agent" = "agent",
-) => service.edit({ threadId, revision, edits }, author);
+) => service.edit({ threadId, on: onTab("a"), revision, edits }, author);
 const namesIn = ({ parts }: { readonly parts: ReadonlyArray<{ readonly name: string }> }) =>
   parts.map(({ name }) => name);
 
 live("K1 K3 refuses an edit of an old list, and one of a part that is gone", (service) =>
   Effect.gen(function* () {
     const empty = yield* service.read({ threadId });
-    expect(empty).toEqual({ revision: 0, parts: [], canUndo: false, canRedo: false });
+    expect(empty).toEqual({
+      on: onTab("a"),
+      revision: 0,
+      parts: [],
+      canUndo: false,
+      canRedo: false,
+    });
     const one = yield* edit(service, 0, [place(0.1, "Left"), place(0.2, "Right")]);
     expect(yield* reasonOf(edit(service, 0, [place(0.3)]))).toBe("places-changed");
     const [left, right] = one.parts;
@@ -219,7 +231,7 @@ live("K2 takes a part of the robot's document, one at a version, and one of the 
 live("K4 undo and redo go one step at a time, whoever made it", (service) =>
   Effect.gen(function* () {
     const step = (revision: number, step: "undo" | "redo") =>
-      service.step({ threadId, revision, step });
+      service.step({ threadId, on: onTab("a"), revision, step });
     const one = yield* edit(service, 0, [place(0, "One")]);
     const two = yield* edit(service, one.revision, [place(0, "Two")], "user");
     const undone = yield* step(two.revision, "undo");
@@ -249,14 +261,20 @@ live(
       const two = yield* edit(service, one.revision, [place(0.2, "Right")]);
       const restarted = yield* world.start;
       expect(yield* restarted.read({ threadId })).toEqual(two);
-      const undone = yield* restarted.step({ threadId, revision: two.revision, step: "undo" });
+      const undone = yield* restarted.step({ ...two, threadId, step: "undo" });
       expect(undone.parts).toEqual(one.parts);
       const [file] = yield* world.files;
-      yield* world.fs.writeFileString(file!, "{");
-      const damaged = yield* world.start;
-      expect(yield* reasonOf(damaged.read({ threadId }))).toBe("storage-failed");
-      expect(yield* reasonOf(edit(damaged, 0, [place(0)]))).toBe("storage-failed");
-      expect(yield* world.fs.readFileString(file!)).toBe("{");
+      const text = yield* world.fs.readFileString(file!);
+      // The second is a mirrored part that only undo would bring back.
+      const mirrored = text.replace(/"after":\[\[(.*?)"place":\[1,/, '"after":[[$1"place":[-1,');
+      expect(mirrored).not.toBe(text);
+      for (const broken of ["{", mirrored]) {
+        yield* world.fs.writeFileString(file!, broken);
+        const damaged = yield* world.start;
+        expect(yield* reasonOf(damaged.read({ threadId }))).toBe("storage-failed");
+        expect(yield* reasonOf(edit(damaged, 0, [place(0)]))).toBe("storage-failed");
+        expect(yield* world.fs.readFileString(file!)).toBe(broken);
+      }
     }),
 );
 
@@ -264,14 +282,21 @@ live("K6 K7 K8 every robot of every chat has its own", (service, world) =>
   Effect.gen(function* () {
     const mine = yield* edit(service, 0, [place(0)]);
     expect(yield* reasonOf(service.read({ threadId: other }))).toBe("no-assembly");
-    const theirs = { threadId: other, revision: 0, edits: [place(0)] };
+    const theirs = { threadId: other, on: onTab("a"), revision: 0, edits: [place(0)] };
     expect(yield* reasonOf(service.edit(theirs, "agent"))).toBe("no-assembly");
     yield* world.open(ROBOT, other);
     expect((yield* service.read({ threadId: other })).parts).toEqual([]);
     yield* world.open(SECOND);
     expect((yield* service.read({ threadId })).parts).toEqual([]);
-    // Read on the first robot, so it is none of this one's.
-    expect(yield* reasonOf(edit(service, mine.revision, [place(0)]))).toBe("places-changed");
+    // Both lists are at the same revision then, and undo on the first must not reach the second.
+    const { revision } = mine;
+    const edits = [place(0, "On the second")];
+    yield* service.edit({ threadId, on: onTab("b"), revision: 0, edits }, "user");
+    expect((yield* service.read({ threadId })).revision).toBe(revision);
+    expect(yield* reasonOf(edit(service, revision, [place(0)]))).toBe("places-changed");
+    const undo = service.step({ threadId, on: mine.on, revision, step: "undo" });
+    expect(yield* reasonOf(undo)).toBe("places-changed");
+    expect(namesIn(yield* service.read({ threadId }))).toEqual(["On the second"]);
     yield* world.open(ROBOT);
     expect(yield* service.read({ threadId })).toEqual(mine);
     world.onshape.now = id("2");
@@ -289,7 +314,7 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
       ({ revision } = yield* edit(service, revision, [place(0, `Part ${step}`)]));
     let undone = 0;
     for (let now = yield* service.read({ threadId }); now.canUndo; undone += 1)
-      now = yield* service.step({ threadId, revision: now.revision, step: "undo" });
+      now = yield* service.step({ ...now, threadId, step: "undo" });
     expect(undone).toBe(50);
     expect(yield* world.files).toHaveLength(1);
   }),
@@ -315,7 +340,10 @@ live("K10 tells of a change once it is saved, and of another robot", (service, w
     expect(yield* Queue.take(seen)).toBeNull();
     yield* world.open(ROBOT, other);
     expect(yield* Queue.take(seen)).toEqual([]);
-    yield* service.edit({ threadId: other, revision: 0, edits: [place(0, "One")] }, "agent");
+    yield* service.edit(
+      { threadId: other, on: onTab("a"), revision: 0, edits: [place(0, "One")] },
+      "agent",
+    );
     expect(yield* Queue.take(seen)).toEqual(["One"]);
     yield* world.open(SECOND, other);
     expect(yield* Queue.take(seen)).toEqual([]);
