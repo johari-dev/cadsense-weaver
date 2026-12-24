@@ -219,7 +219,10 @@ function OpenedRobot(props: {
           count={count}
           selected={lit}
           clicked={clicked}
-          onSelect={setSelected}
+          onSelect={(ids) => {
+            setSelected(ids);
+            setClicked(null);
+          }}
           onClose={() => setListOpen(false)}
         />
       ) : (

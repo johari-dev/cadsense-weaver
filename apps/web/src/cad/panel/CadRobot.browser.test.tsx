@@ -571,3 +571,21 @@ it("R5.18 counts only what is loaded, and offers Onshape after a block", async (
   await expect.element(page.getByText(/Could not sync\./)).toBeVisible();
   await expect.element(button("Open Onshape")).toBeVisible();
 });
+
+it("R5.19 finds the row of a new part that was clicked before the list had it", async () => {
+  const before = robot();
+  await using app = await openRobot({ assembly: before });
+  await expect.element(list).toBeVisible();
+  const after = robot({}, [
+    ...PIECES.slice(0, 5),
+    piece("arm gear hub", "Hub <1>", PLATE),
+    ...PIECES.slice(5),
+  ]);
+  await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
+  await app.click("arm gear hub");
+  expect(app.asked.lit).toEqual([]);
+  await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
+  const hub = list.getByRole("button", { name: "Hub", exact: true });
+  await expect.element(hub).toHaveAttribute("aria-pressed", "true");
+  expect(app.asked.lit).toEqual(["arm gear hub"]);
+});
