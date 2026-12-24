@@ -61,11 +61,17 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadModelRpcGroup.toLayer(
-    Effect.map(CadModels.CadModels, (models) =>
-      CadModelRpcGroup.of({
-        [CAD_WS_METHODS.readModel]: (input) => models.read(input),
-      }),
-    ),
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const mirror = yield* CadMirror.CadMirror;
+      return CadModelRpcGroup.of({
+        [CAD_WS_METHODS.readModel]: Effect.fnUntraced(function* (input) {
+          if (input.source._tag !== "synced") return yield* models.read({ ...input, base: null });
+          const { manifest } = yield* mirror.readDraft(input);
+          return yield* models.read({ ...input, base: manifest?.source ?? null });
+        }),
+      });
+    }),
   ),
 );
 

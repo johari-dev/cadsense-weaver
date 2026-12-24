@@ -82,7 +82,12 @@ export const importParts = Effect.fn("importParts")(function* (
           saveLocal: () => Effect.succeed(true),
           dropLocal: () => Effect.void,
           shapesOf: () =>
-            Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
+            Effect.succeed({
+              onshapePath: null,
+              isOfBase: true,
+              localRevision: null,
+              milestoneId: null,
+            }),
         }),
       ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),

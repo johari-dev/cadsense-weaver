@@ -97,7 +97,8 @@ export const localShape = Effect.fn("cad.localShape")(
     if (modelId === null)
       return none(reason ?? "Rebuilt on this computer, the draft makes no solid part yet.", draft);
 
-    yield* models.read({ threadId, source: { _tag: "local", draftRevision, modelId } });
+    const source = { _tag: "local", draftRevision, modelId } as const;
+    yield* models.read({ threadId, source, base: draft.manifest?.source ?? null });
     const absent = new Set(leftOut.map(({ featureId }) => featureId));
     const isShown = (operation: CadDraft["operations"][number]) =>
       !absent.has(

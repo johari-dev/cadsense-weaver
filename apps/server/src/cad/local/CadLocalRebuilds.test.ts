@@ -138,6 +138,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
   let onshape: string | null | undefined = puppet ? null : undefined;
+  /** False while the stored shape is of another Part Studio than the copy. */
+  let isOfBase = true;
   let text: { readonly path: string; readonly content: string } | null = null;
   const stateDir = path.join(folder, "state");
   if (brokenState) {
@@ -176,6 +178,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             ).pipe(
               Effect.map((onshapePath) => ({
                 onshapePath,
+                isOfBase,
                 localRevision: saved.get(threadId)?.revision ?? null,
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
@@ -264,6 +267,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** From now on Onshape has nothing to draw, for any thread. */
     onshapeHasNone: () => {
       onshape = null;
+    },
+    onshapeIsOfAnother: (isOther: boolean) => {
+      isOfBase = !isOther;
     },
     /** Runs after each model is stored. */
     afterSave: (effect: Effect.Effect<void>) => {
@@ -403,6 +409,37 @@ it.live("W3 S2 a part started here has no shape in Onshape to compare with, and 
       assert.deepInclude(result, { stop: null, leftOut: [] });
       assert.isNotNull(result.modelId);
       assert.lengthOf(result.features, plate.length);
+    }),
+  ),
+);
+
+it.live("Y2 Y5 a part is not compared with another's shape, and needs none without a base", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const milestone = yield* world.keep("Start");
+      world.onshapeIsOfAnother(true);
+      const { stop, modelId } = yield* world.rebuild();
+      assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
+      assert.isNull(modelId);
+      assert.isNull((yield* world.rebuildMilestone(milestone)).modelId);
+      world.onshapeIsOfAnother(false);
+      assert.isNotNull((yield* world.rebuild()).modelId);
+      assert.isNotNull((yield* world.rebuildMilestone(milestone)).modelId);
+
+      // Started here and then linked to an empty Part Studio, which nothing was stored for.
+      world.onshapeHasNone();
+      yield* world.mirror.startPart({ threadId: mine }, "user");
+      yield* world.edit(
+        mine,
+        plate.map((feature, at) => ({
+          _tag: "add-feature",
+          feature,
+          afterFeatureId: plate[at - 1]?.featureId ?? null,
+        })),
+      );
+      world.onshapeIsOfAnother(true);
+      assert.isNotNull((yield* world.rebuild()).modelId);
     }),
   ),
 );

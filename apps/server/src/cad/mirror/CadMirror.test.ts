@@ -7,6 +7,7 @@ import {
   type OnshapeCall,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeElementId,
   OnshapeMicroversionId,
   type OnshapeResponse,
   OnshapeBlockedError,
@@ -192,6 +193,8 @@ const makeOnshape = () => {
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  /** What the synced model is of, as `CadModels` keeps it. */
+  const stored: { base: CadModels.ModelBase | null } = { base: null };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
@@ -206,21 +209,32 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    stored,
     hooks,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
+          stored.base = { elementId: input.elementId, microversionId: input.microversionId };
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId }) =>
-        Effect.sync(() => void drops.push(threadId)).pipe(
-          Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
-        ),
+      dropSynced: ({ threadId, base }) =>
+        Effect.sync(() => {
+          drops.push(threadId);
+          stored.base = base;
+        }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
+      shapesOf: (_threadId, base) =>
+        Effect.sync(() => ({
+          onshapePath: null,
+          isOfBase:
+            stored.base?.elementId === base?.elementId &&
+            stored.base?.microversionId === base?.microversionId,
+          localRevision: null,
+          milestoneId: null,
+        })),
       dropBatch: () => Effect.void,
     }),
   };
@@ -703,6 +717,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(world.models.saves).toEqual([
           {
             threadId,
+            elementId: ELEMENT,
             microversionId: version(1),
             source: { _tag: "synced" },
             facesGlb: new TextEncoder().encode(`${pin}/gltf FINE`),
@@ -2228,6 +2243,28 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { concurrency: 8, discard: true },
         );
       }),
+    );
+
+    it.effect(
+      "Y3 Y6 a sync brings back the shape of a copy that has another's, and only then",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* world.import();
+          const { source } = (yield* world.draft).manifest!;
+          // As after an import of another tab that ended between its shape and its copy.
+          world.models.stored.base = {
+            ...source,
+            elementId: OnshapeElementId.make("f".repeat(24)),
+          };
+          yield* world.update(1, update(renamed(extrude, "Mine")));
+          yield* world.mirror.sync({ threadId });
+          expect(world.models.saves).toHaveLength(2);
+          expect(source).toMatchObject(world.models.stored.base!);
+          expect(names((yield* world.draft).workingFeatures)).toContain("Mine");
+          yield* world.mirror.sync({ threadId });
+          expect(world.models.saves).toHaveLength(2);
+        }),
     );
 
     it.effect("a first import that dies leaves no copy", () =>

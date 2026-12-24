@@ -360,12 +360,13 @@ const make = Effect.gen(function* () {
         yield* models.save({
           threadId,
           source: { _tag: "synced" },
+          elementId: studio.elementId,
           microversionId,
           ...geometry,
           faceFeatureIds: faceFeatureIds ?? new Map(),
         });
       } else if (!keepsShape) {
-        yield* models.dropSynced({ threadId });
+        yield* models.dropSynced({ threadId, base: manifest.source });
       }
       yield* copies.save(
         threadId,
@@ -417,7 +418,7 @@ const make = Effect.gen(function* () {
         if (author !== "user" || (agrees === undefined && hasEdits(copy)))
           return yield* refuse("draft-has-edits");
       }
-      yield* models.dropSynced({ threadId });
+      yield* models.dropSynced({ threadId, base: null });
       yield* copies.save(
         threadId,
         copy,
@@ -485,7 +486,8 @@ const make = Effect.gen(function* () {
       yield* requireMain(current, expectedMicroversionId);
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
-      if (current !== microversionId || idsMissing || isOfOlderApp)
+      const { isOfBase } = yield* models.shapesOf(threadId, opened.manifest.source);
+      if (current !== microversionId || idsMissing || isOfOlderApp || !isOfBase)
         return yield* replaceCopy({
           threadId,
           studio,
@@ -494,7 +496,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
-          shapeKnownAt: microversionId,
+          ...(isOfBase && { shapeKnownAt: microversionId }),
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);

@@ -128,6 +128,7 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               shapesOf: (threadId) =>
                 Effect.map(onshapeShape(threadId), (onshapePath) => ({
                   onshapePath,
+                  isOfBase: true,
                   localRevision,
                   milestoneId: null,
                 })),

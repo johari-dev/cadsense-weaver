@@ -97,7 +97,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
   const refused = refusedEdits(draft);
 
   const readShape = (shape: CadModelSource) =>
-    models.read({ threadId, source: shape }).pipe(
+    models.read({ threadId, source: shape, base: source }).pipe(
       Effect.catchTags({
         CadRequestError: (error) =>
           error.reason === "no-model" ? Effect.succeed(null) : Effect.fail(error),
@@ -136,9 +136,6 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     outdated: [],
     doubts: [
       ...refused,
-      ...(versionOf(synced) === source.microversionId
-        ? []
-        : ["This shape and the feature list are from different versions of the Part Studio."]),
       ...(checked === null
         ? []
         : [
