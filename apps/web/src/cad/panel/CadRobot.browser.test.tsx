@@ -883,7 +883,7 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   await expect.element(button("Show the robot")).not.toBeInTheDocument();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await shot("robot-new-unbuilt");
-  await expect.element(page.getByText(/^Not drawn now\./)).toBeVisible();
+  await expect.element(card("Tower brace <1>").getByText(/^Not drawn now\./)).toBeVisible();
 });
 
 it("says that the model is behind while the robot from before a sync still shows what was taken back", async () => {
