@@ -69,11 +69,13 @@ export function CadShapeRow(props: {
   readonly isMerging: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
+  /** What is on screen now, which is another one than `shown` while that loads. Null for nothing. */
+  readonly seen: CadShape | null;
   readonly onShow: (shape: CadShape) => void;
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
-  const news = useLocalNews(copy, rebuild, shapes, shown);
+  const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
   /** Milestones whose picture lacks something. Kept in this browser, like the pictures. */
@@ -434,6 +436,7 @@ function useLocalNews(
   { result }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
+  seen: CadShape | null,
 ): LocalNews | null {
   const gt = useGT();
   if (copy.operationCount === 0) return null;
@@ -465,7 +468,7 @@ function useLocalNews(
       ? null
       : copy.onshape === null || shapes.length === 0
         ? gt`So there is no shape to show.`
-        : shown === "synced"
+        : shown === "synced" && seen === "synced"
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;

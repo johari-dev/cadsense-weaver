@@ -123,6 +123,8 @@ async function openPanel(
     files.set(name, { relativeUrl, byteLength: block.size });
   }
   const asked: Array<CadModelSource> = [];
+  /** While it is set, the server does not answer what Onshape's shape is. */
+  const waiting: { for: Promise<void> | null } = { for: null };
   /** Shapes on this computer that another rebuild has replaced. */
   const replaced = new Set<string>();
   stack.use(
@@ -141,13 +143,16 @@ async function openPanel(
         case "local":
         case "milestone":
           return Effect.succeed({ ...file, modelId: `${source._tag} ${source.modelId}`, source });
-        default:
-          return Effect.succeed({
-            ...file,
-            modelId: source._tag,
-            source,
-            microversionId: SYNCED,
-          });
+        default: {
+          const answer = { ...file, modelId: source._tag, source, microversionId: SYNCED };
+          const { for: until } = waiting;
+          return until === null
+            ? Effect.succeed(answer)
+            : Effect.as(
+                Effect.promise(() => until),
+                answer,
+              );
+        }
       }
     }),
   );
@@ -172,6 +177,7 @@ async function openPanel(
     cad,
     asked,
     replaced,
+    waiting,
     panel,
     /** The color of the model on screen, once it can be turned. */
     model: () =>
@@ -1092,6 +1098,55 @@ it("has a milestone built again when another window took its place", async () =>
     other,
     "milestone-2",
   ]);
+});
+
+it("P1 asks for an open milestone again after a sync at the same version", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2, "bolts") },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  await gears.click();
+  await expect.element(shown, SLOW).toMatchTextContent(/3 features not shown/);
+  // The sync brought what was missing, and nothing else tells of it.
+  const manifest = { ...later.manifest!, syncedAt: "2026-03-18T08:00:00.000Z" };
+  await act(() =>
+    app.cad.set({
+      draft: { ...later, manifest },
+      milestoneShapes: { "milestone-2": shapeOf(2) },
+    }),
+  );
+  await expect
+    .element(shown, SLOW)
+    .toHaveTextContent("Gears, on this computerNot checked by Onshape");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
+});
+
+it("P2 P3 says what is on screen for as long as it is, and not what comes next", async () => {
+  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3, "bolts")) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  let answer = () => {};
+  app.waiting.for = new Promise((resolve) => (answer = resolve));
+  // A sync, after which this computer cannot be trusted with the part any more.
+  await act(() => app.cad.set({ draft: { ...draft, revision: 4 }, ...rebuilt(untrusted(4)) }));
+  await expect.element(main).toHaveAttribute("aria-pressed", "true");
+  await expect.element(app.panel.getByText("Loading the model")).toBeVisible();
+  expect(app.model()).toBe("local");
+  await expect
+    .element(label)
+    .toHaveTextContent("On this computerWithout your latest changes3 features not shown");
+  await expect
+    .element(page.getByText(/you see the part as it is in Onshape/))
+    .not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-next-one-loads.png" });
+
+  answer();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(label).toHaveTextContent("From OnshapeWithout your changes");
+  await expect.element(page.getByText(/you see the part as it is in Onshape/)).toBeVisible();
 });
 
 it("never puts a milestone's shape beside what is known of another rebuild of it", async () => {

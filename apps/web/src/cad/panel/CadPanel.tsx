@@ -13,7 +13,15 @@ import {
 import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
@@ -126,8 +134,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const milestoneShape = useMilestoneShape(
     threadRef,
     choice,
-    localCopy.data?.copy?.onshape?.source.microversionId ?? null,
+    // Not the version: at the same one, another tab can be opened, and ids can come that were missing.
+    localCopy.data?.copy?.onshape?.syncedAt ?? null,
   );
+  /** The shape last on screen. It stays there until another one is loaded. */
+  const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
+  const onScreen = seen?.threadKey === threadKey ? seen : null;
 
   const content = () => {
     if (localCopy.data === null) {
@@ -268,6 +280,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           }
           shapes={shapes}
           shown={source._tag}
+          seen={onScreen?.source._tag ?? null}
           onShow={show}
         />
       ) : null;
@@ -293,6 +306,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             hasRow={row !== null}
             localResult={result}
             milestone={isMilestoneShown ? milestone : null}
+            seen={onScreen}
+            onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
             isAskingForLink={isAsking}
@@ -516,6 +531,13 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
 
 const DismissedBatch = Schema.NullOr(Schema.String);
 
+/** A shape, and what is said about it. */
+interface SeenShape {
+  readonly source: CadModelSource;
+  readonly localResult: CadLocalResult | null;
+  readonly milestone: CadMilestone | null;
+}
+
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
@@ -534,6 +556,9 @@ function OpenedPartStudio(props: {
   readonly localResult: CadLocalResult | null;
   /** The one on screen, null while that is another shape. */
   readonly milestone: CadMilestone | null;
+  readonly seen: SeenShape | null;
+  /** Null once there is none on screen. */
+  readonly onSee: (shape: SeenShape | null) => void;
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
@@ -587,6 +612,25 @@ function OpenedPartStudio(props: {
   useEffect(() => {
     if (isMilestoneGone) reportGone();
   }, [isMilestoneGone]);
+  const isSeen = phase === "live" || phase === "still";
+  const { localResult, milestone } = props;
+  const see = useEffectEvent(() => props.onSee(isSeen ? { source, localResult, milestone } : null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- while the next shape loads, the one before it stays on screen, and only the store knows until when
+  useLayoutEffect(() => {
+    if (phase !== "loading") see();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `source` is a new object in every render, and only its content says that it is another shape
+  }, [phase, JSON.stringify(source), localResult, milestone]);
+  const forget = useEffectEvent(() => props.onSee(null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
+  useLayoutEffect(() => () => forget(), []);
+  /** Null when nothing is known to be on screen, as after Onshape's own shape has changed. */
+  const labelled = isSeen
+    ? props.hasRow
+      ? { source, localResult, milestone }
+      : null
+    : phase === "loading" && !(props.seen?.source._tag === "synced" && source._tag === "synced")
+      ? props.seen
+      : null;
   const [measuring, setMeasuring] = useState(false);
   /** The part that is cut open, so that another one opens whole. */
   const [cutPart, setCutPart] = useState<string | null>(null);
@@ -705,12 +749,12 @@ function OpenedPartStudio(props: {
           <T>The model does not show your changes yet.</T>
         </p>
       ) : null}
-      {props.hasRow && copy && (phase === "live" || phase === "still") ? (
+      {copy && labelled !== null ? (
         <CadShapeLabel
-          shown={source}
+          shown={labelled.source}
           copy={copy}
-          result={props.localResult}
-          milestone={props.milestone}
+          result={labelled.localResult}
+          milestone={labelled.milestone}
         />
       ) : null}
       {cutting ? (

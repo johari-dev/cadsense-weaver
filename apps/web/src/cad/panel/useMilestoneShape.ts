@@ -24,12 +24,12 @@ export interface MilestoneChoice {
 
 /**
  * Has the server rebuild a milestone for as long as the user looks at it, which can take minutes. It
- * keeps one shape for a thread, so every choice asks again, and so does another version of the part.
+ * keeps one shape for a thread, so every choice asks again, and so does each sync.
  */
 export function useMilestoneShape(
   { environmentId, threadId }: ScopedThreadRef,
   choice: MilestoneChoice | null,
-  /** What the draft starts from. The server drops the shape when that changes. */
+  /** Another one whenever what the draft starts from may have changed. A milestone starts from it too. */
   base: string | null,
 ): { readonly result: CadLocalResult | null; readonly failure: unknown } {
   const command = useAtomCommand(cadEnvironment.rebuildMilestone, { reportFailure: false });

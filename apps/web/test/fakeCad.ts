@@ -321,9 +321,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
-      pick(({ rebuild }) => rebuild).pipe(
-        Stream.mapEffect((rebuild) =>
-          rebuild === null ? Effect.fail(new CadNotAvailableError()) : Effect.succeed(rebuild),
+      // All tests share the world, and one without rebuilds must not end what another thread still follows.
+      Stream.unwrap(
+        Effect.map(SubscriptionRef.get(world), ({ rebuild }) =>
+          rebuild === null
+            ? Stream.fail(new CadNotAvailableError())
+            : pick((state) => state.rebuild).pipe(Stream.filter((one) => one !== null)),
         ),
       ),
     ),
