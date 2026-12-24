@@ -387,40 +387,42 @@ interface BarMoves {
 }
 
 /**
- * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature goes in at the
- * bar. `there-and-back` returns to the end after each one, which is two moves. `one-pass` only moves
- * down the list: neighbors share a move, and an edit waits until the bar is below its feature.
+ * Where to put the bar for each step. It starts at `bar` and finishes at the end of `order`. A new feature
+ * goes in at the bar, which moves down the list once, because Onshape allows about 100 moves at a time.
+ * Neighbors share a move, and an edit waits until the bar is below its feature. With `movesFirst`, the bar
+ * goes to the first new feature before the edits above it, so that its answer is known before any change.
  */
 export const planBar = (input: {
   readonly order: ReadonlyArray<OnshapeFeatureId>;
   readonly bar: number;
   readonly working: ReadonlyArray<OnshapeFeature>;
   readonly steps: ReadonlyArray<BatchStep>;
-  readonly way: "there-and-back" | "one-pass";
+  readonly movesFirst: boolean;
 }): ReadonlyArray<BarMoves> => {
   const { working, steps } = input;
   let current = input.order;
   let bar = input.bar;
   const placeOf = (step: BatchStep & { readonly _tag: "add" }) =>
     insertionIndex({ working, current, featureIds: {}, placeholder: step.feature.featureId });
-  /** Where the next new feature goes, or the end. An edit can be made there if it is further up. */
-  const nextStop = (index: number) => {
-    const next = steps.slice(index).find((step) => step._tag === "add");
-    return next === undefined ? current.length : placeOf(next);
+  /** Where the next new feature goes if every edit up to it is above that, or else the end. */
+  const stopForEdits = (index: number) => {
+    const rest = steps.slice(index);
+    const at = rest.findIndex((step) => step._tag === "add");
+    const next = rest[at];
+    if (next?._tag !== "add") return current.length;
+    const place = placeOf(next);
+    // Someone may have moved features in main, so an edit can also be below it.
+    const isAbove = (step: BatchStep) =>
+      step._tag !== "update" || current.indexOf(step.to.featureId) < place;
+    return rest.slice(0, at).every(isAbove) ? place : current.length;
   };
 
   return steps.map((step, index): BarMoves => {
     let wanted = bar;
     if (step._tag === "delete") wanted = current.length;
     else if (step._tag === "add") wanted = placeOf(step);
-    else {
-      const edited = current.indexOf(step.to.featureId);
-      const stop = nextStop(index);
-      // Someone may have moved features in main, so the next place can also be above the edit.
-      if (edited >= bar || (input.way === "one-pass" && index === 0)) {
-        wanted = stop > edited ? stop : current.length;
-      }
-    }
+    else if (current.indexOf(step.to.featureId) >= bar || (input.movesFirst && index === 0))
+      wanted = stopForEdits(index);
     const before = wanted === bar ? null : wanted;
     bar = wanted;
 
@@ -431,10 +433,8 @@ export const planBar = (input: {
       current = current.filter((id) => id !== step.featureId);
       bar = current.length;
     }
-    const returns = input.way === "there-and-back" || index === steps.length - 1;
-    const after = returns && bar !== current.length ? current.length : null;
-    if (after !== null) bar = after;
-    return { before, after };
+    const isLast = index === steps.length - 1;
+    return { before, after: isLast && bar !== current.length ? current.length : null };
   });
 };
 

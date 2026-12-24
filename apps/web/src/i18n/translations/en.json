@@ -2531,6 +2531,7 @@
   "9a8257288a0492f3": "Onshape left out part of its answer",
   "e9a79dddb8b1c0b2": "A pick no longer points to anything",
   "a92649f460e029d7": "Another version of Weaver began this",
+  "515c1bbe319fb5f3": "Too many new features between others at once",
   "7683681c6a90a6d1": "The changes do not work in Onshape",
   "1ff880aa9a0aabc3": [["name"], " does not work in Onshape"],
   "5140c4d22efd080d": [["count"], " features do not work in Onshape"],
@@ -2611,6 +2612,13 @@
   "c48605b120b24f1f": "Merge into your main workspace?",
   "b1b9bdf047f19a96": "Everyone who can open this document will see these changes.",
   "351e448945b7d9a3": "Delete temporary branch",
+  "2991857777d30ac2": [
+    "To add features between others, this has to move Onshape's rollback bar ",
+    ["needed"],
+    " more times, and Onshape allows ",
+    ["left"],
+    " for now."
+  ],
   "01221f0f8bc33c79": "Back to draft",
   "0711163e540a8ace": [
     "These features do not work in Onshape after the draft's changes: ",
@@ -4102,6 +4110,7 @@
   "299449490d352e88": "Weaver could not read what some picks refer to. This happens now and then.",
   "9151bed6f7e799cf": "A feature you changed uses a face or edge that Onshape cannot find. Go back to your draft and pick it again.",
   "52c3161d5c9dd7b2": "This version cannot continue it. Go back to your draft and apply again.",
+  "ef73e1929e61a47a": "Try again later. If it still does not fit, send fewer new features between others at a time.",
   "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
