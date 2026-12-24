@@ -13,10 +13,13 @@ const AREA_SQUARE_METERS = 1e-8;
 const CURVE_MARGIN = 2;
 /** Of an arc's height in its chord. Both meshes have a vertex at least every 20 degrees. */
 const MAX_ARC_SHARE = 0.05;
-/** In radians. A curve turns by less from one chord to the next, and a corner by more. */
-const MAX_CURVE_TURN = 0.45;
-/** So much longer than the next one, a chord can be a straight line that ends in an arc. */
-const MAX_CHORD_RATIO = 3;
+/**
+ * The square of the angle between two faces, in radians, from which on their normals tell how round the
+ * edge between them is. An edge that is compared is a little sharper, so that the other mesh, whose
+ * normals differ a little, has it too.
+ */
+const TELLING_ANGLE_SQUARED = 1e-4;
+const SHARP_ANGLE_SQUARED = 4 * TELLING_ANGLE_SQUARED;
 /** So many pieces are looked at one by one. */
 const LEAF_SIZE = 8;
 
@@ -70,19 +73,10 @@ const SIDES = [
 interface Chord {
   readonly from: Vector;
   readonly to: Vector;
-  readonly length: number;
-  /** At its start and at its end: how the edge goes on, into the next piece or smoothly into the next edge. */
-  readonly joints: readonly [Array<Joint>, Array<Joint>];
+  /** By how much its edge turns at its ends, the larger one. Nothing for an edge of one piece. */
+  readonly turn: number;
   /** The faces that meet here: how high each is over the chord, along its normal. */
   readonly beside: Array<{ readonly height: number; readonly normal: Vector }>;
-}
-interface Joint {
-  /** By how much the line turns here, for the length of half of both chords. */
-  readonly curvature: number;
-  readonly next: Chord;
-  /** The end of the next one that is not here. */
-  readonly farEnd: 0 | 1;
-  readonly isSameEdge: boolean;
 }
 /** Ten micrometers. Edges and faces come in two answers, whose numbers can differ a little. */
 const SAME_PLACE_METERS = 1e-5;
@@ -104,31 +98,31 @@ const keysAround = (at: Vector) => {
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
 /**
- * Of an edge over its chord. It lies on both of its faces, so it is where both heights are right. Only
- * where the faces pass into each other they say the same, and then the turns of the edge have to tell.
+ * How high an edge is over its chord, and whether it is one of the shape. Where its faces pass smoothly
+ * into each other it is only a line drawn on the surface, which says all there is to say about it. A
+ * sharp one lies on both of its faces, so it is where both heights are right.
  */
-const heightOfEdge = ({ length, joints, beside }: Chord) => {
-  const heights = beside.flatMap((one, at) =>
-    beside.slice(at + 1).flatMap((other) => {
+const readChord = ({ from, to, turn, beside }: Chord) => {
+  const length = distance(from, to);
+  const alone = Math.max(0, ...beside.map(({ height }) => Math.abs(height)));
+  if (beside.length < 2) {
+    // The height of an arc over its chord.
+    return { height: Math.max((length / 2) * Math.tan(turn / 4), alone), isSharp: true };
+  }
+  let [sharpest, highest] = [0, 0];
+  for (const [at, one] of beside.entries())
+    for (const other of beside.slice(at + 1)) {
       const together = dot(one.normal, other.normal);
       const apart = 1 - together * together;
-      if (apart < 1e-4) return [];
+      sharpest = Math.max(sharpest, apart);
+      if (apart < TELLING_ANGLE_SQUARED) continue;
       const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
-      return [Math.min(Math.sqrt(Math.max(0, square) / apart), MAX_ARC_SHARE * length)];
-    }),
-  );
-  if (heights.length > 0) return Math.max(...heights);
-  const curvatures = joints.flat().flatMap(({ curvature, next, farEnd, isSameEdge }) => {
-    // An arc that a straight line ends in is much rounder on its other side than where they meet.
-    const isOneCurve =
-      isSameEdge ||
-      length <= MAX_CHORD_RATIO * next.length ||
-      next.joints[farEnd].some((beyond) => beyond.curvature <= 2 * curvature);
-    return isOneCurve ? [curvature] : [];
-  });
-  // The height of an arc over its chord.
-  const byTurn = Math.min((Math.max(0, ...curvatures) * length ** 2) / 8, length / 8);
-  return Math.max(byTurn, ...beside.map(({ height }) => Math.abs(height)));
+      highest = Math.max(highest, Math.sqrt(Math.max(0, square) / apart));
+    }
+  return {
+    height: sharpest < TELLING_ANGLE_SQUARED ? alone : Math.min(highest, MAX_ARC_SHARE * length),
+    isSharp: sharpest >= SHARP_ANGLE_SQUARED,
+  };
 };
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
@@ -218,57 +212,25 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
     const chords: Array<Chord> = [];
     /** Chords by where their middle is, to find the sides of triangles that lie along them. */
     const byMiddle = new Map<string, Array<Chord>>();
-    /** The first and last chord of every edge, by where it ends. */
-    const byEnd = new Map<string, Array<{ readonly chord: Chord; readonly end: 0 | 1 }>>();
-    const note = <A>(map: Map<string, Array<A>>, at: Vector, value: A) => {
-      for (const key of keysAround(at)) {
-        const known = map.get(key);
-        if (known === undefined) map.set(key, [value]);
-        else known.push(value);
-      }
-    };
-    /** Notes for `chord` that the edge goes on from its `end` into `next`. */
-    const join = (chord: Chord, end: 0 | 1, next: Chord, nextEnd: 0 | 1, isSameEdge: boolean) => {
-      const [at, before] = end === 0 ? [chord.from, chord.to] : [chord.to, chord.from];
-      const turn = turnAt(before, at, nextEnd === 0 ? next.to : next.from);
-      if (!isSameEdge && turn >= MAX_CURVE_TURN) return;
-      const curvature = (2 * turn) / (chord.length + next.length);
-      const farEnd = nextEnd === 0 ? 1 : 0;
-      chord.joints[end].push({ curvature, next, farEnd, isSameEdge });
-    };
-    const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
     for (let edge = 0; edge < own.edges.count; edge += 1) {
       const first = edge === 0 ? 0 : lineEnds[own.edges.start + edge - 1]!;
       const line = Array.from({ length: lineEnds[own.edges.start + edge]! - first }, (_, at) =>
         vectorAt(edgePoints, own.edgePoints.start + (first + at) * 3),
       );
-      for (const point of line) edges.places.push(...place(point), 0);
-      const pieces = line.slice(1).flatMap((to, at): ReadonlyArray<Chord> => {
+      const turns = line.map((point, at) =>
+        at === 0 || at === line.length - 1 ? 0 : turnAt(line[at - 1]!, point, line[at + 1]!),
+      );
+      for (const [at, to] of line.slice(1).entries()) {
         const from = line[at]!;
-        const length = distance(from, to);
-        return length === 0 ? [] : [{ from, to, length, joints: [[], []], beside: [] }];
-      });
-      for (const [at, chord] of pieces.entries()) {
+        const chord: Chord = { from, to, turn: Math.max(turns[at]!, turns[at + 1]!), beside: [] };
         chords.push(chord);
-        note(byMiddle, middleOf([chord.from, chord.to]), chord);
-        const next = pieces[at + 1];
-        if (at === 0) note(byEnd, chord.from, { chord, end: 0 });
-        if (next === undefined) note(byEnd, chord.to, { chord, end: 1 });
-        else {
-          join(chord, 1, next, 0, true);
-          join(next, 0, chord, 1, true);
+        for (const key of keysAround(middleOf([from, to]))) {
+          const known = byMiddle.get(key);
+          if (known === undefined) byMiddle.set(key, [chord]);
+          else known.push(chord);
         }
       }
     }
-    // An edge can be cut into arcs so short that each is a single chord.
-    for (const known of new Set(byEnd.values()))
-      for (const { chord, end } of known) {
-        const at = end === 0 ? chord.from : chord.to;
-        if (byEnd.get(keyOf(at)) !== known) continue;
-        for (const other of known)
-          if (other.chord !== chord || other.end !== end)
-            join(chord, end, other.chord, other.end, false);
-      }
 
     const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
     const used = new Set<number>();
@@ -310,11 +272,17 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
       }
     }
 
+    const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
     for (const chord of chords) {
-      const slack = CURVE_MARGIN * heightOfEdge(chord);
+      const { height, isSharp } = readChord(chord);
+      const slack = CURVE_MARGIN * height;
       const [from, to] = [place(chord.from), place(chord.to)];
-      edges.pieces.push(...from, ...to, ...to, slack);
-      edges.places.push(...middleOf([from, to]), slack);
+      const piece = [...from, ...to, ...to, slack];
+      edges.pieces.push(...piece);
+      if (!isSharp) continue;
+      edges.places.push(...from, 0, ...to, 0, ...middleOf([from, to]), slack);
+      // Beside a round edge, the surface reaches over the straight sides of its triangles like the edge.
+      surface.pieces.push(...piece);
     }
     return { surface, edges };
   };
@@ -495,14 +463,12 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
 
 /**
  * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
- * But then some place of one surface, or of one's edges, is not on the other's. Next to a round edge,
- * the surface reaches over the straight sides of its triangles, as far as the edge itself does.
+ * But then some place of one surface, or of one's sharp edges, is not on the other's.
  */
 const hasSameSurface = (ours: Part, theirs: Part) => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
   const isWithin = (inner: typeof one, outer: typeof one) =>
-    liesOn(inner.edges, outer.edges) &&
-    liesOn(inner.surface, { pieces: outer.surface.pieces.concat(outer.edges.pieces) });
+    liesOn(inner.edges, outer.edges) && liesOn(inner.surface, outer.surface);
   return isWithin(one, other) && isWithin(other, one);
 };
 

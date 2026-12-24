@@ -389,6 +389,128 @@ it.each([0, 5, 10, 15, 20])(
   },
 );
 
+/**
+ * A plate with 24 straight sides, whose corners are arcs of 15 degrees and whose upper edge is rounded
+ * with 2 mm. `pull` says by how much more that reaches inwards, along the first side.
+ */
+const roundedPlate = (
+  { run, radius }: { readonly run: number; readonly radius: number },
+  {
+    perArc,
+    perRun,
+    steps,
+  }: { readonly perArc: number; readonly perRun: number; readonly steps: number },
+  pull = (_along: number) => 0,
+) => {
+  const [turn, thickness, fillet] = [Math.PI / 12, 0.01, 0.002];
+  // Its middle is as far from every side.
+  const reach = run / 2 / Math.tan(turn / 2);
+  /** Along the outline: whole numbers are where a side begins, halves where its arc does. */
+  const outline = (index: number) => {
+    const side = Math.floor(index);
+    const share = (index - side) * 2;
+    const [cos, sin] = [Math.cos(side * turn), Math.sin(side * turn)];
+    const along = Math.min(1, share) * run - run / 2;
+    const heading = side * turn + Math.max(0, share - 1) * turn;
+    const out = [Math.cos(heading), Math.sin(heading)] as const;
+    const corner = [reach * cos - along * sin, reach * sin + along * cos] as const;
+    const inwards = side % 24 === 0 && share < 1 ? pull(share) : 0;
+    return {
+      at: [corner[0] + radius * out[0], corner[1] + radius * out[1]],
+      out,
+      inwards,
+    } as const;
+  };
+  const indexes = Array.from({ length: 24 }, (_, side) => [
+    ...Array.from({ length: perRun }, (_, step) => side + step / perRun / 2),
+    ...Array.from({ length: perArc }, (_, step) => side + 0.5 + step / perArc / 2),
+  ]).flat();
+  /** On the rounding: 0 where the wall ends, 1 where the top begins. */
+  const onFillet = (index: number, share: number) => {
+    const { at, out, inwards } = outline(index);
+    const angle = (share * Math.PI) / 2;
+    const inset = (fillet + inwards) * (1 - Math.cos(angle));
+    const height = thickness - fillet + fillet * Math.sin(angle);
+    return [at[0] - inset * out[0], at[1] - inset * out[1], height] as const;
+  };
+  const filletCorner = (index: number, share: number) => {
+    const small = 1e-4;
+    const at = (one: number, other: number) => onFillet(((one % 24) + 24) % 24, other);
+    const [left, right] = [at(index - small, share), at(index + small, share)];
+    const [low, high] = [
+      at(index, Math.max(0, share - small)),
+      at(index, Math.min(1, share + small)),
+    ];
+    const [ux, uy, uz] = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+    const [vx, vy, vz] = [high[0] - low[0], high[1] - low[1], high[2] - low[2]];
+    const normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    return [...at(index, share), ...normal.map((value) => value / Math.hypot(...normal))];
+  };
+  const wallCorner = (index: number, height: number) => {
+    const { at, out } = outline(index);
+    return [...at, height, ...out, 0];
+  };
+  const around = indexes.map((from, at) => [from, indexes[at + 1] ?? 24] as const);
+  const flat = (height: number, place: (index: number) => ReadonlyArray<number>, up: number) =>
+    around.map(([from, to]): Quad => {
+      const middle = [0, 0, height, 0, 0, up];
+      return [middle, [...place(from), 0, 0, up], [...place(to), 0, 0, up], middle];
+    });
+  const bottom = (index: number) => [...outline(index).at, 0];
+  const faces = [
+    flat(0, bottom, -1),
+    around.map(([from, to]): Quad => [
+      wallCorner(from, 0),
+      wallCorner(to, 0),
+      wallCorner(to, thickness - fillet),
+      wallCorner(from, thickness - fillet),
+    ]),
+    around.flatMap(([from, to]) =>
+      Array.from({ length: steps }, (_, step): Quad => [
+        filletCorner(from, step / steps),
+        filletCorner(to, step / steps),
+        filletCorner(to, (step + 1) / steps),
+        filletCorner(from, (step + 1) / steps),
+      ]),
+    ),
+    flat(thickness, (index) => onFillet(index, 1), 1),
+  ];
+  // Every side and every arc is an edge of its own.
+  const lines = [
+    bottom,
+    (index: number) => onFillet(index, 0),
+    (index: number) => onFillet(index, 1),
+  ];
+  const edges = lines.flatMap((line) =>
+    Array.from({ length: 48 }, (_, edge) =>
+      [...indexes, 24]
+        .filter((index) => index >= edge / 2 && index <= (edge + 1) / 2)
+        .map((index) => line(index)),
+    ),
+  );
+  return fileOf(faces, { isSolid: true, edges });
+};
+
+it.each([
+  { run: 0.1, radius: 0.01 },
+  { run: 0.04, radius: 0.06 },
+  { run: 0.02, radius: 0.03 },
+])("accepts a rounded plate whose corners are one chord each, with sides of $run m", (size) => {
+  const fine = roundedPlate(size, { perArc: 5, perRun: 1, steps: 8 });
+  const coarse = roundedPlate(size, { perArc: 1, perRun: 1, steps: 6 });
+  assert.isNull(shapeDifference(fine, coarse));
+  assert.isNull(shapeDifference(coarse, fine));
+});
+
+it("notices a rounding that reaches further inwards along one straight side", () => {
+  const size = { run: 0.1, radius: 0.01 };
+  const pull = (along: number) => 0.0015 * Math.sin(along * Math.PI) ** 2;
+  const plain = roundedPlate(size, { perArc: 1, perRun: 1, steps: 6 });
+  const pulled = roundedPlate(size, { perArc: 5, perRun: 20, steps: 8 }, pull);
+  assert.isString(shapeDifference(pulled, plain));
+  assert.isString(shapeDifference(plain, pulled));
+});
+
 it("takes little time and memory for thousands of long thin triangles across all axes", () => {
   const ripples: Outline = (angle) => {
     const radius = 0.075 + 0.00005 * Math.cos(700 * angle);
