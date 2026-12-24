@@ -172,7 +172,7 @@ export type CadThreadInput = typeof CadThreadInput.Type;
 const discardFields = {
   /**
    * The draft revision whose edits the user agreed to lose. Without it, replacing a draft that has
-   * edits fails with `draft-has-edits`. An edit made since, even mid-sync, fails with `draft-changed`.
+   * edits, or versions that undo or redo leads to, fails with `draft-has-edits`. An edit made since, even mid-sync, fails with `draft-changed`.
    */
   discardRevision: Schema.optionalKey(NonNegativeInt),
 };

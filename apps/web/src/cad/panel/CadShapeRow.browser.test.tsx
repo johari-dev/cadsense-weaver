@@ -761,6 +761,11 @@ it("offers the way back only where it undoes nothing of Onshape's", async () => 
     }),
   );
   await expect.element(goBack).toBeDisabled();
+  await expect.element(comparison).toMatchTextContent(/while your changes are on their way/);
+  // Merged, and the draft is from before that. Nothing is on its way any more.
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", ...merge }) }));
+  await expect.element(comparison).toMatchTextContent(/Sync it first/);
+  await expect.element(goBack).toBeDisabled();
   // Also right after the click on Merge, when the batch does not say so yet.
   await act(() => app.cad.set({ batch: ready }));
   await expect.element(goBack).toBeEnabled();
@@ -986,7 +991,7 @@ it("says why there is no shape of a milestone, and still compares it", async () 
   await page.getByRole("button", { name: "First sketch, a milestone" }).click();
   const second = page.getByRole("region", { name: "First sketch compared with now" });
   await expect.element(second).toMatchTextContent(/could not read or save the local copy/);
-  await expect.element(second).toMatchTextContent(/from before this Part Studio was opened/);
+  await expect.element(second).toMatchTextContent(/from before the part was in this Part Studio/);
 });
 
 it("gives way to a branch the user is waiting for", async () => {
