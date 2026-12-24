@@ -960,6 +960,26 @@ it("says that a new part is merged when its copy moved on under the send", async
     .toMatchTextContent(/already belongs to a Part Studio/);
 });
 
+it("closes the form for the link when another window has sent and merged the part", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: { ...draftOf(CHANGES, 113), baseFeatures: [] } });
+  await using _app = await openPanel(WIDE);
+  await button("3 changes").click();
+  await button("Use another link").click();
+  await expect.element(linkField).toBeVisible();
+  // The news comes all at once, as after a lost connection.
+  const batchId = CadBatchId.make("batch-of-another-window");
+  await act(() =>
+    cad.set({
+      draft: draftOf([], 114, MOVED),
+      batch: batchOf({ _tag: "merged", ...merge }, { ...cleared, batchId }),
+    }),
+  );
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await expect.element(linkField).not.toBeInTheDocument();
+});
+
 it("keeps the typed link while a batch of another part is discarded", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
