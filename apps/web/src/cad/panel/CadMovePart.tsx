@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/button";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { add } from "../viewer/cadCamera";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type Direction, DIRECTIONS, millimetersIn, type MovePart } from "./movePart";
 
 const EACH = [0, 1, 2] as const;
@@ -26,36 +26,71 @@ const LEVEL = 0.2;
 /** Moves in whole millimeters while it is dragged. The number field takes any. */
 const STEP = 0.001;
 
+/** What the sliders say their ends are, in millimeters. The field takes no more either. */
+const FARTHEST = 100_000;
+
+/**
+ * How far a point goes along a direction when its picture goes by `x` and `y` pixels, as far as the line
+ * it moves on lets it. Null when that line points too much at the user, or ends before there.
+ */
+function pulledAlong(viewer: CadViewer, point: Vec3, along: Vec3, x: number, y: number) {
+  const step = shortStep(viewer);
+  const [from, one, two] = [0, step, 2 * step].map((by) => viewer.project(add(point, along, by)));
+  if (!from || !one || !two) return null;
+  const first = Math.hypot(one.x - from.x, one.y - from.y);
+  if (first === 0) return null;
+  const on = (to: { readonly x: number; readonly y: number }) =>
+    (to.x * (one.x - from.x) + to.y * (one.y - from.y)) / first;
+  const second = on({ x: two.x - from.x, y: two.y - from.y });
+  // Steps of one length get shorter on screen the farther away they are.
+  const shrink = (2 * first - second) / (2 * (second - first));
+  const wanted = on({ x, y });
+  const left = first * (1 + shrink) - shrink * wanted;
+  return left > first * 1e-3 ? (step * wanted) / left : null;
+}
+
+/** Short enough to stay in front of the camera, in meters. */
+function shortStep(viewer: CadViewer) {
+  const model = viewer.model();
+  return model === null ? 0.01 : Math.hypot(...add(model.max, model.min, -1)) * 0.01;
+}
+
 /** What a move along each direction is called, for a part that moves along it. */
 function useDirectionNames() {
   const gt = useGT();
   return [gt`Right`, gt`Back`, gt`Up`] as const;
 }
 
+/** Millimeters as the user writes them. */
+const useMillimeters = () =>
+  new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2, useGrouping: false });
+
 /** Three arrows on the model, one for each direction, to drag the part along. */
 export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: MovePart }) {
   const { viewer, move } = props;
   const gt = useGT();
   const names = useDirectionNames();
+  const format = useMillimeters();
   const arrows = useRef<Array<HTMLDivElement | null>>([]);
-  /** Which way each points on screen, and how many pixels a meter along it is. */
-  const pointing = useRef(EACH.map(() => ({ x: 1, y: 0, scale: 1 })));
-  /** The pointer that drags, where it was, where the part was then, and how far it has pulled it. */
+  /**
+   * The pointer that drags, and where it went down. `start` is where the part was at its first move, by
+   * which time a number that was still being typed counts too.
+   */
   const drag = useRef<{
     readonly id: number;
     readonly x: number;
     readonly y: number;
-    readonly start: MovePart["place"];
+    readonly start: MovePart["place"] | null;
     readonly by: number;
   } | null>(null);
   const [dragging, setDragging] = useState<Direction | null>(null);
 
   const place = useEffectEvent(() => {
-    const from = viewer.project(move.middle);
-    const model = viewer.model();
-    const small = model === null ? 0.01 : Math.hypot(...add(model.max, model.min, -1)) * 0.01;
+    const middle = move.middleOf(move.place);
+    const from = viewer.project(middle);
+    const small = shortStep(viewer);
     const ends = DIRECTIONS.map((along) => {
-      const end = viewer.project(add(move.middle, along, small));
+      const end = viewer.project(add(middle, along, small));
       return from && end ? { x: (end.x - from.x) / small, y: (end.y - from.y) / small } : null;
     });
     const longest = Math.max(...ends.map((end) => (end ? Math.hypot(end.x, end.y) : 0)));
@@ -70,8 +105,9 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
       arrow.style.opacity = isShown ? "1" : "0";
       arrow.style.pointerEvents = isShown ? "auto" : "none";
       arrow.setAttribute("aria-disabled", String(!isShown));
+      // The field moves the part along that direction too.
+      arrow.tabIndex = isShown ? 0 : -1;
       if (!from || !end || !isLevel) continue;
-      pointing.current[at] = { x: end.x / length, y: end.y / length, scale: length };
       const angle = Math.atan2(end.y, end.x);
       arrow.style.transform = `translate(${from.x}px, ${from.y}px) rotate(${angle}rad)`;
     }
@@ -93,30 +129,48 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     };
   }, [viewer]);
 
-  const byAlong = (at: Direction) => (at === move.direction ? move.by : 0);
-  const press = (at: Direction) => (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || drag.current !== null) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const { clientX: x, clientY: y, pointerId: id } = event;
-    drag.current = { id, x, y, start: move.place, by: 0 };
-    setDragging(at);
-  };
-  const drop = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.id !== event.pointerId) return;
+  const cancel = () => {
+    if (drag.current === null) return;
     drag.current = null;
     setDragging(null);
-    move.drop();
+    move.cancel();
   };
-  const pull = (at: Direction) => (event: PointerEvent<HTMLDivElement>) => {
+  const cancelAtEnd = useEffectEvent(cancel);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the arrows can go while one is held, as when the next file of the robot loads
+  useEffect(() => () => cancelAtEnd(), []);
+  const press = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || drag.current !== null) return;
+    // What the user was typing counts first.
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const { clientX: x, clientY: y, pointerId: id } = event;
+    drag.current = { id, x, y, start: null, by: 0 };
+  };
+  /** Takes the part along to where the pointer is. */
+  const pull = (at: Direction, event: PointerEvent<HTMLDivElement>) => {
     const last = drag.current;
-    if (last?.id !== event.pointerId) return;
+    if (last?.id !== event.pointerId) return null;
+    const start = last.start ?? move.place;
+    const [x, y] = [event.clientX - last.x, event.clientY - last.y];
+    const pulled = pulledAlong(viewer, move.middleOf(start), DIRECTIONS[at], x, y);
+    const by = pulled === null ? last.by : Math.round(pulled / STEP) * STEP;
+    drag.current = { ...last, start, by };
+    return { start, by };
+  };
+  const follow = (at: Direction) => (event: PointerEvent<HTMLDivElement>) => {
     // Released where the page could not see it.
-    if (event.buttons === 0) return drop(event);
-    const { x, y, scale } = pointing.current[at]!;
-    const along = (event.clientX - last.x) * x + (event.clientY - last.y) * y;
-    const by = last.by + along / scale;
-    drag.current = { ...last, x: event.clientX, y: event.clientY, by };
-    move.drag(at, last.start, Math.round(by / STEP) * STEP);
+    if (event.buttons === 0) return cancel();
+    const now = pull(at, event);
+    if (now === null) return;
+    setDragging(at);
+    move.drag(at, now.start, now.by);
+  };
+  const drop = (at: Direction) => (event: PointerEvent<HTMLDivElement>) => {
+    const now = pull(at, event);
+    if (now === null) return;
+    drag.current = null;
+    setDragging(null);
+    move.drop(at, now.start, now.by);
   };
   const nudge = (at: Direction) => (event: KeyboardEvent<HTMLDivElement>) => {
     const steps = {
@@ -127,7 +181,7 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
       PageUp: 10,
       PageDown: -10,
     }[event.key];
-    if (steps === undefined) return;
+    if (steps === undefined || event.currentTarget.ariaDisabled === "true") return;
     event.preventDefault();
     move.nudge(at, steps * STEP);
   };
@@ -140,17 +194,21 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
       role="slider"
       tabIndex={0}
       aria-label={gt`Move ${{ direction: names[at] }}`}
-      aria-valuenow={Math.round(byAlong(at) * 1_000)}
-      aria-valuetext={`${Math.round(byAlong(at) * 1_000)} mm`}
+      aria-valuemin={-FARTHEST}
+      aria-valuemax={FARTHEST}
+      aria-valuenow={move.by(at) * 1_000}
+      aria-valuetext={`${format.format(move.by(at) * 1_000)} mm`}
       className={cn(
         "group pointer-events-auto absolute top-0 left-0 origin-[0_50%] touch-none outline-none",
         dragging === at ? "cursor-grabbing" : "cursor-grab",
       )}
       style={{ width: ARROW.tip + 8, height: ARROW.height, marginTop: -ARROW.height / 2 }}
-      onPointerDown={press(at)}
-      onPointerMove={pull(at)}
-      onPointerUp={drop}
-      onPointerCancel={drop}
+      onPointerDown={press}
+      onPointerMove={follow(at)}
+      onPointerUp={drop(at)}
+      onPointerCancel={cancel}
+      // After a drop too, when there is nothing left to cancel.
+      onLostPointerCapture={cancel}
       onKeyDown={nudge(at)}
     >
       <svg
@@ -183,16 +241,16 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
   const gt = useGT();
   const names = useDirectionNames();
   const id = useId();
-  const format = new Intl.NumberFormat(useFormattingLocale(), {
-    maximumFractionDigits: 2,
-    useGrouping: false,
-  });
-  /** What the user types, null while the field shows where the part is. */
-  const [text, setText] = useState<string | null>(null);
-  const value = text === null ? null : millimetersIn(text);
+  const format = useMillimeters();
+  /** What the user types, and where the part was when they began. Null while the field shows where it is. */
+  const [typed, setTyped] = useState<{
+    readonly text: string;
+    readonly seen: MovePart["place"];
+  } | null>(null);
+  const value = typed === null ? null : millimetersIn(typed.text);
   const save = () => {
-    if (value !== null) move.moveTo(value / 1_000);
-    setText(null);
+    if (typed !== null && value !== null) move.moveTo(typed.seen, value / 1_000);
+    setTyped(null);
   };
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
@@ -204,7 +262,7 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
             role="radio"
             aria-checked={at === move.direction}
             onClick={() => {
-              setText(null);
+              setTyped(null);
               move.setDirection(at);
             }}
             className={cn(
@@ -223,18 +281,20 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
         <input
           id={id}
           inputMode="decimal"
-          value={text ?? format.format(move.by * 1_000)}
-          aria-invalid={text !== null && value === null}
-          onChange={(event) => setText(event.target.value)}
+          value={typed?.text ?? format.format(move.by(move.direction) * 1_000)}
+          aria-invalid={typed !== null && value === null}
+          onChange={(event) =>
+            setTyped({ text: event.target.value, seen: typed?.seen ?? move.place })
+          }
           onFocus={(event) => event.target.select()}
           onBlur={save}
           onKeyDown={(event) => {
             if (event.key === "Enter") save();
-            if (event.key !== "Escape" || text === null) return;
+            if (event.key !== "Escape" || typed === null) return;
             // Only what was typed is dropped, and the panel hears nothing of it.
             event.preventDefault();
             event.stopPropagation();
-            setText(null);
+            setTyped(null);
           }}
           className="h-6.5 w-16 rounded-md border bg-transparent px-1.5 text-right tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-invalid:border-destructive"
         />

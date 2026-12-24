@@ -2,14 +2,15 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  CadAssembly,
-  CadAssemblyPiece,
-  CadAssemblyStatus,
-  CadPlacedPart,
-  CadPlacing,
-  CadPlacingEdit,
-  ScopedThreadRef,
+import {
+  type CadAssembly,
+  type CadAssemblyPiece,
+  type CadAssemblyStatus,
+  type CadPlace,
+  type CadPlacedPart,
+  type CadPlacing,
+  CadRequestError,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { combined } from "@t3tools/shared/cadAssembly";
@@ -29,6 +30,10 @@ const isOf = (placing: CadPlacing | null, { ref }: CadAssembly) =>
   placing?.on.documentId === ref.documentId &&
   placing.on.workspaceId === ref.workspaceId &&
   placing.on.elementId === ref.elementId;
+
+/** Give or take what the server rounds. */
+const isSamePlace = (one: CadPlace, other: CadPlace) =>
+  one.every((value, at) => Math.abs(value - other[at]!) < 1e-9);
 
 /** The parts that were put on the robot here and are not in Onshape, and all that can be done with them. */
 export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
@@ -52,13 +57,19 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   /** One after the other, each on what the one before it left or what the user has seen since. */
   const run = (
     /** Null when there is nothing left to do. */
-    call: (seen: CadPlacing) => ReturnType<typeof update> | ReturnType<typeof step> | null,
+    call: (
+      seen: CadPlacing,
+    ) => ReturnType<typeof update> | ReturnType<typeof step> | CadRequestError | null,
   ) => {
     last.current = last.current.then(async (left) => {
       const seen = newest(placing, left);
       if (seen === null) return null;
       const result = await call(seen);
       if (result === null) return seen;
+      if (result instanceof CadRequestError) {
+        setFailure(result);
+        return seen;
+      }
       if (result._tag === "Success") {
         setAnswered(result.value);
         setFailure(null);
@@ -80,13 +91,25 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     failure,
     /** The list could not be read. What is known of it stays, and may be old. */
     broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
-    /** Moves or takes back what is still there by then. */
-    edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
+    /** Takes back what is still there by then. */
+    takeBack: (these: ReadonlyArray<CadPlacedPart>) =>
       run(({ on, revision, parts, movedTooLate }) => {
         const known = new Set([...parts, ...movedTooLate].map(({ placedId }) => placedId));
-        const left = edits.filter(({ placedId }) => known.has(placedId));
-        const input = { threadId, on, revision, edits: left };
-        return left.length === 0 ? null : update({ environmentId, input });
+        const edits = these.flatMap(({ placedId }) =>
+          known.has(placedId) ? [{ _tag: "take-back", placedId } as const] : [],
+        );
+        const input = { threadId, on, revision, edits };
+        return edits.length === 0 ? null : update({ environmentId, input });
+      }),
+    /** Refused when it is not at `from` any more, where the user saw it. */
+    move: (placedId: CadPlacedPart["placedId"], from: CadPlace, place: CadPlace) =>
+      run(({ on, revision, parts }) => {
+        const part = parts.find((one) => one.placedId === placedId);
+        if (part === undefined) return null;
+        if (!isSamePlace(part.place, from))
+          return new CadRequestError({ reason: "places-changed" });
+        const edits = [{ _tag: "move", placedId, place } as const];
+        return update({ environmentId, input: { threadId, on, revision, edits } });
       }),
     step: (which: "undo" | "redo") =>
       run(({ on, revision }) =>

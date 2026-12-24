@@ -221,7 +221,7 @@ async function openRobot(
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() => useRightPanelStore.getState().open(ref, "cad"));
-  return Object.assign(stack, { cad, asked, click, turn });
+  return Object.assign(stack, { cad, asked, click, turn, viewer });
 }
 
 installFakeSocket();
@@ -980,20 +980,33 @@ const placeOf = (app: { readonly asked: { readonly places: CadPlaces | null } },
     ?.get(partId)
     ?.slice(12, 15)
     .map((side) => Math.round(side * 1_000));
-/** Drags with the mouse in two steps, and hands over before it lets go. */
-const drag = async (arrow: Element, by: { x: number; y: number }, before?: () => void) => {
+/** Drags with the mouse in some steps, and hands over before it ends. */
+const drag = async (
+  arrow: Element,
+  by: { readonly x: number; readonly y: number },
+  before?: () => unknown,
+  { steps = 2, end = "pointerup" } = {},
+) => {
   const at = { pointerId: 1, button: 0, bubbles: true };
-  const send = (type: string, x: number, y: number, buttons = 1) =>
+  const send = (type: string, share: number, buttons = 1) =>
     act(() =>
-      arrow.dispatchEvent(new PointerEvent(type, { ...at, buttons, clientX: x, clientY: y })),
+      arrow.dispatchEvent(
+        new PointerEvent(type, {
+          ...at,
+          buttons,
+          clientX: 100 + by.x * share,
+          clientY: 100 + by.y * share,
+        }),
+      ),
     );
   arrow.setPointerCapture = () => {};
-  await send("pointerdown", 100, 100);
-  await send("pointermove", 100 + by.x / 2, 100 + by.y / 2);
-  await send("pointermove", 100 + by.x, 100 + by.y);
-  before?.();
-  await send("pointerup", 100 + by.x, 100 + by.y, 0);
+  await send("pointerdown", 0);
+  for (let step = 1; step <= steps; step++) await send("pointermove", step / steps);
+  await before?.();
+  await send(end, 1, 0);
 };
+const moved = (name: string) =>
+  page.getByRole("textbox", { name: `Moved ${name}, in millimeters`, exact: true });
 
 it("N4 N11 drags a picked part along an arrow, and types the exact number", async () => {
   await using app = await openRobot(withNew(BRACES));
@@ -1056,13 +1069,97 @@ it("N5 a move that an agent was faster with goes back to where the agent put it,
   const world = withNew(BRACES);
   await using app = await openRobot(world);
   await app.click("placed-1");
-  await drag(slider("Up").element(), { x: 0, y: -60 }, () => {
+  const changed = page.getByText("The new parts changed a moment ago. Look at them and try again.");
+  // The panel has heard of it before the user lets go.
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
     const parts = [newPart(1, "Tower brace", 0.5), BRACES[1]!];
-    void app.cad.set({ placing: { ...world.placing, revision: 8, parts } });
-    app.cad.refuseNextPlacing();
+    await act(() => app.cad.set({ placing: { ...world.placing, revision: 8, parts } }));
   });
-  await expect
-    .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
-    .toBeVisible();
+  await expect.element(changed).toBeVisible();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_500, 0, 0]));
+  expect(app.cad.placingEdits()).toBe(0);
+
+  // Before the user has typed the whole number.
+  await moved("Up").fill("4");
+  await expect.element(changed).toBeVisible();
+  const parts = [newPart(1, "Tower brace", 0.7), BRACES[1]!];
+  await act(() => app.cad.set({ placing: { ...world.placing, revision: 9, parts } }));
+  await moved("Up").fill("40");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_700, 0, 0]));
+  expect(app.cad.placingEdits()).toBe(0);
+
+  // What happens to another part is no reason.
+  const others = [parts[0]!, newPart(2, "Tower brace", 0.3)];
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
+    await act(() => app.cad.set({ placing: { ...world.placing, revision: 10, parts: others } }));
+  });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_700, 0, 60]));
+  await expect.element(changed).not.toBeInTheDocument();
+});
+
+it("leaves the part where it was when a drag does not end by letting go", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  for (const end of ["pointercancel", "lostpointercapture"]) {
+    const held = () => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+    await drag(slider("Up").element(), { x: 0, y: -60 }, held, { end });
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  }
+  // Another part is picked meanwhile, as with a second finger.
+  await drag(slider("Up").element(), { x: 0, y: -60 }, () => app.click("placed-2"));
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  expect(placeOf(app, "placed-2")).toEqual([1_200, 0, 0]);
+  // The next file of the robot is on its way to the screen, so there are no arrows.
+  await app.click("placed-1");
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
+    await act(() => useLate.setState({ late: app.asked.models.at(-1)! }));
+    await act(() => useLate.setState({ late: null }));
+  });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+  expect(app.cad.placingEdits()).toBe(0);
+});
+
+it("keeps a drag that began before the last move was saved, and counts what was typed before it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
+  const up = slider("Up").element() as HTMLElement;
+  up.focus();
+  await userEvent.keyboard("{PageUp}");
+  await drag(up, { x: 0, y: -60 }, async () => {
+    answer.resolve();
+    await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
+    await expect.element(button("Undo placing")).toBeEnabled();
+  });
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(2));
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 70]);
+
+  await moved("Up").fill("20");
+  await drag(up, { x: 0, y: -60 });
+  await expect.element(moved("Up")).toHaveValue("80");
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 80]);
+  // Each says how far it has gone along its own direction.
+  await drag(slider("Right").element(), { x: 5, y: 0 });
+  await expect.element(slider("Right")).toHaveAttribute("aria-valuetext", "5 mm");
+  await expect.element(slider("Up")).toHaveAttribute("aria-valuetext", "80 mm");
+});
+
+it("puts a dragged part under the pointer however it gets there, also far from the eye", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  // The eye is two meters in front, and looks up a little: what goes up also goes away.
+  app.viewer.project = ([x, y, z]) => {
+    const scale = 2_000 / (2 + y + z);
+    return { x: 380 + x * scale, y: 350 - z * scale };
+  };
+  await app.click("placed-1");
+  const [from, to] = [0, 0.3].map((z) => app.viewer.project([1.1, 0, z])!);
+  const by = { x: to!.x - from!.x, y: to!.y - from!.y };
+  for (const steps of [1, 30]) {
+    await drag(slider("Up").element(), by, undefined, { steps });
+    await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 300]));
+    await button("Undo placing").click();
+    await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+  }
 });
