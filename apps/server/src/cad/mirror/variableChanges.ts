@@ -51,18 +51,19 @@ export const variableChangesOn = (studios: Studios, changes: Changes): Changes |
     .map(({ before: _before, ...change }) => change);
 };
 
-/** Whether values changed on one of them would change the same thing on the other. */
-export const sameTables = (left: Studios, right: Studios) => {
-  const rows = (studios: Studios) =>
-    studios.map(({ elementId, variables }) => ({
-      elementId,
-      variables: variables.map(({ name, type, expression }) => ({
+/** Whether `now` has all these tables as they are here, so that a value changed on them still fits. */
+export const hasSameTables = (now: Studios, tables: Studios) => {
+  const rowsIn = (studios: Studios, tab: OnshapeElementId) =>
+    studios
+      .find(({ elementId }) => elementId === tab)
+      ?.variables.map(({ name, type, expression }) => ({
         name,
         type,
         expression: expression.trim(),
-      })),
-    }));
-  return sameJson(rows(left), rows(right));
+      }));
+  return tables.every(({ elementId }) =>
+    sameJson(rowsIn(now, elementId), rowsIn(tables, elementId)),
+  );
 };
 
 const REFERENCE = /#([A-Za-z_]\w*)/g;

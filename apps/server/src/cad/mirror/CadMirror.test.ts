@@ -131,6 +131,8 @@ const makeOnshape = () => {
     reference: {} as Record<string, unknown>,
     inserted: null as ReadonlyArray<string> | null,
     nested: false,
+    /** The part uses another one as well, with the same rows. */
+    hasSecondTable: false,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
@@ -152,6 +154,7 @@ const makeOnshape = () => {
       return onshape.losesIds ? withoutIds(list) : list;
     }
     const ownRows = { variableStudioReference: null, variables: onshape.table };
+    if (onshape.hasSecondTable && path.endsWith(`/e/${OTHER_TAB}/variables`)) return [ownRows];
     if (path.endsWith(`/e/${TABLE}/variables`))
       return onshape.nested ? [ownRows, { ...ownRows, variableStudioReference: {} }] : [ownRows];
     if (path.endsWith("/variables"))
@@ -174,6 +177,9 @@ const makeOnshape = () => {
                 ),
               },
             ]),
+        ...(onshape.hasSecondTable
+          ? [{ ...ownRows, variableStudioReference: { referenceElementId: OTHER_TAB } }]
+          : []),
         {
           variableStudioReference: null,
           variables: [
@@ -1123,6 +1129,42 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(yield* Effect.flip(world.sync())).toEqual(failure);
         expect(yield* world.draft).toEqual(draft);
       }),
+    );
+
+    it.effect("D2 stay when only a table without values cannot be read, now or before", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.hasSecondTable = true;
+        const isSecond = (path: string) => path.endsWith(`/e/${OTHER_TAB}/variables`);
+        world.onshape.status = (path) => (isSecond(path) ? 403 : 200);
+        yield* world.import();
+        const { revision, variableStudios } = yield* world.draft;
+        expect(variableStudios).toHaveLength(1);
+        yield* world.setValues(revision, change("width", "50 mm"));
+        world.onshape.edit(base);
+        yield* world.sync();
+        // It can be read again, which changes nothing about the other one.
+        world.onshape.status = () => 200;
+        world.onshape.edit(base);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.variableStudios).toHaveLength(2);
+        expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+      }),
+    );
+
+    it.effect(
+      "D2 ask before another part takes their place, also when its table cannot be read",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* withTable;
+          yield* world.setValues(world.start.revision, change("width", "50 mm"));
+          world.onshape.status = (path) => (path.endsWith(`/e/${TABLE}/variables`) ? 403 : 200);
+          const url = URL.replace(ELEMENT, OTHER_TAB);
+          const refused = yield* Effect.flip(world.mirror.importPartStudio({ threadId, url }));
+          expect(refused).toEqual(requestError("draft-has-edits"));
+        }),
     );
 
     it.effect("D4 do not stand in the way of a draft that only changes features", () =>

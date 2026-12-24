@@ -168,12 +168,12 @@ export const make = (
 
   /**
    * Onshape serves variables for a workspace only, so main is checked again after reading them.
-   * Returns the microversion they belong to, which is where the other reads must be pinned. Without
-   * `needsTables`, a Variable Studio that cannot be reached is left out: the part is complete without it.
+   * Returns the microversion they belong to, which is where the other reads must be pinned. A
+   * Variable Studio that cannot be reached is left out unless it is in `needed`: the part is complete without.
    */
   const variables = Effect.fn("PartStudioReads.variables")(function* (
     current: OnshapeMicroversionId,
-    { needsTables }: { readonly needsTables: boolean },
+    needed: ReadonlyArray<OnshapeElementId>,
   ) {
     let before = current;
     for (let attempt = 0; attempt < VARIABLE_READ_ATTEMPTS; attempt += 1) {
@@ -183,7 +183,7 @@ export const make = (
       const variableTables = yield* decodeVariableTables(body).pipe(Effect.catch(unexpected));
       const used = new Set(variableTables.flatMap((table) => changeableStudioOf(table) ?? []));
       const own = yield* Effect.forEach(used, (table) =>
-        needsTables
+        needed.includes(table)
           ? ownTable(table)
           : ownTable(table).pipe(
               Effect.catch((error) =>
@@ -382,3 +382,4 @@ export const make = (
 
   return { microversion, variables, features, names, geometry, faceMakers, sketchText };
 };
+export type Reads = ReturnType<typeof make>;

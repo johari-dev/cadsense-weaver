@@ -18,7 +18,7 @@ import * as Struct from "effect/Struct";
 
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { contentIdOf, moveToBase } from "./featureList.ts";
-import { sameTables } from "./variableChanges.ts";
+import { hasSameTables } from "./variableChanges.ts";
 
 /** A milestone with its draft, in a file of its own that is never written again. */
 const StoredMilestone = Schema.Struct({
@@ -76,7 +76,7 @@ export const isOfBase = ({ milestone, draft, variables }: StoredMilestone, now: 
       milestone.source?.workspaceId === now.source?.workspaceId &&
       milestone.source?.elementId === now.source?.elementId)) &&
   sameFeatureJson(draft.baseFeatures, now.baseFeatures) &&
-  (variables === undefined || sameTables(variables.studios, now.variableStudios));
+  (variables === undefined || hasSameTables(now.variableStudios, variables.studios));
 
 /**
  * Keeps milestones in `folder`, one file each, named so that they sort by age. There is no list to

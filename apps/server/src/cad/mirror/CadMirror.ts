@@ -65,7 +65,7 @@ import {
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { sameTables, variableChangesOn } from "./variableChanges.ts";
+import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -172,6 +172,14 @@ const holdsWork = (copy: LocalCopies.OpenCopy) =>
  */
 const changesVariables = (copy: LocalCopies.OpenCopy) =>
   copy.history.some((version) => version.changesVariables);
+
+const isOf = (
+  copy: LocalCopies.OpenCopy | null,
+  studio: PartStudioReads.PartStudio,
+): copy is LocalCopies.OpenCopy => {
+  const { microversionId: _version, ...source } = copy?.manifest?.source ?? {};
+  return sameJson(source, studio);
+};
 
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
@@ -281,14 +289,18 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     current: OnshapeMicroversionId,
     {
-      needsTables,
+      neededTables,
       expected,
-    }: { readonly needsTables: boolean; readonly expected?: OnshapeMicroversionId | undefined },
+    }: {
+      readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
+      readonly expected?: OnshapeMicroversionId | undefined;
+    },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables, studioTables } = yield* reads.variables(current, {
-      needsTables,
-    });
+    const { microversionId, variableTables, studioTables } = yield* reads.variables(
+      current,
+      neededTables,
+    );
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
     const { partStudio: name, nameOf } = yield* reads.names(
@@ -336,8 +348,12 @@ const make = Effect.gen(function* () {
       input.current,
       {
         // A draft with values must not look as if its table was gone.
-        needsTables:
-          input.opened !== null && discardRevision === undefined && changesVariables(input.opened),
+        neededTables:
+          discardRevision === undefined &&
+          isOf(input.opened, studio) &&
+          changesVariables(input.opened)
+            ? input.opened.variableStudios.map(({ elementId }) => elementId)
+            : [],
         expected: input.expectedMicroversionId,
       },
     );
@@ -346,8 +362,8 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
-      const { microversionId: knownVersion, ...source } = copy?.manifest?.source ?? {};
-      const known = copy !== null && sameJson(source, studio) ? copy.baseFeatures : null;
+      const knownVersion = copy?.manifest?.source.microversionId;
+      const known = isOf(copy, studio) ? copy.baseFeatures : null;
       const baseFeatures = known === null ? features : withIdsFrom(known, features);
       const startOver = {
         baseFeatures,
@@ -364,7 +380,7 @@ const make = Effect.gen(function* () {
       if (
         known !== null &&
         sameFeatureJson(known, features) &&
-        (!changesVariables(copy) || sameTables(copy.variableStudios, variableStudios))
+        (!changesVariables(copy) || hasSameTables(variableStudios, copy.variableStudios))
       )
         return {
           baseFeatures: withIdsFrom(features, known),
@@ -502,7 +518,7 @@ const make = Effect.gen(function* () {
       const accountId = yield* signedInAccount;
       const current = yield* PartStudioReads.make(bridge, studio.value, accountId).microversion;
       const main = yield* readMain(studio.value, accountId, current, {
-        needsTables: false,
+        neededTables: [],
       });
       if (main.features.length > 0)
         return yield* new CadTargetNotEmptyError({ featureCount: main.features.length });
@@ -510,7 +526,7 @@ const make = Effect.gen(function* () {
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openNew;
         // The values were for tables of the place it goes away from.
-        if (changesVariables(copy) && !sameTables(copy.variableStudios, main.variableStudios))
+        if (changesVariables(copy) && !hasSameTables(main.variableStudios, copy.variableStudios))
           return yield* refuse("draft-has-edits");
         const manifest = { ...main.manifest, syncedAt };
         return yield* copies.save(
