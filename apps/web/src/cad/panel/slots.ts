@@ -2,6 +2,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
   CadBatch,
   CadDraft,
+  CadDraftVersion,
   CadDraftVersionSummary,
   CadLocalResult,
   CadMilestone,
@@ -9,7 +10,6 @@ import type {
   CadModelSource,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
-  OnshapeFeature,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { ComponentType, ReactNode } from "react";
@@ -64,8 +64,8 @@ export interface CadEditSlotProps {
   readonly shows: "synced" | "batch" | CadLocalResult;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
-  /** An earlier version's features, null if they could not be read. */
-  readonly readVersion: (revision: number) => Promise<ReadonlyArray<OnshapeFeature> | null>;
+  /** What an earlier version holds, null if it could not be read. */
+  readonly readVersion: (revision: number) => Promise<CadDraftVersion | null>;
   /** Edits made now would be lost, because a batch of this draft is on its way into Onshape. */
   readonly readOnly: boolean;
   /** False while a card needs the toolbar's place at the bottom. */

@@ -10,6 +10,7 @@ import type {
   CadPartStudioRef,
 } from "@t3tools/contracts";
 
+import { changeCount } from "./cadChanges";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
@@ -74,7 +75,7 @@ export function shownBatch(
       if (isCopyBehind(batch, draft)) return batch;
       if (hasBranches(batch)) return batch;
       // A draft that holds nothing from main was only synced past the merge, and does not know of it.
-      const movedOn = draft.operations.length > 0 && draft.baseFeatures.length > 0;
+      const movedOn = changeCount(draft) > 0 && draft.baseFeatures.length > 0;
       return movedOn || dismissalOf(batch) === dismissed ? null : batch;
     }
     case "discarded":

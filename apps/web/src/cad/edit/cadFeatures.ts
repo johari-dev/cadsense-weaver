@@ -1,7 +1,16 @@
-import type { CadDraft, CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadOperation,
+  CadVariableStudio,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import type * as Schema from "effect/Schema";
+
+import { sharedValue, type ValueChange } from "./sharedSizes";
 
 type Json = Schema.Json;
 type JsonObject = { readonly [key: string]: Json };
@@ -446,18 +455,22 @@ const variableName = (feature: OnshapeFeature) => {
   return typeof name === "string" ? name : null;
 };
 
+/** The parts of a draft that say which variables there are, and what they come to. */
+export type VariableSource = Pick<
+  CadDraft,
+  "baseFeatures" | "workingFeatures" | "variableTables" | "variableStudios" | "variableChanges"
+>;
+
 export interface CadVariable {
   readonly name: string;
   readonly expression: string;
-  /** Null for a variable that no feature in this Part Studio defines, which is read-only here. */
+  /** Null for a variable that no feature in this Part Studio defines. */
   readonly featureId: OnshapeFeatureId | null;
   /** Null when the variable is measured or read from a table, so there is nothing to type. */
   readonly size: FeatureSize | null;
 }
 
-export const variablesOf = (
-  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
-): ReadonlyArray<CadVariable> => {
+export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> => {
   const own = draft.workingFeatures.flatMap((feature): CadVariable[] => {
     const name = variableName(feature);
     if (name === null) return [];
@@ -469,24 +482,40 @@ export const variablesOf = (
     ...own.map(({ name }) => name),
     ...draft.baseFeatures.flatMap((feature) => variableName(feature) ?? []),
   ]);
-  const others = draft.variableTables
-    .flatMap(({ variables }) => variables)
-    .filter(({ name }) => !seen.has(name))
-    .map(({ name, expression }): CadVariable => ({
-      name,
-      expression,
-      featureId: null,
-      size: null,
-    }));
+  const others = draft.variableTables.flatMap((table) => {
+    const elementId = changeableStudioOf(table);
+    return table.variables
+      .filter(({ name }) => !seen.has(name))
+      .map(({ name, expression }): CadVariable => ({
+        name,
+        expression: (elementId && sharedValue(draft, elementId, name)) ?? expression,
+        featureId: null,
+        size: null,
+      }));
+  });
   return [...own, ...others];
 };
 
 const usedVariables = (expression: string) =>
   Array.from(expression.matchAll(new RegExp(`#(${NAME})`, "gu")), ([, name]) => name!);
 
+/** The first variable in the expression of a table's size that no row above it has. */
+export const unknownInTable = (
+  { variables }: CadVariableStudio,
+  name: string,
+  expression: string,
+): string | null => {
+  const above = variables.slice(
+    0,
+    variables.findIndex((variable) => variable.name === name),
+  );
+  const defined = new Set(above.map((variable) => variable.name));
+  return usedVariables(expression).find((used) => !defined.has(used)) ?? null;
+};
+
 /** The first variable in `expression` that neither `above` nor anything outside the draft defines. */
 export const undefinedVariable = (
-  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  draft: VariableSource,
   above: Features,
   expression: string,
 ): string | null => {
@@ -499,7 +528,7 @@ export const undefinedVariable = (
 
 /** The same for an expression in a feature that is already in the draft. */
 export const unknownVariable = (
-  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  draft: VariableSource,
   featureId: OnshapeFeatureId,
   expression: string,
 ): string | null => {
@@ -717,7 +746,12 @@ const editStep = (before: OnshapeFeature, after: OnshapeFeature): DraftStep => {
     : { kind: "variable", name: variable, expression: size.expression };
 };
 
-export const draftStep = (before: Features, after: Features): DraftStep => {
+/** `values` is what the step did to sizes in Variable Studios. */
+export const draftStep = (
+  before: Features,
+  after: Features,
+  values: ReadonlyArray<ValueChange> = [],
+): DraftStep => {
   const changed = new Map<OnshapeFeatureId, DraftStep>();
   const old = new Map(before.map((feature) => [feature.featureId, feature]));
   for (const operation of draftOperations(before, after)) {
@@ -734,6 +768,11 @@ export const draftStep = (before: Features, after: Features): DraftStep => {
       );
     }
   }
+  const [value] = values;
+  if (value !== undefined)
+    return changed.size + values.length === 1
+      ? { kind: "variable", name: value.name, expression: value.to }
+      : { kind: "several", count: changed.size + values.length };
   const [step, next, ...more] = changed.values();
   if (step === undefined) return { kind: "none" };
   // A hole comes and goes with the sketch that holds its point, and reads as one step.

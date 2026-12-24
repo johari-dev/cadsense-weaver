@@ -19,6 +19,7 @@ import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { draftOperations } from "../edit/cadFeatures";
+import { valueChanges } from "../edit/sharedSizes";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -157,12 +158,20 @@ export function CompareMilestone(props: {
   const changes =
     draft === null || content.data === null
       ? null
-      : draftOperations(content.data.workingFeatures, draft.workingFeatures);
+      : {
+          operations: draftOperations(content.data.workingFeatures, draft.workingFeatures),
+          values: valueChanges(
+            draft.variableStudios,
+            draft.variableChanges,
+            content.data.variableChanges,
+          ),
+        };
+  const isSame = changes !== null && changes.operations.length + changes.values.length === 0;
   const isLocked = props.isMerging || (batch !== null && locksDraft(batch, draft));
   const text = (): ReactNode => {
     if (content.error !== null) return null;
     if (changes === null) return <T>Loading</T>;
-    if (changes.length === 0) return <T>Your draft is the same as this milestone.</T>;
+    if (isSame) return <T>Your draft is the same as this milestone.</T>;
     if (!milestone.canRestore) {
       return milestone.source === null ? (
         <T>
@@ -244,18 +253,15 @@ export function CompareMilestone(props: {
           {cadFailureText(content.failure, messages)}
         </p>
       )}
-      {changes === null || changes.length === 0 || content.data === null ? null : (
+      {changes === null || isSame || content.data === null ? null : (
         <div className="flex min-h-0 flex-col shrink!">
-          <CadChangeList operations={changes} baseFeatures={content.data.workingFeatures} />
+          <CadChangeList {...changes} baseFeatures={content.data.workingFeatures} />
         </div>
       )}
       <Failure error={error} />
       {/* In reach also where the window is too low for the rest, which then scrolls. */}
       <div className="sticky bottom-0 flex gap-1.5 bg-background">
-        {draft === null ||
-        !milestone.canRestore ||
-        changes === null ||
-        changes.length === 0 ? null : (
+        {draft === null || !milestone.canRestore || changes === null || isSame ? null : (
           <Button
             size="xs"
             variant="outline"

@@ -1,11 +1,10 @@
 import {
   type CadDraft,
+  type CadDraftVersion,
   type CadDraftVersionSummary,
-  type CadOperation,
   CadRequestError,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
-  type OnshapeFeature,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -14,14 +13,15 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import type { useGT } from "gt-react";
 
 import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
+import { valueChanges } from "./sharedSizes";
 
 export type Vec3 = readonly [number, number, number];
 type Unsubscribe = () => void;
-type Features = ReadonlyArray<OnshapeFeature>;
 
 export interface CadEditPick {
   readonly kind: "part" | "face" | "edge";
@@ -107,8 +107,11 @@ export type UpdateDraft = (
   input: CadUpdateDraftInput,
 ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
 
+/** What one version of the draft holds. */
+type Content = Pick<CadDraftVersion, "workingFeatures" | "variableChanges">;
+
 /** Null when the version could not be loaded. */
-export type ReadVersion = (revision: number) => Promise<ReadonlyArray<OnshapeFeature> | null>;
+export type ReadVersion = (revision: number) => Promise<Content | null>;
 
 /** Why an edit was not saved, in the user's language. Null when it was. */
 export type EditProblem = string | null;
@@ -119,13 +122,13 @@ interface Shown {
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
 }
 
+/** Without `variableChanges`, the draft's new values for Variable Studios stay as they are. */
+type Edit = Pick<CadUpdateDraftInput, "operations" | "variableChanges">;
+
 /** Works out an edit from the draft as it is when the edit's turn comes, or says why it cannot. */
 type BuildEdit = (
   shown: Shown,
-) =>
-  | ReadonlyArray<CadOperation>
-  | { readonly problem: string }
-  | Promise<ReadonlyArray<CadOperation> | { readonly problem: string }>;
+) => Edit | { readonly problem: string } | Promise<Edit | { readonly problem: string }>;
 
 const isRequestError = Schema.is(CadRequestError);
 
@@ -188,19 +191,22 @@ export class DraftWriter {
       const draft = this.#latest;
       const edit = await build({ draft, history: this.#shown.history });
       if ("problem" in edit) return edit.problem;
-      if (edit.length === 0) return null;
+      const { operations, variableChanges = draft.variableChanges } = edit;
+      if (operations.length === 0 && Equal.equals(variableChanges, draft.variableChanges))
+        return null;
       const { revision } = draft;
       const saved = await input.updateDraft({
         threadId: input.threadId,
         revision,
-        operations: edit,
+        ...edit,
       });
       if (saved._tag === "Failure") return input.explain(saved);
       if (saved.value.revision > this.#latest.revision) {
         this.#latest = {
           ...draft,
           revision: saved.value.revision,
-          workingFeatures: applyOperations(draft.workingFeatures, edit),
+          workingFeatures: applyOperations(draft.workingFeatures, operations),
+          variableChanges,
         };
       }
       return null;
@@ -237,26 +243,39 @@ const KEPT_VERSIONS = 4;
 
 /** Loads saved versions and names the steps between them. A saved version never changes. */
 export class VersionCache {
-  readonly #versions = new Map<number, Promise<Features | null>>();
+  readonly #versions = new Map<number, Promise<Content | null>>();
   readonly #steps = new Map<string, Promise<DraftStep | null>>();
   readonly #failed = new Set<string>();
 
-  async load(revision: number, read: ReadVersion): Promise<Features | null> {
+  async load(revision: number, read: ReadVersion): Promise<Content | null> {
     const loading = this.#versions.get(revision) ?? read(revision).catch(() => null);
     this.#remember(revision, loading);
-    const features = await loading;
-    if (features === null) this.#versions.delete(revision);
-    return features;
+    const content = await loading;
+    if (content === null) this.#versions.delete(revision);
+    return content;
   }
 
-  /** The same promise for the same step, which `use` needs. Null when a version cannot be loaded. */
-  step(from: number, to: number, read: ReadVersion): Promise<DraftStep | null> {
+  /**
+   * The same promise for the same step, which `use` needs. Null when a version cannot be loaded. Versions
+   * with new values are dropped when their tables change, so `studios` are the ones they were made on.
+   */
+  step(
+    from: number,
+    to: number,
+    read: ReadVersion,
+    studios: CadDraft["variableStudios"],
+  ): Promise<DraftStep | null> {
     const key = `${from} ${to}`;
     const known = this.#steps.get(key);
     if (known) return known;
     const naming = Promise.all([this.load(from, read), this.load(to, read)]).then(
       ([before, after]) => {
-        if (before && after) return draftStep(before, after);
+        if (before && after)
+          return draftStep(
+            before.workingFeatures,
+            after.workingFeatures,
+            valueChanges(studios, after.variableChanges, before.variableChanges),
+          );
         this.#failed.add(key);
         return null;
       },
@@ -271,7 +290,7 @@ export class VersionCache {
     this.#failed.clear();
   }
 
-  #remember(revision: number, loading: Promise<Features | null>) {
+  #remember(revision: number, loading: Promise<Content | null>) {
     this.#versions.delete(revision);
     this.#versions.set(revision, loading);
     for (const old of this.#versions.keys()) {

@@ -9,6 +9,7 @@ import {
   setSize,
   sizesOf,
   typedExpression,
+  type VariableSource,
 } from "./cadFeatures";
 import { evaluateSize } from "./evaluateSize";
 import type { FeatureTool } from "./featureTools";
@@ -202,7 +203,7 @@ const circle = (center: Vec3, normal: Vec3, radius: number): ReadonlyArray<Vec3>
 };
 
 type Features = CadDraft["workingFeatures"];
-type Draft = Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">;
+type Draft = VariableSource;
 
 const isSame = (a: OnshapeFeature, b: OnshapeFeature) => JSON.stringify(a) === JSON.stringify(b);
 

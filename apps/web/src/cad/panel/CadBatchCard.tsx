@@ -15,8 +15,9 @@ import { Button } from "../../components/ui/button";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { valueChanges } from "../edit/sharedSizes";
 import { type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
-import { fieldLabel } from "./cadChanges";
+import { changeCount, fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -281,10 +282,13 @@ const BAR_FROM = 20;
 function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   const gt = useGT();
   const { state, plan } = batch;
-  const total = plan.operations.length;
+  const total = changeCount(plan);
+  /** Values go first, all before the first operation. */
+  const applied = (operations: number) =>
+    operations === 0 ? 0 : operations + (total - plan.operations.length);
   const branched = batch.branchWorkspaceId !== null;
   const checking = state._tag === "checking";
-  const sent = checking ? total : state._tag === "applying" ? state.appliedOperations : 0;
+  const sent = checking ? total : state._tag === "applying" ? applied(state.appliedOperations) : 0;
   return (
     <ol className="flex flex-col gap-1.5 tabular-nums">
       <Step done={branched} now={!branched}>{gt`Create a temporary branch`}</Step>
@@ -722,12 +726,13 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
-  const { operations } = batch.plan;
+  const { operations, variableChanges = [] } = batch.plan;
+  const count = changeCount(batch.plan);
   const label = gt`${plural(
-    { count: operations.length },
+    { count },
     {
-      one: part`Merge ${{ count: operations.length }} change`,
-      other: part`Merge ${{ count: operations.length }} changes`,
+      one: part`Merge ${{ count }} change`,
+      other: part`Merge ${{ count }} changes`,
     },
   )}`;
   return (
@@ -755,7 +760,11 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
         variant="default"
         onConfirm={() => void actions.merge(asked)}
       >
-        <CadChangeList operations={operations} baseFeatures={draft?.baseFeatures ?? []} />
+        <CadChangeList
+          operations={operations}
+          baseFeatures={draft?.baseFeatures ?? []}
+          values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+        />
       </CadConfirm>
     </>
   );
@@ -971,6 +980,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                 failure.operationIndex + 1,
               )}
               baseFeatures={props.draft?.baseFeatures ?? []}
+              values={[]}
             />
           )}
           {props.notices}

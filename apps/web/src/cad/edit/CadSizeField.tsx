@@ -29,6 +29,8 @@ export function CadSizeField(props: {
   readonly was: string | null;
   readonly readOnly: boolean;
   readonly unknownVariable: (expression: string) => string | null;
+  /** It is a size in a Variable Studio, and not in a feature. */
+  readonly isShared?: boolean;
   /** `expected` is the value the user was replacing, so a change by anyone else is not overwritten. */
   readonly onSave: (expression: string, expected: string) => Promise<EditProblem>;
   /** What the field holds now, null while it is empty, unfinished or as saved. */
@@ -68,7 +70,11 @@ export function CadSizeField(props: {
   const missing = typed === null ? null : props.unknownVariable(typed.text);
   const message =
     problem ??
-    (missing === null ? null : gt`#${{ name: missing }} is not defined above this feature.`);
+    (missing === null
+      ? null
+      : props.isShared
+        ? gt`#${{ name: missing }} is not defined higher up in this Variable Studio.`
+        : gt`#${{ name: missing }} is not defined above this feature.`);
 
   const lose = (reason: string) =>
     props.onLost(gt`${{ size: `${props.featureName} ${label}` }} was not saved. ${{ reason }}`);

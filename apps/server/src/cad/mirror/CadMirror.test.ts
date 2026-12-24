@@ -3162,7 +3162,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const draft = yield* mirror.readDraft({ threadId });
       const { operations, baseFeatures, workingFeatures } = draft;
       // What the panel compares and what this computer builds is what going back gives.
-      expect(shown).toEqual({ baseFeatures, workingFeatures });
+      expect(shown).toEqual({ baseFeatures, workingFeatures, variableChanges: [] });
       const { manifest } = now;
       expect(rebuilt).toEqual({ draft: { ...draft, revision, manifest }, canRestore: true });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
