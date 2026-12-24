@@ -4457,8 +4457,8 @@ const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
 const CALLS = 19;
 const plans = [
   { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
-  { what: "values and features, ", calls: 26, prepare: withSizes, edits: true, value: true },
-  { what: "only a value, ", calls: 20, prepare: withSizes, edits: false, value: true },
+  { what: "values and features, ", calls: 27, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 21, prepare: withSizes, edits: false, value: true },
 ] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],

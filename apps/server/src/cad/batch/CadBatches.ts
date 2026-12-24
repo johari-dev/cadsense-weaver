@@ -1300,11 +1300,8 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
   ) {
-    const { accountId, batch, tables } = job.saved;
-    const start = tables?.start ?? [];
-    const changed = withValues(start, valuesOf(job.saved)).flatMap((table, index) =>
-      sameRows(table, start[index]!) ? [] : [table.elementId],
-    );
+    const { accountId, batch } = job.saved;
+    const changed = changedTables(job.saved).map(({ before }) => before.elementId);
     if (changed.length === 0) return null;
     const { source } = batch.plan;
     const { users, unread, assemblies } = yield* findUsers({

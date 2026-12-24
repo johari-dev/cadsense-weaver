@@ -1494,10 +1494,14 @@ it("names what else a new value changes, before the merge and when it breaks som
 
   const name = "Side plate";
   await act(() =>
-    cad.set(failed({ _tag: "other-part-studio", name, problems: [problem("Slot", "It is too thin.")] })),
+    cad.set(
+      failed({ _tag: "other-part-studio", name, problems: [problem("Slot", "It is too thin.")] }),
+    ),
   );
   const broken = page.getByRole("region", { name: "Side plate would break in Onshape" });
-  await expect.element(broken).toMatchTextContent(/It uses the values you changed\..*Slot It is too thin\./);
+  await expect
+    .element(broken)
+    .toMatchTextContent(/It uses the values you changed\..*Slot It is too thin\./);
   await expect.element(button("Ask agent")).toBeVisible();
   await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
 
