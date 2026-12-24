@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { CadModelFile, CadModelSource, ScopedThreadRef } from "@t3tools/contracts";
+import type { CadAssemblyModelFile, CadModelFile, ScopedThreadRef } from "@t3tools/contracts";
 
 import * as Schema from "effect/Schema";
 
@@ -7,12 +7,14 @@ import type { CadStill, CadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
 import { createGpuModels } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
-import type { CadPictureSource } from "../panel/slots";
+import type { CadPictureSource, CadShownSource } from "../panel/slots";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
+
+type ModelFile = CadModelFile | CadAssemblyModelFile;
 
 /** One model that a panel asked for. */
 export interface CadModelRequest {
-  readonly source: CadModelSource;
+  readonly source: CadShownSource;
   readonly revision: string;
 }
 
@@ -34,13 +36,13 @@ export interface CadModelStoreInput {
   /** Asks the server which model this is now. Null for none. With a signal, waits for a connection. */
   readonly readModel: (
     thread: ScopedThreadRef,
-    source: CadModelSource,
+    source: CadShownSource,
     signal?: AbortSignal,
-  ) => Promise<CadModelFile | null>;
+  ) => Promise<ModelFile | null>;
   /** Rejects with `CadServerLostError` when the connection failed, and is then asked again. */
   readonly download: (
     thread: ScopedThreadRef,
-    file: CadModelFile,
+    file: ModelFile,
     signal: AbortSignal,
   ) => Promise<ArrayBuffer>;
   readonly stills: CadStills;
@@ -62,11 +64,11 @@ const isServerLost = Schema.is(CadServerLostError);
  * A batch replaces the one before it, so a thread needs room for one still of each kind, and for one
  * of each milestone.
  */
-const stillKey = (thread: ScopedThreadRef, source: CadPictureSource) =>
+const stillKey = (thread: ScopedThreadRef, source: CadPictureSource | CadShownSource) =>
   `${scopedThreadKey(thread)}:${source._tag}${source._tag === "milestone" ? `:${source.milestoneId}` : ""}`;
 
 /** The server's answer about one model holds until the panel hears of another revision or batch. */
-const versionOf = (source: CadPictureSource, revision: string) =>
+const versionOf = (source: CadPictureSource | CadShownSource, revision: string) =>
   JSON.stringify([source._tag === "batch" ? source.batchId : null, revision]);
 
 /** Resolves once `view` has painted the page as it is now. A hidden window does not paint. */
@@ -89,7 +91,7 @@ export interface OpenCadModel {
    * changed: the picture stays until the next is ready, then changes in one frame at the same view.
    * `revision` must be what the server last pushed, because a still it matches is shown at once.
    */
-  readonly show: (source: CadModelSource, revision: string) => void;
+  readonly show: (source: CadShownSource, revision: string) => void;
   readonly close: () => void;
 }
 
@@ -154,7 +156,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
   const ask = async (
     thread: ScopedThreadRef,
-    source: CadModelSource,
+    source: CadShownSource,
     revision: string,
     signal?: AbortSignal,
   ) => {
@@ -168,7 +170,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
    * Call when a thread is likely to open next, such as when the pointer rests on its row, so its
    * still can appear in the same frame as its text.
    */
-  const prepare = async (thread: ScopedThreadRef, source: CadModelSource, revision: string) => {
+  const prepare = async (thread: ScopedThreadRef, source: CadShownSource, revision: string) => {
     if ((await stills.get(stillKey(thread, source))) !== null) await ask(thread, source, revision);
   };
 
@@ -314,7 +316,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         live = { ...live, request: null };
         waitForNext();
       };
-      const download = (model: CadModelFile) => {
+      const download = (model: ModelFile) => {
         noteDropped();
         return input.download(thread, model, signal);
       };

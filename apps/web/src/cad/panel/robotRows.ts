@@ -1,0 +1,119 @@
+import type { CadAssembly, CadAssemblyPiece, CadAssemblyStatus } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
+
+/** From so many on, the same part in one group is one row with a number. */
+const ALIKE = 3;
+
+/** One piece, or several of the same part. */
+export interface RobotRow {
+  /** Of its first piece. */
+  readonly id: string;
+  readonly name: string;
+  readonly depth: number;
+  readonly piece: CadAssemblyPiece;
+  /** The parts that a click lights up: the piece itself, those alike, or all that are in the group. */
+  readonly partIds: ReadonlyArray<string>;
+  /** Whether its group is open, null for a part. */
+  readonly isOpen: boolean | null;
+}
+
+interface Node {
+  readonly id: string;
+  readonly piece: CadAssemblyPiece;
+  readonly inside: Array<Node>;
+}
+
+const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
+/** Two pieces with the same key can stand in one row. A piece without a shape stands alone. */
+const kindOf = ({ kind, state, shape, name }: CadAssemblyPiece) =>
+  kind === "part" && shape !== null
+    ? JSON.stringify([state, shape.source, shape.partId, withoutNumber(name)])
+    : null;
+
+export const countParts = ({ pieces }: Pick<CadAssembly, "pieces">) =>
+  pieces.filter(({ kind, state }) => kind === "part" && state !== "suppressed").length;
+
+const treeOf = (pieces: CadAssembly["pieces"]) => {
+  const top: Array<Node> = [];
+  const nodes = new Map<string, Node>();
+  for (const piece of pieces) {
+    const node: Node = { id: pieceId(piece.path), piece, inside: [] };
+    nodes.set(node.id, node);
+    (nodes.get(pieceId(piece.path.slice(0, -1)))?.inside ?? top).push(node);
+  }
+  return top;
+};
+const partsIn = ({ id, piece, inside }: Node): ReadonlyArray<string> =>
+  piece.kind === "part" ? [id] : inside.flatMap(partsIn);
+
+/**
+ * The list as it is to be drawn. With `search`, only parts whose name has it, and the groups they are in,
+ * all open.
+ */
+export function robotRows(
+  { pieces }: Pick<CadAssembly, "pieces">,
+  opened: ReadonlySet<string>,
+  search: string,
+): ReadonlyArray<RobotRow> {
+  const wanted = search.trim().toLowerCase();
+  const isNamed = ({ piece }: Node) => piece.name.toLowerCase().includes(wanted);
+  const hasFound = ({ inside }: Node): boolean =>
+    inside.some((node) => isNamed(node) || hasFound(node));
+
+  /** `isAll` in a group that the search itself names, whose parts can have any name. */
+  const rowsOf = (
+    nodes: ReadonlyArray<Node>,
+    depth: number,
+    isAll: boolean,
+  ): ReadonlyArray<RobotRow> => {
+    const alike = Map.groupBy(nodes, ({ piece }) => kindOf(piece));
+    const names = Map.groupBy(nodes, ({ piece }) => withoutNumber(piece.name));
+    return nodes.flatMap((node): ReadonlyArray<RobotRow> => {
+      const { id, piece, inside } = node;
+      if (!isAll && !isNamed(node) && !hasFound(node)) return [];
+      const same = (kindOf(piece) !== null && alike.get(kindOf(piece))) || [node];
+      const isOneRow = same.length >= ALIKE;
+      if (isOneRow && same[0] !== node) return [];
+      const isAlone = isOneRow || names.get(withoutNumber(piece.name))?.length === 1;
+      const isGroup = piece.kind === "group";
+      const isOpen = isGroup ? opened.has(id) || (!isAll && hasFound(node)) : null;
+      const row: RobotRow = {
+        id,
+        name: isAlone ? withoutNumber(piece.name) : piece.name,
+        depth,
+        piece,
+        partIds: isOneRow ? same.map((one) => one.id) : partsIn(node),
+        isOpen,
+      };
+      return [row, ...(isOpen ? rowsOf(inside, depth + 1, isAll || isNamed(node)) : [])];
+    });
+  };
+  return rowsOf(treeOf(pieces), 0, wanted === "");
+}
+
+/** The ids of the groups a piece is in, the outermost first. */
+export const groupsAround = (id: string) => {
+  const path = id.split(" ");
+  return path.slice(1).map((_, at) => pieceId(path.slice(0, at + 1)));
+};
+
+/** What there is to say about how a piece is drawn, null when it is on screen like any other. */
+export type PieceNote =
+  | "loading"
+  | "failed"
+  | "no-shape"
+  | "lost"
+  | "unreadable"
+  | "hidden"
+  | "suppressed";
+export function noteOf(
+  { path, state, shape }: CadAssemblyPiece,
+  { shapes, robot }: Pick<CadAssemblyStatus, "shapes" | "robot">,
+): PieceNote | null {
+  if (state === "lost" || state === "unreadable" || state === "suppressed") return state;
+  const loaded = shape && shapes[shape.source];
+  if (loaded === "failed") return "failed";
+  if (loaded === "empty" || robot?.missing.includes(pieceId(path))) return "no-shape";
+  if (state === "hidden") return state;
+  return loaded === "waiting" ? "loading" : null;
+}

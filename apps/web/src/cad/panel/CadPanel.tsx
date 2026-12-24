@@ -56,6 +56,8 @@ import {
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
+import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import { CadRobot } from "./CadRobot";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
@@ -365,33 +367,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   );
 }
 
-const useOnshapeSession = ({ environmentId }: ScopedThreadRef) =>
-  useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} }));
-
-function Centered(props: {
-  readonly title: string;
-  readonly text?: string;
-  readonly children?: ReactNode;
-}) {
-  return (
-    <div className="flex h-full items-center justify-center overflow-y-auto p-5 scrollbar-gutter-both">
-      <div className="flex w-full max-w-82 flex-col items-center gap-3.5 text-center">
-        <div role="status">
-          <h2 className="text-sm font-medium">{props.title}</h2>
-          {props.text ? <p className="text-muted-foreground">{props.text}</p> : null}
-        </div>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
-const RetryButton = (props: { readonly onClick: () => void }) => (
-  <Button size="xs" variant="outline" onClick={props.onClick}>
-    <T>Try again</T>
-  </Button>
-);
-
 /** The other way to begin, which needs neither a link nor Onshape. */
 function NewPart({
   actions,
@@ -505,31 +480,6 @@ function ImportForm(props: {
       <ActionFailure id={errorId} actions={actions} />
       {busy ? null : props.children}
     </Centered>
-  );
-}
-
-const FAILED_TITLES = {
-  import: msg("Could not open the Part Studio."),
-  start: msg("Could not start a new part."),
-  send: msg("Could not send."),
-  sync: msg("Could not sync."),
-  apply: msg("Could not apply."),
-  merge: msg("Could not merge."),
-  check: msg("Could not check the merge."),
-  discard: msg("Could not delete the temporary branch."),
-} satisfies Record<CadAction, unknown>;
-
-function ActionFailure(props: { readonly actions: CadActions; readonly id?: string }) {
-  const messages = useMessages();
-  const { failed } = props.actions;
-  if (failed === null) return null;
-  return (
-    <>
-      <p id={props.id} role="alert" className="text-destructive-foreground">
-        {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
-      </p>
-      <OpenOnshapeButton error={failed.error} />
-    </>
   );
 }
 
