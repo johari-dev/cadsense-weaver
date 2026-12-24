@@ -4336,6 +4336,7 @@
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "c3b7fd4cb1c74a89": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and apply again.",
+  "ac8a79370e791a81": "The new part is loose. Hold it with mates in Onshape.",
   "123d6c75ae9be0f1": "The new parts are loose. Hold them with mates in Onshape.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",

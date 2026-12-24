@@ -4407,6 +4407,7 @@
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "c3b7fd4cb1c74a89": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und wende den Entwurf erneut an.",
+  "ac8a79370e791a81": "Das neue Teil ist lose. Befestige es in Onshape mit Verknüpfungen (Mates).",
   "123d6c75ae9be0f1": "Die neuen Teile sind lose. Befestige sie in Onshape mit Verknüpfungen (Mates).",
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
