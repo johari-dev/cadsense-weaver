@@ -8,6 +8,7 @@ import {
   CadLocalResult,
   type CadOperation,
   CadRequestError,
+  OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   ThreadId,
@@ -27,7 +28,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
-import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
+import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
@@ -120,7 +121,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   }: {
     readonly puppet?: boolean;
     readonly brokenState?: boolean;
-    readonly variableTables?: ReadonlyArray<unknown>;
+    readonly variableTables?: ReadonlyArray<TestTable>;
   } = {},
 ) {
   const copies = yield* importParts(new Map(parts), variableTables);
@@ -1068,8 +1069,12 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
 
 /** The bracket as someone draws it who keeps its sizes in a Variable Studio. */
 const withoutSizes = bracket.filter(({ featureType }) => featureType !== "assignVariable");
+const SIZES = OnshapeElementId.make("a".repeat(24));
 type Row = readonly [name: string, expression: string, value: string];
-const tableOf = (variableStudioReference: unknown, rows: ReadonlyArray<Row>) => ({
+const tableOf = (
+  variableStudioReference: TestTable["variableStudioReference"],
+  rows: ReadonlyArray<Row>,
+) => ({
   variableStudioReference,
   variables: rows.map(([name, expression, value]) => ({
     name,
@@ -1080,8 +1085,7 @@ const tableOf = (variableStudioReference: unknown, rows: ReadonlyArray<Row>) => 
   })),
 });
 /** A Variable Studio the part uses, as Onshape lists it. */
-const studioTable = (...rows: ReadonlyArray<Row>) =>
-  tableOf({ referenceElementId: "0".repeat(24), entireVariableStudio: true }, rows);
+const studioTable = (...rows: ReadonlyArray<Row>) => tableOf({ referenceElementId: SIZES }, rows);
 /** The part's own variables, which come last. */
 const ownTable = (...rows: ReadonlyArray<Row>) => tableOf(null, rows);
 const width = ["width", "80 mm", "0.08 meter"] as const;
@@ -1276,6 +1280,96 @@ it.live("T6 a value that cannot be read stops only what uses it, and is named", 
       const result = yield* hidden.rebuild();
       assert.match(result.stop!.message, /cannot read the value of #thk/);
       assert.isNull(result.modelId);
+    }),
+  ),
+);
+
+// These name the lane's list for V2: the draft holds new values for a Variable Studio.
+const setValues = Effect.fn("setValues")(function* (
+  world: Effect.Success<ReturnType<typeof startWorld>>,
+  values: Readonly<Record<string, string>>,
+) {
+  const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+  const variableChanges = Object.entries(values).map(([name, expression]) => ({
+    elementId: SIZES,
+    name,
+    expression,
+  }));
+  yield* world.mirror.updateDraft(
+    { threadId: mine, revision, operations: [], variableChanges },
+    "user",
+  );
+});
+/** What the bracket with its own variables looks like at this thickness. */
+const bracketAt = Effect.fn("bracketAt")(function* (size: string) {
+  const own = yield* startWorld();
+  yield* own.edit(mine, [thickness(size)]);
+  yield* own.rebuild();
+  return own.saved.get(mine)!.bytes;
+});
+
+it.live("R1 R4 a new value reaches every formula, also through a row the part does not have", () =>
+  run(
+    Effect.gen(function* () {
+      const part = ["thk", "#half / 2 + #gap", "0.012 meter"] as const;
+      const whole: ReadonlyArray<Row> = [
+        ["gone", "32 mm", "0.032 meter"],
+        ["half", "#gone / 2", "0.016 meter"],
+        ["gap", "ceil(3.2) * 1 mm", "0.004 meter"],
+        part,
+        width,
+        // Nothing uses it, and no change reaches it.
+        ["sizes", "[1, 2]", "[ 1 , 2 ]"],
+        // The part does not have it, so it does not matter that this cannot be worked out here.
+        ["choices", "[#gone, #gone * 2]", "[ 0.03 meter , 0.06 meter ]"],
+      ];
+      const table = studioTable(width, part, whole.at(-2)!);
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [{ ...table, whole: studioTable(...whole).variables }, ownTable()],
+      });
+      const before = yield* world.rebuild();
+      assert.isNull(before.stop, JSON.stringify(before.stop));
+
+      // 64 mm / 2 / 2 and the gap of 4 mm, which no change reaches.
+      yield* setValues(world, { gone: "64 mm" });
+      const result = yield* world.rebuild();
+      assert.isNull(result.stop, JSON.stringify(result.stop));
+      assert.strictEqual(world.saved.get(mine)!.bytes, yield* bracketAt("20 mm"));
+
+      yield* setValues(world, {});
+      yield* world.rebuild();
+      assert.strictEqual(world.saved.get(mine)!.bytes, yield* bracketAt("12 mm"));
+    }),
+  ),
+);
+
+it.live("R2 R3 a value that cannot be worked out is named, and no feature is blamed", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk), ownTable()],
+      });
+      yield* world.rebuild();
+      for (const [name, values] of [
+        ["thk", { thk: "#thk + 1 mm" }],
+        ["width", { width: "#thk * 2" }],
+        ["thk", { thk: "1 1/2 in" }],
+        ["thk", { thk: "#nothing" }],
+        ["thk", { thk: "20 deg" }],
+        ["thk", { thk: "1 / 0 * mm" }],
+        ["thk", { thk: "20" }],
+      ] as const) {
+        yield* setValues(world, values);
+        const result = yield* world.rebuild();
+        assert.deepInclude(result.stop, { featureId: null }, JSON.stringify(values));
+        assert.include(result.stop!.message, `#${name}`);
+        assert.isNull(result.modelId);
+        assert.isTrue(result.features.every(({ status }) => status === "NOT_BUILT"));
+      }
+      // And it goes on from there.
+      yield* setValues(world, { thk: "20 mm" });
+      assert.isNull((yield* world.rebuild()).stop);
+      assert.strictEqual(world.saved.get(mine)!.bytes, yield* bracketAt("20 mm"));
     }),
   ),
 );

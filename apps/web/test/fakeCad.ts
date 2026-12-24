@@ -116,6 +116,8 @@ export const draftOf = (
   baseFeatures: BASE,
   workingFeatures: BASE,
   variableTables: [],
+  variableStudios: [],
+  variableChanges: [],
   revision,
   operations,
   workingFilesProblem: null,
@@ -198,6 +200,7 @@ const versionOf = (draft: CadDraft, undoTo: number | null): CadDraftVersion => (
   undoTo,
   redoTo: null,
   workingFeatures: draft.workingFeatures,
+  variableChanges: draft.variableChanges,
 });
 
 type SavedMilestone = CadMilestone & Pick<CadDraft, "workingFeatures">;

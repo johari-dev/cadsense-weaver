@@ -1,7 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- sha256 of a draft, as elsewhere in the server
 import * as NodeCrypto from "node:crypto";
 
-import type { CadOperation, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadOperation,
+  CadVariableChange,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -181,9 +186,16 @@ export const moveToBase = (base: Features, working: Features, now: Features) => 
   }) as Features;
 };
 
-/** Equal for drafts with the same edits. */
-export const contentIdOf = (base: Features, working: Features) =>
-  NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working)).digest("hex");
+/** Equal for drafts with the same edits. Without changed values it is the one it was before there were any. */
+export const contentIdOf = (
+  base: Features,
+  working: Features,
+  variableChanges: ReadonlyArray<CadVariableChange>,
+) => {
+  const hash = NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working));
+  if (variableChanges.length > 0) hash.update(JSON.stringify(variableChanges));
+  return hash.digest("hex");
+};
 
 /** Every Part Studio starts with these, and the feature list leaves them out. */
 export const BUILT_IN: ReadonlySet<string> = new Set(["Origin", "Top", "Front", "Right"]);

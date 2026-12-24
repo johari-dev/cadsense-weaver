@@ -4,6 +4,8 @@ import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchema
 import {
   CadManifest,
   CadPartStudioRef,
+  CadVariableStudio,
+  OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -30,6 +32,15 @@ export const CadOperation = Schema.Union([
 ]);
 export type CadOperation = typeof CadOperation.Type;
 
+/** A new value for a variable that a Variable Studio already has. */
+export const CadVariableChange = Schema.Struct({
+  elementId: OnshapeElementId,
+  name: Schema.String,
+  /** What the user typed, such as `#width / 2`. */
+  expression: Schema.String,
+});
+export type CadVariableChange = typeof CadVariableChange.Type;
+
 /** The local copy a user and an agent edit together. */
 export const CadDraft = Schema.Struct({
   /** Null for a part that was started here and has never been in Onshape. */
@@ -39,6 +50,10 @@ export const CadDraft = Schema.Struct({
   workingFeatures: Schema.Array(OnshapeFeature),
   /** As of the last sync, so they do not follow edits to `workingFeatures`. */
   variableTables: Schema.Array(OnshapeVariableTable),
+  /** The ones whose values this draft can change, as of the last sync. Not those of other documents. */
+  variableStudios: Schema.Array(CadVariableStudio),
+  /** In the order of their rows. Apart from `operations`, because they go to other tabs. */
+  variableChanges: Schema.Array(CadVariableChange),
   /** Goes up with every edit, sync and import, and never restarts within a thread. Writers send the one they read, so no one overwrites an edit unseen. */
   revision: NonNegativeInt,
   /** The difference between the two feature lists, in the order Apply would send it. */
@@ -57,12 +72,14 @@ export const CadDraftVersionSummary = Schema.Struct({
   revision: CadDraft.fields.revision,
   author: CadDraftAuthor,
   savedAt: IsoDateTime,
-  /** A hash of the version's feature list, so equal lists have equal ids without loading them. Ignores the ids Onshape adds beside a query. */
+  /** A hash of the version's edits, so equal versions have equal ids without loading them. Ignores the ids Onshape adds beside a query. */
   contentId: TrimmedNonEmptyString,
   /** The revision that undo leads to from this version. Null when there is none, or it is no longer kept. */
   undoTo: Schema.NullOr(NonNegativeInt),
   /** The same for redo. */
   redoTo: Schema.NullOr(NonNegativeInt),
+  /** It changes values in a Variable Studio, so it only fits the tables it was made on. */
+  changesVariables: Schema.optionalKey(Schema.Literal(true)),
 });
 export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 
@@ -74,6 +91,7 @@ export type CadDraftVersionSummary = typeof CadDraftVersionSummary.Type;
 export const CadDraftVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
   workingFeatures: CadDraft.fields.workingFeatures,
+  variableChanges: CadDraft.fields.variableChanges,
 });
 export type CadDraftVersion = typeof CadDraftVersion.Type;
 

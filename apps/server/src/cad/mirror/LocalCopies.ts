@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  CadDraft,
   type CadDraftAuthor,
   CadDraftVersionSummary,
   CadManifest,
@@ -27,6 +28,8 @@ import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 import * as ServerConfig from "../../config.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
+const noneYet = Effect.succeed([]);
+
 /**
  * `local-copy.json`, the copy itself, replaced in one step. The files people and agents see are
  * written from it, and written again if a crash got in between. Only the working file is read back.
@@ -38,8 +41,11 @@ const StoredCopy = Schema.Struct({
   baseFeatures: Schema.Array(OnshapeFeature),
   workingFeatures: Schema.Array(OnshapeFeature),
   variableTables: Schema.Array(OnshapeVariableTable),
+  /** Neither is in a copy that an older Weaver saved. */
+  variableStudios: CadDraft.fields.variableStudios.pipe(Schema.withDecodingDefault(noneYet)),
+  variableChanges: CadDraft.fields.variableChanges.pipe(Schema.withDecodingDefault(noneYet)),
   faceMakersKnown: Schema.Boolean,
-  /** Newest first. Each version's features are in `versions`, under their `contentId`. */
+  /** Newest first. Each version's edits are in `versions`, under their `contentId`. */
   history: Schema.Array(CadDraftVersionSummary),
   /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
   replacedText: Schema.NullOr(Schema.String),
@@ -47,7 +53,14 @@ const StoredCopy = Schema.Struct({
 type StoredCopy = typeof StoredCopy.Type;
 
 const decodeStoredCopy = decodeJsonResult(StoredCopy);
-const decodeVersion = decodeJsonResult(Schema.Array(OnshapeFeature));
+const Features = Schema.Array(OnshapeFeature);
+/** A version without changed values is its feature list alone, as it was before there were any. */
+const decodeVersion = decodeJsonResult(
+  Schema.Union([
+    Features,
+    Schema.Struct({ features: Features, variableChanges: CadDraft.fields.variableChanges }),
+  ]),
+);
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 /** Fails with what to fix. Guessing at another encoding would change names nobody edited. */
 const parseWorkingFile = (bytes: Uint8Array) =>
@@ -82,6 +95,8 @@ export interface OpenCopy extends Pick<
   | "baseFeatures"
   | "workingFeatures"
   | "variableTables"
+  | "variableStudios"
+  | "variableChanges"
   | "faceMakersKnown"
   | "history"
 > {
@@ -104,7 +119,13 @@ type SketchTextOf = Pick<CadManifest["source"], "elementId" | "microversionId">;
 /** What `save` replaces a copy with. The revision is chosen here. */
 export type NextCopy = Pick<
   StoredCopy,
-  "manifest" | "baseFeatures" | "workingFeatures" | "variableTables" | "faceMakersKnown"
+  | "manifest"
+  | "baseFeatures"
+  | "workingFeatures"
+  | "variableTables"
+  | "variableStudios"
+  | "variableChanges"
+  | "faceMakersKnown"
 >;
 
 const WORKING_FILE = "features.json";
@@ -132,7 +153,10 @@ const stepsFrom = (
   if (contentId === redone?.contentId) return { undoTo: revision, redoTo: redone.redoTo };
   return { undoTo: revision, redoTo: null };
 };
-const versionText = (features: ReadonlyArray<OnshapeFeature>) => JSON.stringify(features);
+const versionText = (
+  features: ReadonlyArray<OnshapeFeature>,
+  variableChanges: CadDraft["variableChanges"],
+) => JSON.stringify(variableChanges.length === 0 ? features : { features, variableChanges });
 const render = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const storageFailed = (cause: unknown) =>
   Effect.logError("The CAD local copy could not be read or saved.", { cause }).pipe(
@@ -311,18 +335,27 @@ export const make = Effect.gen(function* () {
     wanted: StoredCopy,
     author: CadDraftAuthor,
   ) {
-    const { baseFeatures } = wanted;
+    const { baseFeatures, variableChanges } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
     const next = { ...wanted, workingFeatures };
-    const contentId = contentIdOf(baseFeatures, workingFeatures);
+    const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges);
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
     // Written even when it exists: an equal version may have been saved while ids were missing.
-    yield* writeAtomically(file, versionText(workingFeatures)).pipe(Effect.catch(storageFailed));
+    yield* writeAtomically(file, versionText(workingFeatures, variableChanges)).pipe(
+      Effect.catch(storageFailed),
+    );
     const savedAt = DateTime.formatIso(yield* DateTime.now);
     const steps = stepsFrom(next.history[0], contentId, next.history);
     const all = [
-      { revision: next.revision, author, savedAt, contentId, ...steps },
+      {
+        revision: next.revision,
+        author,
+        savedAt,
+        contentId,
+        ...steps,
+        ...(variableChanges.length > 0 && { changesVariables: true as const }),
+      },
       ...next.history,
     ];
     // The oldest entry is the copy as synced or started, which undo must always be able to reach.
@@ -464,6 +497,8 @@ export const make = Effect.gen(function* () {
       baseFeatures: next.baseFeatures,
       workingFeatures: next.workingFeatures,
       variableTables: next.variableTables,
+      variableStudios: next.variableStudios,
+      variableChanges: next.variableChanges,
       faceMakersKnown: next.faceMakersKnown,
       history: history === "continue" ? (previous?.history ?? []) : [],
       revision,
@@ -495,10 +530,11 @@ export const make = Effect.gen(function* () {
     const text = yield* fs
       .readFileString(path.join(pathsOf(threadId).versions, `${contentId}.json`))
       .pipe(Effect.catch(storageFailed));
-    const features = decodeVersion(text);
-    return Result.isSuccess(features)
-      ? features.success
-      : yield* storageFailed(Cause.squash(features.failure));
+    const version = decodeVersion(text);
+    if (Result.isFailure(version)) return yield* storageFailed(Cause.squash(version.failure));
+    return "features" in version.success
+      ? version.success
+      : { features: version.success, variableChanges: [] };
   });
 
   /** Named by all that decides what is in it: a microversion is of the document, with every tab. */

@@ -18,11 +18,20 @@ import {
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 
-export interface TableVariable {
-  readonly name: string;
-  /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
-  readonly value: string;
-}
+export type TableVariable = { readonly name: string } & (
+  | {
+      /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
+      readonly value: string;
+    }
+  | {
+      /** To be worked out here. It may refer to variables before it in the list. */
+      readonly formula: string;
+      /** Onshape's own word for what it may be, such as `LENGTH`. */
+      readonly type: string;
+      /** The name the user knows it by. */
+      readonly shownAs: string;
+    }
+);
 
 export interface DraftToBuild {
   /** Names the draft. Another draft than the last one is built from its first feature. */
@@ -124,41 +133,61 @@ const linesOf = (
 };
 
 /** A number, a length or an angle, as Onshape writes them. Others, such as lists, have no form an input takes. */
-const isReadable = ({ name, value }: TableVariable) =>
+const isReadable = (name: string, value: string) =>
   /^[A-Za-z_]\w*$/.test(name) &&
   /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/.test(value) &&
   Number.isFinite(Number.parseFloat(value));
+
+/** Null for a value that cannot be read. */
+const inputOf = (variable: TableVariable) =>
+  "formula" in variable
+    ? variable.formula
+    : isReadable(variable.name, variable.value)
+      ? variable.value
+      : null;
 
 /**
  * Variable features that set the table's values. They go before the part's own, so a variable feature
  * with the same name still has the last word, as in Onshape.
  */
 const rowsOf = (
-  variables: ReadonlyArray<TableVariable>,
+  inputs: ReadonlyArray<{
+    readonly name: string;
+    readonly expression: string;
+    readonly type?: string;
+  }>,
   features: DraftToBuild["features"],
 ): FeatureListJson["features"] => {
   // The engine knows an id only by its letters, digits and underscores. None may be a feature's.
   let prefix = "VariableStudioRow";
   while (features.some(({ featureId }) => featureId.replace(/\W/g, "_").startsWith(prefix)))
     prefix += "_";
-  return variables.map(({ name, value }, index) => ({
-    btType: "BTMFeature-134",
-    featureId: `${prefix}${index}`,
-    featureType: "assignVariable",
-    name: `#${name}`,
-    namespace: "",
-    suppressed: false,
-    parameters: [
-      { btType: "BTMParameterString-149", parameterId: "name", value: name },
-      {
-        btType: "BTMParameterEnum-145",
-        parameterId: "variableType",
-        enumName: "VariableType",
-        value: "ANY",
-      },
-      { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
-    ],
-  }));
+  return inputs.map(({ name, expression, type = "" }, index) => {
+    // Without it, a length of 20 degrees would only be noticed by the feature that uses it.
+    const kind = ["LENGTH", "ANGLE", "NUMBER"].includes(type) ? type : "ANY";
+    return {
+      btType: "BTMFeature-134",
+      featureId: `${prefix}${index}`,
+      featureType: "assignVariable",
+      name: `#${name}`,
+      namespace: "",
+      suppressed: false,
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "name", value: name },
+        {
+          btType: "BTMParameterEnum-145",
+          parameterId: "variableType",
+          enumName: "VariableType",
+          value: kind,
+        },
+        {
+          btType: "BTMParameterQuantity-147",
+          parameterId: `${kind.toLowerCase()}Value`,
+          expression,
+        },
+      ],
+    };
+  });
 };
 
 const readable = (code: string) => {
@@ -182,12 +211,16 @@ export const makeBuilder = (
     const sketchReferences: SketchReferences = new Map(references);
     // Of two with one name the last counts, whether it can be read or not.
     const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
-    const rows = rowsOf(table.filter(isReadable), features);
+    const inputs = table.flatMap((variable) => {
+      const expression = inputOf(variable);
+      return expression === null ? [] : [{ ...variable, expression }];
+    });
+    const rows = rowsOf(inputs, features);
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(
         (variable) =>
-          !isReadable(variable) && message.includes(`Variable "${variable.name}" not found`),
+          inputOf(variable) === null && message.includes(`Variable "${variable.name}" not found`),
       );
       return missing === undefined
         ? message
@@ -207,9 +240,9 @@ export const makeBuilder = (
     const last = rebuild.complete ? undefined : rebuild.features.at(-1);
     const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
     const reused = Math.max(0, rebuild.reused - rows.length);
-    // No row is known to end a rebuild. If one did, no feature would be to blame.
-    const isEndedByRow = last !== undefined && rebuild.features.length <= rows.length;
-    let isPastStop = isEndedByRow;
+    /** The row that ended it. Only one with a formula can. */
+    const failed = last && inputs[rebuild.features.length - 1];
+    let isPastStop = failed !== undefined;
 
     const states = features.map(({ featureId: id }): CadLocalFeature => {
       const featureId = id as OnshapeFeatureId;
@@ -228,17 +261,23 @@ export const makeBuilder = (
         parameterId: run?.faultyParameters[0] ?? null,
       };
     });
-    const stop: CadLocalStop | null = last
+    const stop: CadLocalStop | null = failed
       ? {
-          featureId: isEndedByRow ? null : (last.featureId as OnshapeFeatureId),
-          reason: last.fault ? "not-supported" : "failed",
-          message: explained(
-            last.fault?.message.replace(/^Uncaught: /, "") ??
-              last.message ??
-              (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
-          ),
+          featureId: null,
+          reason: "failed",
+          message: `This computer cannot work out #${"shownAs" in failed ? failed.shownAs : failed.name}, which comes from a Variable Studio.`,
         }
-      : null;
+      : last
+        ? {
+            featureId: last.featureId as OnshapeFeatureId,
+            reason: last.fault ? "not-supported" : "failed",
+            message: explained(
+              last.fault?.message.replace(/^Uncaught: /, "") ??
+                last.message ??
+                (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+            ),
+          }
+        : null;
     const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
     on.onDrawing();
     const model = modelOf(
