@@ -102,7 +102,7 @@ describe("CAD contracts", () => {
   // of the draft than it does.
   it("gives a version of Onshape's to its own shapes and to no local one", () => {
     const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
-    const synced = { ...file, source: { _tag: "synced" } };
+    const synced = { ...file, source: { _tag: "synced", base: null } };
     const batch = { ...file, source: { _tag: "batch", batchId: "b" } };
     const local = { ...file, source: { _tag: "local", draftRevision: 3, modelId: "m" } };
 

@@ -232,6 +232,7 @@ export interface CadWorld {
   readonly milestones: ReadonlyArray<SavedMilestone> | null;
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
+  readonly shapeStoredAt: string | null;
 }
 
 type OnshapeWork =
@@ -244,7 +245,7 @@ type OnshapeWork =
   | { readonly method: "checkMerge"; readonly input: CadBatchInput }
   | { readonly method: "discard"; readonly input: CadDiscardInput };
 
-const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
+const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
     onshape: draft.manifest && {
       name: draft.manifest.name,
@@ -255,6 +256,7 @@ const statusOf = ({ draft, syncing }: CadWorld): CadLocalCopyStatus => ({
     operationCount: draft.operations.length,
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
+    shapeStoredAt,
   },
   syncing,
 });
@@ -267,6 +269,7 @@ const EMPTY: CadWorld = {
   rebuild: null,
   milestones: [],
   milestoneShapes: {},
+  shapeStoredAt: "2026-03-17T19:12:28.000Z",
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));

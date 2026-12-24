@@ -2,11 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  type CadModelBase,
   CadRequestError,
   CadTargetNotEmptyError,
   type OnshapeCall,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeElementId,
   OnshapeMicroversionId,
   type OnshapeResponse,
   OnshapeBlockedError,
@@ -198,13 +200,15 @@ const makeOnshape = () => {
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  /** What the synced model is of, as `CadModels` keeps it. */
+  const stored: { base: CadModelBase | null } = { base: null };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
-    source: { _tag: "synced" } as const,
+    source: { _tag: "synced", base: null } as const,
     microversionId,
     relativeUrl: "/model",
     byteLength: 1,
@@ -212,21 +216,33 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    stored,
     hooks,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
+          if (input.source._tag === "synced") stored.base = input.source.base;
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId }) =>
-        Effect.sync(() => void drops.push(threadId)).pipe(
-          Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
-        ),
+      dropSynced: ({ threadId, base }) =>
+        Effect.sync(() => {
+          drops.push(threadId);
+          stored.base = base;
+        }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
+      shapesOf: (_threadId, base) =>
+        Effect.sync(() => ({
+          onshapePath: null,
+          ...(stored.base?.elementId === base?.elementId &&
+          stored.base?.microversionId === base?.microversionId
+            ? ({ synced: "same", storedAt: `${saves.length + drops.length}` } as const)
+            : ({ synced: "other", storedAt: null } as const)),
+          localRevision: null,
+          milestoneId: null,
+        })),
       dropBatch: () => Effect.void,
     }),
   };
@@ -711,7 +727,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           {
             threadId,
             microversionId: version(1),
-            source: { _tag: "synced" },
+            source: { _tag: "synced", base: { elementId: ELEMENT, microversionId: version(1) } },
             facesGlb: new TextEncoder().encode(`${pin}/gltf FINE`),
             edgesJson: new TextEncoder().encode(`${pin}/tessellatededges FINE`),
             partColors: new Map([["JHD", [1, 2, 3, 255]]]),
@@ -2262,6 +2278,39 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { concurrency: 8, discard: true },
         );
       }),
+    );
+
+    it.effect(
+      "Y3 Y6 a sync brings back the shape of a copy that has another's, and only then",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* world.import();
+          const { source } = (yield* world.draft).manifest!;
+          const storedAt = world.mirror.status({ threadId }).pipe(
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status).copy?.shapeStoredAt),
+          );
+          const before = yield* storedAt;
+          expect(before).not.toBeNull();
+          // As after an import of another tab that ended between its shape and its copy.
+          world.models.stored.base = {
+            ...source,
+            elementId: OnshapeElementId.make("f".repeat(24)),
+          };
+          yield* world.update(1, update(renamed(extrude, "Mine")));
+          yield* world.mirror.sync({ threadId });
+          // Whoever asked in between was told that there is none, and may not have seen why.
+          const after = yield* storedAt;
+          expect(after).not.toBeNull();
+          expect(after).not.toBe(before);
+          expect(world.models.saves).toHaveLength(2);
+          expect(source).toMatchObject(world.models.stored.base!);
+          expect(names((yield* world.draft).workingFeatures)).toContain("Mine");
+          yield* world.mirror.sync({ threadId });
+          expect(world.models.saves).toHaveLength(2);
+          expect(yield* storedAt).toBe(after);
+        }),
     );
 
     it.effect("a first import that dies leaves no copy", () =>

@@ -8,8 +8,10 @@ import {
   type CadLocalError,
   CadModelHeader,
   CadRequestError,
+  type CadModelBase,
   type CadModelSource,
   OnshapeFeatureId,
+  OnshapeElementId,
   OnshapeMicroversionId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -17,6 +19,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -312,6 +315,10 @@ const plate: SyntheticPart = {
 
 const thread = (name: string) => ThreadId.make(name);
 const microversionId = OnshapeMicroversionId.make("0123456789abcdef01234567");
+const base = { elementId: OnshapeElementId.make("89abcdef0123456789abcdef"), microversionId };
+const syncedOf = (of: CadModelBase | null) =>
+  ({ _tag: "synced", base: of }) satisfies CadModelSource;
+const synced: CadModelSource = syncedOf(base);
 
 const layerTest = CadModels.layer.pipe(
   Layer.provideMerge(AssetSigner.layer),
@@ -342,7 +349,6 @@ const download = Effect.fn("test.download")(function* (relativeUrl: string, init
   return { response, bytes: yield* Effect.promise(() => response.arrayBuffer()) };
 });
 
-const synced: CadModelSource = { _tag: "synced" };
 const batch = (id: string) => ({ _tag: "batch", batchId: CadBatchId.make(id) }) as const;
 
 type SaveInput = Parameters<CadModels.CadModels["Service"]["save"]>[0];
@@ -590,11 +596,61 @@ it.layer(layerTest)("CadModels", (it) => {
       const models = yield* CadModels.CadModels;
       yield* saveRecorded("drop synced");
       const branch = yield* saveRecorded("drop synced", { source: batch("one") });
-      yield* models.dropSynced({ threadId: thread("drop synced") });
+      yield* models.dropSynced({ threadId: thread("drop synced"), base });
       expect(yield* reasonOf(read("drop synced"))).toBe("no-model");
       expect((yield* read("drop synced", batch("one"))).modelId).toBe(branch.modelId);
-      yield* models.dropSynced({ threadId: thread("never had one") });
+      yield* models.dropSynced({ threadId: thread("never had one"), base });
     }),
+  );
+
+  it.effect(
+    "Y1 Y4 gives a copy no model that is of another tab or version, and no word of it",
+    () =>
+      Effect.gen(function* () {
+        const models = yield* CadModels.CadModels;
+        const threadId = thread("another base");
+        const matchOf = (of: CadModelBase | null) =>
+          models.shapesOf(threadId, of).pipe(Effect.map((shapes) => shapes.synced));
+        const others = [
+          { ...base, elementId: OnshapeElementId.make("f".repeat(24)) },
+          { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) },
+          null,
+        ];
+        const { modelId } = yield* saveRecorded("another base");
+        expect((yield* read("another base")).modelId).toBe(modelId);
+        expect(yield* matchOf(base)).toBe("same");
+        for (const other of others) {
+          expect(yield* reasonOf(read("another base", syncedOf(other)))).toBe("no-model");
+          const shapes = yield* models.shapesOf(threadId, other);
+          expect(shapes).toMatchObject({ synced: "other", onshapePath: null });
+        }
+        // A part that was to be started here, and the copy is still the one before.
+        yield* models.dropSynced({ threadId, base: null });
+        expect(yield* matchOf(null)).toBe("same");
+        expect(yield* matchOf(base)).toBe("other");
+      }),
+  );
+
+  it.effect("Y6 still gives out models from before it was kept what they are of", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const { modelId } = yield* saveRecorded("before");
+      const folder = path.join(stateDir, "cad-models", "threads");
+      const [record] = yield* fs.readDirectory(folder);
+      const file = path.join(folder, record!);
+      const { syncedBase, ...older } = JSON.parse(yield* fs.readFileString(file));
+      expect(syncedBase).toEqual(base);
+      yield* fs.writeFileString(file, JSON.stringify(older));
+      expect((yield* read("before")).modelId).toBe(modelId);
+      // Nothing speaks against it, but a sync has to replace it.
+      const models = yield* CadModels.CadModels;
+      const noted = yield* models.shapesOf(thread("before"), base);
+      expect(noted).toMatchObject({ synced: "not-noted", storedAt: null });
+      const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
+      expect(yield* reasonOf(read("before", syncedOf(later)))).toBe("no-model");
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   // Its own disk, with nothing on it yet.
@@ -613,7 +669,7 @@ it.layer(layerTest)("CadModels", (it) => {
       ) {
         const modelPath = yield* fs.makeTempFileScoped();
         yield* fs.writeFileString(modelPath, "shape");
-        const input = { threadId, source: of, modelPath, comparedWith };
+        const input = { threadId, source: of, modelPath, base, comparedWith };
         return yield* models.saveLocal(input);
       });
       expect(yield* saveLocal(null)).toBe(true);
@@ -626,7 +682,7 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
       expect(yield* saveLocal(null, milestone)).toBe(true);
       expect((yield* read("started here", milestone)).source).toEqual(milestone);
-      expect((yield* models.shapesOf(threadId)).milestoneId).toBe(milestone.milestoneId);
+      expect((yield* models.shapesOf(threadId, base)).milestoneId).toBe(milestone.milestoneId);
       // X1: built again, it came out differently, and nobody gets one for the other.
       const again = { ...milestone, modelId: otherId };
       expect(yield* reasonOf(read("started here", again))).toBe("no-model");
@@ -645,12 +701,14 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* saveLocal(null)).toBe(false);
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
 
-      expect(yield* saveLocal((yield* models.shapesOf(threadId)).onshapePath)).toBe(true);
-      expect((yield* models.shapesOf(threadId)).localRevision).toBe(3);
-      yield* models.dropSynced({ threadId });
+      expect(yield* saveLocal((yield* models.shapesOf(threadId, base)).onshapePath)).toBe(true);
+      expect((yield* models.shapesOf(threadId, base)).localRevision).toBe(3);
+      yield* models.dropSynced({ threadId, base });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
-      expect(yield* models.shapesOf(threadId)).toEqual({
+      expect(yield* models.shapesOf(threadId, base)).toEqual({
         onshapePath: null,
+        synced: "same",
+        storedAt: expect.any(String),
         localRevision: null,
         milestoneId: null,
       });

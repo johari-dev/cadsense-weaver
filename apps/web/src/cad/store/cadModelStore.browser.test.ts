@@ -23,7 +23,7 @@ const COLORS = {
 } as const;
 type Color = keyof typeof COLORS;
 
-const synced: CadModelSource = { _tag: "synced" };
+const synced: CadModelSource = { _tag: "synced", base: null };
 const batch = { _tag: "batch", batchId: "b" } as CadModelSource;
 const thread = (id: string) => ({
   environmentId: EnvironmentId.make("env"),

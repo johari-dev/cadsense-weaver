@@ -181,7 +181,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             [
               draft.manifest === null
                 ? "There is no shape to show yet: this is a new part, only on this computer."
-                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, and no shape of the draft's changes is here.`,
+                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
               ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations)),
