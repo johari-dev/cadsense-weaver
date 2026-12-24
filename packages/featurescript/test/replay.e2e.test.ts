@@ -2982,12 +2982,15 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       ),
     ).toMatch(/in two pieces here/);
     // So it is when only one of the two pieces is among those asked about.
+    const oneHalf = slanted(45, "axis", [-20, 0], [20, 0]).map((one) =>
+      one.featureId === "Split_1" ? set(one, flag("keepBothSides", false)) : one,
+    );
     const nearestSlant =
       'qClosestTo(qGeometry(qOwnedByBody(qCreatedBy(makeId("Disc_2"), EntityType.BODY), EntityType.EDGE), GeometryType.OTHER_CURVE), vector(10, 2, 7) * millimeter)';
     expect(
       why(
         replay([
-          ...slanted(45, "axis", [-20, 0], [20, 0]),
+          ...oneHalf,
           rectangle("Cube_1", TOP, [35, 0], [45, 10]),
           extrude("Cube_2", regionsOf("Cube_1"), "10 mm", "NEW"),
           drop(
