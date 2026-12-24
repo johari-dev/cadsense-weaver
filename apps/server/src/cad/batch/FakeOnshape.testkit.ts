@@ -391,9 +391,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       const index = Number(asked[3]);
       const assembly = assemblies[index]!;
       const partId = asked[2] === mainId ? "JXX" : "";
-      const others = (assembly.others ?? []).map((other) => ({ ...other, partId }));
-      // What is inside the others comes along, and each of those is a tab of its own as well.
-      const inside = assembly.others === undefined ? [] : assemblies.toSpliced(index, 1);
+      const others = (assembly.others ?? []).map((other): Schema.JsonObject => ({
+        ...other,
+        partId,
+      }));
+      // An assembly inside this one comes along, and is a tab of its own as well.
+      const isInside = (tab: string) => others.some(({ elementId }) => elementId === tab);
+      const inside = assemblies.filter((_, at) => isInside(assemblyTabs()[at]!.id));
       return ok({
         rootAssembly: { instances: [...partsOf(assembly), ...others] },
         subAssemblies: inside.map((one) => ({ instances: partsOf(one) })),
