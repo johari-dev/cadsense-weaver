@@ -228,7 +228,7 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "too-few-bar-moves": "send fewer new features between others at a time",
   "assembly-missing": "open another robot",
   "placed-part-gone": "Onshape no longer has the part that",
-  "placed-part-unclear": "Weaver does not guess",
+  "placed-part-unclear": "and does not guess",
   "already-placed": "An earlier send may have put it there",
   "maybe-placed": "the robot has one more of it since",
   "placed-twice": "twice at the same spot",
@@ -571,16 +571,14 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
   ),
 ];
 
-/** Three tests share the states, because one that goes through them all takes too long on CI. */
-const SHARE = Math.ceil(SCENES.length / 3);
+/** Two tests share the states, because one that goes through them all takes too long on CI. */
+const HALF = Math.ceil(SCENES.length / 2);
 
 it.each([
   ["narrow", NARROW, 0],
-  ["narrow", NARROW, SHARE],
-  ["narrow", NARROW, SHARE * 2],
+  ["narrow", NARROW, HALF],
   ["wide", WIDE, 0],
-  ["wide", WIDE, SHARE],
-  ["wide", WIDE, SHARE * 2],
+  ["wide", WIDE, HALF],
 ] as const)(
   "says what happened and what to do next, %s, %i px, from state %i",
   async (label, width, first) => {
@@ -594,7 +592,7 @@ it.each([
 
     // Each state only says what changes since the one before.
     for (const { show } of SCENES.slice(0, first)) await act(() => cad.set(show));
-    for (const scene of SCENES.slice(first, first + SHARE)) {
+    for (const scene of SCENES.slice(first, first + HALF)) {
       const { name, show, says, next, card, phase = "live" } = scene;
       await act(() => {
         usePhase.setState({ phase });
