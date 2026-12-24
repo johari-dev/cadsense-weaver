@@ -6837,7 +6837,7 @@ tableScenario("V10 V2 a draft with nothing but a value is sent, merged and repla
     assert.strictEqual(merged.state._tag, "merged");
     assert.deepEqual(sizesIn(world), newSizes);
     assert.deepEqual(world.draft().variableChanges, []);
-    assert.deepEqual(
+    assert.deepEqual<unknown>(
       world.onshape.calls.filter(isTableWrite).map((call) => "body" in call && call.body),
       [[{ ...sizes[0], expression: "50 mm" }, ...sizes.slice(1)]],
     );
