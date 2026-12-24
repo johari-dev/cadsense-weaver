@@ -13,6 +13,14 @@ export const hasQuery = ({ queryString }: JsonObject) =>
 const idsOf = ({ deterministicIds }: JsonObject): ReadonlyArray<Json> =>
   Array.isArray(deterministicIds) ? deterministicIds : [];
 
+/**
+ * The number of a line or a constraint in its sketch, which Onshape counts anew whenever it stores it. Which
+ * line it is, its `entityId` says, and the order is that of the list.
+ */
+export const isSketchNumber = (key: string, ...objects: ReadonlyArray<JsonObject>) =>
+  key === "index" &&
+  objects.some(({ btType }) => typeof btType === "string" && btType.startsWith("BTMSketch"));
+
 /** `nodeId` never counts: Onshape gives a feature new ones whenever it is written. */
 const compare = (
   before: Json | undefined,
@@ -28,7 +36,7 @@ const compare = (
   }
   if (!isJsonObject(before) || !isJsonObject(after)) return false;
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].every((key) => {
-    if (key === "nodeId") return true;
+    if (key === "nodeId" || isSketchNumber(key, before, after)) return true;
     if (key !== "deterministicIds") return compare(before[key], after[key], options);
     // Onshape fills in the ids beside a query. A query that differs is found under its own key.
     if (hasQuery(before) || hasQuery(after)) return true;
