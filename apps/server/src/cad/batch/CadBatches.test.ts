@@ -4763,6 +4763,60 @@ for (const between of [
   );
 }
 
+for (const [title, meanwhile] of [
+  ["lands", "lands"],
+  ["never arrives", "nothing"],
+  ["is still on its way when someone edits the branch", "edited"],
+] as const) {
+  scenario(`L10 R6 merging again waits for a lost merge that ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { branchWorkspaceId } = yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* Effect.gen(function* () {
+        yield* world.merge;
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        const request = onshape.calls.findLast(isMerge)!;
+        yield* world.merge;
+        assert.strictEqual((yield* world.mergeAtOnce).state._tag, "merging");
+        const calls = onshape.calls.length;
+        let seconds = 0;
+        for (; onshape.calls.length === calls && seconds < 40; seconds += 1) {
+          if (seconds === 28 && meanwhile === "edited")
+            onshape.edit(branchWorkspaceId!, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+          if (seconds === 29 && meanwhile === "lands") onshape.arriveLate(request);
+          yield* TestClock.adjust("1 second");
+          // As slow as a save of Weaver's, so that it has its turn in every second.
+          yield* Effect.promise(() =>
+            NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+          );
+        }
+        assert.isAtLeast(seconds, 30, "merged again while the first one can still arrive");
+      }).pipe(Effect.provide(TestClock.layer()));
+      const merges = onshape.calls.filter(isMerge).length;
+      if (meanwhile === "edited") {
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "branch-changed" },
+        });
+        return assert.strictEqual(merges, 1);
+      }
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(merges, meanwhile === "lands" ? 1 : 2);
+      const main = onshape.main().studio.features;
+      assert.strictEqual(
+        valueOf(
+          main.find(({ name }) => name === "Boss"),
+          "depth",
+        ),
+        "5 mm",
+      );
+    }),
+  );
+}
+
 scenario(
   "R6 U1 nobody answers whether a lost merge landed while Discard deleted its branch",
   (world) =>

@@ -1561,7 +1561,7 @@ const make = Effect.gen(function* () {
         return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
       }
     }
-    if (state._tag === "interrupted" && state.during === "merging") {
+    if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
       yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -1901,6 +1901,33 @@ const make = Effect.gen(function* () {
     return yield* jobOf(input);
   });
 
+  /**
+   * An earlier merge that got lost merges the branch as it is when it arrives, whatever has been checked. So
+   * another one is only sent once that cannot happen any more, and if both sides are still as the user
+   * confirmed them. Returns what `sendMerge` does.
+   */
+  const sendOnlyMerge = Effect.fn("CadBatches.sendOnlyMerge")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    isRetry: boolean,
+  ) {
+    const wait = isRetry ? yield* lateFor(job.saved.mergeLostAt) : 0;
+    if (wait === 0) return yield* sendMerge(job, branchId);
+    yield* Effect.sleep(wait);
+    const { batch, checked } = job.saved;
+    const mainNow = yield* job.onshape
+      .microversion(job.mainId)
+      .pipe(BatchOnshape.refusedMeansBlocked);
+    // It has landed, or someone has changed main. Either way the user has to look again.
+    if (mainNow !== batch.checkedAgainst) {
+      const { mayRefresh } = yield* settleMerge(job).pipe(BatchOnshape.refusedMeansBlocked);
+      return mayRefresh;
+    }
+    const branchNow = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (branchNow !== checked?.microversionId) return yield* stopped("branch-changed");
+    return yield* sendMerge(job, branchId);
+  });
+
   const mergeInBackground = Effect.fn("CadBatches.mergeInBackground")(function* (
     job: Job,
     input: CadBatchInput,
@@ -1913,7 +1940,7 @@ const make = Effect.gen(function* () {
     let mayRefresh = false;
     yield* settle(
       job,
-      sendMerge(job, branchId).pipe(
+      sendOnlyMerge(job, branchId, mergeSentAt !== null).pipe(
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
         }),
