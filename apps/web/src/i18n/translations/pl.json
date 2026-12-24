@@ -2723,6 +2723,8 @@
   "4287a95bbb84f2e9": "Nowej części nie ma już w Onshape",
   "137622ae8d785cb9": "Weaver nie wie, którą część umieścić",
   "38cd7ee87baf54ca": "Nowa część jest już na robocie",
+  "c6ce41211c74dafa": "Nowa część może już być na robocie",
+  "c2a1166831515867": "Dwie nowe części są w tym samym miejscu",
   "7683681c6a90a6d1": "Zmiany nie działają w Onshape",
   "1ff880aa9a0aabc3": [["name"], " nie działa w Onshape"],
   "5140c4d22efd080d": ["Niedziałające operacje w Onshape: ", ["count"]],
@@ -4516,6 +4518,21 @@
     },
     " jest już w Onshape dokładnie w tym miejscu. Mogło tam trafić przy wcześniejszym wysłaniu. Wróć do wersji roboczej i zsynchronizuj robota."
   ],
+  "a76938e7696dfa9d": [
+    "Onshape nie odpowiedział, gdy Weaver umieszczał ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", a robot ma od tego czasu o jedną taką część więcej. Wróć do wersji roboczej i zsynchronizuj robota. Jeśli to Twoja część, wycofaj nową. Jeśli nie, zastosuj ponownie."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest dwa razy w tym samym miejscu. Wróć do wersji roboczej i wycofaj jedną."
+  ],
   "48690f9a3cc87e66": "Najpierw napraw te. To, co się przez nie zepsuło, może wtedy znów zadziałać.",
   "d31e8bf6d3330003": [
     "Onshape nie podał przyczyny (kod ",
@@ -4891,6 +4908,7 @@
   "f64da5e66dac8533": "Tej nowej części już nie ma. Została cofnięta albo jest już w Onshape.",
   "5a5fdf7496bc5575": "Tej części nie można tam umieścić.",
   "c516b7fdeee0d777": "Twoja część nie tworzy już jednej z nowych części na robocie. Wycofaj tę część albo cofnij zmianę.",
+  "5010c8a47492cdca": "Ta część jest właśnie scalana z Onshape, więc nie można jej tu teraz zmienić. Poczekaj na scalenie albo sprawdź, co się z nim stało.",
   "7e5779564397cc1f": "Robot jest w innym dokumencie Onshape niż Twoja część. Weaver może wysłać je razem tylko wtedy, gdy są w tym samym.",
   "26b505531753470b": "Najpierw otwórz Part Studio w tym wątku.",
   "7706c6c8066799f4": "Ta część jest tylko na tym komputerze. Nie ma jej jeszcze w Onshape.",

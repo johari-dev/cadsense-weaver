@@ -269,6 +269,13 @@ export const CadBatchFailure = Schema.Union([
       "placed-part-unclear",
       /** The assembly has that part at that very place already, such as from an earlier send. */
       "already-placed",
+      /**
+       * An insert got no answer, and by now the assembly in main has more of that part than before it. That can
+       * be a teammate's, or this one by a merge in Onshape. Applying again after a look goes on.
+       */
+      "maybe-placed",
+      /** The user has the same part twice at the same place. */
+      "placed-twice",
     ]),
     /** The name of the placed part it is about. */
     part: Schema.optionalKey(Schema.String),

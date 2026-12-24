@@ -45,10 +45,9 @@ export class CadPlacedSends extends Context.Service<
       },
       CadLocalError
     >;
-    /** Whether they are all still placed, where they were. */
-    readonly areAsTaken: (
-      input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
-    ) => Effect.Effect<boolean, CadLocalError>;
+    /** As in `CadPlacedParts`. */
+    readonly hold: CadPlacedParts.CadPlacedParts["Service"]["hold"];
+    readonly release: CadPlacedParts.CadPlacedParts["Service"]["release"];
 
     /** The bodies of a shape that Onshape made, in the order of these features. */
     readonly bodiesIn: (input: {
@@ -89,15 +88,6 @@ const make = Effect.gen(function* () {
     return { assembly: name, robot: { sources, pieces }, parts, bodies };
   });
 
-  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
-    "CadPlacedSends.areAsTaken",
-  )(function* ({ parts, ...onRobot }) {
-    const now = new Map(
-      (yield* placed.partsOn(onRobot)).map((part) => [part.placedId, part] as const),
-    );
-    return parts.every((part) => sameJson(now.get(part.placedId) ?? null, part));
-  });
-
   const bodiesIn: CadPlacedSends["Service"]["bodiesIn"] = ({ modelId, buildOrder }) =>
     readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
       Effect.map((header) => draftBodies(header, buildOrder)),
@@ -125,7 +115,13 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return CadPlacedSends.of({ take, areAsTaken, bodiesIn, settle });
+  return CadPlacedSends.of({
+    take,
+    hold: placed.hold,
+    release: placed.release,
+    bodiesIn,
+    settle,
+  });
 });
 
 export const layer = Layer.effect(CadPlacedSends, make);

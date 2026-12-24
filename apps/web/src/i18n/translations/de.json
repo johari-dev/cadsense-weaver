@@ -2567,6 +2567,8 @@
   "4287a95bbb84f2e9": "Ein neues Teil ist nicht mehr in Onshape",
   "137622ae8d785cb9": "Weaver kann nicht erkennen, welches Teil gemeint ist",
   "38cd7ee87baf54ca": "Ein neues Teil ist schon auf dem Roboter",
+  "c6ce41211c74dafa": "Ein neues Teil ist vielleicht schon auf dem Roboter",
+  "c2a1166831515867": "Zwei neue Teile sind an derselben Stelle",
   "7683681c6a90a6d1": "Die Änderungen funktionieren in Onshape nicht",
   "1ff880aa9a0aabc3": [["name"], " funktioniert in Onshape nicht"],
   "5140c4d22efd080d": [["count"], " Features funktionieren in Onshape nicht"],
@@ -4278,6 +4280,21 @@
     },
     " ist in Onshape schon an genau dieser Stelle. Vielleicht kam es mit einem früheren Senden dorthin. Geh zurück zu deinem Entwurf und synchronisiere den Roboter."
   ],
+  "a76938e7696dfa9d": [
+    "Onshape hat nicht geantwortet, als Weaver ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " platziert hat, und der Roboter hat seitdem eines mehr davon. Geh zurück zu deinem Entwurf und synchronisiere den Roboter. Ist es deins, nimm das neue Teil zurück. Wenn nicht, wende den Entwurf erneut an."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist zweimal an derselben Stelle. Geh zurück zu deinem Entwurf und nimm eines zurück."
+  ],
   "48690f9a3cc87e66": "Behebe diese zuerst. Was ihretwegen defekt ist, funktioniert danach vielleicht wieder.",
   "d31e8bf6d3330003": [
     "Onshape hat keinen Grund genannt (Code ",
@@ -4633,6 +4650,7 @@
   "f64da5e66dac8533": "Dieses neue Teil gibt es nicht mehr. Es wurde zurückgenommen oder ist inzwischen in Onshape.",
   "5a5fdf7496bc5575": "Dieses Teil kann dort nicht platziert werden.",
   "c516b7fdeee0d777": "Dein Teil erzeugt eines der neuen Teile auf dem Roboter nicht mehr. Nimm dieses zurück oder mach die Änderung rückgängig.",
+  "5010c8a47492cdca": "Dieses Teil wird gerade in Onshape gemergt und kann deshalb hier nicht geändert werden. Warte auf den Merge oder prüfe, was daraus geworden ist.",
   "7e5779564397cc1f": "Der Roboter ist in einem anderen Onshape-Dokument als dein Teil. Weaver kann beides nur zusammen senden, wenn es im selben ist.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
   "7706c6c8066799f4": "Dieses Teil ist nur auf diesem Computer. Es ist noch nicht in Onshape.",

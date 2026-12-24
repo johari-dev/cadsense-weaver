@@ -2550,6 +2550,8 @@
   "4287a95bbb84f2e9": "Une nouvelle pièce n'est plus dans Onshape",
   "137622ae8d785cb9": "Weaver ne peut pas savoir quelle pièce placer",
   "38cd7ee87baf54ca": "Une nouvelle pièce est déjà sur le robot",
+  "c6ce41211c74dafa": "Une nouvelle pièce est peut-être déjà sur le robot",
+  "c2a1166831515867": "Deux nouvelles pièces sont au même endroit",
   "7683681c6a90a6d1": "Les modifications ne fonctionnent pas dans Onshape",
   "1ff880aa9a0aabc3": [["name"], " ne fonctionne pas dans Onshape"],
   "5140c4d22efd080d": [["count"], " fonctions ne fonctionnent pas dans Onshape"],
@@ -4265,6 +4267,21 @@
     },
     " est déjà à cet endroit précis dans Onshape. Un envoi précédent l'y a peut-être mise. Revenez à votre brouillon et synchronisez le robot."
   ],
+  "a76938e7696dfa9d": [
+    "Onshape n'a pas répondu quand Weaver a placé ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", et le robot en a une de plus depuis. Revenez à votre brouillon et synchronisez le robot. Si c'est la vôtre, retirez la nouvelle pièce. Sinon, appliquez à nouveau."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est deux fois au même endroit. Revenez à votre brouillon et retirez-en une."
+  ],
   "48690f9a3cc87e66": "Corrigez d'abord ceux-ci. Ce qui est en erreur à cause d'eux refonctionnera peut-être ensuite.",
   "d31e8bf6d3330003": [
     "Onshape n'a pas donné de raison (code ",
@@ -4620,6 +4637,7 @@
   "f64da5e66dac8533": "Cette nouvelle pièce n'est plus là. Elle a été retirée, ou elle est déjà dans Onshape.",
   "5a5fdf7496bc5575": "Cette pièce ne peut pas être placée à cet endroit.",
   "c516b7fdeee0d777": "Votre pièce ne produit plus l'une des nouvelles pièces du robot. Retirez celle-ci ou annulez la modification.",
+  "5010c8a47492cdca": "Cette pièce est en cours de fusion dans Onshape, elle ne peut donc pas être modifiée ici pour le moment. Attendez la fusion ou vérifiez ce qu'elle est devenue.",
   "7e5779564397cc1f": "Le robot est dans un autre document Onshape que votre pièce. Weaver ne peut envoyer les deux ensemble que s'ils sont dans le même.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",
