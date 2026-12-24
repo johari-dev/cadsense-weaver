@@ -8,6 +8,7 @@ import {
   type CadFound,
   type CadPick,
   type CadPickMode,
+  type CadPlaces,
   type CadSection,
   type Vec3,
 } from "./cadViewerTypes";
@@ -86,12 +87,9 @@ function describeModel(
     diagonal,
     ...arrays,
     /** How far each part moves when fully exploded. */
-    explodeOffsets: header.parts.map((part): Vec3 => {
-      const offset = subtract(place(part, middle(header.meshes[part.mesh]!.bounds)), center);
-      const length = Math.hypot(...offset);
-      // The fixed share separates parts that sit close together, such as a bearing on its shaft.
-      return add([0, 0, 0], offset, length > 1e-9 ? 0.8 + (diagonal * 0.2) / length : 0);
-    }),
+    explodeOffsets: header.parts.map((part) =>
+      explodeOffset(part, header.meshes[part.mesh]!, center, diagonal),
+    ),
     /** Whether no face of a part can be seen. Its edges still can, because they are drawn regardless. */
     invisible: header.parts.map(({ mesh, color, faceColors }) => {
       const isPainted =
@@ -109,6 +107,32 @@ function describeModel(
     // Built the first time a face is picked, by its place among all meshes' faces.
     flatNormals: new Map<number, Vec3 | null>(),
   };
+}
+
+function explodeOffset(part: CadPart, mesh: CadMesh, center: Vec3, diagonal: number): Vec3 {
+  const offset = subtract(place(part, middle(mesh.bounds)), center);
+  const length = Math.hypot(...offset);
+  // The fixed share separates parts that sit close together, such as a bearing on its shaft.
+  return add([0, 0, 0], offset, length > 1e-9 ? 0.8 + (diagonal * 0.2) / length : 0);
+}
+
+/**
+ * The same model with some parts at other places, by id. Its center and size stay the file's, so
+ * nothing that is measured by them jumps while a part is dragged.
+ */
+export function withPlaces(geometry: CadGeometry, places: CadPlaces): CadGeometry {
+  const { header, center, diagonal } = geometry;
+  const explodeOffsets = [...geometry.explodeOffsets];
+  const parts = header.parts.map((part, index) => {
+    const transform = places.get(part.partId);
+    if (!transform) return part;
+    const moved = { ...part, transform };
+    explodeOffsets[index] = explodeOffset(moved, header.meshes[part.mesh]!, center, diagonal);
+    return moved;
+  });
+  const moved = { ...geometry, header: { ...header, parts }, explodeOffsets };
+  const { min, max } = boxAround(partCorners(moved, 0));
+  return { ...moved, header: { ...moved.header, bounds: { min, max } } };
 }
 
 /** One triangle with one edge, in a solid part and a see-through one: enough to use every way of drawing. */
@@ -185,6 +209,18 @@ function* boxCorners(geometry: CadGeometry, index: number, explode: number): Gen
     for (const y of [min[1], max[1]])
       for (const z of [min[2], max[2]])
         yield add(place(part, [x, y, z]), geometry.explodeOffsets[index]!, explode);
+}
+
+export function boxAround(points: Iterable<Vec3>) {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const point of points)
+    for (const axis of [0, 1, 2] as const) {
+      min[axis] = Math.min(min[axis], point[axis]);
+      max[axis] = Math.max(max[axis], point[axis]);
+    }
+  const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  return { min, max, center, radius: Math.max(1e-6, Math.hypot(...subtract(max, min)) / 2) };
 }
 
 /** Every corner of every part's box, for fitting the camera. */
