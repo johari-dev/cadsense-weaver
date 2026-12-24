@@ -90,6 +90,7 @@ import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.
 import { BROWSER_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { CadToolkit } from "../../mcp/toolkits/cad/tools.ts";
 import { CadViewToolkit } from "../../mcp/toolkits/cad/view.ts";
+import { CadRobotToolkit, CadViewRobotToolkit } from "../../mcp/toolkits/cad/robot.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { McpServersToolkit } from "../../mcp/toolkits/mcpServers/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -751,6 +752,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(MessageToolkit.tools),
       ...Object.values(CadToolkit.tools),
       ...Object.values(CadViewToolkit.tools),
+      ...Object.values(CadRobotToolkit.tools),
+      ...Object.values(CadViewRobotToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__t3-code__${tool.name}`)
