@@ -8,10 +8,10 @@ import { writeModelFile } from "../models/writeModelFile.ts";
 import { makeBuilder } from "./buildDraft.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 
-// Failures these guard against: a hole or fillet of another size passes, or one of the right size in
-// another place, also on a long part; a wrong part hides behind others; the same shape is refused,
-// also with many faces that are nearly alike; a file read from disk, which is a view into a larger
-// buffer, is misread; a closed surface with the faces of a solid passes for it.
+// Failures these guard against: another size, place, turn or bend of any face passes, also on a long
+// part or behind other parts; the same shape is refused, also with many faces that are nearly alike or
+// with other triangles; a surface passes for a solid; a file from disk, which is a view into a larger
+// buffer, is misread; a large part takes minutes.
 
 const decodeFeatures = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)));
 const text = JSON.stringify(recorded.features);
@@ -111,6 +111,52 @@ it("tells a surface from a solid with the same faces, where both files say which
   }
 });
 
+it("tells apart what differs only between the middles and the sizes of its faces", () => {
+  type Outline = (angle: number) => readonly [number, number];
+  /** One smooth wall around the axis, 12 mm high, that starts at another place when it is turned. */
+  const wall = (outline: Outline, sides: number, turned = 0) => {
+    const at = (angle: number) => {
+      const [x, y] = outline(angle);
+      const [cos, sin] = [Math.cos(turned), Math.sin(turned)];
+      return [x * cos - y * sin, x * sin + y * cos] as const;
+    };
+    const normals = new Map<string, ReadonlyArray<number>>();
+    const corner = (side: number, height: number) => {
+      const angle = (side / sides) * 2 * Math.PI;
+      const point = [...at(angle), height];
+      const [[ax, ay], [bx, by]] = [at(angle - 1e-4), at(angle + 1e-4)];
+      const length = Math.hypot(bx - ax, by - ay);
+      normals.set(point.join(), [(by - ay) / length, (ax - bx) / length, 0]);
+      return point;
+    };
+    const quads = Array.from({ length: sides }, (_, side) => [
+      corner(side, 0),
+      corner(side + 1, 0),
+      corner(side + 1, 0.012),
+      corner(side, 0.012),
+    ]);
+    return fileOf([quads], undefined, (point) => normals.get(point.join())!);
+  };
+  const oval: Outline = (angle) => [0.04 * Math.cos(angle), 0.01 * Math.sin(angle)];
+  // As wide in every direction by any average, so only the surface itself shows how it is turned.
+  const clover: Outline = (angle) => {
+    const radius = 0.03 + 0.002 * Math.cos(4 * angle);
+    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+  };
+  for (const [outline, turned] of [
+    [oval, Math.PI / 2],
+    [oval, 0.1],
+    [clover, Math.PI / 4],
+  ] as const) {
+    assert.isString(shapeDifference(wall(outline, 96, turned), wall(outline, 96)));
+    assert.isString(shapeDifference(wall(outline, 96), wall(outline, 24, turned)));
+  }
+  // The same ones, drawn with other triangles and from another place on.
+  assert.isNull(shapeDifference(wall(oval, 200), wall(oval, 24)));
+  assert.isNull(shapeDifference(wall(oval, 96, Math.PI), wall(oval, 40)));
+  assert.isNull(shapeDifference(wall(clover, 96, Math.PI / 2), wall(clover, 60)));
+});
+
 it("accepts walls around one axis, whose middles are the same, in any mesh and order", () => {
   /** Upright round walls, 4 mm high, each drawn with this many flat sides. */
   const walls = (radii: ReadonlyArray<number>, sides: number) =>
@@ -129,6 +175,8 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
           ];
         }),
       ),
+      undefined,
+      ([x, y]) => [x! / Math.hypot(x!, y!), y! / Math.hypot(x!, y!), 0],
     );
   for (const [inner, step] of [
     [0.03, 0.0005],
@@ -148,7 +196,11 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
 
 type Quad = ReadonlyArray<ReadonlyArray<number>>;
 /** A model file with one body, whose faces are drawn with these quads. */
-const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>, isSolid?: boolean) => {
+const fileOf = (
+  faces: ReadonlyArray<ReadonlyArray<Quad>>,
+  isSolid?: boolean,
+  normalAt: (corner: ReadonlyArray<number>) => ReadonlyArray<number> = () => [0, 0, 1],
+) => {
   const quads = faces.flat();
   const ends = (perQuad: number) => {
     let end = 0;
@@ -159,7 +211,7 @@ const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>, isSolid?: boolean) =>
     name: "Body",
     faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
     positions: quads.flat(2),
-    normals: quads.flatMap(() => [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    normals: quads.flatMap((quad) => quad.flatMap(normalAt)),
     faceVertexEnds: ends(4),
     indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
     faceEnds: ends(6),
