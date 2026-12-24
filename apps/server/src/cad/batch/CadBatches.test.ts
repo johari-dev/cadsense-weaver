@@ -507,6 +507,12 @@ const startWorld = Effect.fn("startWorld")(function* (
         revision: draft.revision + 1,
       };
     },
+    /** The draft gets a new value for a Variable Studio, and no other change. */
+    changeVariable: () => {
+      const elementId = OnshapeElementId.make("b".repeat(24));
+      const variableChanges = [{ elementId, name: "width", expression: "50 mm" }];
+      draft = { ...draft, variableChanges, revision: draft.revision + 1 };
+    },
     /** Someone saves a working file that is no valid edit. The next read sets it aside and says so. */
     breakWorkingFile: () => {
       draft = { ...draft, workingFilesProblem: "It is not valid JSON." };
@@ -862,6 +868,16 @@ scenario("M8 a part started here is refused before anything is saved or sent", (
     assert.strictEqual(yield* reasonOf(world.apply), "not-in-onshape");
     assert.isNull(yield* world.read);
     assert.strictEqual(world.saves(), 0);
+    assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("A1 values of a Variable Studio are never left out of a send unsaid", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.changeVariable();
+    assert.strictEqual(yield* reasonOf(world.apply), "invalid-edit");
+    assert.isNull(yield* world.read);
     assert.deepEqual(world.onshape.calls, []);
   }),
 );
