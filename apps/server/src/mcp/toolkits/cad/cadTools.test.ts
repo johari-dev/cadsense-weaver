@@ -563,14 +563,74 @@ live("G5 says what is wrong with a shared size", () =>
   }),
 );
 
-live("G7 finds one of many shared sizes", () =>
+live("G7 G10 finds one of many shared sizes, with its table", () =>
   Effect.gen(function* () {
-    const many = Array.from({ length: 90 }, (_, index) => size(`hole_${index}`, "4 mm"));
-    const agent = yield* connect(bracket.features, [{ ...sizes, variables: many }]);
-    expect((yield* agent.call("cad_read")).variables?.at(-1)).toMatch(/more not shown/);
-    expect((yield* agent.call("cad_read", { search: "hole_88" })).variables).toEqual([
-      '#hole_88: 4 mm (in "Sizes")',
+    const many = Array.from({ length: 1_200 }, (_, index) => size(`hole_${index}`, "4 mm"));
+    const other = { referenceElementId: "d".repeat(24) };
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: [...many, size("hole", "5 mm")] },
+      { variableStudioReference: other, variables: [size("rib", "8 mm")] },
     ]);
+    const header = (id: string) =>
+      `Variable Studio "Sizes" (${id}), also used by Sample part. Its sizes, for set_variable:`;
+    const all = (yield* agent.call("cad_read")).variables ?? [];
+    expect(all.length).toBeLessThan(70);
+    expect(all).toContain(header(SIZES));
+    expect(all).toContain(header("d".repeat(24)));
+    expect(all).toContain('#rib: 8 mm (in "Sizes")');
+    expect(all.join()).toContain('more in "Sizes", not shown. Use `search`.');
+    // The exact name comes first.
+    const found = yield* agent.call("cad_read", { search: "#hole" });
+    expect(found.variables?.slice(0, 2)).toEqual([header(SIZES), '#hole: 5 mm (in "Sizes")']);
+    expect((yield* agent.call("cad_read", { search: "rib" })).variables).toEqual([
+      header("d".repeat(24)),
+      '#rib: 8 mm (in "Sizes")',
+    ]);
+    // G11 A wrong name does not bring all of them.
+    const wrong = { ...setSpan("1 mm", { name: "hoel" }), table: SIZES };
+    const refusal = yield* agent.refusal("cad_edit", { revision: 1, edits: [wrong] });
+    expect(refusal.length).toBeLessThan(800);
+    expect(refusal).toContain("search");
+  }),
+);
+
+live("G4 G12 says which shared sizes this part does not take", () =>
+  Effect.gen(function* () {
+    const { variables } = sizes;
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: variables.filter(({ name }) => name !== "span"), whole: variables },
+    ]);
+    const suppressed = {
+      action: "update",
+      featureId: ids.thickness,
+      changes: { suppressed: true },
+    };
+    yield* agent.call("cad_edit", { revision: 1, edits: [suppressed] });
+    const lines = (yield* agent.call("cad_read")).variables ?? [];
+    expect(lines).toContain(
+      '#span: 80 mm (in "Sizes", not in this part, so its features cannot use it)',
+    );
+    expect(lines).toContain('#half: #span / 2 (in "Sizes")');
+    expect(lines).toContain('#thk: 3 mm (in "Sizes")');
+  }),
+);
+
+live("G9 checks a sketch with the new shared size", () =>
+  Effect.gen(function* () {
+    const { variables } = sizes;
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: variables.filter(({ name }) => name !== "span"), whole: variables },
+    ]);
+    // Drawn 50 mm to the right and asked for to the left. #half is 50 mm only with the new #span.
+    const mirrored = drawing("bearing", { hole: [50, 30] }, [
+      dimension("across", originPoint, "hole.center", "HORIZONTAL", "ANTI_ALIGNED", "#half"),
+    ]);
+    const { problems: before, revision } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [add(mirrored)],
+    });
+    const { problems } = yield* agent.call("cad_edit", { revision, edits: [setSpan("100 mm")] });
+    return expect([before.length, problems.length]).toEqual([0, 1]);
   }),
 );
 
