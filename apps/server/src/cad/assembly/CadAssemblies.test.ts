@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -15,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -185,6 +184,7 @@ const makeWorld = Effect.gen(function* () {
     shapes,
     fs,
     fileOf,
+    digest: yield* Digest.Digest,
     holdCleanup: Effect.gen(function* () {
       const released = yield* Deferred.make<void>();
       cleanupGate = Deferred.await(released);
@@ -717,9 +717,10 @@ robotTest("R4.14 a file that nobody can read counts as no assembly", (world) =>
 );
 
 /** Loses the file of a shape that is kept for `tab`. */
-const loseShape = Effect.fnUntraced(function* ({ fs, fileOf }: World, tab: string) {
+const loseShape = Effect.fnUntraced(function* ({ fs, fileOf, digest }: World, tab: string) {
   const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/shapes");
-  const file = `${folder}/${createHash("sha256").update(tab).digest("hex")}.json`;
+  const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(tab));
+  const file = `${folder}/${hash}.json`;
   const { modelId } = JSON.parse(yield* fs.readFileString(file));
   yield* fs.remove(fileOf(modelId));
   return modelId as string;

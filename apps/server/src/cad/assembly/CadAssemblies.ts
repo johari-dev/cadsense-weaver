@@ -244,6 +244,9 @@ const make = Effect.gen(function* () {
   /** One shape, from before or from Onshape. Fails only with what ends the whole load. */
   const findShape = Effect.fn("CadAssemblies.findShape")(
     function* (threadId: ThreadId, accountId: OnshapeUserId, source: CadShapeSource) {
+      // Another thread may have it by now: this one waited for its turn.
+      const kept = yield* knownShape(threadId, source);
+      if (kept !== null) return kept;
       const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
       if (geometry === null) return { state: "empty", modelId: null } satisfies Shape;
       return yield* Effect.gen(function* () {
@@ -271,10 +274,10 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
+    /** The robot there is stays on screen, whole, until there is a whole new one. */
+    keepsRobot: boolean,
   ) {
-    const { assembly, revision, robot: before } = opened.saved;
-    /** The robot from before a sync stays on screen, whole, until there is a whole new one. */
-    const keepsRobot = before !== null && before.revision !== revision;
+    const { assembly, revision } = opened.saved;
     const drawing = yield* Semaphore.make(1);
     let lastDrawn: ReadonlyArray<string | null> | null = null;
     let doneAtLast = 0;
@@ -292,10 +295,16 @@ const make = Effect.gen(function* () {
         const shapes = opened.saved.shapes.map(({ modelId }) => modelId);
         if (lastDrawn !== null && sameJson(lastDrawn, shapes)) return;
         const { pieces } = assembly;
-        const { modelId, missing } = yield* models.saveAssembly({ threadId, pieces, shapes });
-        lastDrawn = shapes;
-        const robot = modelId === null ? null : { modelId, revision, missing };
-        yield* change({ robot, isDrawingBroken: false });
+        yield* models.saveAssembly({
+          threadId,
+          pieces,
+          shapes,
+          whenSaved: ({ modelId, missing }) => {
+            lastDrawn = shapes;
+            const robot = modelId === null ? null : { modelId, revision, missing };
+            return change({ robot, isDrawingBroken: false });
+          },
+        });
         yield* save(opened.saved);
       }).pipe(
         Effect.catch((cause) =>
@@ -344,6 +353,12 @@ const make = Effect.gen(function* () {
     const { microversionId: _now, ...place } = assembly.ref;
     const { microversionId: _before, ...placeBefore } = before?.assembly.ref ?? {};
     const isUnchanged = before !== null && sameJson(before.assembly, assembly);
+    const robot = before !== null && sameJson(place, placeBefore) ? before.robot : null;
+    // Only one that was still growing goes on to grow. Any other gives way to a whole one.
+    const isGrowing =
+      isUnchanged &&
+      robot?.revision === before.revision &&
+      before.shapes.some(({ state }) => state === "waiting");
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
@@ -353,13 +368,13 @@ const make = Effect.gen(function* () {
       syncedAt: DateTime.formatIso(yield* DateTime.now),
       assembly,
       shapes: assembly.sources.map(() => ({ state: "waiting", modelId: null })),
-      robot: before !== null && sameJson(place, placeBefore) ? before.robot : null,
+      robot,
       isDrawingBroken: false,
       stoppedBy: null,
     };
     yield* save(saved);
     const next = Object.assign(opened, { saved, isLoading: true });
-    opened.loading = yield* load(threadId, accountId, next).pipe(
+    opened.loading = yield* load(threadId, accountId, next, robot !== null && !isGrowing).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;

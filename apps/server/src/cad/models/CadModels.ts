@@ -159,6 +159,8 @@ export class CadShapes extends Context.Service<
       readonly threadId: ThreadId;
       readonly pieces: CadAssembly["pieces"];
       readonly shapes: ReadonlyArray<string | null>;
+      /** Runs in the same step as the change, which nothing can cut in two. */
+      readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
     /** The last one put together. Fails with `no-model` when there is none. */
     readonly readAssembly: (
@@ -658,7 +660,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes }) {
+    function* ({ threadId, pieces, shapes, whenSaved }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -690,6 +692,7 @@ const make = Effect.gen(function* () {
         }));
         now.savedAt = startedAt;
         for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
+        yield* whenSaved(answer);
       }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
       return answer;
