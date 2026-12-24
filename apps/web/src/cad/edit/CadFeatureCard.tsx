@@ -333,7 +333,14 @@ function Variables(props: CardProps) {
     ...draft,
     variableTables: draft.variableTables.filter((table) => !table.variableStudioReference),
   });
-  const ownNames = new Set(own.map(({ name }) => name));
+  const isSuppressed = new Set(
+    draft.workingFeatures.flatMap((one) => (one.suppressed === true ? one.featureId : [])),
+  );
+  const ownNames = new Set(
+    own.flatMap(({ name, featureId }) =>
+      featureId !== null && isSuppressed.has(featureId) ? [] : name,
+    ),
+  );
   const isEditable = new Set(draft.variableStudios.map(({ elementId }) => elementId));
   /** The ones that can only be changed where they are. */
   const fixed = draft.variableTables.filter((table) => {

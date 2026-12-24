@@ -38,7 +38,9 @@ import type {
   UpdateDraft,
 } from "./cadEditing";
 import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
+import { CadChangeList } from "../panel/CadChangeList";
 import { draftOperations, setSize } from "./cadFeatures";
+import { valueChanges } from "./sharedSizes";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
 
@@ -2264,4 +2266,113 @@ it("P11 lists a part without tables as before", async () => {
   const { screen } = panel;
   await expect.element(screen.getByText("#thk")).toBeVisible();
   expect(screen.getByRole("heading").query()).toBeNull();
+});
+
+it.each(["Undo", "Restore"] as const)(
+  "P12 %s does not go over an edit that is not on screen yet",
+  async (title) => {
+    await using panel = await openVariables();
+    const { screen, server } = panel;
+    const bored = change(bracket, BORE, "holeDiameterV3", "9 mm");
+    await act(() => server.save("user", bored));
+    if (title === "Restore") await screen.getByRole("button", { name: "Versions" }).click();
+    const button = screen.getByRole("button", {
+      name: title === "Undo" ? "Undo: Bore Diameter = 9 mm" : "Restore",
+    });
+    await expect.element(button).toBeVisible();
+    server.late = true;
+    server.save("agent", bored, [span("95 mm")]);
+    await act(() => server.deliver("draft"));
+    await button.click();
+    await act(() => server.deliver("history"));
+    await expect
+      .element(screen.getByRole("alert"))
+      .toMatchTextContent(/The draft just changed somewhere else/);
+    expect(server.values).toEqual([span("95 mm")]);
+    expect(server.features).toEqual(bored);
+  },
+);
+
+it("P12 undoes an edit of one's own that is not on screen yet", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
+  const undo = screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" });
+  await expect.element(undo).toBeVisible();
+  server.late = true;
+  await userEvent.fill(screen.getByLabelText("#span Value"), "100");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([span("100 mm")]);
+  await undo.click();
+  await act(() => server.deliver("draft", "history"));
+  await expect.poll(() => server.values).toEqual([]);
+  expect(expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("P13 a quick correction keeps the unit of the value just typed", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  server.late = true;
+  await userEvent.fill(field, "1 in");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([span("1 in")]);
+  await userEvent.fill(field, "2");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([span("2 in")]);
+});
+
+it("P14 keeps the spaces inside a quoted text", async () => {
+  const mark = row("mark", '"A B"', "ANY");
+  await using panel = await openVariables({
+    variableStudios: [{ ...sizes, variables: [mark] }],
+    variableTables: [sizesTable],
+  });
+  const { screen, server } = panel;
+  await userEvent.fill(screen.getByLabelText("#mark Value"), '  "A  B"  ');
+  await userEvent.keyboard("{Enter}{Enter}");
+  await expect.poll(() => server.values.at(-1)?.expression).toBe('"A  B"');
+});
+
+it("P15 P16 shows the new value beside a long formula, and a size that is gone", async () => {
+  const old = "#overallLength - 2 * #edgeClearance - #bearingThickness";
+  const table = { ...sizes, variables: [row("span", old)] };
+  const gone = {
+    elementId: OnshapeElementId.make("c".repeat(24)),
+    name: "rib",
+    expression: "3 mm",
+  };
+  await using screen = await render(
+    <div className="w-75">
+      <CadChangeList
+        operations={[]}
+        baseFeatures={[]}
+        values={valueChanges([table], [span("2 mm")], [gone])}
+      />
+    </div>,
+  );
+  const [first, second] = screen.getByRole("listitem").elements();
+  const next = screen.getByText("2 mm", { exact: true }).element();
+  // A row gets its height only once it is drawn.
+  await expect
+    .poll(() => {
+      const [value, room] = [next, first!].map((one) => one.getBoundingClientRect());
+      return value!.right <= room!.right && value!.bottom <= room!.bottom;
+    })
+    .toBe(true);
+  expect(second?.textContent).toMatch(/#rib.*3 mm.*Deleted/);
+});
+
+it("P17 a suppressed variable feature is not the part's own", async () => {
+  await using panel = await openVariables({
+    variableStudios: [{ ...sizes, variables: [row("thk", "3 mm")] }],
+    variableTables: [sizesTable],
+  });
+  const { screen, server } = panel;
+  await expect.element(screen.getByText("This part sets its own.")).toBeVisible();
+  const suppressed = bracket.map((one) =>
+    one.name === "#thk" ? { ...one, suppressed: true } : one,
+  );
+  await act(() => server.save("user", suppressed));
+  await expect.element(screen.getByText("This part sets its own.")).not.toBeInTheDocument();
 });

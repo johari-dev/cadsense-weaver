@@ -21,7 +21,7 @@ function ChangeDetail({ change }: { readonly change: CadChange }) {
       return (
         <>
           {change.values.map(({ field, from, to }) => (
-            <span key={field} className="block truncate">
+            <span key={field} className="block wrap-anywhere">
               {change.values.length > 1 ? `${fieldLabel(field)} ` : null}
               <FromTo from={from} to={to} />
             </span>
@@ -45,7 +45,7 @@ const ROW_CLASS =
   "flex min-h-7 items-center gap-2 px-3 py-1 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]";
 const DETAIL_CLASS = "ms-auto max-w-3/5 shrink-0 text-end text-muted-foreground tabular-nums";
 
-const FromTo = ({ from, to }: { readonly from: string | null; readonly to: string }) => {
+const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
   const gt = useGT();
   return (
     <>
@@ -55,7 +55,7 @@ const FromTo = ({ from, to }: { readonly from: string | null; readonly to: strin
           <del aria-hidden>{from}</del>{" "}
         </>
       )}
-      <span className="text-foreground">{to}</span>
+      <span className="text-foreground">{to ?? <T>Deleted</T>}</span>
     </>
   );
 };
@@ -86,7 +86,7 @@ export function CadChangeList(props: {
               </span>
             )}
           </span>
-          <span className={cn(DETAIL_CLASS, "truncate")}>
+          <span className={cn(DETAIL_CLASS, "wrap-anywhere")}>
             <FromTo from={from} to={to} />
           </span>
         </li>

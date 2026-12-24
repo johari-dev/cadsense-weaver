@@ -117,6 +117,8 @@ export type ReadVersion = (revision: number) => Promise<Content | null>;
 export type EditProblem = string | null;
 
 interface Shown {
+  /** Whether this writer saved a revision, which may be newer than what is on screen. */
+  readonly isOwn: (revision: number) => boolean;
   readonly draft: CadDraft;
   /** Newest first. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
@@ -134,6 +136,10 @@ const isRequestError = Schema.is(CadRequestError);
 
 type SaveFailure = Extract<Awaited<ReturnType<UpdateDraft>>, { readonly _tag: "Failure" }>;
 
+/** For an edit that would replace one the user has not seen. */
+export const changedElsewhere = (gt: ReturnType<typeof useGT>) =>
+  gt`The draft just changed somewhere else. Check it, then try again.`;
+
 /** Says why a save failed. The translator is its own parameter so that the catalog finds the text. */
 export const saveProblem = (gt: ReturnType<typeof useGT>, failure: SaveFailure): string => {
   if (isAtomCommandOutcomeUnknown(failure)) {
@@ -141,7 +147,7 @@ export const saveProblem = (gt: ReturnType<typeof useGT>, failure: SaveFailure):
   }
   const error = squashAtomCommandFailure(failure);
   return isRequestError(error) && error.reason === "draft-changed"
-    ? gt`The draft just changed somewhere else. Check it, then try again.`
+    ? changedElsewhere(gt)
     : gt`Not saved. ${{ reason: atomCommandFailureMessage(failure) }}`;
 };
 
@@ -156,16 +162,17 @@ const CATCH_UP_MS = 5_000;
 export class DraftWriter {
   /** The newest draft known here, which may be ahead of the one on screen. */
   #latest: CadDraft;
-  #shown: Shown;
+  #shown: Omit<Shown, "isOwn">;
+  readonly #own = new Set<number>();
   #queue: Promise<unknown> = Promise.resolve();
   readonly #waiting = new Set<() => void>();
 
-  constructor(shown: Shown) {
+  constructor(shown: Omit<Shown, "isOwn">) {
     this.#shown = shown;
     this.#latest = shown.draft;
   }
 
-  show(shown: Shown) {
+  show(shown: Omit<Shown, "isOwn">) {
     this.#shown = shown;
     if (shown.draft.revision >= this.#latest.revision) this.#latest = shown.draft;
     for (const check of this.#waiting) check();
@@ -189,7 +196,11 @@ export class DraftWriter {
         if (!arrived) return input.historyProblem;
       }
       const draft = this.#latest;
-      const edit = await build({ draft, history: this.#shown.history });
+      const edit = await build({
+        draft,
+        history: this.#shown.history,
+        isOwn: (revision) => this.#own.has(revision),
+      });
       if ("problem" in edit) return edit.problem;
       const { operations, variableChanges = draft.variableChanges } = edit;
       if (operations.length === 0 && Equal.equals(variableChanges, draft.variableChanges))
@@ -201,6 +212,7 @@ export class DraftWriter {
         ...edit,
       });
       if (saved._tag === "Failure") return input.explain(saved);
+      this.#own.add(saved.value.revision);
       if (saved.value.revision > this.#latest.revision) {
         this.#latest = {
           ...draft,

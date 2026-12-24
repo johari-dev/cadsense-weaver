@@ -1245,6 +1245,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const stored = JSON.parse(yield* world.fs.readFileString(file));
         delete stored.variableStudios;
         delete stored.variableChanges;
+        delete stored.tablesRead;
         yield* world.fs.writeFileString(file, JSON.stringify(stored));
         const draft = yield* (yield* world.restart).readDraft({ threadId });
         expect(draft).toEqual({ ...world.start, variableStudios: [] });
@@ -1307,6 +1308,19 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           const [table] = (yield* world.draft).variableStudios;
           expect(table).toEqual({ elementId: TABLE, name: "Sizes", variables: SIZES });
         }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect("U6 a table that cannot be changed is not read again for that", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.nested = true;
+        yield* world.import();
+        const { length } = world.onshape.calls;
+        yield* world.sync();
+        expect(world.onshape.calls).toHaveLength(length + 1);
+        expect(yield* world.history).toHaveLength(1);
+      }),
     );
 
     it.effect("U3 cost a part without a table nothing", () =>
