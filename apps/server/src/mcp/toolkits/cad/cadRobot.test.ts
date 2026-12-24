@@ -145,6 +145,8 @@ const connect = Effect.fn("connect")(function* (
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
     readonly shapeless?: ReadonlyArray<string>;
+    /** Then the robot's file stays as it is. */
+    readonly isSyncing?: () => boolean;
   } | null,
   threadId = mine,
 ) {
@@ -192,6 +194,7 @@ const connect = Effect.fn("connect")(function* (
               ),
             draw: ({ threadId }) =>
               Effect.map(placed.read({ threadId }), ({ parts }) => {
+                if (world?.isSyncing?.()) return;
                 inFile = parts
                   .filter(({ name }) => !world?.shapeless?.includes(name))
                   .map(({ placedId }) => placedId);
@@ -628,10 +631,29 @@ live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list
   }),
 );
 
+live(
+  "T6 what is taken back during a sync is not in the picture, although the file still has it",
+  () =>
+    Effect.gen(function* () {
+      let isSyncing = false;
+      const world = { status, bodies: ["Tower brace"], isSyncing: () => isSyncing };
+      const { place, look, inFileNow } = yield* connect(world);
+      const edit = { action: "place", part: "Tower brace", at: [0, 0, 0] };
+      const { structuredContent } = yield* place(0, edit);
+      yield* look();
+      isSyncing = true;
+      const brace = idIn(structuredContent.placed[0]!);
+      yield* place(structuredContent.revision, { action: "take_back", id: brace });
+      const { drawn } = yield* look({ hide: ["Motor"] });
+      expect(inFileNow()).toEqual([brace]);
+      expect(drawn!.request.hide).toEqual(["arm gear motor", brace]);
+    }),
+);
+
 live("T5 an old list of another robot is refused, although both count from 0", () =>
   Effect.gen(function* () {
     const { place, read } = yield* connect({ status, bodies: ["Tower brace"] });
-    const other = { ...assembly.ref, elementId: OnshapeElementId.make("8".repeat(24)) };
+    const other = { ...assembly.ref, elementId: OnshapeElementId.make(`${id("a").slice(0, -1)}b`) };
     const edit = { action: "place", part: "Tower brace", at: [0, 0, 0] };
     const { isError, text } = yield* place(revisionOf({ on: other, revision: 0 }), edit);
     expect(isError).toBe(true);

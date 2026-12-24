@@ -460,6 +460,11 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         // Without any, everything would be drawn, as if nothing had been asked for.
         if (only.length > 0 && toShow.ids.length === 0)
           return yield* invalid([...aboutNames([toShow]), "Nothing was drawn."].join(" "));
+        const placedNow = new Set<string>(placing.parts.map(({ placedId }) => placedId));
+        // During a sync the file stays as it was, also with what was taken back since.
+        const takenBack = status.robot.placed.flatMap(({ placedId }) =>
+          placedNow.has(placedId) ? [] : placedId,
+        );
         const added = placing.parts.length;
         const more = added === 0 ? "" : `, with ${count(added, "new part")} not in Onshape`;
         const title = `The robot ${titleOf(robot)}${more}`;
@@ -470,7 +475,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
               views,
               fit: toFit.ids,
               only: toShow.ids,
-              hide: toHide.ids,
+              hide: [...toHide.ids, ...takenBack],
               places: placesNow(robot),
               highlight: toMark.ids.map((id) => ({ id, name: id })),
               highlightCaption: "Blue: highlighted.",

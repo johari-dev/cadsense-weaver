@@ -113,7 +113,8 @@ export function placeOfWords({
 
 /** Which list an agent has read. Each robot counts from 0, and the user can open another one meanwhile. */
 export const revisionOf = ({ on, revision }: Pick<CadPlacing, "on" | "revision">) =>
-  `${[on.documentId, on.workspaceId, on.elementId].map((id) => id.slice(0, 6)).join("")}-${revision}`;
+  // In full, because two assemblies of one document differ in one of them only, and maybe at its end.
+  `${[on.documentId, on.workspaceId, on.elementId].join("/")}/${revision}`;
 
 const round = (value: number, digits = 100) => Math.round(value * digits) / digits + 0;
 /** For an agent: the origin in mm, and the part's own axes unless they are the robot's. */
