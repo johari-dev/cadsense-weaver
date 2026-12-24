@@ -219,7 +219,19 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
   Effect.gen(function* () {
     const { read } = yield* connect({ status });
     const { structuredContent } = yield* read();
-    expect(structuredContent).toMatchInlineSnapshot();
+    expect(structuredContent).toEqual({
+      robot:
+        '"Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z',
+      parts: [
+        `2 x "Arm plate"; in "Arm <1>"; the user's own, Part Studio ${id("4")}; id arm p1, arm p2`,
+        '"Motor <1>"; in "Arm <1>" / "Gearbox <1>"; from another document at a fixed version; id arm gear motor',
+        `400 x "Bolt"; in "Arm <1>"; the user's own, Part Studio ${id("5")}; id arm b0, arm b1, arm b2, and 397 more`,
+        '"Old spacer <1>"; NOT ON SCREEN: its part is gone from the Part Studio; id gone',
+        `"Cover <1>"; the user's own, Part Studio ${id("4")}; NOT ON SCREEN: hidden in Onshape; id away`,
+      ],
+      nextCursor: null,
+      notes: [],
+    });
   }),
 );
 
@@ -259,7 +271,7 @@ live("R7.5 the picture says that mates and collisions are not checked", () =>
     const { drawn } = yield* look();
     expect(drawn!.modelId).toBe("robot file");
     expect(drawn!.request.caption[0]!.text).toBe(
-      'The robot "Practice robot", 404 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z. Mates and collisions are not checked.',
+      'The robot "Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z. Mates and collisions are not checked.',
     );
   }),
 );
