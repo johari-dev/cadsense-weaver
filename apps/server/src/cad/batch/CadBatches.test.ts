@@ -394,8 +394,6 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** The robot as of the last sync. */
     robot: { sources: [], pieces: [] } as Robot,
     robotAt: OnshapeMicroversionId.make("0".repeat(24)),
-    /** The robot is on screen with all of its shapes. */
-    isRobotDrawn: true,
     /** This computer could build all of the draft. */
     isWhole: true,
     /** Null for one body for each extrude, on both sides. */
@@ -445,7 +443,6 @@ const startWorld = Effect.fn("startWorld")(function* (
               parts: inDraft,
               robot,
               robotAt: placing.robotAt,
-              isRobotDrawn: placing.isRobotDrawn,
               isWhole: placing.isWhole,
               bodies: here ?? own,
             });
@@ -649,7 +646,17 @@ const startWorld = Effect.fn("startWorld")(function* (
       placing.robot = robot;
       placing.robotAt = robot.microversionId;
       const news = parts.map((one) =>
-        one.part._tag === "draft" ? { ...one, part: { ...one.part, since: historySince } } : one,
+        one.part._tag === "draft"
+          ? { ...one, part: { ...one.part, since: historySince } }
+          : one.part.source.versionId !== null
+            ? one
+            : {
+                ...one,
+                part: {
+                  ...one.part,
+                  source: { ...one.part.source, microversionId: robot.microversionId },
+                },
+              },
       );
       placing.parts = [...placing.parts, ...news];
       placing.revision += 1;
@@ -9966,25 +9973,23 @@ placing("B5 what a teammate may have reshaped since the sync is on the card", (w
   }),
 );
 
-for (const [title, prepare] of [
-  ["while the robot is still loading", (world) => void (world.placing.isRobotDrawn = false)],
-  [
-    "when the robot has no other part from there any more",
-    ({ onshape }) => onshape.editRobot(onshape.mainId, ROBOT, () => []),
-  ],
-] satisfies ReadonlyArray<readonly [string, (world: World) => void]>) {
-  placing(`B5 a copy is on the card ${title}`, (world) =>
+placing(
+  "B5 a copy that was placed before main changed is on the card, also after a sync",
+  (world) =>
     Effect.gen(function* () {
-      prepare(world);
-      // The robot is synced after that, so both sides have the same version.
+      const { onshape } = world;
       yield* world.place(placedAt("Spare wheel", known("Boss"), 0.5));
+      // By then the robot has no other part from there, whose new shape the copy could be drawn in.
+      onshape.edit(onshape.mainId, "makes the boss longer", setValue("Boss", "depth", "9 mm"));
+      onshape.editRobot(onshape.mainId, ROBOT, () => []);
       world.sync();
+      yield* world.place();
       yield* world.apply;
       const placed = placedIn((yield* world.settled).state);
+      assert.deepEqual(placed?.changedSinceSync, []);
       assert.deepEqual(placed?.maybeDifferent, ["Spare wheel"]);
     }),
-  );
-}
+);
 
 for (const [title, prepare, expected] of [
   ["a draft that is built here is as drawn", () => undefined, []],

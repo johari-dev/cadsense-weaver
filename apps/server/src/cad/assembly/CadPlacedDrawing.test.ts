@@ -484,11 +484,7 @@ live("B5 a send takes nothing from a draft that changed since the click", (world
     const { on, revision } = yield* world.placed.read({ threadId });
     const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
     const take = sends.take({ threadId, on, revision, draftRevision });
-    expect(yield* take).toMatchObject({
-      parts: [{ name: "Brace" }],
-      isWhole: true,
-      isRobotDrawn: true,
-    });
+    expect(yield* take).toMatchObject({ parts: [{ name: "Brace" }], isWhole: true });
     // Onshape's shape of the last sync is all there is, and the draft has changed since.
     yield* world.saveSynced(BASE);
     const stop = { reason: "not-supported", featureId: BASE, message: "Not here." } as const;
