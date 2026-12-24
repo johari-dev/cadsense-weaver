@@ -1796,26 +1796,28 @@ it("P6 counts, lists and sends a new value for a shared size like any other chan
   const variableChanges = [{ elementId, name: "width", expression: "100 mm" }];
   const variables = [{ name: "width", type: "LENGTH", expression: "80 mm", value: "0.08 meter" }];
   const variableStudios = [{ elementId, name: "Sizes", variables }];
-  const only = { ...draftOf([], 3), variableStudios, variableChanges };
+  // Numbers of its own, because the app keeps the drafts of the tests before.
+  const only = { ...draftOf([], 21), variableStudios, variableChanges };
   using cad = installFakeCad({ draft: only });
   await using _app = await openPanel(WIDE);
+  await expect.element(button("1 change")).toBeVisible();
   await button("1 change").click();
   const list = page.getByRole("list", { name: "Changes" });
   await expect
     .element(list.getByRole("listitem"))
     .toMatchTextContent(/#width\s*Sizes.*80 mm 100 mm/);
   await button("Apply").click();
-  expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
+  expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 21 } }]);
 
   // Together with a change of a feature, in the question before the merge too.
   const operations = CHANGES.slice(0, 1);
-  const both = { ...draftOf(operations, 3), variableStudios, variableChanges };
+  const both = { ...draftOf(operations, 22), variableStudios, variableChanges };
   const { plan } = batchOf({ _tag: "merging" });
   await act(() =>
     cad.set({
       ...during(
         { _tag: "ready-to-merge", problems: [] },
-        { plan: { ...plan, operations, variableChanges } },
+        { plan: { ...plan, draftRevision: 22, operations, variableChanges } },
       ),
       draft: both,
     }),
