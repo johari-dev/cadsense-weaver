@@ -73,6 +73,18 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
+/** Newest first, and `nextMicroversionId` is of the one before. */
+const decodeHistory = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Struct({
+        microversionId: OnshapeMicroversionId,
+        nextMicroversionId: OnshapeMicroversionId,
+      }),
+    ]),
+    [Schema.Unknown],
+  ),
+);
 const decodeVersion = Schema.decodeUnknownOption(
   Schema.Struct({ sourceMicroversion: OnshapeMicroversionId }),
 );
@@ -212,6 +224,25 @@ export const make = (input: {
               return Effect.succeed({ elementId: tab, name, variables: table.value[0].variables });
             const message = `Weaver cannot read the Variable Studio "${name}".`;
             return Effect.fail(new OnshapeRejected({ status, message }));
+          }),
+        ),
+
+    /** The last thing done in a workspace, in any tab, and the version it was done to. */
+    lastChange: (workspaceId: OnshapeWorkspaceId) =>
+      input.bridge
+        .call({
+          route: "read",
+          method: "GET",
+          path: `/documents/d/${documentId}/w/${workspaceId}/documenthistory`,
+          accountId: input.accountId,
+        })
+        .pipe(
+          Effect.flatMap(({ status, body }) => {
+            const history = status === 200 ? decodeHistory(body) : Option.none();
+            if (Option.isNone(history))
+              return Effect.fail(new OnshapeRejected({ status, message: null }));
+            const [{ microversionId, nextMicroversionId: before }] = history.value;
+            return Effect.succeed({ microversionId, before });
           }),
         ),
 

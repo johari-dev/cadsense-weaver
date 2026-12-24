@@ -1539,9 +1539,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Writes the new values. Onshape does not say which version came of a write, so the branch is asked
-   * right after each. Only what somebody does in that moment could pass for Weaver's own. Cut off before,
-   * the branch has a version that nobody expects, and applying starts over.
+   * Writes the new values. Onshape does not say which version came of a write, so the history is asked
+   * right after each: the write must be the last thing done there, and done to the version Weaver left.
+   * Cut off before, the branch has a version that nobody expects, and applying starts over.
    */
   const sendTables = Effect.fn("CadBatches.sendTables")(function* (
     job: Job,
@@ -1554,10 +1554,11 @@ const make = Effect.gen(function* () {
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
     const readVersion = job.onshape.microversion(branchId).pipe(rejected("check"));
-    let versionAfter: OnshapeMicroversionId | null = null;
-    for (const table of changed) {
+    // Values go first, so nothing has been written to the branch yet.
+    let versionAfter = job.saved.batch.checkedAgainst;
+    for (const [index, table] of changed.entries()) {
       // The first was read just now, with its version. Somebody may have worked there since.
-      if (versionAfter !== null) {
+      if (index > 0) {
         const now = yield* job.onshape.readTable(branchId, table.before).pipe(rejected("check"));
         const isUntouched = now !== null && sameRows(now, table.before);
         if (!isUntouched || (yield* readVersion) !== versionAfter)
@@ -1566,7 +1567,9 @@ const make = Effect.gen(function* () {
       yield* job.onshape
         .writeTable(branchId, table.before.elementId, rowsToSend(table.after))
         .pipe(rejected("variables"));
-      versionAfter = yield* readVersion;
+      const last = yield* job.onshape.lastChange(branchId).pipe(rejected("check"));
+      if (last.before !== versionAfter) return yield* stopped("branch-changed");
+      versionAfter = last.microversionId;
     }
     yield* job.set({ ...job.saved, versionAfter, tables: sent });
   });
