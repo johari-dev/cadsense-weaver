@@ -961,7 +961,8 @@ it.layer(layerTest)("CadModels", (it) => {
       const early = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
-        movable: [], isWhole: false,
+        movable: [],
+        isWhole: false,
         pieces,
         shapes: [rail, null],
       });
@@ -977,7 +978,8 @@ it.layer(layerTest)("CadModels", (it) => {
       const whole = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
-        movable: [], isWhole: true,
+        movable: [],
+        isWhole: true,
         pieces,
         shapes: [rail, motor],
       });
@@ -996,7 +998,8 @@ it.layer(layerTest)("CadModels", (it) => {
       const nothing = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
-        movable: [], isWhole: true,
+        movable: [],
+        isWhole: true,
         pieces: [],
         shapes: [],
       });
@@ -1044,7 +1047,14 @@ it.layer(layerTest)("CadModels", (it) => {
         const rail = yield* saveShape("robot", "RAIL");
         const motor = yield* saveShape("someone", "MOTOR");
         const slow = yield* shapes
-          .saveAssembly({ whenSaved, threadId, movable: [], isWhole: false, pieces, shapes: [rail, null] })
+          .saveAssembly({
+            whenSaved,
+            threadId,
+            movable: [],
+            isWhole: false,
+            pieces,
+            shapes: [rail, null],
+          })
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* held.reached();
         expect(yield* shapes.keepShape({ threadId, modelId: motor })).toBe(true);
@@ -1060,7 +1070,8 @@ it.layer(layerTest)("CadModels", (it) => {
         yield* shapes.saveAssembly({
           whenSaved,
           threadId,
-          movable: [], isWhole: true,
+          movable: [],
+          isWhole: true,
           pieces: pieces.slice(0, 1),
           shapes: [rail],
         });
@@ -1081,13 +1092,21 @@ it.layer(layerTest)("CadModels", (it) => {
         const rail = yield* saveShape("robot", "RAIL");
         const motor = yield* saveShape("robot", "MOTOR");
         const slow = yield* shapes
-          .saveAssembly({ whenSaved, threadId, movable: [], isWhole: false, pieces, shapes: [rail, null] })
+          .saveAssembly({
+            whenSaved,
+            threadId,
+            movable: [],
+            isWhole: false,
+            pieces,
+            shapes: [rail, null],
+          })
           .pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
         yield* held.reached();
         const whole = yield* shapes.saveAssembly({
           whenSaved,
           threadId,
-          movable: [], isWhole: true,
+          movable: [],
+          isWhole: true,
           pieces,
           shapes: [rail, motor],
         });
@@ -1108,7 +1127,14 @@ it.layer(layerTest)("CadModels", (it) => {
         const pieces = [pieceOf("Rail", 0, "RAIL", 0)];
         const saveBoth = saveShape("robot", "RAIL").pipe(
           Effect.flatMap((rail) =>
-            shapes.saveAssembly({ whenSaved, threadId, movable: [], isWhole: true, pieces, shapes: [rail] }),
+            shapes.saveAssembly({
+              whenSaved,
+              threadId,
+              movable: [],
+              isWhole: true,
+              pieces,
+              shapes: [rail],
+            }),
           ),
         );
         const slow = yield* saveBoth.pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
@@ -1123,7 +1149,14 @@ it.layer(layerTest)("CadModels", (it) => {
 
         // The chat can open one again.
         const rail = yield* saveShape("robot", "RAIL");
-        yield* shapes.saveAssembly({ whenSaved, threadId, movable: [], isWhole: true, pieces, shapes: [rail] });
+        yield* shapes.saveAssembly({
+          whenSaved,
+          threadId,
+          movable: [],
+          isWhole: true,
+          pieces,
+          shapes: [rail],
+        });
         yield* shapes.readAssembly({ threadId });
       }).pipe(Effect.provide(held.layer));
     }),
@@ -1144,7 +1177,14 @@ it.layer(layerTest)("CadModels", (it) => {
         const motor = yield* saveShape("robot", "MOTOR");
         const saveWith = (given: ReadonlyArray<string | null>) =>
           shapes
-            .saveAssembly({ whenSaved, threadId, movable: [], isWhole: true, pieces, shapes: given })
+            .saveAssembly({
+              whenSaved,
+              threadId,
+              movable: [],
+              isWhole: true,
+              pieces,
+              shapes: given,
+            })
             .pipe(Effect.forkChild({ startImmediately: true }));
         const older = yield* saveWith([rail, null]);
         yield* held.reached(0);
@@ -1191,10 +1231,24 @@ it.layer(layerTest)("CadModels", (it) => {
           work.pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
         const drop = yield* queue(shapes.dropAssembly({ threadId }));
         const older = yield* queue(
-          shapes.saveAssembly({ whenSaved, threadId, movable: [], isWhole: true, pieces, shapes: [rail, motor] }),
+          shapes.saveAssembly({
+            whenSaved,
+            threadId,
+            movable: [],
+            isWhole: true,
+            pieces,
+            shapes: [rail, motor],
+          }),
         );
         const newer = yield* queue(
-          shapes.saveAssembly({ whenSaved, threadId, movable: [], isWhole: false, pieces, shapes: [rail, null] }),
+          shapes.saveAssembly({
+            whenSaved,
+            threadId,
+            movable: [],
+            isWhole: false,
+            pieces,
+            shapes: [rail, null],
+          }),
         );
         yield* held.release();
         yield* Fiber.join(other);
@@ -1223,7 +1277,8 @@ it.layer(layerTest)("CadModels", (it) => {
       const good = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
-        movable: [], isWhole: false,
+        movable: [],
+        isWhole: false,
         pieces,
         shapes: [rail, null],
       });
@@ -1231,7 +1286,8 @@ it.layer(layerTest)("CadModels", (it) => {
       const failed = shapes.saveAssembly({
         whenSaved,
         threadId,
-        movable: [], isWhole: true,
+        movable: [],
+        isWhole: true,
         pieces,
         shapes: [motor, gone],
       });

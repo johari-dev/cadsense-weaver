@@ -382,9 +382,7 @@ const make = Effect.gen(function* () {
           Effect.logError("Could not put a CAD assembly together.", { cause }).pipe(
             Effect.andThen(changeSaved(threadId, opened, { isDrawingBroken: true })),
             // A restart has to know it too, unless it is the disk that fails.
-            Effect.andThen(
-              Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void)),
-            ),
+            Effect.andThen(Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void))),
             Effect.ignore({ log: true }),
           ),
         ),
