@@ -88,7 +88,7 @@ const status: CadAssemblyStatus = {
   syncedAt: "2026-03-17T19:12:28.000Z",
   isLoading: false,
   shapes: ["ready", "ready", "ready"],
-  robot: { modelId: "robot file", revision: 7, missing: [], isWhole: true },
+  robot: { modelId: "robot file", revision: 7, missing: [], isWhole: true, placed: [] },
   isDrawingBroken: false,
   stoppedBy: null,
 };

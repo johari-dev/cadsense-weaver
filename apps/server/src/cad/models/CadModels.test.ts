@@ -959,6 +959,7 @@ it.layer(layerTest)("CadModels", (it) => {
       const early = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
+        movable: [],
         pieces,
         shapes: [rail, null],
       });
@@ -972,6 +973,7 @@ it.layer(layerTest)("CadModels", (it) => {
       const whole = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
+        movable: [],
         pieces,
         shapes: [rail, motor],
       });
@@ -987,8 +989,14 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(left).not.toContain(early.modelId);
       for (const modelId of [whole.modelId, rail, motor]) expect(left).toContain(modelId);
 
-      const nothing = yield* shapes.saveAssembly({ whenSaved, threadId, pieces: [], shapes: [] });
-      expect(nothing).toEqual({ modelId: null, missing: [] });
+      const nothing = yield* shapes.saveAssembly({
+        whenSaved,
+        threadId,
+        movable: [],
+        pieces: [],
+        shapes: [],
+      });
+      expect(nothing).toEqual({ modelId: null, missing: [], own: {} });
       expect(yield* reasonOf(shapes.readAssembly({ threadId }))).toBe("no-model");
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
@@ -1032,7 +1040,7 @@ it.layer(layerTest)("CadModels", (it) => {
         const rail = yield* saveShape("robot", "RAIL");
         const motor = yield* saveShape("someone", "MOTOR");
         const slow = yield* shapes
-          .saveAssembly({ whenSaved, threadId, pieces, shapes: [rail, null] })
+          .saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail, null] })
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* held.reached();
         expect(yield* shapes.keepShape({ threadId, modelId: motor })).toBe(true);
@@ -1045,7 +1053,13 @@ it.layer(layerTest)("CadModels", (it) => {
         expect(yield* modelFiles).toContain(motor);
 
         // Nor does it stay for ever once a robot is saved that does without it.
-        yield* shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [rail, null] });
+        yield* shapes.saveAssembly({
+          whenSaved,
+          threadId,
+          movable: [],
+          pieces,
+          shapes: [rail, null],
+        });
         yield* age;
         yield* save("someone", synthetic([{ ...plate, id: "LAST" }]));
         expect(yield* modelFiles).not.toContain(motor);
@@ -1063,12 +1077,13 @@ it.layer(layerTest)("CadModels", (it) => {
         const rail = yield* saveShape("robot", "RAIL");
         const motor = yield* saveShape("robot", "MOTOR");
         const slow = yield* shapes
-          .saveAssembly({ whenSaved, threadId, pieces, shapes: [rail, null] })
+          .saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail, null] })
           .pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
         yield* held.reached();
         const whole = yield* shapes.saveAssembly({
           whenSaved,
           threadId,
+          movable: [],
           pieces,
           shapes: [rail, motor],
         });
@@ -1089,7 +1104,7 @@ it.layer(layerTest)("CadModels", (it) => {
         const pieces = [pieceOf("Rail", 0, "RAIL", 0)];
         const saveBoth = saveShape("robot", "RAIL").pipe(
           Effect.flatMap((rail) =>
-            shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [rail] }),
+            shapes.saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail] }),
           ),
         );
         const slow = yield* saveBoth.pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
@@ -1104,7 +1119,7 @@ it.layer(layerTest)("CadModels", (it) => {
 
         // The chat can open one again.
         const rail = yield* saveShape("robot", "RAIL");
-        yield* shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [rail] });
+        yield* shapes.saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail] });
         yield* shapes.readAssembly({ threadId });
       }).pipe(Effect.provide(held.layer));
     }),
@@ -1125,7 +1140,7 @@ it.layer(layerTest)("CadModels", (it) => {
         const motor = yield* saveShape("robot", "MOTOR");
         const saveWith = (given: ReadonlyArray<string | null>) =>
           shapes
-            .saveAssembly({ whenSaved, threadId, pieces, shapes: given })
+            .saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: given })
             .pipe(Effect.forkChild({ startImmediately: true }));
         const older = yield* saveWith([rail, null]);
         yield* held.reached(0);
@@ -1172,10 +1187,10 @@ it.layer(layerTest)("CadModels", (it) => {
           work.pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
         const drop = yield* queue(shapes.dropAssembly({ threadId }));
         const older = yield* queue(
-          shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [rail, motor] }),
+          shapes.saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail, motor] }),
         );
         const newer = yield* queue(
-          shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [rail, null] }),
+          shapes.saveAssembly({ whenSaved, threadId, movable: [], pieces, shapes: [rail, null] }),
         );
         yield* held.release();
         yield* Fiber.join(other);
@@ -1183,7 +1198,7 @@ it.layer(layerTest)("CadModels", (it) => {
         yield* Fiber.join(older);
         const last = yield* Fiber.join(newer);
         const { modelId } = yield* shapes.readAssembly({ threadId });
-        expect(last).toEqual(Exit.succeed({ modelId, missing: [] }));
+        expect(last).toEqual(Exit.succeed({ modelId, missing: [], own: {} }));
         yield* age;
         yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
         const left = yield* modelFiles;
@@ -1204,11 +1219,18 @@ it.layer(layerTest)("CadModels", (it) => {
       const good = yield* shapes.saveAssembly({
         whenSaved,
         threadId,
+        movable: [],
         pieces,
         shapes: [rail, null],
       });
       const gone = "f".repeat(64);
-      const failed = shapes.saveAssembly({ whenSaved, threadId, pieces, shapes: [motor, gone] });
+      const failed = shapes.saveAssembly({
+        whenSaved,
+        threadId,
+        movable: [],
+        pieces,
+        shapes: [motor, gone],
+      });
       expect(yield* reasonOf(failed)).toBe("no-model");
       expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(good.modelId);
       yield* shapes.dropAssembly({ threadId: thread("someone") });
