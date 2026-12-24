@@ -27,6 +27,11 @@ interface Workspace {
   readonly id: OnshapeWorkspaceId;
   readonly name: string;
   readonly microversion: OnshapeMicroversionId;
+  /** Newest first, each with the one before it. */
+  readonly history: ReadonlyArray<{
+    readonly microversionId: OnshapeMicroversionId;
+    readonly nextMicroversionId: OnshapeMicroversionId;
+  }>;
   readonly studio: Studio;
   /** What the branch started from, for the three-way merge. */
   readonly origin: Studio;
@@ -147,6 +152,8 @@ export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/ro
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isTableRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.endsWith("/variables");
+export const isHistoryRead = (call: OnshapeCall) =>
+  call.method === "GET" && call.path.endsWith("/documenthistory");
 export const isTableWrite = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/variables");
 export const isAdd = (call: OnshapeCall) =>
@@ -322,7 +329,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   const save = (workspace: Workspace, studio: Studio, tables = workspace.tables) => {
-    const next = { ...workspace, studio, tables, microversion: nextMicroversion() };
+    const microversion = nextMicroversion();
+    const entry = { microversionId: microversion, nextMicroversionId: workspace.microversion };
+    const history = [entry, ...workspace.history];
+    const next = { ...workspace, studio, tables, microversion, history };
     workspaces.set(workspace.id, next);
     return next;
   };
@@ -337,11 +347,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     from: Studio,
     at: OnshapeMicroversionId,
     tables: Tables = {},
+    history: Workspace["history"] = [],
   ) => {
     const workspace: Workspace = {
       id,
       name,
       microversion: at,
+      history,
       studio: from,
       origin: from,
       tables,
@@ -423,6 +435,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           from.studio,
           from.microversion,
           from.tables,
+          from.history,
         ),
       );
     }
@@ -547,6 +560,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       save(workspace, studio, { ...workspace.tables, [tab]: next });
       return { status: 204, headers: {} };
     }
+    if (isHistoryRead(call)) return ok(workspace.history);
     if (call.path.endsWith("/currentmicroversion")) {
       return ok({ microversion: workspace.microversion });
     }
@@ -557,10 +571,20 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isMerge(call)) {
       const branch = workspaces.get(decodeMergeCall(body).id);
       if (branch === undefined) return refuse(404, "Not found.");
-      // Whole tables, the branch winning. Whether Onshape looks at single rows is not known.
-      const changed = Object.entries(branch.tables).filter(
-        ([tab, rows]) => text(rows) !== text(branch.originTables[tab]),
-      );
+      // Seen on real Onshape: row by row, the branch winning, and no word about it in the answer.
+      const changed = Object.entries(branch.tables).flatMap(([tab, rows]) => {
+        const [origin = [], main] = [branch.originTables[tab], workspace.tables[tab]];
+        if (text(rows) === text(origin)) return [];
+        const isIn = (some: ReadonlyArray<FakeRow>, { name }: FakeRow) =>
+          some.some((row) => row.name === name);
+        const isOurs = (row: FakeRow) => !origin.some((one) => text(one) === text(row));
+        const kept = (main ?? []).flatMap((row) => {
+          const ours = rows.find(({ name }) => name === row.name);
+          return ours !== undefined && isOurs(ours) ? ours : isIn(origin, row) && !ours ? [] : row;
+        });
+        const added = rows.filter((row) => isOurs(row) && !isIn(main ?? [], row));
+        return [[tab, [...kept, ...added]] as const];
+      });
       const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
       const result = save(workspace, merged(studio, branch), tables);
       return ok({
@@ -695,6 +719,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isAskWhy(call)) return `ask why features failed (${where})`;
     if (call.path.endsWith("/features")) return `read every feature (${where})`;
     if (call.path.endsWith("/currentmicroversion")) return `read the microversion (${where})`;
+    if (isHistoryRead(call)) return `read the history (${where})`;
     return "list workspaces";
   };
 
