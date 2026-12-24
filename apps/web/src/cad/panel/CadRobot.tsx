@@ -1,7 +1,7 @@
 import type {
   CadAssembly,
-  CadAssemblyPiece,
   CadAssemblyStatus,
+  CadLocalCopyStatus,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
@@ -18,10 +18,11 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
-import { CadPartsList, type ClickedPart, PIECE_NOTES } from "./CadPartsList";
+import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { PickedPart, pickedPart, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { countParts, nameAmong, noteOf } from "./robotRows";
+import { countParts } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -36,8 +37,11 @@ export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
+  /** The part that is open beside it, null when there is none. */
+  readonly copy: CadLocalCopyStatus["copy"];
+  readonly onShowPart: () => void;
 }) {
-  const { threadRef, status } = props;
+  const { threadRef, status, copy, onShowPart } = props;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
   const messages = useMessages();
@@ -53,6 +57,7 @@ export function CadRobot(props: {
         text={cadFailureText(pieces.failure, messages)}
       >
         <RetryButton onClick={pieces.refresh} />
+        {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
       </Centered>
     );
   }
@@ -74,6 +79,8 @@ export function CadRobot(props: {
           isListCurrent={revision === status.revision}
           phase={phase}
           viewer={viewer}
+          copy={copy}
+          onShowPart={onShowPart}
         />
       )}
     </cadPanelSlots.Robot>
@@ -88,14 +95,18 @@ function OpenedRobot(props: {
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
   readonly viewer: CadViewer | null;
+  readonly copy: CadLocalCopyStatus["copy"];
+  readonly onShowPart: () => void;
 }) {
-  const { status, assembly, phase, viewer, isListCurrent } = props;
+  const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
   const gt = useGT();
   const session = useOnshapeSession(props.threadRef).data;
   const actions = useCadActions(
     props.threadRef,
-    `${session?._tag}:${status.syncedAt}:${status.isLoading}`,
+    // Not whether it is loading: that ends while a part is being opened, whose failure has to stay.
+    `${session?._tag}:${status.syncedAt}`,
   );
+  const opening = useOpenPart({ copy, actions, onShowPart });
   const [isListOpen, setListOpen] = useState(true);
   /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
@@ -167,9 +178,7 @@ function OpenedRobot(props: {
   }, [viewer, robot?.modelId]);
 
   const count = countParts(assembly);
-  const [one] = lit;
-  const picked =
-    lit.length === 1 ? assembly.pieces.find(({ path }) => pieceId(path) === one) : undefined;
+  const picked = pickedPart(assembly, lit);
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -182,8 +191,17 @@ function OpenedRobot(props: {
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : null}
-      {picked === undefined ? null : (
-        <PickedPiece piece={picked} assembly={assembly} status={isListCurrent ? status : null} />
+      {picked === null ? null : (
+        <PickedPart
+          picked={picked}
+          assembly={assembly}
+          status={isListCurrent ? status : null}
+          copy={copy}
+          actions={actions}
+          isSignedIn={session?._tag !== "signed-out"}
+          onOpen={(url, name) => void opening.open(url, name)}
+          onShowPart={onShowPart}
+        />
       )}
       {status.isLoading ? null : <RobotLabel status={status} phase={phase} />}
       {cutting ? (
@@ -193,6 +211,7 @@ function OpenedRobot(props: {
   );
   return (
     <div ref={root} className="pointer-events-none absolute inset-0">
+      {opening.question}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
@@ -224,7 +243,8 @@ function OpenedRobot(props: {
           )}`}
         </Button>
       )}
-      <div className="pointer-events-auto absolute top-2.5 right-2.5 flex">
+      <div className="pointer-events-auto absolute top-2.5 right-2.5 flex max-w-[45%] items-center gap-1">
+        {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
@@ -246,39 +266,6 @@ function OpenedRobot(props: {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-/** What the user clicked, where it is and whose it is. */
-function PickedPiece(props: {
-  readonly piece: CadAssemblyPiece;
-  readonly assembly: CadAssembly;
-  readonly status: CadAssemblyStatus | null;
-}) {
-  const { piece, assembly, status } = props;
-  const gt = useGT();
-  const m = useMessages();
-  const above = pieceId(piece.path.slice(0, -1));
-  const group = assembly.pieces.find(({ path }) => pieceId(path) === above);
-  const source = piece.shape && assembly.sources[piece.shape.source];
-  const note = status && noteOf(piece, status);
-  return (
-    <div role="status" className={cn(CAD_SURFACE_CLASS, "max-w-full px-3 py-2")}>
-      <p className="font-medium wrap-anywhere">{nameAmong(assembly.pieces, piece)}</p>
-      <p className="text-muted-foreground wrap-anywhere">
-        {[
-          group === undefined ? null : gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`,
-          !source
-            ? null
-            : source.versionId === null && source.documentId === assembly.ref.documentId
-              ? gt`Yours.`
-              : gt`From another document, at a fixed version. It can only be changed there.`,
-          note === null ? null : m(PIECE_NOTES[note]),
-        ]
-          .filter((line) => line !== null)
-          .join(" ")}
-      </p>
     </div>
   );
 }

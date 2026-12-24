@@ -2099,6 +2099,7 @@
   "461c9ff56144b839": "Deine Änderungen wurden in Onshape zusammengeführt, und dein Entwurf ist von davor. Synchronisiere ihn zuerst.",
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
   "ed51fdcbb49c93c1": "Der Link konnte nicht geöffnet werden.",
+  "8d870b2068d01d62": "Das Teil konnte nicht geöffnet werden.",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "791034d8f578b489": "Update-Befehl kopieren",
   "8df5e79b235d946a": ["Wird neu erzeugt… (", ["count"], ")"],
@@ -4410,9 +4411,31 @@
       }
     ]
   ],
+  "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "f4b71fb27c7353cb": "Deins.",
   "8a87998706dbd7fd": "Aus einem anderen Dokument, in einer festen Version. Es kann nur dort geändert werden.",
+  "2507cf0af260dd99": [["name"], " öffnen und deine Änderungen verwerfen?"],
+  "0c87aaf6fa40ce5a": "Dein neues Teil gibt es nur auf diesem Computer. Es geht mit allem darin verloren.",
+  "b62c056f0808978c": [
+    "Was du oder ein Agent in ",
+    ["name"],
+    " geändert und nicht gemergt habt, geht verloren, samt Verlauf."
+  ],
+  "7226a596e569e5e7": "Änderungen verwerfen und öffnen",
+  "b1b315bfbcb10f94": ["Zurück zu ", ["name"]],
+  "8ad224e42a9f31d1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Darin ", ["count"], "-mal verbaut"],
+        "other": ["Darin ", ["count"], "-mal verbaut"]
+      }
+    ]
+  ],
+  "1f40c29145ca5402": "Wird geöffnet",
+  "5e40b66f7fcd5a6d": "Teil öffnen",
   "57c8f213ebfbd653": "Richtung des Schnitts",
   "2026ae903a221b82": ["Quer zu ", ["name"], " schneiden"],
   "8b680354c3f74429": "Position des Schnitts",
@@ -4487,6 +4510,7 @@
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
   "ade87c0b94288d1a": "Verknüpfungen werden nicht geprüft",
   "00468ccfa8a2ee1b": "Den Rest laden",
+  "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
   "6c7a041009211754": "Teile werden geladen",

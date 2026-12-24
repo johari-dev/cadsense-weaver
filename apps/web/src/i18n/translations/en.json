@@ -2092,6 +2092,7 @@
   "461c9ff56144b839": "Your changes were merged into Onshape, and your draft is from before that. Sync it first.",
   "e9787fb7160934a0": "You cannot go back while your changes are on their way to Onshape. Once they are merged, you can still see what has changed since.",
   "ed51fdcbb49c93c1": "Could not open the link.",
+  "8d870b2068d01d62": "Could not open the part.",
   "e0f68c2e11d6a0a1": "Restarting…",
   "791034d8f578b489": "Copy update command",
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],
@@ -4339,9 +4340,31 @@
       }
     ]
   ],
+  "be60331bb28ef2a7": "New part",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "f4b71fb27c7353cb": "Yours.",
   "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
+  "2507cf0af260dd99": ["Open ", ["name"], " and drop your changes?"],
+  "0c87aaf6fa40ce5a": "Your new part is only on this computer. It is lost with everything in it.",
+  "b62c056f0808978c": [
+    "What you or an agent changed in ",
+    ["name"],
+    " and did not merge is lost, and so is its history."
+  ],
+  "7226a596e569e5e7": "Drop changes and open",
+  "b1b315bfbcb10f94": ["Back to ", ["name"]],
+  "8ad224e42a9f31d1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " piece in it"],
+        "other": [["count"], " pieces in it"]
+      }
+    ]
+  ],
+  "1f40c29145ca5402": "Opening",
+  "5e40b66f7fcd5a6d": "Open part",
   "57c8f213ebfbd653": "Direction of the cut",
   "2026ae903a221b82": ["Cut across ", ["name"]],
   "8b680354c3f74429": "Position of the cut",
@@ -4416,6 +4439,7 @@
   "09ac823980548f5e": "As before the last sync",
   "ade87c0b94288d1a": "Mates are not checked",
   "00468ccfa8a2ee1b": "Load the rest",
+  "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
   "6c7a041009211754": "Loading parts",

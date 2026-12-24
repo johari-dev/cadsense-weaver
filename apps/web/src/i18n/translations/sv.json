@@ -2091,6 +2091,7 @@
   "461c9ff56144b839": "Dina ändringar har slagits samman i Onshape, och ditt utkast är från innan dess. Synkronisera det först.",
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
+  "8d870b2068d01d62": "Delen kunde inte öppnas.",
   "e0f68c2e11d6a0a1": "Startar om…",
   "791034d8f578b489": "Kopiera uppdateringskommando",
   "8df5e79b235d946a": ["Genererar om… (", ["count"], ")"],
@@ -4371,9 +4372,31 @@
       }
     ]
   ],
+  "be60331bb28ef2a7": "Ny del",
   "484c26a6d6198f32": ["I ", ["group"], "."],
   "f4b71fb27c7353cb": "Din egen.",
   "8a87998706dbd7fd": "Från ett annat dokument, i en fast version. Den kan bara ändras där.",
+  "2507cf0af260dd99": ["Öppna ", ["name"], " och kasta dina ändringar?"],
+  "0c87aaf6fa40ce5a": "Din nya del finns bara på den här datorn. Den går förlorad med allt i den.",
+  "b62c056f0808978c": [
+    "Det du eller en agent har ändrat i ",
+    ["name"],
+    " och inte slagit samman går förlorat, liksom historiken."
+  ],
+  "7226a596e569e5e7": "Kasta ändringar och öppna",
+  "b1b315bfbcb10f94": ["Tillbaka till ", ["name"]],
+  "8ad224e42a9f31d1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " styck i den"],
+        "other": [["count"], " stycken i den"]
+      }
+    ]
+  ],
+  "1f40c29145ca5402": "Öppnar",
+  "5e40b66f7fcd5a6d": "Öppna delen",
   "57c8f213ebfbd653": "Snittets riktning",
   "2026ae903a221b82": ["Snitta tvärs ", ["name"]],
   "8b680354c3f74429": "Snittets läge",
@@ -4442,6 +4465,7 @@
   "09ac823980548f5e": "Som före den senaste synkningen",
   "ade87c0b94288d1a": "Kopplingar kontrolleras inte",
   "00468ccfa8a2ee1b": "Läs in resten",
+  "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
   "6c7a041009211754": "Läser in delar",

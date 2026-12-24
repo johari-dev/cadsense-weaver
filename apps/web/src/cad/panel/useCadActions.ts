@@ -17,6 +17,7 @@ import { cadEnvironment } from "./cadEnvironment";
 
 export type CadAction =
   | "import"
+  | "open-part"
   | "start"
   | "send"
   | "sync"
@@ -111,6 +112,19 @@ export function useCadActions(
       };
       return run("import", openEither());
     },
+    /**
+     * Opens a part of the robot instead of the one that is open. The answer can be `wouldDropWork`, which
+     * is a failure like any other unless the caller `canAsk` about it.
+     */
+    openPart: (url: string, canAsk: boolean, discardRevision?: number) =>
+      run(
+        "open-part",
+        importPartStudio({
+          environmentId,
+          input: { threadId, url, ...(discardRevision === undefined ? {} : { discardRevision }) },
+        }),
+        (result) => canAsk && wouldDropWork(result),
+      ),
     syncAssembly: () => run("sync", syncAssembly({ environmentId, input: { threadId } })),
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),

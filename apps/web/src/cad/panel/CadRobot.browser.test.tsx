@@ -24,7 +24,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { installFakeCad } from "../../../test/fakeCad";
+import { CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -39,7 +39,6 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
-const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -63,7 +62,11 @@ const piece = (
   state,
   isHidden: state === "hidden",
   transform: null,
-  shape: from === null || state === "lost" ? null : { source: from, partId: "JHD" },
+  // The server gives no shape to a piece that is gone or switched off.
+  shape:
+    from === null || state === "lost" || state === "suppressed"
+      ? null
+      : { source: from, partId: "JHD" },
 });
 const PIECES: CadAssembly["pieces"] = [
   piece("arm", "Arm <1>", null),
@@ -150,9 +153,10 @@ const makeViewer = () => {
   return { viewer, asked, click, turn };
 };
 
-async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760) {
+async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760, at = thread) {
+  const ref = scopeThreadRef(ENVIRONMENT_ID, at.id);
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([thread]));
+  stack.use(installFakeEnvironment([at]));
   const cad = stack.use(installFakeCad(world));
   const { viewer, asked, click, turn } = makeViewer();
   const shipped = { ...cadPanelSlots };
@@ -177,6 +181,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
     },
     signIn: () => {},
   });
+  localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
   useLate.setState({ late: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
@@ -252,6 +257,8 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
   // All of the bolts, or all that is in a group.
   await list.getByRole("button", { name: "Bolt 4" }).click();
   expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
+  await expect.element(page.getByText("4 × Bolt")).toBeVisible();
+  await expect.element(page.getByText("In Arm. Yours.")).toBeVisible();
   await list.getByRole("button", { name: "Gearbox 1" }).click();
   expect(app.asked.lit).toEqual(["arm gear motor"]);
   // One of the bolts is their row.
@@ -417,6 +424,83 @@ it("R5.12 leaves the view alone when a whole robot is replaced after a sync", as
   expect(app.asked.fits).toBe(0);
 });
 
+/** A draft of the Part Studio in this tab of the robot's document, with changes or without. */
+const partOf = (digit: string, revision: number, operations = CHANGES) => {
+  const draft = draftOf(operations, revision);
+  const { documentId, workspaceId, microversionId } = assemblyOf([]).ref;
+  const elementId = OnshapeElementId.make(id(digit));
+  const source = { documentId, workspaceId, elementId, microversionId };
+  return { ...draft, manifest: { ...draft.manifest!, name: "Bracket", source } };
+};
+const PLATE_LINK = `https://cad.onshape.com/documents/${id("d")}/w/${id("9")}/e/${id("4")}`;
+const dialog = page.getByRole("alertdialog");
+
+it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await app.click("arm gear motor");
+  await expect.element(page.getByText(/^In Gearbox\. From another document/)).toBeVisible();
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  await app.click("arm p2");
+  await shot("robot-open-part");
+  await button("Open part").click();
+  const input = { threadId: thread.id };
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toEqual([{ method: "import", input: { ...input, url: PLATE_LINK } }]),
+  );
+  await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+  // Both arm plates and the bumper come from there.
+  await expect.element(page.getByText("3 pieces in it")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+  await shot("robot-part-opened");
+  await button("Back to Practice robot").click();
+  await expect.element(list).toBeVisible();
+
+  // It is open already, so nothing is read or lost, whatever has changed in it.
+  await act(() => app.cad.set({ draft: partOf("4", 302) }));
+  await app.click("bumper");
+  await button("Open part").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+  expect(app.cad.calls).toHaveLength(1);
+  await button("Back to Practice robot").click();
+  await button("Back to Bracket").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 311) });
+  await expect.element(list).toBeVisible();
+  await app.click("arm p2");
+  await button("Open part").click();
+  await expect.element(dialog.getByText("Open Arm plate <2> and drop your changes?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(app.cad.calls).toEqual([]);
+
+  // Nothing is changed any more, and only the server knows of versions that undo leads to.
+  await act(() => app.cad.set({ draft: partOf("7", 310, []) }));
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByText(/Could not open/)).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(app.cad.calls).toHaveLength(1);
+
+  await act(() => app.cad.set({ draft: partOf("7", 311) }));
+  await button("Open part").click();
+  await expect.element(dialog).toBeVisible();
+  // An agent goes on meanwhile. The user agreed to lose what they saw.
+  await act(() => app.cad.set({ draft: partOf("7", 312) }));
+  app.cad.refuse(new CadRequestError({ reason: "draft-changed" }));
+  await dialog.getByRole("button", { name: "Drop changes and open" }).click();
+  const input = { threadId: thread.id, url: PLATE_LINK, discardRevision: 311 };
+  await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  await expect.element(list).toBeVisible();
+});
+
 it("R5.14 finds the row of a picked piece in a group that is lit up, or behind a search", async () => {
   await using app = await openRobot({ assembly: robot() });
   await list.getByRole("button", { name: "Arm 7" }).click();
@@ -508,4 +592,72 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
   const hub = list.getByRole("button", { name: "Hub", exact: true });
   await expect.element(hub).toHaveAttribute("aria-pressed", "true");
   expect(app.asked.lit).toEqual(["arm gear hub"]);
+});
+
+it("R6.9 a failed opening stays on screen when the robot has loaded meanwhile", async () => {
+  const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  await using app = await openRobot({ assembly: { status, pieces } });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  const shapes = ["ready", "ready", "ready"] as const;
+  await act(() =>
+    app.cad.set({ assembly: { pieces, status: { ...status, shapes, isLoading: false } } }),
+  );
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+});
+
+it("R6.10 asks about versions that undo leads to, also when nothing is picked by then", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 321, []) });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await app.click(null);
+  await expect.element(dialog.getByText("Open Bumper and drop your changes?")).toBeVisible();
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+});
+
+it("R6.13 says why, when an agent has started a part that nobody has seen yet", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("R6.11 leads to the open part when the robot's list cannot be read", async () => {
+  const { status } = robot();
+  // One of its own, as the app keeps a list that it could read once.
+  const other = threadWithHistory("thread-unreadable", 1);
+  await using _app = await openRobot(
+    { assembly: { status, pieces: null }, draft: partOf("7", 331) },
+    760,
+    other,
+  );
+  await expect.element(page.getByText("The CAD panel could not open")).toBeVisible();
+  await button("Back to Bracket").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("R6.12 leads from one to the other where nothing more can be saved", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 341) });
+  const save = Storage.prototype.setItem;
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key.startsWith("t3code:cad-view:")) throw new DOMException("Full", "QuotaExceededError");
+    save.call(this, key, value);
+  });
+  app.defer(() => full.mockRestore());
+  await button("Back to Bracket").click();
+  await button("Back to Practice robot").click();
+  await expect.element(list).toBeVisible();
 });

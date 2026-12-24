@@ -1621,7 +1621,30 @@ chapter("The whole robot", async () => {
   await step("The search finds the motors", async () => {
     await parts().getByRole("searchbox").fill("motor");
     await row(/^Drive motor/).click();
-    await until("all four", async () => (await panel().getByText("In Drivetrain.").count()) === 0);
+    await sees("4 × Drive motor");
+  });
+  await step("The bracket opens from the robot, to be changed as ever", async () => {
+    await parts().getByRole("searchbox").fill("bracket");
+    await row("Bracket <1>").click();
+    await button("Open part").click();
+    await button("14 features").waitFor();
+    await sees("2 pieces in it");
+    await draftSize("width", "90 mm");
+  });
+  await step("Back at the robot, another part would drop that change, so Weaver asks", async () => {
+    await button("Back to Practice robot").click();
+    await parts().getByRole("searchbox").fill("battery");
+    await row("Battery").click();
+    await button("Open part").click();
+    await dialog().getByText("Open Battery and drop your changes?").waitFor();
+  });
+  await step("The change is still there", async (page) => {
+    await confirm("Cancel");
+    await button("Back to Bracket").click();
+    await button("1 change").waitFor();
+    await seesLiveModel(page);
+    await button("Back to Practice robot").click();
+    await seesLiveModel(page);
   });
   await step("The next time it is there at once", async (page) => {
     const { asked } = onshape;
