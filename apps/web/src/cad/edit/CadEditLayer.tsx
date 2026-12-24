@@ -566,16 +566,16 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const onScreen = history[0]?.revision ?? 0;
     void editOrNotify(
       async (shown) => {
-        // Going to a version replaces the whole draft, and nobody has seen what is newer than the screen.
-        const isUnseen = shown.history.some(
-          ({ revision }) => revision > onScreen && !shown.isOwn(revision),
-        );
-        if (isUnseen) return { problem: changedElsewhere(gt) };
         const revision = choose(shown.history);
         if (revision === null) return { operations: [] };
         // A sync starts the history over, and the version chosen before it would undo that sync.
         const isKept = shown.history.some((version) => version.revision === revision);
         if (!isKept) return { problem: gt`That version is no longer in the history.` };
+        // Going to a version replaces the whole draft, and nobody has seen what is newer than the screen.
+        const isUnseen = shown.history.some(
+          ({ revision }) => revision > onScreen && !shown.isOwn(revision),
+        );
+        if (isUnseen) return { problem: changedElsewhere(gt) };
         const version = await versions.load(revision, readVersion);
         if (version === null) return { problem: gt`That version could not be loaded. Try again.` };
         return {
