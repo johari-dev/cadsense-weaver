@@ -241,6 +241,21 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.ignore({ log: true }));
 
   /**
+   * Moves a file to a place that must be free, and answers whether it was. A rename would drop what
+   * someone has just saved there. Where a disk knows no links, a rename has to do.
+   */
+  const moveIfFree = (from: string, to: string) =>
+    fs.link(from, to).pipe(
+      Effect.andThen(fs.remove(from).pipe(Effect.ignore({ log: true }))),
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.reason._tag === "AlreadyExists"
+          ? Effect.succeed(false)
+          : Effect.as(fs.rename(from, to), true),
+      ),
+    );
+
+  /**
    * Writes the working file from the copy. The old one is moved out first, not overwritten, which
    * catches a save that landed after we last looked. A file staged by `commit` means this revision's
    * write never finished, and only then is the old text expected. A repair must not leave one.
@@ -257,10 +272,12 @@ export const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       yield* fs.makeDirectory(paths.working, { recursive: true });
       if (!unfinished) yield* writeAtomically(paths.repair, working);
-      yield* settleDisplaced(paths, copy, unfinished);
-      yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
-      yield* settleDisplaced(paths, copy, unfinished);
-      yield* fs.rename(unfinished ? paths.staged : paths.repair, paths.workingFeatures);
+      const written = unfinished ? paths.staged : paths.repair;
+      do {
+        yield* settleDisplaced(paths, copy, unfinished);
+        yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
+        yield* settleDisplaced(paths, copy, unfinished);
+      } while (!(yield* moveIfFree(written, paths.workingFeatures)));
       return inDraft(digest(working), yield* rejectedFiles(paths));
     }).pipe(
       // The copy itself is saved. The next open finds the file out of date and writes it again.

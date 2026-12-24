@@ -26,7 +26,7 @@ export const layer = Layer.mergeAll(
     Effect.map(CadMirror.CadMirror, (mirror) =>
       CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
-        [CAD_WS_METHODS.startPart]: (input) => mirror.startPart(input, "user"),
+        [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
         [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),

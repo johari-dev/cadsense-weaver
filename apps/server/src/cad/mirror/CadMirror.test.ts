@@ -288,6 +288,7 @@ const makeDisk = () => {
         remove: (target, options) =>
           Effect.andThen(step("remove", target), fs.remove(target, options)),
         rename: (from, to) => Effect.andThen(step("rename", to), fs.rename(from, to)),
+        link: (from, to) => Effect.andThen(step("link", to), fs.link(from, to)),
         open: (target, options) =>
           fs.open(target, options).pipe(
             Effect.map((file): FileSystem.File =>
@@ -1734,7 +1735,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
     it.effect("keeps that stale save when putting the working file right fails at any step", () =>
       Effect.gen(function* () {
-        const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        const steps = Array.from({ length: 14 }, (_, index) => index + 1);
         // The step fails once and the app saves in the same call, or the disk stays full.
         const cases = steps.flatMap((failing) => [
           { failing, thenSaves: true },
@@ -2276,6 +2277,31 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
   });
+
+  it.effect("keeps a save of the working file that lands while that file is being written", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const { revision, features } = JSON.parse(yield* world.fs.readFileString(target));
+      const late = JSON.stringify({ revision, features: [...features, added("Late")] });
+      // The old file is out of the way and the new one is not there yet, which lasts for an instant.
+      let isSaved = false;
+      world.disk.before = (to) =>
+        Effect.gen(function* () {
+          if (isSaved || to !== target || (yield* world.fs.exists(target))) return;
+          isSaved = true;
+          yield* world.fs.writeFileString(target, late);
+        }).pipe(Effect.orDie);
+      yield* world.update(1, update(renamed(extrude, "Mine")));
+      expect(isSaved).toBe(true);
+      expect(yield* world.keptAside).toEqual([late]);
+      const draft = yield* world.draft;
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
+      expect(yield* world.fs.readFileString(target)).toContain("Mine");
+    }),
+  );
 
   const milestonesIn = (mirror: CadMirror.CadMirror["Service"]) =>
     mirror.milestones({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
