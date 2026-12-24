@@ -4843,39 +4843,40 @@ scenario("L10 R6 the time for a lost merge runs out while merging again looks at
   }),
 );
 
-for (const [title, on] of [
-  ["main's version", isVersionRead],
-  ["main's list", isListRead],
+for (const [title, on, arrives] of [
+  ["landed, and main's version", isVersionRead, true],
+  ["landed, and main's list", isListRead, true],
+  ["never arrived, and main's version", isVersionRead, false],
 ] as const) {
-  scenario(
-    `L10 R6 a lost merge landed, and ${title} cannot be read before merging again`,
-    (world) =>
-      Effect.gen(function* () {
-        const { onshape } = world;
-        world.change(setValue("Fillet", "radius", "4 mm"));
-        yield* world.apply;
-        yield* world.settled;
-        onshape.interfere({ on: isMerge, lose: "request" });
-        yield* world.merge;
-        yield* world.settled;
-        const request = onshape.calls.findLast(isMerge)!;
-        yield* world.merge;
-        let looks = 0;
-        onshape.interfere({
-          on: (call) => isVersionRead(call) && ++looks === 3,
-          after: Effect.sync(() => {
-            onshape.arriveLate(request);
-            onshape.interfere({ on, fail: new OnshapeUnavailableError({ maybeSent: false }) });
-            world.passTime(31_000);
-          }),
-        });
-        yield* world.mergeAtOnce;
-        const { state } = yield* world.settled;
-        assert.deepEqual(state, { _tag: "interrupted", during: "merging" });
-        yield* world.merge;
-        assert.strictEqual((yield* world.landed).state._tag, "merged");
-        assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
-      }),
+  scenario(`L10 R6 a lost merge ${title} cannot be read before merging again`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      const request = onshape.calls.findLast(isMerge)!;
+      yield* world.merge;
+      let looks = 0;
+      onshape.interfere({
+        on: (call) => isVersionRead(call) && ++looks === 3,
+        after: Effect.sync(() => {
+          if (arrives) onshape.arriveLate(request);
+          onshape.interfere({ on, fail: new OnshapeUnavailableError({ maybeSent: false }) });
+          world.passTime(31_000);
+        }),
+      });
+      yield* world.mergeAtOnce;
+      const { state } = yield* world.settled;
+      assert.deepEqual(state, { _tag: "interrupted", during: "merging" });
+      yield* world.merge;
+      // Without another wait, which would take longer than a scenario may.
+      if (!arrives) yield* world.mergeAtOnce;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(onshape.calls.filter(isMerge).length, arrives ? 1 : 2);
+    }),
   );
 }
 
