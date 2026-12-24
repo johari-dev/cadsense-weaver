@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  featureListModule,
-  functionName,
-  type FeatureJson,
-  type FeatureListJson,
-} from "../src/replay/FeatureList.ts";
+import { functionName, type FeatureJson, type FeatureListJson } from "../src/replay/FeatureList.ts";
 import type { PartStudio, Rebuild, RebuildOptions } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import type { ModelContext } from "../src/runtime/ModelContext.ts";
@@ -168,13 +163,7 @@ const outcomes = ({ features }: Pick<Rebuild, "features">) =>
 let plainRuns = 0;
 /** The same features run once, without a studio. */
 function plainly(features: readonly FeatureJson[]): Pick<Rebuild, "geometry" | "features"> {
-  const scope = runtime.load(
-    "test/scope.fs",
-    'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
-  );
-  const list = featureListModule({ features }, (name) =>
-    runtime.loader.lookup(scope, name).some((found) => found.kind === "enum"),
-  );
+  const list = runtime.readFeatureList({ features });
   const module = runtime.load(`test/plain${plainRuns++}.fs`, list.source);
   const run = runtime.runFeatures(
     list.features.map(({ featureId }) => ({

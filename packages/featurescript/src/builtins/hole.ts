@@ -24,7 +24,15 @@ import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { cutEach } from "./cuts.ts";
-import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
+import {
+  idOf,
+  kernel,
+  magnitude,
+  normalized,
+  resolve,
+  resolveFirst,
+  vector,
+} from "./geometryArgs.ts";
 import { regenError, stdType } from "./std.ts";
 import { requireValid } from "./validity.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
@@ -568,7 +576,7 @@ export const HOLE_BUILTINS = {
       identityValues === undefined
         ? axes.map(() => null)
         : array(call, identityValues, "identities").map(
-            (query) => resolve(call, model, oc, query)[0]?.id ?? null,
+            (query) => resolveFirst(call, model, oc, query)?.id ?? null,
           );
     if (identities.length !== axes.length) return call.fail("opHole needs one identity per axis.");
     const solidBodies = (name: string) => {
@@ -584,7 +592,7 @@ export const HOLE_BUILTINS = {
     const subtract = untag(field("subtractFromTargets")) !== false;
     const keepTools = !subtract || untag(field("keepTools")) === true;
     const endBounds = field("endBoundEntity");
-    const endBound = endBounds === undefined ? undefined : resolve(call, model, oc, endBounds)[0];
+    const endBound = endBounds === undefined ? undefined : resolveFirst(call, model, oc, endBounds);
     const radius = Math.max(...profiles.map((profile) => profile.radius));
     if (!(radius > TOLERANCE)) return regenError(call, "HOLE_TOOL_CONSTRUCTION_FAILED");
 

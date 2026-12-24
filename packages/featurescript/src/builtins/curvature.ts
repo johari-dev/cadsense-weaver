@@ -6,7 +6,7 @@ import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, FsTagged, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { cross, dot, EdgeWalk, isReversed, minus, reversedInFace, scaled, unit } from "./edges.ts";
-import { kernel, magnitude, resolve, vector } from "./geometryArgs.ts";
+import { kernel, magnitude, resolveFirst, vector } from "./geometryArgs.ts";
 import { stdCoordSystem, stdTagged, stdType, stdValue, unitVector } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -22,9 +22,9 @@ const open = (call: BuiltinCall, ctx: FsValue, args: FsValue): Input => ({
   definition: map(call, args, "definition"),
 });
 function first(call: BuiltinCall, input: Input, field: string, type: Entity["type"]): Entity {
-  const entity = resolve(call, input.model, input.oc, input.definition.getField(field)).find(
-    (candidate) => candidate.type === type,
-  );
+  const entity = resolveFirst(call, input.model, input.oc, input.definition.getField(field), {
+    fits: (candidate) => candidate.type === type,
+  });
   return entity ?? call.fail(`${field} resolves to no ${type.toLowerCase()}.`);
 }
 
