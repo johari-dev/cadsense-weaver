@@ -11,6 +11,7 @@ import {
   type FsValue,
 } from "../runtime/Value.ts";
 import {
+  flatNormal,
   ordered,
   topology,
   topologyNamesOf,
@@ -262,8 +263,33 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   if (!(map instanceof FsMap)) return env.fail("Expected a Query.");
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
-    const found = evaluateQuery({ ...env, pick }, map.set("replayedPick", undefined));
+    const query = unlabelled(map);
+    const found = evaluateQuery({ ...env, pick }, query);
+    const as = untag(map.getField("replayedAs"));
+    if (as !== undefined) {
+      const each = untag(map.getField("replayedEach")) === true;
+      // A list in one pick has an order, but only helps where std reads several.
+      const fine = query.getField("savedPick") === true || (each && inOrder(env, query));
+      // There std goes through all of a plane's parts, and could move along two of its corners.
+      const things = wholes(env.state, found, !each);
+      if (!fine && !alike(env.oc, things, as)) return env.unsupported(tooMany(pick, things));
+    }
     env.picked?.(pick, found.length > 0);
+    return found;
+  }
+  const input = map.getField("replayedInput");
+  if (typeof input === "string") {
+    // Each pick speaks for itself first.
+    const found = evaluateQuery(
+      env,
+      map.set("replayedInput", undefined).set("replayedAs", undefined),
+    );
+    const picks = picksIn(map).filter(({ query }) => evaluateQuery(env, query).length);
+    const things = wholes(env.state, found);
+    if (picks.length > 1 && !alike(env.oc, things, untag(map.getField("replayedAs"))))
+      return env.unsupported(
+        `${nameOf(input)}: its ${picks.length} picks find ${counted(things)} where one is needed. Keep one pick.`,
+      );
     return found;
   }
   // Saved picks stop by themselves unless each thing they name is there.
@@ -310,18 +336,119 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   return found;
 }
 
-/** Whether the order in which a query finds things is one std promises, or it finds just one. */
-function inOrder(env: QueryEnv, query: FsValue | undefined): boolean {
+/** One of a feature's picks, somewhere in a query a builtin gets (see `QueryEnv.pick`). */
+export interface PickIn {
+  readonly label: string;
+  /** What its input does with it, if that takes one thing (see `SinglePick`). */
+  readonly as: FsValue;
+  readonly query: FsMap;
+}
+export function picksIn(query: FsValue | undefined): PickIn[] {
+  const value = query === undefined ? undefined : untag(query);
+  if (Array.isArray(value)) return (value as FsArray).flatMap(picksIn);
+  if (!(value instanceof FsMap)) return [];
+  const label = value.getField("replayedPick");
+  return typeof label === "string"
+    ? [{ label, as: untag(value.getField("replayedAs")), query: unlabelled(value) }]
+    : value.entries().flatMap(([, item]) => picksIn(item));
+}
+const unlabelled = (pick: FsMap) =>
+  ["replayedPick", "replayedAs", "replayedEach"].reduce(
+    (map, key) => map.set(key, undefined),
+    pick,
+  );
+
+/**
+ * `found` with a plane, point or mate connector taken as one thing, which `qCreatedBy` its feature
+ * finds as a body, and its face or point, and its edges. Without `planes`, only what has one corner.
+ */
+export function wholes(state: GeometryState, found: readonly Entity[], planes = true): Entity[] {
+  const simple = new Map<string, Entity>();
+  for (const { id, type, bodyType } of found) {
+    if (type !== "BODY" || (bodyType === "SHEET" && !(planes && isPlane(state, id)))) continue;
+    if (bodyType === "SOLID" || bodyType === "WIRE") continue;
+    const parts = found.filter((part) => part.body === id && part.type !== "BODY");
+    const main = parts.find(({ type: of }) => of === "FACE") ?? parts[0];
+    if (main) simple.set(id, main);
+  }
+  return found.filter((entity) => {
+    const main = simple.get(entity.body);
+    return main === undefined || main === entity;
+  });
+}
+const isPlane = (state: GeometryState, body: string) => {
+  const faces = [...state.entities.values()].filter((e) => e.body === body && e.type === "FACE");
+  return faces.length === 1 && faces[0]!.construction;
+};
+
+/**
+ * Whether several things come to the same for an input (see `SinglePick`): connectors in one place
+ * and points at one always do, and flat faces that face one way for a direction, or for a plane if
+ * they also lie in one.
+ */
+export function alike(oc: Oc, things: readonly Entity[], as: FsValue): boolean {
+  const near = (a: readonly number[], b: readonly number[]) =>
+    a.every((value, i) => Math.abs(value - b[i]!) < 1e-9);
+  const placed = ({ type, frame, bodyType, shape }: Entity) => {
+    if (frame) return { at: frame.origin, z: frame.zAxis, x: frame.xAxis };
+    if (type === "VERTEX" || (type === "BODY" && bodyType === "POINT")) {
+      const [vertex] = subShapes(oc, shape, "VERTEX");
+      const at = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex ?? shape));
+      return { at: [at.X(), at.Y(), at.Z()] };
+    }
+    const z = type === "FACE" && as !== "ONE" ? flatNormal(oc, shape) : null;
+    if (!z) return null;
+    const at = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true).Plane().Location();
+    return { at: [at.X(), at.Y(), at.Z()], z, flat: true };
+  };
+  if (things.length < 2) return true;
+  const [first, ...others] = things.map(placed);
+  return others.every((other) => {
+    if (!first || !other || !first.z !== !other.z || !first.flat !== !other.flat) return false;
+    if (first.z && !near(first.z, other.z!)) return false;
+    if (first.z && as === "DIRECTION") return true;
+    if (!first.flat) return near(first.at, other.at) && (!first.x || near(first.x, other.x!));
+    const apart = first.z!.reduce((sum, v, i) => sum + v * (first.at[i]! - other.at[i]!), 0);
+    return Math.abs(apart) < 1e-9;
+  });
+}
+
+/** The feature and input of a label like `Hole_1/locations`, for messages. */
+const nameOf = (input: string) => {
+  const at = input.indexOf("/");
+  return `Feature ${input.slice(0, at)}, input "${input.slice(at + 1)}"`;
+};
+function counted(things: readonly Entity[]): string {
+  const kinds = new Set(things.map(({ type }) => type.toLowerCase()));
+  const kind = kinds.size === 1 ? [...kinds][0]! : "thing";
+  const many: Readonly<Record<string, string>> = { body: "bodies", vertex: "vertices" };
+  return `${things.length} ${many[kind] ?? `${kind}s`}`;
+}
+/** What to say where a pick finds several things and the feature uses one. */
+export function tooMany(pick: string, things: readonly Entity[]): string {
+  const at = pick.lastIndexOf(" ");
+  return `${nameOf(pick.slice(0, at))}: pick ${pick.slice(at + 1)} finds ${counted(things)} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
+}
+
+/**
+ * Whether the order in which a query finds things is one std promises, or it finds just one. A pick
+ * Onshape saved names one thing: with `pieces`, one that's in several pieces here will do. That's
+ * for where any of them gives the same, like the axis of a round edge.
+ */
+export function inOrder(env: QueryEnv, query: FsValue | undefined, pieces = false): boolean {
   if (query === undefined) return false;
   if (evaluateQuery({ ...env, pick: undefined }, query).length < 2) return true;
   const map = untag(query) as FsMap;
+  if (map.getField("savedPick") === true) return pieces;
   switch (text(map.getField("queryType"))) {
     case "UNION":
-      return (untag(map.getField("subqueries")) as FsArray).every((part) => inOrder(env, part));
+      return (untag(map.getField("subqueries")) as FsArray).every((part) =>
+        inOrder(env, part, pieces),
+      );
     case "INTERSECTION":
-      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0]);
+      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0], pieces);
     case "SUBTRACTION":
-      return inOrder(env, map.getField("query1"));
+      return inOrder(env, map.getField("query1"), pieces);
     default:
       return false;
   }

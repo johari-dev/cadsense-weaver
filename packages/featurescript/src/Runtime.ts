@@ -7,7 +7,13 @@ import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
 import { PartStudio } from "./replay/PartStudio.ts";
-import { featureListModule, pickText } from "./replay/FeatureList.ts";
+import {
+  featureListModule,
+  pickText,
+  type FeatureListJson,
+  type SketchReferences,
+} from "./replay/FeatureList.ts";
+import { singlePicksOf, type SinglePick } from "./replay/SinglePicks.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -350,6 +356,30 @@ export class FeatureScriptRuntime {
     };
   }
 
+  /**
+   * The module that replays a feature list, and its features (see `featureListModule`). What std's
+   * dialogs say about an input holds here too: which take one pick (see `singlePicksOf`).
+   */
+  readFeatureList(list: FeatureListJson, references?: SketchReferences) {
+    const scope = this.load("studio/scope.fs", SCOPE);
+    return featureListModule(
+      list,
+      {
+        isEnum: (name) => this.loader.lookup(scope, name).some((found) => found.kind === "enum"),
+        singlePicks: (featureType) => {
+          let inputs = this.singlePicks.get(featureType);
+          if (!inputs) {
+            inputs = singlePicksOf(this.loader, scope, featureType);
+            this.singlePicks.set(featureType, inputs);
+          }
+          return inputs;
+        },
+      },
+      references,
+    );
+  }
+  private readonly singlePicks = new Map<string, ReadonlyMap<string, SinglePick>>();
+
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {
     const start = this.newContext(true);
@@ -359,12 +389,7 @@ export class FeatureScriptRuntime {
       load: (list, references) => {
         // The last rebuild's own, and nothing a caller loaded.
         this.loader.unload((path) => path.startsWith("studio/"));
-        const scope = this.load("studio/scope.fs", SCOPE);
-        const { source, features } = featureListModule(
-          list,
-          (name) => this.loader.lookup(scope, name).some((found) => found.kind === "enum"),
-          references,
-        );
+        const { source, features } = this.readFeatureList(list, references);
         return { module: this.load("studio/features.fs", source), features };
       },
       run: (context, step, index) => {

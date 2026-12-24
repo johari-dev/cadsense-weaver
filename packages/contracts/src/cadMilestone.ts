@@ -21,7 +21,7 @@ export const CadMilestone = Schema.Struct({
   savedAt: IsoDateTime,
   /** The draft it was. */
   draftRevision: NonNegativeInt,
-  /** The Part Studio it belongs to, and its name then. Null for a part that is not in Onshape yet. */
+  /** The Part Studio it belongs to, and its name then. Null for a part that was never merged. */
   source: Schema.NullOr(CadPartStudioRef),
   partStudio: Schema.NullOr(CadManifest.fields.name),
   featureCount: NonNegativeInt,

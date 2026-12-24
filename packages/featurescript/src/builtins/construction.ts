@@ -4,7 +4,7 @@ import type { Oc, Shape } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { untag, type FsValue } from "../runtime/Value.ts";
 import { array, map, number } from "./args.ts";
-import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
+import { idOf, kernel, magnitude, normalized, resolveFirst, vector } from "./geometryArgs.ts";
 import { regenError, stdCoordSystem } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -203,9 +203,9 @@ export const CONSTRUCTION_BUILTINS = {
   evMateConnector: ([ctx, args], call) => {
     const { model, oc } = kernel(call, ctx);
     const definition = map(call, args, "definition");
-    const connector = resolve(call, model, oc, definition.getField("mateConnector")).find(
-      (entity) => entity.frame !== undefined,
-    );
+    const connector = resolveFirst(call, model, oc, definition.getField("mateConnector"), {
+      fits: (entity) => entity.frame !== undefined,
+    });
     if (!connector?.frame) return call.fail("mateConnector resolves to no mate connector.");
     return stdCoordSystem(
       call,

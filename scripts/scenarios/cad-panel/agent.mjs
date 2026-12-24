@@ -127,11 +127,13 @@ const runTurn = async (threadId, turnId, prompt) => {
     const size = /set #(\w+) to ([\d.]+ mm)/i.exec(prompt);
     // "Build bracket.json as a new part": features that are in the project's folder, all in one edit.
     const part = /build (\S+\.json)( as a new part)?/i.exec(prompt);
+    // "Save the milestone Wider".
+    const milestone = /save the milestone (.+)/i.exec(prompt);
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
       const { revision, features } = await use("cad_read", { search: `#${name}` });
-      const featureId = /F\w+_\d/.exec(features.join("\n"))?.[0];
+      const featureId = /F\w+_\d|own-[\w-]+/.exec(features.join("\n"))?.[0];
       if (!featureId) throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
       await use("cad_edit", {
         revision,
@@ -164,6 +166,11 @@ const runTurn = async (threadId, turnId, prompt) => {
           ? `The bracket is built on this computer. ${rebuilt[0]}`
           : `The check found: ${JSON.stringify(problems)}`,
       );
+    } else if (milestone) {
+      const name = milestone[1].trim();
+      const { revision } = await use("cad_read", {});
+      await use("cad_milestone", { revision, name });
+      await say(`I saved the milestone ${name}.`);
     } else if (long) {
       const line = "The bracket carries the load through its base, so the thickness matters most. ";
       const words = Number(long[1]) * 40;
