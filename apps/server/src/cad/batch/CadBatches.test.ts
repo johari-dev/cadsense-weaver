@@ -3768,6 +3768,21 @@ const mergeAfterMainMoved = Effect.fn("mergeAfterMainMoved")(function* ({
   return { first: branchWorkspaceId!, left: onshape.branches().map(({ id }) => id) };
 });
 
+scenario("M4 someone changes a size on the branch right after the last write", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Vheight", "lengthValue", "35 mm"));
+    const other = setValue("Fillet", "radius", "9 mm");
+    const edit = Effect.sync(() =>
+      onshape.branches().forEach(({ id }) => onshape.edit(id, "fillet to 9 mm", other)),
+    );
+    onshape.interfere({ on: isUpdate, after: edit });
+    yield* world.apply;
+    assert.include(describeState((yield* world.settled).state), '"reason":"branch-changed"');
+    assert.strictEqual(onshape.branches().length, 1);
+  }),
+);
+
 scenario("M4 someone works in another tab of the branch right before its check", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -7302,21 +7317,24 @@ for (const { title, change, stored, changed } of realDifferences) {
   }
 }
 
-scenario(
-  "R1 the bar is in the wrong place after an agent's hole",
-  (world) =>
-    Effect.gen(function* () {
-      world.change(agentHole);
-      afterTheHole(world.onshape, (branch) => world.onshape.setRollback(branch, 1));
-      yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, {
-        _tag: "failed",
-        failure: { _tag: "stopped", reason: "unexpected-result" },
-      });
-    }),
-  partBefore,
-  everythingRebuilds,
-);
+for (const isNamed of [true, false]) {
+  scenario(
+    `R1 the bar is in the wrong place after an agent's hole${isNamed ? "" : ", and Onshape does not name versions"}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(agentHole);
+        if (!isNamed) world.onshape.keepVersionsQuiet();
+        afterTheHole(world.onshape, (branch) => world.onshape.setRollback(branch, 1));
+        yield* world.apply;
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: isNamed ? "branch-changed" : "unexpected-result" },
+        });
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
 
 scenario(
   "U1 M3 an agent's hole is merged and synced, and its sketch can be edited after main moved",
@@ -7932,6 +7950,8 @@ for (const isUnread of [false, true]) {
         world.change(agentHole);
         yield* applyAndMerge(world);
         world.change(changeFeature("#width", '"80 mm"', '"90 mm"'));
+        // Otherwise the version alone tells, and nothing is merged.
+        onshape.keepVersionsQuiet();
         onshape.interfere({
           on: isUpdate,
           after: Effect.sync(() => {
@@ -8231,6 +8251,8 @@ for (const isNew of [true, false]) {
       Effect.gen(function* () {
         const { onshape } = world;
         yield* prepare(world);
+        // Otherwise the version alone tells, and nobody knows that nothing is different.
+        onshape.keepVersionsQuiet();
         const save = Effect.sync(() =>
           onshape.branches().forEach(({ id }) => onshape.edit(id, "saves it again", saveAgain)),
         );
