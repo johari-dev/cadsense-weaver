@@ -578,9 +578,11 @@ robotTest("R4.10 a load that is cut off while it draws draws in the end what is 
     yield* held.reached;
     // Its shape is here, and the drawing has only begun.
     const folder = world.fileOf("").replace(/\/[^/]*$/, "");
-    const isDrawing = world.fs
-      .readDirectory(folder, { recursive: true })
-      .pipe(Effect.map((names) => names.some((name) => name.endsWith("robot.json"))));
+    const isDrawing = world.fs.readDirectory(folder, { recursive: true }).pipe(
+      Effect.map((names) => names.some((name) => name.endsWith("robot.json"))),
+      // Not even the folder is there at first.
+      Effect.orElseSucceed(() => false),
+    );
     yield* isDrawing.pipe(
       Effect.repeat({
         until: (isIt) => isIt,
