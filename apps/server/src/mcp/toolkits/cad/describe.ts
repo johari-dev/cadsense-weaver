@@ -73,13 +73,13 @@ const editsBetween = (before: OnshapeFeature, after: OnshapeFeature) => {
   return edits.length === 0 ? "picks or geometry changed" : firstFew(edits, MAX_CHANGES);
 };
 
-/** Who else a table's sizes are for. The user has to hear of it before they send. */
+/** Where else a table's sizes can be used. The user has to hear of it before they send. */
 const usersOf = ({ usedBy }: CadVariableStudio) =>
   usedBy === undefined
     ? "other Part Studios may use it too"
     : usedBy.length === 0
       ? "no other Part Studio uses it"
-      : `also used by ${firstFew(usedBy, MAX_CHANGES)}`;
+      : `also available in ${firstFew(usedBy, MAX_CHANGES)}`;
 
 /** The draft against Onshape's last synced list, one line for each value and each feature. */
 export const changeLines = ({

@@ -7546,6 +7546,7 @@ const [SIDE, COVER, OUTER] = ["1", "2", "3"].map((digit) => digit.repeat(24)) as
   string,
 ];
 const isRead = (tab: string) => (call: OnshapeCall) => call.path.includes(`/e/${tab}/`);
+const isListOf = (tab: string) => (call: OnshapeCall) => isListRead(call) && isRead(tab)(call);
 const widthIn = (tables: Record<string, ReadonlyArray<FakeRow>>) =>
   tables[SIZES]?.find(({ name }) => name === "width")?.expression;
 
@@ -7583,6 +7584,84 @@ tableScenario(
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
     }),
+);
+
+const ofKind = (kind: string) => ({ btType: `BTMParameter${kind}`, parameterId: "input" });
+const plainInputs = [
+  { ...ofKind("Quantity-147"), expression: "5 mm" },
+  { ...ofKind("Enum-145"), namespace: "", value: "BLIND" },
+  { ...ofKind("QueryList-148"), queries: [] },
+  { ...ofKind("String-149"), value: "width" },
+  { ...ofKind("LookupTablePath-1419"), value: { standard: "ISO" } },
+  { ...ofKind("FeatureList-1749"), featureIds: ["Other"] },
+  { ...ofKind("Array-2025"), items: [{ parameters: [ofKind("Boolean-144")] }] },
+];
+const saying = (expression: string) => ({ parameters: [{ parameterId: "depth", expression }] });
+for (const [title, feature, isNamed] of [
+  ["U1 uses none of its sizes", saying("5 mm"), false],
+  ["U4 uses a longer name", saying("#width2 + #my_width"), false],
+  ["U2 uses a size of the table around it", saying("2 * #outer"), true],
+  ["U2 has a custom feature", { ...saying("5 mm"), namespace: "d1::v2::e3::m4" }, true],
+  ["U2 has a plain input of every other kind", { parameters: plainInputs }, false],
+  [
+    "U2 takes a sketch from another tab",
+    { parameters: [ofKind("ReferencePartStudio-3302")] },
+    true,
+  ],
+  ["U2 has an input that is configured", { parameters: [ofKind("Configured-2222")] }, true],
+  ["U2 takes a part from another tab", { ...saying("5 mm"), featureType: "importDerived" }, true],
+] as const)
+  tableScenario(`${title}: a Part Studio is ${isNamed ? "" : "not "}said to change`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const outer = { name: "outer", type: "LENGTH", expression: "7 mm", description: "" };
+      onshape.editTable(onshape.main().id, OUTER, () => [outer]);
+      onshape.putInside(OUTER, SIZES);
+      // U3: all its features are listed, wherever the bar stands.
+      const isRolledBack = true;
+      onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [OUTER], feature, isRolledBack });
+      onshape.addStudio({ tab: COVER, name: "Cover", uses: [SIZES] });
+      world.changeVariable();
+      onshape.interfere({ on: isListOf(COVER), fail: limited });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "failed");
+      yield* world.restart;
+      yield* world.apply;
+      const side = isNamed ? ["Side plate"] : [];
+      const alsoChanges = { partStudios: [...side, "Cover"], notChecked: side };
+      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      assert.deepEqual((yield* world.settled).state, ready);
+      // U5
+      assert.lengthOf(onshape.calls.filter(isListOf(SIDE)), 1);
+      assert.lengthOf(onshape.calls.filter(isListOf(COVER)), 2);
+    }),
+  );
+
+tableScenario("U1 nobody is named when no other Part Studio uses the table", (world) =>
+  Effect.gen(function* () {
+    const feature = saying("5 mm");
+    world.onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES], feature });
+    world.changeVariable();
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+  }),
+);
+
+tableScenario("U2 a table whose sizes Onshape does not list counts as used", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES], feature: saying("5 mm") });
+    const unlisted = { variableStudioReference: { referenceElementId: SIZES } };
+    onshape.interfere({
+      on: (call) => isTableRead(call) && isRead(SIDE)(call),
+      answer: { status: 200, body: [unlisted, { variableStudioReference: null }] },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    const alsoChanges = { partStudios: ["Side plate"], notChecked: [] };
+    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], alsoChanges });
+  }),
 );
 
 tableScenario(
@@ -7629,7 +7708,6 @@ tableScenario("O3 what was broken there before does not stop the merge", (world)
   }),
 );
 
-const isListOf = (tab: string) => (call: OnshapeCall) => isListRead(call) && isRead(tab)(call);
 const breaksSide = {
   tab: SIDE,
   name: "Side plate",
