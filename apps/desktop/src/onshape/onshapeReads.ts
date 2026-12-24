@@ -31,8 +31,10 @@ const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
     `/documents/d/${ID}/m/${ID}/elements`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
     `/assemblies/d/${ID}/w/${ID}/e/${ID}`,
-    `/parts/d/${ID}/m/${ID}/e/${ID}`,
-    `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|gltf|tessellatededges|featurescriptrepresentation)`,
+    `/parts/d/${ID}/[vm]/${ID}/e/${ID}`,
+    `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|featurescriptrepresentation)`,
+    // At a version for a part that an assembly takes from another document.
+    `/partstudios/d/${ID}/[vm]/${ID}/e/${ID}/(?:gltf|tessellatededges)`,
   ),
   // Evaluates a script against the model and cannot change it.
   POST: paths(`/partstudios/d/${ID}/[wvm]/${ID}/e/${ID}/featurescript`),

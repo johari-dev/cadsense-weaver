@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { readBytes, readGeometry } from "../readGeometry.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
 export type PartStudio = Omit<CadPartStudioRef, "microversionId">;
@@ -75,19 +76,6 @@ const decodeMicroversion = Schema.decodeUnknownEffect(Microversion);
 const decodeElements = Schema.decodeUnknownEffect(Elements);
 const decodeVariableTables = Schema.decodeUnknownEffect(VariableTables);
 const decodeFeatureList = Schema.decodeUnknownEffect(FeatureList);
-
-const PartColor = Schema.Struct({
-  partId: Schema.String,
-  appearance: Schema.Struct({
-    color: Schema.Struct({ red: Schema.Int, green: Schema.Int, blue: Schema.Int }),
-    opacity: Schema.Int,
-  }),
-});
-const PartBody = Schema.Struct({ partId: Schema.String, bodyType: Schema.String });
-const decodeParts = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
-const decodePartColor = Schema.decodeUnknownOption(PartColor);
-const decodePartBody = Schema.decodeUnknownOption(PartBody);
-const isColor = Schema.is(CadColor);
 
 /** The script's map of feature id to face ids, in Onshape's encoding of FeatureScript values. */
 const FaceMakers = Schema.Struct({
@@ -254,92 +242,15 @@ export const make = (
   });
 
   /**
-   * Null when Onshape has nothing to draw: it refuses the request or its answer is empty. The link is
-   * not to blame, because the features are read first. Other refusals, such as a timeout, say nothing
-   * about the model.
-   */
-  const bytes = Effect.fnUntraced(function* (path: string, accept: Accept, query?: Query) {
-    const response = yield* bridge.call(getCall(path, query, accept));
-    const { status } = response;
-    if (status === 400 || status === 404 || response.bytes?.length === 0) return null;
-    if (response.bytes !== undefined) return response.bytes;
-    return yield* new OnshapeUnavailableError({ maybeSent: true });
-  });
-
-  /** Faces and edges always share a level of detail. Otherwise the edges drift off the faces. */
-  const shapesAt = (microversionId: OnshapeMicroversionId, detail: "FINE" | "MEDIUM") =>
-    Effect.all(
-      {
-        facesGlb: bytes(`${pinned(microversionId)}/gltf`, "model/gltf-binary", {
-          precomputedLevelOfDetail: detail,
-          outputSeparateFaceNodes: "true",
-          outputFaceAppearances: "true",
-        }),
-        edgesJson: bytes(`${pinned(microversionId)}/tessellatededges`, "application/json", {
-          precomputedLevelOfDetail: detail,
-        }),
-      },
-      { concurrency: 2 },
-    );
-
-  /**
-   * What the parts list adds to the shapes. Worth having, not worth failing for: a part without a color
-   * is drawn gray, and one that is not known to be a solid is cut open without an inside.
-   */
-  const partDetails = (microversionId: OnshapeMicroversionId) =>
-    get(`/parts/d/${studio.documentId}/m/${microversionId}/e/${studio.elementId}`).pipe(
-      Effect.flatMap(({ body }) => decodeParts(body)),
-      Effect.map((parts) => ({
-        partColors: new Map(
-          parts.flatMap((part) => {
-            const decoded = decodePartColor(part);
-            if (Option.isNone(decoded)) return [];
-            const { partId, appearance } = decoded.value;
-            const { red, green, blue } = appearance.color;
-            const rgba = [red, green, blue, appearance.opacity];
-            return isColor(rgba) ? [[partId, rgba] as const] : [];
-          }),
-        ),
-        solidParts: new Map(
-          parts.flatMap((part) =>
-            Option.toArray(decodePartBody(part)).map(
-              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
-            ),
-          ),
-        ),
-      })),
-      Effect.catch((cause) =>
-        Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
-          Effect.as({
-            partColors: new Map<string, CadColor>(),
-            solidParts: new Map<string, boolean>(),
-          }),
-        ),
-      ),
-    );
-
-  /**
    * What `CadModels.save` draws, or null when Onshape has nothing to draw. Also works for a branch:
    * pass the branch's own microversion.
    */
-  const geometry = Effect.fn("PartStudioReads.geometry")(function* (
-    microversionId: OnshapeMicroversionId,
-  ) {
-    const shapes = yield* shapesAt(microversionId, "FINE").pipe(
-      Effect.catchTags({ OnshapeTooLargeError: () => shapesAt(microversionId, "MEDIUM") }),
-    );
-    const { facesGlb, edgesJson } = shapes;
-    if (facesGlb === null) {
-      yield* Effect.logWarning("Onshape gave no model for a Part Studio.");
-      return null;
-    }
-    return {
-      facesGlb,
-      // Only the faces can say that there are no parts. With parts, missing edges are an error.
-      edgesJson: edgesJson ?? new Uint8Array(),
-      ...(yield* partDetails(microversionId)),
-    };
-  });
+  const geometry = (microversionId: OnshapeMicroversionId) =>
+    readGeometry({
+      bridge,
+      accountId,
+      source: { ...studio, microversionId, versionId: null, configuration: "default" },
+    });
 
   /**
    * Which features made each face, earliest first, or null when Onshape will not say. It allows few
@@ -380,7 +291,14 @@ export const make = (
    * feature list leaves out. Null when Onshape does not give it.
    */
   const sketchText = (microversionId: OnshapeMicroversionId) =>
-    bytes(`${pinned(microversionId)}/featurescriptrepresentation`, "application/json");
+    readBytes(
+      bridge,
+      getCall(
+        `${pinned(microversionId)}/featurescriptrepresentation`,
+        undefined,
+        "application/json",
+      ),
+    );
 
   return { microversion, variables, features, names, geometry, faceMakers, sketchText };
 };
