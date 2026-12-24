@@ -258,6 +258,7 @@ const sharedDocument = () => {
   fake.addStudio({
     ...SIDE_PLATE,
     uses: [SIZES.tab],
+    feature: { parameters: [{ parameterId: "depth", expression: `#${PLATE_WIDTH}` }] },
     status: (tables) => (sharedSize(tables, PLATE_WIDTH) > SIDE_PLATE.widest ? "ERROR" : "OK"),
   });
   fake.addAssembly({ name: "Gearbox", copies: [] });

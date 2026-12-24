@@ -312,11 +312,11 @@ const usersText = (gt: ReturnType<typeof useGT>, { usedBy }: CadVariableStudio) 
   if (first === undefined) return null;
   const rest = usedBy.length - NAMED_USERS;
   if (rest > 0)
-    return gt`Also used by ${{ names: [first, ...others].join(", ") }} and ${{ count: rest }} more`;
+    return gt`Also available in ${{ names: [first, ...others].join(", ") }} and ${{ count: rest }} more`;
   const last = others.pop();
   return last === undefined
-    ? gt`Also used by ${{ name: first }}`
-    : gt`Also used by ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
+    ? gt`Also available in ${{ name: first }}`
+    : gt`Also available in ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
 };
 
 const isOfOtherDocument = ({ variableStudioReference: studio }: OnshapeVariableTable) =>
