@@ -1919,12 +1919,15 @@ const make = Effect.gen(function* () {
     const settled = yield* Effect.gen(function* () {
       if ((yield* job.onshape.microversion(job.mainId)) === batch.checkedAgainst) return null;
       return yield* settleMerge(job);
-      // Without an answer nobody knows whether it has landed, whatever kept us from asking.
     }).pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Could not look for a lost CAD merge", { cause }),
+      Effect.catch(
+        Effect.fnUntraced(function* (cause) {
+          yield* Effect.logWarning("Could not look for a lost CAD merge", { cause });
+          // Nobody knows whether it has landed. Nothing was sent, so there is nothing new to wait for.
+          yield* job.setState({ _tag: "interrupted", during: "merging" });
+          return { mayRefresh: false };
+        }),
       ),
-      Effect.mapError(() => new OnshapeUnavailableError({ maybeSent: true })),
     );
     if (settled !== null) return settled.mayRefresh;
     const branchNow = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
