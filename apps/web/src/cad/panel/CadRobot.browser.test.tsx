@@ -1308,7 +1308,7 @@ it("does not go on with a send whose parts have changed, nor merge without a wor
 it("does not call parts unsent while nobody knows if their merge arrived", async () => {
   const world = sendable(BRACES);
   const lost = { _tag: "interrupted", during: "merging" } as CadBatchState;
-  const batch = { ...sentBatch(world, null, lost), mayBeInMain: true };
+  const batch = { ...sentBatch(world, null, lost), mayBeInMain: true as const };
   await using app = await openRobot({ ...world, batch });
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
@@ -1316,7 +1316,7 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
   // The same assembly in another workspace is another robot.
   const { on } = world.placing;
-  const workspaceId = OnshapeWorkspaceId.make(id("9"));
+  const workspaceId = OnshapeWorkspaceId.make(id("5"));
   const placed = { ...batch.plan.placed!, on: { ...on, workspaceId } };
   await act(() => app.cad.set({ batch: { ...batch, plan: { ...batch.plan, placed } } }));
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
@@ -1351,6 +1351,8 @@ it("N13 says why new parts cannot be sent, and beside the part that it sends onl
   await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
   await expect.element(page.getByText(/is not in the robot's document/)).toBeVisible();
   await expect.element(button("Apply")).not.toBeInTheDocument();
+  await act(() => app.cad.set({ draft: sendable(BRACES).draft }));
+  await expect.element(button("Apply")).toBeVisible();
   await button(/^Back to /).click();
   await expect.element(page.getByText(/^This sends the part only\./)).toBeVisible();
   expect(sent(app, "apply")).toEqual([]);

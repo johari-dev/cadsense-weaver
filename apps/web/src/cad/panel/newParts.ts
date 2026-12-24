@@ -53,15 +53,12 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
       null,
     );
   const placing = newest(query.data, answered);
-  /** The list that the last edit left, and whether the edit is in it. */
-  const last = useRef(
-    Promise.resolve<{ readonly list: CadPlacing | null; readonly isDone: boolean }>({
-      list: null,
-      isDone: true,
-    }),
-  );
+  /** The list that the last edit left. */
+  const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
   /** How many edits still wait for their answers. */
   const open = useRef(0);
+  /** How many were refused or got no answer, so that what the user saw is not what there is. */
+  const refused = useRef(0);
 
   /** One after the other, each on what the one before it left or what the user has seen since. */
   const run = (
@@ -72,21 +69,22 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   ) => {
     open.current += 1;
     last.current = last.current.then(async (left) => {
-      const seen = newest(placing, left.list);
+      const seen = newest(placing, left);
       const result = seen && (await call(seen));
       open.current -= 1;
-      if (result === null) return { list: seen, isDone: true };
+      if (result === null) return seen;
       if (result._tag === "Success") {
         setAnswered(result.value);
         setFailure(null);
-        return { list: result.value, isDone: true };
+        return result.value;
       }
       // Without an answer the list says what became of it.
       const isUnknown = result._tag === "Failure" && isAtomCommandOutcomeUnknown(result);
       setFailure(
         isUnknown ? null : result._tag === "Failure" ? squashAtomCommandFailure(result) : result,
       );
-      return { list: seen, isDone: false };
+      refused.current += 1;
+      return seen;
     });
     return last.current;
   };
@@ -102,14 +100,12 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     failure,
     /** The list could not be read. What is known of it stays, and may be old. */
     broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
-    /**
-     * The list as the user sees it, once the server has every edit of theirs. Null when it refused the last
-     * one, which is not on screen any more by then.
-     */
-    asOnScreen: async () => {
-      if (open.current === 0) return placing;
-      const { list, isDone } = await last.current;
-      return isDone ? list : null;
+    /** Names the list as it is on screen, for `asOnScreen`. */
+    look: () => refused.current,
+    /** The list as the user saw it at `look`, with every edit of theirs. Null if one was refused since. */
+    asOnScreen: async (seen: number) => {
+      const list = open.current === 0 ? placing : await last.current;
+      return refused.current === seen ? list : null;
     },
     /** Takes back what is still there by then. */
     takeBack: (these: ReadonlyArray<CadPlacedPart>) =>

@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -45,7 +45,7 @@ export function RobotSend(props: {
   readonly copy: OpenCopy;
   readonly syncing: boolean;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
-  readonly newParts: Pick<NewParts, "placing" | "asOnScreen">;
+  readonly newParts: Pick<NewParts, "placing" | "look" | "asOnScreen">;
 }) {
   const { threadRef, assembly, copy, batchQuery, newParts } = props;
   const { placing } = newParts;
@@ -70,6 +70,8 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
+  /** What was on screen when the user pressed Apply, which can save a number that was still being typed. */
+  const pressed = useRef<number | null>(null);
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
   const draft = draftQuery.data;
   const batch = shownBatch(latest, draft, dismissed);
@@ -149,9 +151,10 @@ export function RobotSend(props: {
   const count = placing.parts.length;
   const send = async () => {
     if (draft === null) return;
-    // A number that was still being typed is on its way when the user clicks here.
+    const seen = pressed.current ?? newParts.look();
+    pressed.current = null;
     setSaving(true);
-    const now = await newParts.asOnScreen();
+    const now = await newParts.asOnScreen(seen);
     setSaving(false);
     if (now !== null && now.parts.length > 0) await actions.apply(draft.revision, now);
   };
@@ -191,6 +194,9 @@ export function RobotSend(props: {
             broken !== undefined ||
             copy.workingFilesProblem !== null
           }
+          onPointerDown={() => {
+            pressed.current = newParts.look();
+          }}
           onClick={() => void send()}
         >
           <T>Apply</T>
