@@ -594,6 +594,16 @@ robotTest(
     }),
 );
 
+/** Ends once a robot is being put together. */
+const drawingBegins = ({ fs, fileOf }: World) =>
+  fs.readDirectory(fileOf("").replace(/\/[^/]*$/, ""), { recursive: true }).pipe(
+    Effect.map((names) => names.some((name) => name.endsWith("robot.json"))),
+    // Not even the folder is there at first.
+    Effect.orElseSucceed(() => false),
+    Effect.repeat({ until: (isIt) => isIt, schedule: Schedule.spaced("5 millis") }),
+    TestClock.withLive,
+  );
+
 robotTest("R4.10 a load that is cut off while it draws draws in the end what is there", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -605,19 +615,7 @@ robotTest("R4.10 a load that is cut off while it draws draws in the end what is 
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* held.reached;
     // Its shape is here, and the drawing has only begun.
-    const folder = world.fileOf("").replace(/\/[^/]*$/, "");
-    const isDrawing = world.fs.readDirectory(folder, { recursive: true }).pipe(
-      Effect.map((names) => names.some((name) => name.endsWith("robot.json"))),
-      // Not even the folder is there at first.
-      Effect.orElseSucceed(() => false),
-    );
-    yield* isDrawing.pipe(
-      Effect.repeat({
-        until: (isIt) => isIt,
-        schedule: Schedule.spaced("5 millis"),
-      }),
-      TestClock.withLive,
-    );
+    yield* drawingBegins(world);
     yield* held.release;
     const status = yield* settled(assemblies);
     assert.deepInclude(status, { shapes: ["ready", "waiting"], stoppedBy: limited });
@@ -797,8 +795,9 @@ robotTest(
       onshape.now = id("7");
       onshape.lengths[PLATE] = 0.5;
       const before = (yield* assemblies.readModel({ threadId })).modelId;
-      const held = yield* holdCleanup;
       yield* assemblies.sync({ threadId });
+      yield* drawingBegins(world);
+      const held = yield* holdCleanup;
       const recorded = assemblies
         .readModel({ threadId })
         .pipe(Effect.map(({ modelId }) => modelId !== before));
@@ -814,9 +813,8 @@ robotTest(
       onshape.now = id("8");
       onshape.fails = (path) =>
         path.includes("/partstudios/") ? new OnshapeBlockedError({ reason: "limited" }) : null;
-      const next = yield* assemblies.sync({ threadId }).pipe(Effect.forkChild);
+      yield* assemblies.sync({ threadId });
       yield* held.release;
-      yield* Fiber.join(next);
       const { robot: shown } = yield* settled(assemblies);
       assert.strictEqual(shown?.modelId, (yield* assemblies.readModel({ threadId })).modelId);
     }),
