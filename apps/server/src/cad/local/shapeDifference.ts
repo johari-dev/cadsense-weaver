@@ -4,7 +4,7 @@ import type { CadModelHeader } from "@t3tools/contracts";
 const LENGTH_METERS = 1e-4;
 /** and on a large face by this share of its size, because Onshape's coarser meshes do. */
 const LENGTH_SHARE = 0.002;
-/** Flat sides cut the corners of a round face. What its round edges cut off comes on top. */
+/** Flat sides cut the corners of a round face. What its round edges cut off is known, see `Whole`. */
 const AREA_SHARE = 0.02;
 /** 0.01 square millimeters. A smaller face may get no triangles, and then has no place. */
 const AREA_SQUARE_METERS = 1e-8;
@@ -26,6 +26,11 @@ const OUR_HEIGHT_METERS = 1e-4;
 const LEAF_SIZE = 8;
 
 type Vector = readonly [number, number, number];
+/** A face with what lies between its round edges and the chords of those, or without it in a hole. */
+interface Whole {
+  readonly area: number;
+  readonly middle: Vector;
+}
 interface Face {
   /** Zero for a face too small for its mesh to have a triangle. */
   readonly area: number;
@@ -34,8 +39,7 @@ interface Face {
   readonly size: number;
   /** How far its flat triangles are at most from the round face they stand for. */
   readonly height: number;
-  /** The area between its round edges and the chords they are drawn with, at most. */
-  readonly cutOff: number;
+  readonly whole: Whole;
 }
 /** What a mesh knows of the true surface of a part, where it stands in the Part Studio. */
 interface Drawn {
@@ -82,6 +86,15 @@ interface Chord {
   /** Of each of Onshape's faces beside it, the normals at its two ends. Those are exact. */
   readonly normals: ReadonlyArray<readonly [Vector, Vector]>;
 }
+/** One of Onshape's chords and what is known of the faces that have it as a side. */
+interface Border extends Chord {
+  readonly beside: Array<{
+    readonly face: number;
+    readonly normals: readonly [Vector, Vector];
+    /** Which way the face lies: the cross product of the chord and the normal, times this, points out of it. */
+    readonly out: number;
+  }>;
+}
 /** The same for both lists of points, though each was rounded on its own. */
 const keyOf = (from: Vector, to: Vector) =>
   [...from, ...to].map((value) => Math.round(value * 1e6 + 0.3)).join();
@@ -91,11 +104,68 @@ const keyOf = (from: Vector, to: Vector) =>
  */
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
+/**
+ * How high an edge is over its chord along the normal of a face beside it, by either end. Both are the
+ * same for an arc. Where a face comes to a point, as a cone does, its normal there says nothing.
+ */
+const heightsBy = (along: Vector, [atFrom, atTo]: readonly [Vector, Vector]) =>
+  [-dot(atFrom, along) / 4, dot(atTo, along) / 4] as const;
+/** How far the arc over a chord goes from it, by the normals of the two faces beside it, if those tell. */
+const arcOver = ({ from, to, beside }: Border): Vector | null => {
+  const [one, other] = beside;
+  if (one === undefined || other === undefined || beside.length > 2) return null;
+  const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  const [a, b] = [middleOf(one.normals), middleOf(other.normals)];
+  const [highA, highB] = [one, other].map(({ normals }) => {
+    const [first, second] = heightsBy(along, normals);
+    const mean = (first + second) / 2;
+    return Math.abs(first - second) <= Math.abs(mean) ? mean : 0;
+  }) as [number, number];
+  const both = dot(a, b);
+  const apart = dot(a, a) * dot(b, b) - both * both;
+  // Faces that pass into each other say the same, and nothing about the direction between them.
+  if (apart < 0.05) return null;
+  const [byA, byB] = [
+    (highA * dot(b, b) - highB * both) / apart,
+    (highB * dot(a, a) - highA * both) / apart,
+  ];
+  const over: Vector = [byA * a[0] + byB * b[0], byA * a[1] + byB * b[1], byA * a[2] + byB * b[2]];
+  return Math.hypot(...over) <= MAX_ARC_SHARE * Math.hypot(...along) ? over : null;
+};
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
   const one: Vector = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
   const other: Vector = [after[0] - at[0], after[1] - at[1], after[2] - at[2]];
   return Math.atan2(Math.hypot(...cross(one, other)), dot(one, other));
+};
+
+/** These faces with what they are as a whole. */
+const withWhole = (faces: ReadonlyArray<Face>, borders: ReadonlyArray<Border>) => {
+  const added = faces.map(() => ({ area: 0, sum: [0, 0, 0] as [number, number, number] }));
+  for (const border of borders) {
+    const over = arcOver(border);
+    if (over === null) continue;
+    const { from, to } = border;
+    const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    const middle = middleOf([from, to]);
+    for (const { face, normals, out } of border.beside) {
+      // An edge that only bends across a face, as on the wall of a cylinder, takes nothing from it.
+      const area = (2 / 3) * out * dot(over, cross(along, middleOf(normals)));
+      const here = added[face]!;
+      here.area += area;
+      for (const axis of [0, 1, 2] as const)
+        here.sum[axis] += area * (middle[axis] + 0.4 * over[axis]);
+    }
+  }
+  return faces.map((face, index): Face => {
+    const { area: more, sum } = added[index]!;
+    const area = face.area + more;
+    if (face.area === 0 || area <= 0) return face;
+    const middle = ([0, 1, 2] as const).map(
+      (axis) => (face.area * face.middle[axis] + sum[axis]) / area,
+    ) as unknown as Vector;
+    return { ...face, whole: { area, middle } };
+  });
 };
 
 /** Every face of every part where it stands in the Part Studio, from the bytes of our file or Onshape's. */
@@ -126,7 +196,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
   const edgePoints = new Float32Array(buffer, lines.byteOffset, lines.length);
   const lineEnds = new Uint32Array(buffer, edgeEnds.byteOffset, edgeEnds.length);
   const chordsOf = meshes.map((mesh) => {
-    const chords: Array<Chord & { normals: Array<readonly [Vector, Vector]>; cutOff: number }> = [];
+    const chords: Array<Border> = [];
     for (let edge = 0; edge < mesh.edges.count; edge += 1) {
       const first = edge === 0 ? 0 : lineEnds[mesh.edges.start + edge - 1]!;
       const line: Array<Vector> = [];
@@ -142,12 +212,8 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       for (const [at, to] of line.slice(1).entries()) {
         const from = line[at]!;
         const turn = Math.max(turns[at]!, turns[at + 1]!);
-        const isAlone = line.length === 2;
-        const share = isAlone ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
-        const maxHeight = share * distance(from, to);
-        // One that is alone is mostly a straight edge.
-        const cutOff = isAlone ? 0 : (2 / 3) * maxHeight * distance(from, to);
-        chords.push({ from, to, maxHeight, normals: [], cutOff });
+        const share = line.length === 2 ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
+        chords.push({ from, to, maxHeight: share * distance(from, to), normals: [], beside: [] });
       }
     }
     return chords;
@@ -156,12 +222,11 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
     const chordsAt = isOurs
       ? new Map<string, never>()
       : Map.groupBy(chordsOf[index]!, ({ from, to }) => keyOf(from, to));
-    return Array.from({ length: mesh.faces.count }, (_, face): Face => {
+    const drawn = Array.from({ length: mesh.faces.count }, (_, face): Face => {
       const at = (corner: number, axis: 0 | 1 | 2) =>
         points[mesh.positions.start + corners[mesh.indices.start + corner]! * 3 + axis]!;
       let area = 0;
       let height = 0;
-      let cutOff = 0;
       const sum: [number, number, number] = [0, 0, 0];
       const min: [number, number, number] = [Infinity, Infinity, Infinity];
       const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -179,6 +244,8 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
           three.map((vertex) => vectorAt(points, mesh.positions.start + vertex * 3)),
           three.map((vertex) => normalAt(mesh.positions.start / 3 + vertex)),
         ];
+        const facing = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx] as const;
+        const winding = Math.sign(dot(facing, normalsHere[0]!));
         for (const [one, other] of SIDES) {
           const over = heightOver(
             places[one]!,
@@ -194,8 +261,11 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
                 [other, one],
               ] as const))
             for (const chord of chordsAt.get(keyOf(places[from]!, places[to]!)) ?? []) {
-              chord.normals.push([normalsHere[from]!, normalsHere[to]!]);
-              cutOff += chord.cutOff;
+              chord.beside.push({
+                face,
+                normals: [normalsHere[from]!, normalsHere[to]!],
+                out: (one === from ? 1 : -1) * winding,
+              });
             }
         }
         for (const axis of [0, 1, 2] as const) {
@@ -210,11 +280,12 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       return {
         area,
         middle: middle as unknown as Vector,
+        whole: { area, middle: middle as unknown as Vector },
         size,
         height: isOurs ? OUR_HEIGHT_METERS : height,
-        cutOff,
       };
     });
+    return isOurs ? drawn : withWhole(drawn, chordsOf[index]!);
   });
   const drawPart = ({ mesh, transform: t }: CadModelHeader["parts"][number]) => {
     const own = meshes[mesh]!;
@@ -228,11 +299,11 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       const [x, y, z] = place(normal);
       return [x - origin[0], y - origin[1], z - origin[2]] as const;
     };
-    const chords = chordsOf[mesh]!.map(({ from, to, maxHeight, normals: beside }): Chord => ({
+    const chords = chordsOf[mesh]!.map(({ from, to, maxHeight, beside }): Chord => ({
       from: place(from),
       to: place(to),
       maxHeight,
-      normals: beside.map(([one, other]) => [turned(one), turned(other)]),
+      normals: beside.map(({ normals: [one, other] }) => [turned(one), turned(other)]),
     }));
 
     const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
@@ -264,17 +335,22 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
 
     return { surface, chords };
   };
-  return parts.map(({ isSolid, ...part }) => ({
-    isSolid,
-    drawn: once(() => drawPart(part)),
-    faces: facesOf[part.mesh]!.map(({ middle: [x, y, z], ...face }) => ({
-      ...face,
-      middle: ([0, 1, 2] as const).map((row) => {
-        const t = part.transform;
-        return t[row]! * x + t[4 + row]! * y + t[8 + row]! * z + t[12 + row]!;
-      }) as unknown as Vector,
-    })),
-  }));
+  return parts.map(({ isSolid, ...part }) => {
+    const t = part.transform;
+    const place = ([x, y, z]: Vector) =>
+      ([0, 1, 2] as const).map(
+        (row) => t[row]! * x + t[4 + row]! * y + t[8 + row]! * z + t[12 + row]!,
+      ) as unknown as Vector;
+    return {
+      isSolid,
+      drawn: once(() => drawPart(part)),
+      faces: facesOf[part.mesh]!.map(({ middle, whole, ...face }) => ({
+        ...face,
+        middle: place(middle),
+        whole: { area: whole.area, middle: place(whole.middle) },
+      })),
+    };
+  });
 };
 
 /**
@@ -301,19 +377,21 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
   return (one: A) => place(one, new Set());
 };
 
+const areaOf = ({ area }: Whole) => area;
 /** Whether two faces are as large and in the same place, as far as their meshes can tell. */
 const isSameFace = (ours: Face, theirs: Face) => {
   // One mesh can have a triangle for a sliver where the other has none.
   const [tiny, sliver] = [AREA_SQUARE_METERS, 10 * AREA_SQUARE_METERS];
   if (theirs.area <= tiny) return ours.area <= sliver;
   if (ours.area === 0) return theirs.area <= sliver;
-  const off = Math.abs(ours.area - theirs.area);
-  // Without a part of a face, its middle moves by at most that share of its size.
-  const moved = (Math.min(off, theirs.cutOff) / theirs.area) * theirs.size;
+  // On a round face, triangles can make up for what its edges cut off, so it can be either of the two.
+  const drawn = [theirs, theirs.whole];
+  const [least, most] = [Math.min(...drawn.map(areaOf)), Math.max(...drawn.map(areaOf))];
   return (
-    off <= AREA_SQUARE_METERS + AREA_SHARE * theirs.area + theirs.cutOff &&
-    distance(ours.middle, theirs.middle) <=
-      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height + moved
+    ours.area >= least * (1 - AREA_SHARE) - AREA_SQUARE_METERS &&
+    ours.area <= most * (1 + AREA_SHARE) + AREA_SQUARE_METERS &&
+    Math.min(...drawn.map(({ middle }) => distance(ours.middle, middle))) <=
+      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height
   );
 };
 
@@ -478,19 +556,19 @@ const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * heig
 
 /**
  * Whether an edge that goes this far over the middle of its chord can lie in Onshape's faces beside it. It
- * has to leave each end at a right angle to their normals. Where a face comes to a point, as a cone does,
- * its normal says nothing, so the better one of the two ends counts.
+ * has to leave each end at a right angle to their normals. The better one of the two ends counts, and one
+ * that is off to the other side is an S, which stays closer to the chord than its ends make it seem.
  */
 const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   const allowed = LENGTH_METERS + ARC_TOLERANCE_SHARE * Math.hypot(...over);
-  return normals.every(
-    ([atFrom, atTo]) =>
-      Math.min(
-        Math.abs(dot(atFrom, over) + dot(atFrom, along) / 4),
-        Math.abs(dot(atTo, over) - dot(atTo, along) / 4),
-      ) <= allowed,
-  );
+  return normals.every((pair) => {
+    const [first, second] = heightsBy(along, pair).map(
+      (height, end) => height - dot(pair[end]!, over),
+    ) as [number, number];
+    const off = Math.min(Math.abs(first), Math.abs(second));
+    return (first * second < 0 ? off / 2 : off) <= allowed;
+  });
 };
 
 /**
@@ -603,9 +681,10 @@ const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part): string 
   const hasTwin = makePairing(ours, isSameFace);
   const face = theirs.find((one) => !hasTwin(one));
   if (face === undefined) return null;
-  const nearest = ours.reduce((best, one) =>
-    distance(one.middle, face.middle) < distance(best.middle, face.middle) ? one : best,
-  );
+  // Two sides of a wall can share their middle, so their size counts as well.
+  const strangeness = (one: Face) =>
+    distance(one.middle, face.middle) + Math.abs(Math.sqrt(one.area) - Math.sqrt(face.area));
+  const nearest = ours.reduce((best, one) => (strangeness(one) < strangeness(best) ? one : best));
   const area = (value: number) => `${Math.round(value * 1e8) / 100} mm²`;
   return `a face of ${area(face.area)} in Onshape, with its middle at ${nameOf(face.middle)}, has ${area(nearest.area)} here and its middle ${inMillimeters(distance(nearest.middle, face.middle))} away`;
 };

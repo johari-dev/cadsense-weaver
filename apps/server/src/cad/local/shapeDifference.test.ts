@@ -665,15 +665,17 @@ it("accepts a face that is split by an arc and by the straight line between its 
 
 /**
  * An upright solid on the line from one end to the other, `deep` below it, whose upper side is an arc that
- * rises over the line by this much. Drawn with so many chords and exact normals, up or down from z = 0.
+ * rises over the line by this much, or this line. Drawn with so many chords and exact normals, up or
+ * down from z = 0.
  */
 const arched = (
   { wide, rise, deep, height }: Record<"wide" | "rise" | "deep" | "height", number>,
   parts: number,
+  line?: ReadonlyArray<{ readonly at: ReadonlyArray<number>; readonly out: ReadonlyArray<number> }>,
 ) => {
   const radius = rise === 0 ? Infinity : (wide * wide) / 8 / rise + rise / 2;
   const half = rise === 0 ? 0 : Math.asin(wide / 2 / radius);
-  const upper = Array.from({ length: parts + 1 }, (_, step) => {
+  const arc = Array.from({ length: parts + 1 }, (_, step) => {
     const angle = half * (1 - (2 * step) / parts);
     const x = rise === 0 ? wide * (0.5 - step / parts) : radius * Math.sin(angle);
     const y = rise === 0 ? 0 : radius * Math.cos(angle) - radius + rise;
@@ -686,7 +688,7 @@ const arched = (
     out: ReadonlyArray<number>,
   ) => [from, to].map((at) => ({ at, out }));
   const walls = [
-    upper,
+    line ?? arc,
     ...(deep === 0
       ? [flat([left, 0], [right, 0], [0, -1])]
       : [
@@ -750,6 +752,38 @@ it.each([
   assert.isNull(shapeDifference(archedFile(size, 60), archedFile(size, parts)));
   const higher = { ...size, rise: rise + 0.0004 };
   assert.isString(shapeDifference(archedFile(higher, 60), archedFile(size, parts)));
+});
+
+it("accepts a side that bends so little that it is one chord, and an S that hardly leaves it", () => {
+  for (const [wide, deep, height, rise] of [
+    [0.1, 0.01, 0.002, 0.0005],
+    [0.2, 0.02, 0.003, 0.001],
+    [0.08, 0.01, 0.005, 0.0006],
+  ] as const) {
+    const size = { wide, deep, height, rise };
+    assert.isNull(shapeDifference(archedFile(size, 24), archedFile(size, 1)));
+  }
+  const wave = (depth: number, parts: number) => {
+    const upper = Array.from({ length: parts + 1 }, (_, step) => {
+      const angle = (2 * Math.PI * step) / parts;
+      const slope = (2 * Math.PI * depth * Math.cos(angle)) / 0.1;
+      const out = [slope, 1].map((value) => value / Math.hypot(slope, 1));
+      return { at: [0.05 - (0.1 * step) / parts, depth * Math.sin(angle)], out };
+    });
+    const { faces, edges } = arched({ wide: 0.1, deep: 0.01, height: 0.002, rise: 0 }, 1, upper);
+    return fileOf(faces, { isSolid: true, edges });
+  };
+  assert.isNull(shapeDifference(wave(0.000075, 48), wave(0.000075, 1)));
+  assert.isString(shapeDifference(wave(0, 1), wave(0.002, 1)));
+});
+
+it("notices a thin disk that is twice as thick, whatever its round edges cut off", () => {
+  const disk = (radius: number, height: number) => ({ height, outer: oval(radius, radius) });
+  for (const sides of [24, 96]) {
+    const thin = solidOf(disk(0.03, 0.00005), sides);
+    assert.isNull(shapeDifference(solidOf(disk(0.03, 0.00005), 96), thin));
+    assert.isString(shapeDifference(solidOf(disk(0.03, 0.0001), 96), thin));
+  }
 });
 
 it("says what differs when a part that has its twin is the nearest one", () => {
