@@ -602,6 +602,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       click("Apply");
       return batches().apply({ threadId, revision: draft.revision });
     }),
+    passTime: (millis: number) => void (ahead += millis),
     applyRevision: (revision: number) => batches().apply({ threadId, revision }),
     /** The one button the panel shows: Merge when ready, otherwise Check what happened. */
     merge: Effect.gen(function* () {
@@ -4804,6 +4805,77 @@ for (const [title, meanwhile] of [
         "5 mm",
       );
     }),
+  );
+}
+
+scenario("L10 R6 the time for a lost merge runs out while merging again looks at main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const { branchWorkspaceId } = yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    yield* world.settled;
+    const request = onshape.calls.findLast(isMerge)!;
+    yield* world.merge;
+    // The last look at main before the merge. The first is for the lost one, the second for the branch.
+    let looks = 0;
+    onshape.interfere({
+      on: (call) => isVersionRead(call) && ++looks === 3,
+      after: Effect.sync(() => {
+        onshape.arriveLate(request);
+        onshape.edit(branchWorkspaceId!, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+        world.passTime(31_000);
+      }),
+    });
+    yield* world.mergeAtOnce;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+    const main = onshape.main().studio.features;
+    assert.strictEqual(
+      valueOf(
+        main.find(({ name }) => name === "Boss"),
+        "depth",
+      ),
+      "5 mm",
+    );
+  }),
+);
+
+for (const [title, on] of [
+  ["main's version", isVersionRead],
+  ["main's list", isListRead],
+] as const) {
+  scenario(
+    `L10 R6 a lost merge landed, and ${title} cannot be read before merging again`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(setValue("Fillet", "radius", "4 mm"));
+        yield* world.apply;
+        yield* world.settled;
+        onshape.interfere({ on: isMerge, lose: "request" });
+        yield* world.merge;
+        yield* world.settled;
+        const request = onshape.calls.findLast(isMerge)!;
+        yield* world.merge;
+        let looks = 0;
+        onshape.interfere({
+          on: (call) => isVersionRead(call) && ++looks === 3,
+          after: Effect.sync(() => {
+            onshape.arriveLate(request);
+            onshape.interfere({ on, fail: new OnshapeUnavailableError({ maybeSent: false }) });
+            world.passTime(31_000);
+          }),
+        });
+        yield* world.mergeAtOnce;
+        const { state } = yield* world.settled;
+        assert.deepEqual(state, { _tag: "interrupted", during: "merging" });
+        yield* world.merge;
+        assert.strictEqual((yield* world.landed).state._tag, "merged");
+        assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+      }),
   );
 }
 
