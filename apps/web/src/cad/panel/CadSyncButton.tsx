@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { CadConfirm } from "./CadConfirm";
-import type { CadActions } from "./useCadActions";
+import { type CadActions, wouldDropWork } from "./useCadActions";
 
 /** Reads the Part Studio from Onshape again. Asks first when that would lose changes. */
 export function CadSyncButton(props: {
@@ -32,16 +32,25 @@ export function CadSyncButton(props: {
   const gt = useGT();
   const synced = useRelativeTimeState(props.syncedAt);
   // Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen.
-  const [asked, setAsked] = useState<{ revision: number; count: number } | null>(null);
+  const [asked, setAsked] = useState<{
+    readonly revision: number;
+    readonly count: number;
+    /** Nothing is changed now, and only undo or redo leads to what would be lost. */
+    readonly isHistory: boolean;
+  } | null>(null);
   const [open, setOpen] = useState(false);
   const count = draft.operations.length;
   const editedSinceMerge = merged !== undefined && draft.revision !== merged.revision;
   const time = synced.status === "relative" ? synced.label : null;
 
-  const onClick = () => {
-    if (count === 0 && !props.unreadableEdits) return void actions.sync();
-    setAsked({ revision: draft.revision, count });
+  const ask = (isHistory: boolean) => {
+    setAsked({ revision: draft.revision, count, isHistory });
     setOpen(true);
+  };
+  const onClick = async () => {
+    if (count > 0 || props.unreadableEdits) return ask(false);
+    // Only the server knows whether main has changed, and so whether the history has to go.
+    if (wouldDropWork(await actions.sync())) ask(true);
   };
 
   return (
@@ -51,7 +60,7 @@ export function CadSyncButton(props: {
         variant="ghost-muted"
         disabled={props.syncing || actions.pending !== null}
         aria-label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
-        onClick={onClick}
+        onClick={() => void onClick()}
       >
         <RefreshCwIcon aria-hidden />
         {props.syncing ? (
@@ -78,30 +87,34 @@ export function CadSyncButton(props: {
           open={open}
           onOpenChange={setOpen}
           title={
-            merged && (merged.mixed || !editedSinceMerge)
-              ? gt`Replace your draft with what is in Onshape?`
-              : editedSinceMerge
-                ? gt`Drop your newer changes and sync?`
-                : asked.count === 0
-                  ? gt`Drop your edits and sync?`
-                  : gt`${plural(
-                      { count: asked.count },
-                      {
-                        one: part`Drop ${{ count: asked.count }} change and sync?`,
-                        other: part`Drop ${{ count: asked.count }} changes and sync?`,
-                      },
-                    )}`
+            asked.isHistory
+              ? gt`Drop your earlier versions and sync?`
+              : merged && (merged.mixed || !editedSinceMerge)
+                ? gt`Replace your draft with what is in Onshape?`
+                : editedSinceMerge
+                  ? gt`Drop your newer changes and sync?`
+                  : asked.count === 0
+                    ? gt`Drop your edits and sync?`
+                    : gt`${plural(
+                        { count: asked.count },
+                        {
+                          one: part`Drop ${{ count: asked.count }} change and sync?`,
+                          other: part`Drop ${{ count: asked.count }} changes and sync?`,
+                        },
+                      )}`
           }
           description={[
-            merged?.mixed && !merged.savedMeanwhile
-              ? gt`Onshape may not have your version of everything you merged. Your draft still has it, and syncing drops it.`
-              : merged?.mixed
-                ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
-                : editedSinceMerge
-                  ? gt`Your changes were merged into Onshape. Everything you or an agent changed in the draft since you applied is lost.`
-                  : merged
-                    ? gt`Your changes were merged into Onshape. If someone has restored or changed it since, syncing may drop them from your draft.`
-                    : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
+            asked.isHistory
+              ? gt`The Part Studio has changed in Onshape, so the history of your draft starts over. What you have undone or taken out again cannot be brought back then.`
+              : merged?.mixed && !merged.savedMeanwhile
+                ? gt`Onshape may not have your version of everything you merged. Your draft still has it, and syncing drops it.`
+                : merged?.mixed
+                  ? gt`Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.`
+                  : editedSinceMerge
+                    ? gt`Your changes were merged into Onshape. Everything you or an agent changed in the draft since you applied is lost.`
+                    : merged
+                      ? gt`Your changes were merged into Onshape. If someone has restored or changed it since, syncing may drop them from your draft.`
+                      : gt`This replaces your draft with the current version from Onshape. Changes you have not merged are lost.`,
             ...(merged?.mixed && editedSinceMerge
               ? [gt`Changes made to the draft since you applied are lost too.`]
               : []),
@@ -114,7 +127,11 @@ export function CadSyncButton(props: {
               : []),
           ].join(" ")}
           confirmLabel={
-            merged && !editedSinceMerge ? gt`Replace draft and sync` : gt`Drop changes and sync`
+            asked.isHistory
+              ? gt`Start over and sync`
+              : merged && !editedSinceMerge
+                ? gt`Replace draft and sync`
+                : gt`Drop changes and sync`
           }
           variant="destructive"
           onConfirm={() => void actions.sync(asked.revision)}

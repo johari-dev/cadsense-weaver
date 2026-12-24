@@ -161,6 +161,10 @@ const operationsOf = (copy: CadMilestoneDraft) =>
 const hasEdits = (copy: LocalCopies.OpenCopy) =>
   copy.hasRefusedEdits || operationsOf(copy).length > 0;
 
+/** Edits, or versions with another content that undo or redo still leads to. */
+const holdsWork = (copy: LocalCopies.OpenCopy) =>
+  hasEdits(copy) || copy.history.some(({ contentId }) => contentId !== copy.history[0]?.contentId);
+
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
   baseFeatures: copy.baseFeatures,
@@ -326,7 +330,7 @@ const make = Effect.gen(function* () {
       } as const;
       if (copy === null) return startOver;
       yield* requireRevision(copy, discardRevision);
-      if (discardRevision !== undefined) return startOver;
+      if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
       // The base stays the one they were made on, apart from ids it was missing.
       if (known !== null && sameFeatureJson(known, features))
@@ -340,7 +344,9 @@ const make = Effect.gen(function* () {
           ]),
           history: "continue",
         } as const;
-      return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
+      return discardRevision === undefined && holdsWork(copy)
+        ? yield* refuse("draft-has-edits")
+        : startOver;
     });
     yield* nextDraft(input.opened);
 
@@ -414,7 +420,7 @@ const make = Effect.gen(function* () {
       const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
         yield* requireRevision(copy, agrees);
-        if (author !== "user" || (agrees === undefined && hasEdits(copy)))
+        if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
       yield* models.dropSynced({ threadId });

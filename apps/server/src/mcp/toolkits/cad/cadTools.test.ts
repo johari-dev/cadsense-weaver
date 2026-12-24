@@ -333,7 +333,7 @@ live("an agent finds the feature its edit broke, and fixes it, without Onshape",
     const check = Effect.map(agent.call("cad_check"), ({ rebuilt }) => rebuilt);
     expect(yield* check).toEqual([
       "The whole draft was rebuilt on this computer.",
-      expect.stringContaining("Onshape has not seen it."),
+      expect.stringContaining("Only Onshape's own rebuild"),
     ]);
 
     // The boss no longer reaches the plate's top, so the fillet around its foot has no edge left.

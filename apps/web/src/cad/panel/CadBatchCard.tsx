@@ -965,10 +965,11 @@ function OtherPartCard({ batch, actions, onDiscard, notices }: BatchCardProps) {
       }
     >
       <p>
-        <T>
-          They cannot be merged from here. The temporary branch in Onshape has them until you
-          discard it.
-        </T>
+        <T>They cannot be merged from here.</T>{" "}
+        {/* In any other state it may have some of them, or none. */}
+        {batch.state._tag === "ready-to-merge" ? (
+          <T>The temporary branch in Onshape has them until you discard it.</T>
+        ) : null}
       </p>
       {notices}
     </Card>

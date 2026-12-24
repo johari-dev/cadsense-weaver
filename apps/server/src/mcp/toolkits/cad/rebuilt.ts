@@ -48,7 +48,7 @@ const describeRebuild = (
       return hasModel || features.length === 0
         ? [
             "The whole draft was rebuilt on this computer.",
-            "Onshape has not seen it. Only its own rebuild, after the user applies or sends it, counts.",
+            "Only Onshape's own rebuild, after the user applies or sends it, counts.",
           ]
         : ["The whole draft was rebuilt on this computer, but it makes no solid yet."];
     }

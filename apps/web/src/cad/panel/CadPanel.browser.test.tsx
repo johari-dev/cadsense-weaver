@@ -1190,6 +1190,41 @@ it("does not offer merged changes again before the local copy has caught up", as
   await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
 });
 
+it("asks before a sync drops what was undone, once the server says that it would", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf([], 123) });
+  await using _app = await openPanel(WIDE);
+  cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button(/Sync$/).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toMatchTextContent(/Drop your earlier versions and sync\?/);
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await cancelWithEnter();
+  await button(/Sync$/).click();
+  cad.refuse(null);
+  await button("Start over and sync").click();
+  await vi.waitFor(() =>
+    expect(cad.calls.map(({ input }) => input)).toEqual([
+      { threadId: thread.id },
+      { threadId: thread.id },
+      { threadId: thread.id, discardRevision: 123 },
+    ]),
+  );
+});
+
+it("does not say that a branch has changes which were never sent", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const show = failed({ _tag: "target-not-empty", featureCount: 1 });
+  using cad = installFakeCad({ ...show, draft: newPart(133) });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText(/are for another Part Studio/)).toBeVisible();
+  await expect.element(page.getByText(/has them until you discard it/)).not.toBeInTheDocument();
+  await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+  await expect.element(page.getByText(/has them until you discard it/)).toBeVisible();
+});
+
 it("asks before a sync drops what changed in the draft since the merge", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();

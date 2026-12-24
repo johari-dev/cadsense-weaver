@@ -970,7 +970,7 @@ it("says why there is no shape of a milestone, and still compares it", async () 
   await page.getByRole("button", { name: "First sketch, a milestone" }).click();
   const second = page.getByRole("region", { name: "First sketch compared with now" });
   await expect.element(second).toMatchTextContent(/could not read or save the local copy/);
-  await expect.element(second).toMatchTextContent(/from before this Part Studio was opened/);
+  await expect.element(second).toMatchTextContent(/from before the part was in this Part Studio/);
 });
 
 it("gives way to a branch the user is waiting for", async () => {

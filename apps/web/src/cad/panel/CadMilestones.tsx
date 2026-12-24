@@ -164,8 +164,8 @@ export function CompareMilestone(props: {
     if (!milestone.canRestore) {
       return milestone.source === null ? (
         <T>
-          This milestone is from before this Part Studio was opened, so you can see what has changed
-          but not go back to it.
+          This milestone is from before the part was in this Part Studio, so you can see what has
+          changed but not go back to it.
         </T>
       ) : (
         <T>
@@ -174,7 +174,14 @@ export function CompareMilestone(props: {
         </T>
       );
     }
-    if (isLocked) return <T>You can go back once your changes are through in Onshape.</T>;
+    if (isLocked) {
+      return (
+        <T>
+          You cannot go back while your changes are on their way to Onshape. Once they are merged,
+          you can still see what has changed since.
+        </T>
+      );
+    }
     return gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
   };
   /** Why the model does not show it, or what is missing from what it shows. */
