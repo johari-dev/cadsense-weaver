@@ -34,6 +34,13 @@ import { draftBodies } from "./draftBodies.ts";
 export class CadPlacedDrawing extends Context.Service<
   CadPlacedDrawing,
   {
+    /** What the draft has to place, rebuilt as it is now. Empty without an open part. */
+    readonly placeable: (
+      input: CadThreadInput,
+    ) => Effect.Effect<
+      ReadonlyArray<Pick<ReturnType<typeof draftBodies>[number], "name" | "part">>,
+      CadLocalError
+    >;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
@@ -122,12 +129,21 @@ const make = Effect.gen(function* () {
     (effect, threadId) => drawing.withLock(threadId, effect),
   );
 
+  /** Null without an open part, and when it could not be tried. */
+  const rebuilt = (threadId: ThreadId) =>
+    rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null));
+
   const draw: CadPlacedDrawing["Service"]["draw"] = Effect.fn("CadPlacedDrawing.draw")(function* ({
     threadId,
   }) {
     const { parts } = yield* placed.read({ threadId });
-    const rebuilt = rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null));
-    yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt : null);
+    yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt(threadId) : null);
+  });
+
+  const placeable: CadPlacedDrawing["Service"]["placeable"] = Effect.fn(
+    "CadPlacedDrawing.placeable",
+  )(function* ({ threadId }) {
+    return (yield* bodiesOf(threadId, yield* rebuilt(threadId)))?.bodies ?? [];
   });
 
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
@@ -170,7 +186,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ draw, follow });
+  return CadPlacedDrawing.of({ placeable, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);

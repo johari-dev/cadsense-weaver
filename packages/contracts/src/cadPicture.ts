@@ -38,6 +38,8 @@ export interface CadPictureRequest {
   /** Part ids or names. Empty draws every part. */
   readonly only: ReadonlyArray<string>;
   readonly hide: ReadonlyArray<string>;
+  /** By part id, the whole `CadPart.transform` of parts that are somewhere else by now than in the file. */
+  readonly places?: Readonly<Record<string, ReadonlyArray<number>>>;
   /** Part ids, part names or feature ids, drawn in blue. The picture lists the `name` of any it cannot find. */
   readonly highlight: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** Says what blue stands for. Printed only when something is. */
