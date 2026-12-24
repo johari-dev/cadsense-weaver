@@ -473,6 +473,19 @@ function edgeProperties(
 }
 
 /**
+ * Whether {@link properties} gets `shape`'s size for a dimension exact (to rounding). Others also
+ * have boundaries OpenCascade only approximates: equal halves of a cylinder cut at a slant came out
+ * up to 1e-4 apart.
+ */
+export function exactlyMeasured(oc: Oc, shape: Shape, dimension: number): boolean {
+  if (dimension === 1)
+    return subShapes(oc, shape, "EDGE").every((edge) =>
+      FIXED_ORDER_CURVES.has(curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge)))),
+    );
+  return subShapes(oc, shape, "FACE").every((face) => fixedOrderExact(oc, face));
+}
+
+/**
  * Mass properties at unit density for a dimension (3 volume, 2 area, 1 length). Faces where fixed
  * order is exact use it; the rest are integrated adaptively to `PROPERTY_ACCURACY`, which costs 5x
  * to 26x more. Areas add up face by face; a volume is adaptive when any of its faces needs it.

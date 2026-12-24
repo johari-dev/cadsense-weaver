@@ -48,7 +48,7 @@ import {
 import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
-import { CadSyncButton } from "./CadSyncButton";
+import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
@@ -571,6 +571,9 @@ function OpenedPartStudio(props: {
     null,
     DismissedBatch,
   );
+  /** Stays while the dialog closes, which still shows it. */
+  const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
+  const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const { onMerging } = props;
   const isMerging = actions.pending === "merge";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the row of shapes is beside the model and must not change the draft under a merge, whose state comes from the server only later
@@ -756,6 +759,7 @@ function OpenedPartStudio(props: {
         notices={notices}
         rebuiltModel={rebuiltModel}
         onDismiss={() => setDismissed(dismissalOf(batch))}
+        onAskBeforeSync={askBeforeSync}
       />
     );
 
@@ -807,6 +811,14 @@ function OpenedPartStudio(props: {
         <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} />
       ) : null}
       <BatchAnnouncement batch={batch} />
+      {asked === null ? null : (
+        <CadSyncQuestion
+          asked={asked.question}
+          open={asked.isOpen}
+          onOpenChange={(isOpen) => setAsked({ ...asked, isOpen })}
+          actions={actions}
+        />
+      )}
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Applying before the last batch is known could start on top of unfinished work. */}
         {batch !== null ||
@@ -820,6 +832,7 @@ function OpenedPartStudio(props: {
             syncedAt={props.syncedAt}
             signedOut={signedOut}
             canApply={!props.isAskingForLink}
+            onAskBeforeSync={askBeforeSync}
             onAskForLink={() => props.onAskForLink()}
             unreadableEdits={unreadableEdits}
             actions={actions}
@@ -896,6 +909,7 @@ function DraftControls(props: {
   readonly syncedAt: string | null;
   readonly signedOut: boolean;
   readonly canApply: boolean;
+  readonly onAskBeforeSync: (question: SyncQuestion) => void;
   readonly onAskForLink: () => void;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
@@ -913,6 +927,7 @@ function DraftControls(props: {
       actions={actions}
       syncedAt={syncedAt}
       unreadableEdits={unreadableEdits}
+      onAsk={props.onAskBeforeSync}
     />
   );
   if (count === 0) return sync;
