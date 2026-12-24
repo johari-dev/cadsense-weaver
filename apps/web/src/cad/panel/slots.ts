@@ -1,5 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
+  CadAssemblyModelFile,
   CadBatch,
   CadDraft,
   CadDraftVersion,
@@ -34,14 +35,18 @@ export interface CadShapeFacts {
   readonly milestone: CadMilestone | null;
 }
 
-export interface CadModelSlotProps {
+/** Whatever the server has a file to draw of. */
+export type CadShownSource = CadModelSource | CadAssemblyModelFile["source"];
+
+/** `Facts` is what the panel says about each model, so that it can go on saying it while the next one loads. */
+export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
-  readonly source: CadModelSource;
+  readonly source: Source;
   /** Changes whenever `source` has another model than before. */
   readonly revision: string;
   /** Of `source`. */
-  readonly facts: CadShapeFacts;
+  readonly facts: Facts;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
@@ -49,9 +54,11 @@ export interface CadModelSlotProps {
   readonly children: (
     phase: CadModelPhase,
     viewer: CadViewer | null,
-    onScreen: CadShapeFacts | null,
+    onScreen: Facts | null,
   ) => ReactNode;
 }
+export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;
+export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], null>;
 
 export interface CadEditSlotProps {
   readonly threadRef: ScopedThreadRef;
@@ -108,6 +115,8 @@ export interface CadPanelSlots {
    * when the panel goes to another thread whose status it already has.
    */
   readonly Model: ComponentType<CadModelSlotProps>;
+  /** The same for the thread's assembly. */
+  readonly Robot: ComponentType<CadRobotSlotProps>;
   /** A small picture of the last view of a model, filling its parent. Faint while it is an older one. */
   readonly Picture: ComponentType<CadPictureSlotProps>;
   /** Features, variables and editing controls, drawn over the model (`cad/edit`). */
@@ -118,6 +127,7 @@ export interface CadPanelSlots {
 
 export const cadPanelSlots: CadPanelSlots = {
   Model: CadModelView,
+  Robot: CadModelView,
   Picture: CadModelPicture,
   EditLayer: CadEditLayer,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,

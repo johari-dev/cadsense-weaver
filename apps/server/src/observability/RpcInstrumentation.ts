@@ -139,6 +139,11 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.discard]: "cad",
   [CAD_WS_METHODS.subscribeBatch]: "cad",
   [CAD_WS_METHODS.readModel]: "cad",
+  [CAD_WS_METHODS.openAssembly]: "cad",
+  [CAD_WS_METHODS.syncAssembly]: "cad",
+  [CAD_WS_METHODS.readAssembly]: "cad",
+  [CAD_WS_METHODS.readAssemblyModel]: "cad",
+  [CAD_WS_METHODS.subscribeAssembly]: "cad",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

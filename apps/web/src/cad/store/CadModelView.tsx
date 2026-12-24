@@ -13,7 +13,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readPreparedConnection } from "../../state/session";
-import type { CadModelSlotProps, CadPictureSlotProps, CadShapeFacts } from "../panel/slots";
+import type { CadPictureSlotProps, CadShownSlotProps, CadShownSource } from "../panel/slots";
 import {
   type CadModelRequest,
   type CadModelState,
@@ -36,6 +36,10 @@ const readModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:cad:read-model",
   tag: CAD_WS_METHODS.readModel,
 });
+const readRobotCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:cad:read-assembly-model",
+  tag: CAD_WS_METHODS.readAssemblyModel,
+});
 const isNotAvailable = Schema.is(CadNotAvailableError);
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isRequestError = Schema.is(CadRequestError);
@@ -47,12 +51,20 @@ const cadModels = createCadModelStore({
   createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
   readModel: async ({ environmentId, threadId }, source, signal) => {
     while (true) {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        readModelCommand,
-        { environmentId, input: { threadId, source } },
-        { reportFailure: false },
-      );
+      const quiet = { reportFailure: false };
+      const result = await (source._tag === "assembly"
+        ? runAtomCommand(
+            appAtomRegistry,
+            readRobotCommand,
+            { environmentId, input: { threadId } },
+            quiet,
+          )
+        : runAtomCommand(
+            appAtomRegistry,
+            readModelCommand,
+            { environmentId, input: { threadId, source } },
+            quiet,
+          ));
       if (result._tag === "Success") return result.value;
       const error = squashAtomCommandFailure(result);
       if (isNotAvailable(error) || (isRequestError(error) && error.reason === "no-model")) {
@@ -83,7 +95,9 @@ export const warmUpCadViewer = cadModels.warmUp;
  * live, and `viewer` set, only while exactly this model is on screen. `visible` is not used: a panel
  * sliding shut keeps its picture, and unmounts when it is gone.
  */
-export function CadModelView(props: CadModelSlotProps) {
+export function CadModelView<Source extends CadShownSource, Facts>(
+  props: CadShownSlotProps<Source, Facts>,
+) {
   const { revision } = props;
   const host = useRef<HTMLDivElement>(null);
   const opened = useRef<OpenCadModel>(null);
@@ -94,10 +108,10 @@ export function CadModelView(props: CadModelSlotProps) {
   const [reported, setReported] = useState<{
     readonly request: string;
     readonly state: CadModelState;
-    readonly onScreen: CadShapeFacts | null;
+    readonly onScreen: Facts | null;
   }>();
   /** What was said about each shape that was asked for, by the request. */
-  const factsOf = useRef(new Map<string, CadShapeFacts>());
+  const factsOf = useRef(new Map<string, Facts>());
   /** The request that is on screen, whose facts are kept for as long as that. */
   const visible = useRef<string>(null);
   // What was reported for another request is about another model, even in the render that asks for

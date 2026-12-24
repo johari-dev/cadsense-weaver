@@ -22,7 +22,8 @@ import {
   CadMilestoneId,
   CadMilestoneName,
 } from "./cadMilestone.ts";
-import { CadModelFile, CadModelSource } from "./cadModel.ts";
+import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
+import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
 
 export const CAD_WS_METHODS = {
@@ -48,6 +49,11 @@ export const CAD_WS_METHODS = {
   discard: "cad.discard",
   subscribeBatch: "cad.subscribeBatch",
   readModel: "cad.readModel",
+  openAssembly: "cad.openAssembly",
+  syncAssembly: "cad.syncAssembly",
+  readAssembly: "cad.readAssembly",
+  readAssemblyModel: "cad.readAssemblyModel",
+  subscribeAssembly: "cad.subscribeAssembly",
 } as const;
 
 /** This build has the method but not the feature behind it. */
@@ -191,6 +197,13 @@ export const CadImportInput = Schema.Struct({
   ...discardFields,
 });
 export type CadImportInput = typeof CadImportInput.Type;
+
+export const CadOpenAssemblyInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** The assembly's address in Onshape. */
+  url: CadImportInput.fields.url,
+});
+export type CadOpenAssemblyInput = typeof CadOpenAssemblyInput.Type;
 
 export const CadStartPartInput = Schema.Struct({
   ...CadThreadInput.fields,
@@ -504,6 +517,53 @@ const CadReadModelRpc = Rpc.make(CAD_WS_METHODS.readModel, {
 
 /** Ready-to-draw models. Served by `apps/server/src/cad/models`. */
 export const CadModelRpcGroup = RpcGroup.make(CadReadModelRpc);
+
+/**
+ * Opens an assembly to look at, instead of the one the thread had. Its open part stays as it is. Returns
+ * once the pieces are known. Their shapes follow, and `subscribeAssembly` tells of each. Fails with
+ * `not-an-assembly` for a link to anything else.
+ */
+const CadOpenAssemblyRpc = Rpc.make(CAD_WS_METHODS.openAssembly, {
+  payload: CadOpenAssemblyInput,
+  error,
+});
+
+/** Reads the assembly as it is in the workspace now, and every shape that is not here yet. */
+const CadSyncAssemblyRpc = Rpc.make(CAD_WS_METHODS.syncAssembly, {
+  payload: CadThreadInput,
+  error,
+});
+
+/** The pieces, which only change with `CadAssemblyStatus.revision`. Hundreds of kilobytes for a robot. */
+const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
+  payload: CadThreadInput,
+  success: Schema.Struct({ revision: NonNegativeInt, assembly: CadAssembly }),
+  error: localError,
+});
+
+/** `CadAssemblyStatus.robot`, to draw, or `no-model`. Its parts are named by the ids of the pieces. */
+const CadReadAssemblyModelRpc = Rpc.make(CAD_WS_METHODS.readAssemblyModel, {
+  payload: CadThreadInput,
+  success: CadAssemblyModelFile,
+  error: localError,
+});
+
+/** Sends the current state first, null without an assembly, then every change. */
+const CadSubscribeAssemblyRpc = Rpc.make(CAD_WS_METHODS.subscribeAssembly, {
+  payload: CadThreadInput,
+  success: Schema.NullOr(CadAssemblyStatus),
+  error: localError,
+  stream: true,
+});
+
+/** An assembly to look at. Served by `apps/server/src/cad/assembly`. */
+export const CadAssemblyRpcGroup = RpcGroup.make(
+  CadOpenAssemblyRpc,
+  CadSyncAssemblyRpc,
+  CadReadAssemblyRpc,
+  CadReadAssemblyModelRpc,
+  CadSubscribeAssemblyRpc,
+);
 
 /**
  * Sends the current state first, then every change. While someone is subscribed, each edit to the

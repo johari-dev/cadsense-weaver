@@ -13,6 +13,11 @@ const localCopy = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRunti
   tag: CAD_WS_METHODS.subscribeLocalCopy,
 });
 
+const assembly = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:cad:assembly",
+  tag: CAD_WS_METHODS.subscribeAssembly,
+});
+
 /** For what changes only with the draft. The local copy's status says when that is. */
 const rereadOnNewRevision = {
   staleTimeMs: Number.POSITIVE_INFINITY,
@@ -23,13 +28,36 @@ const rereadOnNewRevision = {
     ),
 };
 
-/** The CAD calls a client makes. Only `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge` and `discard` reach Onshape. */
+/**
+ * The CAD calls a client makes. Only `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
+ * `discard`, `openAssembly` and `syncAssembly` reach Onshape.
+ */
 export const cadEnvironment = {
   session: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:session",
     tag: CAD_WS_METHODS.subscribeSession,
   }),
   localCopy,
+  assembly,
+  /** What it is made of, read again when the assembly's status names another revision. */
+  assemblyPieces: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:assembly-pieces",
+    tag: CAD_WS_METHODS.readAssembly,
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    refreshTrigger: (target) =>
+      Atom.map(
+        assembly(target),
+        (result) => AsyncResult.getOrElse(result, () => null)?.revision ?? null,
+      ),
+  }),
+  openAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:open-assembly",
+    tag: CAD_WS_METHODS.openAssembly,
+  }),
+  syncAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:sync-assembly",
+    tag: CAD_WS_METHODS.syncAssembly,
+  }),
   batch: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:batch",
     tag: CAD_WS_METHODS.subscribeBatch,

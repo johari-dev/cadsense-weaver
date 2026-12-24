@@ -510,10 +510,10 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
   {
     name: "empty",
     show: { session: signedIn },
-    says: "Open a Part Studio",
+    says: "Open a part or a whole robot",
     next: "Open",
   },
-  { name: "importing", show: { syncing: true }, says: "Opening the Part Studio" },
+  { name: "importing", show: { syncing: true }, says: "Opening the link" },
   {
     name: "loading",
     show: { syncing: false, draft: draftOf([], 1) },

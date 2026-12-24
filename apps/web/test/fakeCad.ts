@@ -3,6 +3,8 @@
 import {
   CAD_WS_METHODS,
   type CadApplyInput,
+  type CadAssembly,
+  type CadAssemblyStatus,
   type CadBatch,
   CadBatchId,
   type CadBatchInput,
@@ -25,12 +27,14 @@ import {
   type CadLocalRebuild,
   type CadLocalResult,
   CadNotAvailableError,
+  type CadOpenAssemblyInput,
   type CadOperation,
   type CadReadDraftVersionInput,
   CadRequestError,
   type CadSetTargetInput,
   type CadStartPartInput,
   type CadSyncInput,
+  type CadThreadInput,
   type CadUpdateDraftInput,
   OnshapeDocumentId,
   OnshapeElementId,
@@ -42,6 +46,7 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -236,9 +241,16 @@ export interface CadWorld {
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
+  /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
+  readonly assembly: {
+    readonly status: CadAssemblyStatus;
+    readonly pieces: { readonly revision: number; readonly assembly: CadAssembly };
+  } | null;
 }
 
 type OnshapeWork =
+  | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
+  | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "startPart"; readonly input: CadStartPartInput }
   | { readonly method: "setTarget"; readonly input: CadSetTargetInput }
@@ -273,6 +285,7 @@ const EMPTY: CadWorld = {
   milestones: [],
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
+  assembly: null,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -325,6 +338,30 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   const answers = [
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
     answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
+    answerRpc(CAD_WS_METHODS.subscribeAssembly, () =>
+      pick(({ assembly }) => assembly?.status ?? null),
+    ),
+    answerRpc(CAD_WS_METHODS.readAssembly, () =>
+      // Late, as long as the list a test gives is older than the status.
+      pick(({ assembly }) => assembly).pipe(
+        Stream.filter((one) => one === null || one.pieces.revision >= one.status.revision),
+        Stream.runHead,
+        Effect.flatMap((found) => {
+          const assembly = Option.getOrNull(found);
+          return assembly === null
+            ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
+            : Effect.succeed(assembly.pieces);
+        }),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.openAssembly, (input: CadOpenAssemblyInput) =>
+      input.url.includes("/robot")
+        ? work({ method: "openAssembly", input }, Effect.void)
+        : Effect.fail(new CadRequestError({ reason: "not-an-assembly" })),
+    ),
+    answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
+      work({ method: "syncAssembly", input }, Effect.void),
+    ),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
       // All tests share the world, and one without rebuilds must not end what another thread still follows.

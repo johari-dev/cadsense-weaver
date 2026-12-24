@@ -286,8 +286,8 @@ robotTest(
       assert.deepEqual(
         shapeReads().map(({ path }) => path),
         [
-          `/partstudios/d/${DOCUMENT}/m/${now}/e/${PLATE}/gltf`,
           `/partstudios/d/${DOCUMENT}/m/${now}/e/${ARM}/gltf`,
+          `/partstudios/d/${DOCUMENT}/m/${now}/e/${PLATE}/gltf`,
           `/partstudios/d/${OTHER}/v/${VERSION}/e/${MOTOR}/gltf`,
         ],
       );

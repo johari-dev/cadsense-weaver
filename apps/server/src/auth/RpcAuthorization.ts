@@ -153,6 +153,11 @@ export const RPC_REQUIRED_SCOPES = {
   [CAD_WS_METHODS.discard]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.subscribeBatch]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.readModel]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.openAssembly]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.syncAssembly]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.readAssembly]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.readAssemblyModel]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.subscribeAssembly]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

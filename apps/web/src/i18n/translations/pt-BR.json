@@ -2115,6 +2115,7 @@
   "8ff51b08b0915a60": "O Part Studio mudou no Onshape desde este marco, então você pode ver o que mudou, mas não voltar a ele.",
   "461c9ff56144b839": "Suas alterações foram mescladas no Onshape, e seu rascunho é de antes disso. Sincronize-o primeiro.",
   "e9787fb7160934a0": "Você não pode voltar enquanto suas alterações estão a caminho do Onshape. Depois de mescladas, você ainda poderá ver o que mudou desde então.",
+  "ed51fdcbb49c93c1": "Não foi possível abrir o link.",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "791034d8f578b489": "Copiar comando de atualização",
   "8df5e79b235d946a": ["Gerando novamente… (", ["count"], ")"],
@@ -4302,7 +4303,6 @@
   "9624b043bf798463": ["Salvo por um agente ", ["time"], "."],
   "e394b32e945b3c55": ["Salvo por você ", ["time"], "."],
   "4c96167fec28c69e": ["Continuar a partir de ", ["name"]],
-  "6e57dc3c1bf5c113": "Não foi possível abrir o Part Studio.",
   "adbf6d8c061079b3": "Não foi possível começar uma peça nova.",
   "2028f15e75068ed8": "Não foi possível enviar.",
   "1649c97966fd5933": "Não foi possível sincronizar.",
@@ -4310,6 +4310,7 @@
   "ce0f9fc4dc271bdf": "Não foi possível mesclar.",
   "a5ead274d8d5e7cd": "Não foi possível verificar a mesclagem.",
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
+  "d78d65583d67ebf9": "Este link não abre um Part Studio nem uma montagem do Onshape.",
   "b2f7eb99ddad8e4d": "Não foi possível abrir o painel de CAD",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
@@ -4317,10 +4318,12 @@
   "c72fa6fca71a90b2": "Entre para abrir um Part Studio",
   "389cde33ff35694b": "Você entra na própria página do Onshape, em um perfil de navegador separado que os agentes não podem abrir.",
   "dfaaf0c3d11182bb": "Começando uma peça nova",
-  "123244ed4f04afb6": "Abrindo o Part Studio",
-  "b0f1adb2d72f219f": "Abrir um Part Studio",
+  "b82b5f0740ce9a55": "Abrindo o link",
+  "959d5581d55a3666": "Abra uma peça ou um robô inteiro",
   "eac3fdbd54f6745c": "O Weaver está lendo do Onshape.",
-  "2b81b2a1e6dbbca4": "O Weaver mantém uma cópia local. As alterações ficam aqui até você aplicá-las.",
+  "832d82ca1ef04aae": "Cole o link de um Part Studio ou de uma montagem. As alterações em uma peça ficam aqui até você aplicá-las.",
+  "4c889dc7c72a6eb9": "Link do Onshape",
+  "813f70dd17ad8496": "Cole um link do Onshape",
   "823ac4923057da19": "Link do Part Studio do Onshape",
   "96819f7d630127c1": "Cole um link de um Part Studio do Onshape",
   "999f23e3d03f1bde": [
@@ -4360,6 +4363,42 @@
   "2641e96ead74fb75": "Sincronizado",
   "92d7e58218ba8458": "Na ramificação temporária",
   "d4e5d648a4dd8fae": "Como na última sincronização",
+  "6bdd62873b488333": "Não foi possível carregar a forma. Sincronize para tentar novamente.",
+  "48a9a5c1919b27d3": "O Onshape não tem uma forma para isto.",
+  "5b222bdaab2b71a7": "A peça dela não está mais no Part Studio.",
+  "b433f99c466e8844": "O Onshape não informa o suficiente para mostrar isto.",
+  "5fbfec0c734c31cf": "Oculto no Onshape",
+  "2afe95e18ac58b48": "Desativado no Onshape",
+  "7babc2cceaf32bd5": "Peças",
+  "8e46e326dde961df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisar em ", ["count"], " peça"],
+        "other": ["Pesquisar em ", ["count"], " peças"]
+      }
+    ]
+  ],
+  "da160fc1ca06fab5": ["Fechar ", ["name"]],
+  "b7fc3c8b11777d62": ["Abrir ", ["name"]],
+  "a30bab612a9993f9": "Peças",
+  "5b9a5d5bab8d0285": "Esta montagem está vazia.",
+  "207fdb9952893c4f": "Nenhuma peça tem esse nome.",
+  "71e76e863097aec0": "De outro documento",
+  "7d04b60f57cfa3bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça"],
+        "other": [["count"], " peças"]
+      }
+    ]
+  ],
+  "484c26a6d6198f32": ["Em ", ["group"], "."],
+  "f4b71fb27c7353cb": "Sua peça.",
+  "8a87998706dbd7fd": "De outro documento, em uma versão fixa. Só pode ser alterado lá.",
   "57c8f213ebfbd653": "Direção do corte",
   "2026ae903a221b82": ["Cortar perpendicular a ", ["name"]],
   "8b680354c3f74429": "Posição do corte",
@@ -4425,8 +4464,45 @@
   "e217dbc4deaaabfe": "Formas",
   "367a5ea266971759": "Neste computador",
   "6b44e6302dbc5271": "Do Onshape",
+  "09ac823980548f5e": "Como antes da última sincronização",
+  "ade87c0b94288d1a": "As restrições de montagem não são verificadas",
+  "00468ccfa8a2ee1b": "Carregar o restante",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "6c7a041009211754": "Carregando peças",
+  "3a0664a2c7e03e17": [
+    [
+      "all",
+      "plural",
+      {
+        "one": [["done"], " de ", ["all"], " tipo"],
+        "other": [["done"], " de ", ["all"], " tipos"]
+      }
+    ]
+  ],
+  "bdf00e92ff2bd435": [
+    [
+      "all",
+      "plural",
+      {
+        "one": [["done"], " de ", ["all"], " tipo de peça foi carregado."],
+        "other": [["done"], " de ", ["all"], " tipos de peças foram carregados."]
+      }
+    ]
+  ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível carregar ", ["count"], " tipo de peça."],
+        "other": ["Não foi possível carregar ", ["count"], " tipos de peças."]
+      }
+    ]
+  ],
+  "8b8d3e8f3faa2477": "Não foi possível juntar as peças neste computador. Sincronize para tentar novamente.",
+  "9b724fe5f9568900": "Não foi possível mostrar o modelo.",
+  "eabfd405fc468135": "Nada nesta montagem tem uma forma para mostrar.",
   "4fecf13bd3938bde": "Descartar suas versões anteriores e sincronizar?",
   "93907bfdcd618aba": "Substituir seu rascunho pelo que está no Onshape?",
   "97aa021f60c451e1": "Descartar suas alterações mais recentes e sincronizar?",
@@ -4462,6 +4538,8 @@
       "v": "v"
     }
   ],
+  "6fda358c2ed072bc": "Carregando peças",
+  "10e59031b1fc5944": "Carregando o modelo mais recente",
   "a309d533bcc3f0ae": "Medir",
   "8a3b77f5ea3eb3f7": "Vistas",
   "8843cf37b4cbf2ad": "Entre centros",

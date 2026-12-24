@@ -11,7 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   type ReactNode,
@@ -56,16 +56,17 @@ import {
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
+import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import { CadRobot } from "./CadRobot";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
-import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
+import { type CadActions, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -82,6 +83,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
+  const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
@@ -157,6 +159,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       );
     }
     const { copy, syncing } = localCopy.data;
+    if (copy === null && assembly !== null) {
+      return <CadRobot key={threadKey} threadRef={threadRef} visible={visible} status={assembly} />;
+    }
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
@@ -347,15 +352,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     );
   };
 
+  const openPart = localCopy.data?.copy;
+  const openName = openPart ? openPart.onshape?.name : assembly?.name;
   return (
     <section
       ref={root}
       tabIndex={-1}
-      aria-label={
-        localCopy.data?.copy?.onshape
-          ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
-          : gt`CAD`
-      }
+      aria-label={openName === undefined ? gt`CAD` : gt`CAD: ${{ name: openName }}`}
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
@@ -364,33 +367,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     </section>
   );
 }
-
-const useOnshapeSession = ({ environmentId }: ScopedThreadRef) =>
-  useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} }));
-
-function Centered(props: {
-  readonly title: string;
-  readonly text?: string;
-  readonly children?: ReactNode;
-}) {
-  return (
-    <div className="flex h-full items-center justify-center overflow-y-auto p-5 scrollbar-gutter-both">
-      <div className="flex w-full max-w-82 flex-col items-center gap-3.5 text-center">
-        <div role="status">
-          <h2 className="text-sm font-medium">{props.title}</h2>
-          {props.text ? <p className="text-muted-foreground">{props.text}</p> : null}
-        </div>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
-const RetryButton = (props: { readonly onClick: () => void }) => (
-  <Button size="xs" variant="outline" onClick={props.onClick}>
-    <T>Try again</T>
-  </Button>
-);
 
 /** The other way to begin, which needs neither a link nor Onshape. */
 function NewPart({
@@ -478,18 +454,18 @@ function ImportForm(props: {
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
     <Centered
-      title={busy ? gt`Opening the Part Studio` : gt`Open a Part Studio`}
+      title={busy ? gt`Opening the link` : gt`Open a part or a whole robot`}
       text={
         busy
           ? gt`Weaver is reading it from Onshape.`
-          : gt`Weaver keeps a local copy. Changes stay here until you apply them.`
+          : gt`Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.`
       }
     >
       <form
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && url.trim() !== "") void actions.importPartStudio(url.trim());
+          if (!busy && url.trim() !== "") void actions.open(url.trim());
         }}
       >
         <CadLinkField
@@ -497,6 +473,8 @@ function ImportForm(props: {
           onChange={setUrl}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
+          label={gt`Onshape link`}
+          placeholder={gt`Paste an Onshape link`}
         />
         <Button type="submit" size="sm" disabled={busy || url.trim() === ""}>
           <T>Open</T>
@@ -505,31 +483,6 @@ function ImportForm(props: {
       <ActionFailure id={errorId} actions={actions} />
       {busy ? null : props.children}
     </Centered>
-  );
-}
-
-const FAILED_TITLES = {
-  import: msg("Could not open the Part Studio."),
-  start: msg("Could not start a new part."),
-  send: msg("Could not send."),
-  sync: msg("Could not sync."),
-  apply: msg("Could not apply."),
-  merge: msg("Could not merge."),
-  check: msg("Could not check the merge."),
-  discard: msg("Could not delete the temporary branch."),
-} satisfies Record<CadAction, unknown>;
-
-function ActionFailure(props: { readonly actions: CadActions; readonly id?: string }) {
-  const messages = useMessages();
-  const { failed } = props.actions;
-  if (failed === null) return null;
-  return (
-    <>
-      <p id={props.id} role="alert" className="text-destructive-foreground">
-        {messages(FAILED_TITLES[failed.action])} {cadFailureText(failed.error, messages)}
-      </p>
-      <OpenOnshapeButton error={failed.error} />
-    </>
   );
 }
 
