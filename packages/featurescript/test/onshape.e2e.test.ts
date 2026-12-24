@@ -57,7 +57,7 @@ describe("what Onshape answered", () => {
           return found;`);
         return (boxes as readonly string[]).map((box) => box.trim()).toSorted();
       } catch (error) {
-        if (error instanceof FsFault && error.reason === "unsupported") return "stops";
+        if (error instanceof FsFault && error.reason === "unsupported-builtin") return "stops";
         throw error;
       }
     };

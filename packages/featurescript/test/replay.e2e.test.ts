@@ -2495,8 +2495,8 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ];
     expect(replay(pierced).last.status, why(replay(pierced))).toBe("OK");
     expect(replay(pierced).volumes[0]).toBeCloseTo(8000 - 1000 - 1000 - 1500 - Math.PI * 4 * 10, 6);
-    expect(why(replay([...pierced, outline]))).toMatch(/a face's holes/);
-    expect(why(replay([...stairs, outline]))).not.toMatch(/a face's holes/);
+    expect(why(replay([...pierced, outline]))).toMatch(/edges of holes in qLoopEdges/);
+    expect(why(replay([...stairs, outline]))).not.toMatch(/edges of holes in qLoopEdges/);
 
     // Nor by a round hole in a round face that touch where both circles start.
     const disc = (x: number) => [
@@ -2509,7 +2509,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ];
     const discTop = 'qCapEntity(makeId("Disc_2"), CapType.END, EntityType.FACE)';
     const walls = `qGeometry(qAdjacent(qLoopEdges(${discTop}), AdjacencyType.EDGE, EntityType.FACE), GeometryType.CYLINDER)`;
-    for (const x of [5, 4, -5]) expect(grown(disc(x), walls), `${x}`).toMatch(/a face's holes/);
+    for (const x of [5, 4, -5]) expect(grown(disc(x), walls), `${x}`).toMatch(/edges of holes in qLoopEdges/);
     expect(grown(disc(5).slice(0, 2), walls)).toBeCloseTo(Math.PI * 121 * 10, 6);
 
     // Copies joined into one: a face that runs on from the first cube to the second is both's.
