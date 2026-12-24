@@ -394,6 +394,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** The robot as of the last sync. */
     robot: { sources: [], pieces: [] } as Robot,
     robotAt: OnshapeMicroversionId.make("0".repeat(24)),
+    /** The robot is on screen with all of its shapes. */
+    isRobotDrawn: true,
     /** This computer could build all of the draft. */
     isWhole: true,
     /** Null for one body for each extrude, on both sides. */
@@ -443,6 +445,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               parts: inDraft,
               robot,
               robotAt: placing.robotAt,
+              isRobotDrawn: placing.isRobotDrawn,
               isWhole: placing.isWhole,
               bodies: here ?? own,
             });
@@ -9962,6 +9965,26 @@ placing("B5 what a teammate may have reshaped since the sync is on the card", (w
     assert.strictEqual(world.placing.syncs, 1);
   }),
 );
+
+for (const [title, prepare] of [
+  ["while the robot is still loading", (world) => void (world.placing.isRobotDrawn = false)],
+  [
+    "when the robot has no other part from there any more",
+    ({ onshape }) => onshape.editRobot(onshape.mainId, ROBOT, () => []),
+  ],
+] satisfies ReadonlyArray<readonly [string, (world: World) => void]>) {
+  placing(`B5 a copy is on the card ${title}`, (world) =>
+    Effect.gen(function* () {
+      prepare(world);
+      // The robot is synced after that, so both sides have the same version.
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.5));
+      world.sync();
+      yield* world.apply;
+      const placed = placedIn((yield* world.settled).state);
+      assert.deepEqual(placed?.maybeDifferent, ["Spare wheel"]);
+    }),
+  );
+}
 
 for (const [title, prepare, expected] of [
   ["a draft that is built here is as drawn", () => undefined, []],
