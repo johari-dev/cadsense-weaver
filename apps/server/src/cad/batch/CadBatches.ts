@@ -67,6 +67,7 @@ import {
   holdsPlan,
   insertionIndex,
   lacksIds,
+  isOwnPick,
   lostPicks,
   mayBeIgnored,
   mayUndo,
@@ -75,6 +76,7 @@ import {
   planSteps,
   restsOnIds,
   sameFeaturesButForIds,
+  showsUpdates,
   toSend,
 } from "./featureDiff.ts";
 
@@ -482,10 +484,15 @@ const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
     const base = baseFeatures.find((one) => one.featureId === featureId);
     const edit = isEdit && base !== undefined && !isStartUnread ? { ...step, base } : null;
     const lostNow = new Set(lostPicks(feature, edit).map(({ path }) => path.join()));
-    const lost = lostPicks(answer, edit).find(({ path }) => lostNow.has(path.join()));
-    return lost === undefined
-      ? []
-      : [{ featureId: id, parameterId: lost.parameterId, isNew: step._tag === "add" }];
+    const lost = lostPicks(answer, edit).filter(({ path }) => lostNow.has(path.join()));
+    if (lost[0] === undefined) return [];
+    // What the draft chose itself was never lost in main, so that comes first and is not excused.
+    const own =
+      isEdit && base !== undefined
+        ? lost.find((one) => isOwnPick({ ...step, base }, one))
+        : lost[0];
+    const { parameterId } = own ?? lost[0];
+    return [{ featureId: id, parameterId, isNew: own !== undefined }];
   });
 };
 
@@ -691,6 +698,7 @@ const didLand = (saved: SavedBatch, main: Features) =>
       saved.checked !== null &&
       // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
       !sameFeaturesButForIds(saved.start, saved.checked.features) &&
+      showsUpdates(stepsOf(saved, saved.start).steps, main) &&
       isAllInMain(saved, main);
 
 const make = Effect.gen(function* () {
