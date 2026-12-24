@@ -71,12 +71,14 @@ export function PickedPart(props: {
     open.elementId === studio.elementId;
 
   const openPart = async (url: string, discardRevision?: number) => {
+    const ask = (of: OpenCopy) => setAsked({ url, name, of, isOpen: true });
+    if (copy !== null && copy.operationCount > 0 && discardRevision === undefined) return ask(copy);
+    // Only the server knows of versions that undo or redo leads to.
     const result = await actions.openPart(url, discardRevision);
     if (result._tag === "Success") onShowPart();
-    else if (copy !== null && discardRevision === undefined && wouldDropWork(result))
-      setAsked({ url, name, of: copy, isOpen: true });
+    else if (copy !== null && discardRevision === undefined && wouldDropWork(result)) ask(copy);
   };
-  const isOpening = actions.pending === "import";
+  const isOpening = actions.pending === "open-part";
   return (
     <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
       <div role="status" className="min-w-0">

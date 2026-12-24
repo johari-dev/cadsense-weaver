@@ -2092,6 +2092,7 @@
   "461c9ff56144b839": "Your changes were merged into Onshape, and your draft is from before that. Sync it first.",
   "e9787fb7160934a0": "You cannot go back while your changes are on their way to Onshape. Once they are merged, you can still see what has changed since.",
   "ed51fdcbb49c93c1": "Could not open the link.",
+  "8d870b2068d01d62": "Could not open the part.",
   "e0f68c2e11d6a0a1": "Restarting…",
   "791034d8f578b489": "Copy update command",
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],

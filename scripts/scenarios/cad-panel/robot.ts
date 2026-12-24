@@ -333,6 +333,20 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
       if (shape === undefined) return null;
       if (path.endsWith("/gltf")) return { glb: syntheticGlb(tessellationOf(shape).faces) };
       if (path.endsWith("/tessellatededges")) return { json: tessellationOf(shape).edges };
+      // Whoever opens one finds a part without features, which is all that a made-up one has.
+      if (path.endsWith("/variables"))
+        return { json: [{ variableStudioReference: null, variables: [] }] };
+      if (path.endsWith("/features"))
+        return {
+          json: {
+            features: [],
+            featureStates: {},
+            serializationVersion: "1.2.26",
+            libraryVersion: 3149,
+            rollbackIndex: 0,
+            isComplete: true,
+          },
+        };
       if (!path.startsWith("/parts/")) return null;
       const [red, green, blue] = shape.color;
       const appearance = { color: { red, green, blue }, opacity: 255 };

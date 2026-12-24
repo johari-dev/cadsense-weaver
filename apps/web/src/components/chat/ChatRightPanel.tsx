@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { CadLocalCopyStatus, ScopedThreadRef } from "@t3tools/contracts";
+import type { CadAssemblyStatus, CadLocalCopyStatus, ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { cadEnvironment } from "../../cad/panel/cadEnvironment";
+import { useRobotOrPart } from "../../cad/panel/robotOrPart";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
@@ -30,8 +31,11 @@ type ChatRightPanelProps = Omit<
 };
 
 const NO_LOCAL_COPY = Atom.make(AsyncResult.initial<CadLocalCopyStatus>());
-const partStudioNameOf = (localCopy: AsyncResult.AsyncResult<CadLocalCopyStatus, unknown>) =>
-  AsyncResult.getOrElse(localCopy, () => null)?.copy?.onshape?.name ?? null;
+const NO_ASSEMBLY = Atom.make(AsyncResult.initial<CadAssemblyStatus | null>());
+const copyOf = (localCopy: AsyncResult.AsyncResult<CadLocalCopyStatus, unknown>) =>
+  AsyncResult.getOrElse(localCopy, () => null)?.copy ?? null;
+const assemblyOf = (assembly: AsyncResult.AsyncResult<CadAssemblyStatus | null, unknown>) =>
+  AsyncResult.getOrElse(assembly, () => null);
 
 /**
  * The right panel, inline beside the chat column or as a sheet on narrow
@@ -56,12 +60,12 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   });
   const previewState = useThreadPreviewState(threadRef);
   const { environmentId, threadId } = threadRef;
-  const partStudioName = useAtomValue(
-    tabs.surfaces.some(({ kind }) => kind === "cad")
-      ? cadEnvironment.localCopy({ environmentId, input: { threadId } })
-      : NO_LOCAL_COPY,
-    partStudioNameOf,
-  );
+  const hasCad = tabs.surfaces.some(({ kind }) => kind === "cad");
+  const target = { environmentId, input: { threadId } };
+  const copy = useAtomValue(hasCad ? cadEnvironment.localCopy(target) : NO_LOCAL_COPY, copyOf);
+  const assembly = useAtomValue(hasCad ? cadEnvironment.assembly(target) : NO_ASSEMBLY, assemblyOf);
+  const robot = useRobotOrPart(threadRef).robotOnScreen(assembly, copy);
+  const partStudioName = robot?.name ?? copy?.onshape?.name ?? null;
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {

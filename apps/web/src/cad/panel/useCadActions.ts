@@ -17,6 +17,7 @@ import { cadEnvironment } from "./cadEnvironment";
 
 export type CadAction =
   | "import"
+  | "open-part"
   | "start"
   | "send"
   | "sync"
@@ -117,7 +118,7 @@ export function useCadActions(
      */
     openPart: (url: string, discardRevision?: number) =>
       run(
-        "import",
+        "open-part",
         importPartStudio({
           environmentId,
           input: { threadId, url, ...(discardRevision === undefined ? {} : { discardRevision }) },

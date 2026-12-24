@@ -2101,6 +2101,7 @@
   "461c9ff56144b839": "Vos modifications ont été fusionnées dans Onshape, et votre brouillon date d'avant. Synchronisez-le d'abord.",
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
   "ed51fdcbb49c93c1": "Impossible d'ouvrir le lien.",
+  "8d870b2068d01d62": "Impossible d'ouvrir la pièce.",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "791034d8f578b489": "Copier la commande de mise à jour",
   "8df5e79b235d946a": ["Régénération… (", ["count"], ")"],

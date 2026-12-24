@@ -448,15 +448,24 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
 it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("7", 311) });
   await expect.element(list).toBeVisible();
-  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
   await app.click("arm p2");
   await button("Open part").click();
   await expect.element(dialog.getByText("Open Arm plate <2> and drop your changes?")).toBeVisible();
-  await expect.element(page.getByText(/Could not open the link/)).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(app.cad.calls).toEqual([]);
+
+  // Nothing is changed any more, and only the server knows of versions that undo leads to.
+  await act(() => app.cad.set({ draft: partOf("7", 310, []) }));
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByText(/Could not open/)).not.toBeInTheDocument();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(app.cad.calls).toHaveLength(1);
 
+  await act(() => app.cad.set({ draft: partOf("7", 311) }));
   await button("Open part").click();
   await expect.element(dialog).toBeVisible();
   // An agent goes on meanwhile. The user agreed to lose what they saw.
@@ -465,6 +474,6 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   await dialog.getByRole("button", { name: "Drop changes and open" }).click();
   const input = { threadId: thread.id, url: PLATE_LINK, discardRevision: 311 };
   await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
-  await expect.element(page.getByText(/Could not open the link\./)).toBeVisible();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
   await expect.element(list).toBeVisible();
 });

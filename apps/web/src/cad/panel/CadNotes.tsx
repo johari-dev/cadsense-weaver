@@ -40,6 +40,7 @@ export const RetryButton = (props: { readonly onClick: () => void }) => (
 
 const FAILED_TITLES = {
   import: msg("Could not open the link."),
+  "open-part": msg("Could not open the part."),
   start: msg("Could not start a new part."),
   send: msg("Could not send."),
   sync: msg("Could not sync."),
