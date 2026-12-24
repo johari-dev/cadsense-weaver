@@ -30,7 +30,18 @@ interface Workspace {
   readonly studio: Studio;
   /** What the branch started from, for the three-way merge. */
   readonly origin: Studio;
+  /** The rows of each Variable Studio, by its tab. */
+  readonly tables: Tables;
+  readonly originTables: Tables;
 }
+
+export interface FakeRow {
+  readonly name: string;
+  readonly type: string;
+  readonly expression: string;
+  readonly description: string;
+}
+type Tables = Readonly<Record<string, ReadonlyArray<FakeRow>>>;
 
 /** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
 export interface FakeAssembly {
@@ -88,6 +99,18 @@ const decodeFeatureCall = Schema.decodeUnknownSync(
 const decodeUpdateCall = Schema.decodeUnknownSync(
   Schema.Struct({ features: Schema.Array(OnshapeFeature) }),
 );
+const decodeRows = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      type: Schema.String,
+      expression: Schema.String,
+      description: Schema.String,
+    }),
+    // Real Onshape works the value out itself.
+  ),
+  { onExcessProperty: "error" },
+);
 const decodeRollbackCall = Schema.decodeUnknownSync(Schema.Struct({ rollbackIndex: Schema.Int }));
 const decodeCreateCall = Schema.decodeUnknownSync(
   Schema.Struct({ name: Schema.String, workspaceId: OnshapeWorkspaceId }),
@@ -108,9 +131,13 @@ export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements")
 export const isAssemblyRead = (call: OnshapeCall) => call.path.startsWith("/assemblies/");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
-  call.route === "read" && !isTabsRead(call) && !isAssemblyRead(call);
+  call.route === "read" && !isTabsRead(call) && !isAssemblyRead(call) && !isTableRead(call);
 export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/rollback");
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
+export const isTableRead = (call: OnshapeCall) =>
+  call.method === "GET" && call.path.endsWith("/variables");
+export const isTableWrite = (call: OnshapeCall) =>
+  call.method === "POST" && call.path.endsWith("/variables");
 export const isAdd = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/features");
 const isFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
@@ -277,8 +304,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     );
   };
 
-  const save = (workspace: Workspace, studio: Studio) => {
-    const next = { ...workspace, studio, microversion: nextMicroversion() };
+  const save = (workspace: Workspace, studio: Studio, tables = workspace.tables) => {
+    const next = { ...workspace, studio, tables, microversion: nextMicroversion() };
     workspaces.set(workspace.id, next);
     return next;
   };
@@ -292,8 +319,17 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     name: string,
     from: Studio,
     at: OnshapeMicroversionId,
+    tables: Tables = {},
   ) => {
-    const workspace = { id, name, microversion: at, studio: from, origin: from };
+    const workspace: Workspace = {
+      id,
+      name,
+      microversion: at,
+      studio: from,
+      origin: from,
+      tables,
+      originTables: tables,
+    };
     workspaces.set(id, workspace);
     return workspace;
   };
@@ -363,7 +399,15 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isCreateBranch(call)) {
       const { name, workspaceId } = decodeCreateCall(body);
       const from = workspaces.get(workspaceId)!;
-      return ok(create(OnshapeWorkspaceId.make(nextHex()), name, from.studio, from.microversion));
+      return ok(
+        create(
+          OnshapeWorkspaceId.make(nextHex()),
+          name,
+          from.studio,
+          from.microversion,
+          from.tables,
+        ),
+      );
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
 
@@ -425,6 +469,24 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (workspace === undefined) return refuse(404, "Not found.");
     const { studio } = workspace;
 
+    const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
+    if (tab !== undefined) {
+      const rows = workspace.tables[tab];
+      if (rows === undefined) return refuse(404, "Not found.");
+      if (isTableRead(call)) {
+        const variables = rows.map((row) => ({ ...row, value: `${row.expression}, worked out` }));
+        return ok([{ variableStudioReference: null, variables }]);
+      }
+      const next = decodeRows(body);
+      // Seen on real Onshape: a formula may only use what the table has already, whatever comes along.
+      const known = new Set(rows.map(({ name }) => name));
+      const bad = next.find(({ expression }) =>
+        [...expression.matchAll(/#(\w+)/g)].some(([, name]) => !known.has(name!)),
+      );
+      if (bad !== undefined) return refuse(400, `Bad variable expression: ${bad.expression}`);
+      save(workspace, studio, { ...workspace.tables, [tab]: next });
+      return { status: 204, headers: {} };
+    }
     if (call.path.endsWith("/currentmicroversion")) {
       return ok({ microversion: workspace.microversion });
     }
@@ -435,7 +497,12 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isMerge(call)) {
       const branch = workspaces.get(decodeMergeCall(body).id);
       if (branch === undefined) return refuse(404, "Not found.");
-      const result = save(workspace, merged(studio, branch));
+      // Whole tables, the branch winning. Whether Onshape looks at single rows is not known.
+      const changed = Object.entries(branch.tables).filter(
+        ([tab, rows]) => text(rows) !== text(branch.originTables[tab]),
+      );
+      const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
+      const result = save(workspace, merged(studio, branch), tables);
       return ok({
         overwrittenElements: [],
         sourceDocumentMicroversionId: branch.microversion,
@@ -545,6 +612,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
 
   const describe = (call: OnshapeCall) => {
     if (isTabsRead(call)) return "list the tabs";
+    if (isTableRead(call) || isTableWrite(call))
+      return `${isTableRead(call) ? "read" : "write"} a table (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (isAssemblyRead(call))
       return `read an assembly (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (isShapeRead(call)) {
@@ -624,6 +693,18 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     edit,
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
+    /** Someone else working in a Variable Studio, or making one. Null deletes it. */
+    editTable: (
+      workspaceId: OnshapeWorkspaceId,
+      tab: string,
+      change: (rows: ReadonlyArray<FakeRow>) => ReadonlyArray<FakeRow> | null,
+    ) => {
+      const workspace = workspaces.get(workspaceId)!;
+      const { [tab]: before = [], ...others } = workspace.tables;
+      const rows = change(before);
+      save(workspace, workspace.studio, rows === null ? others : { ...others, [tab]: rows });
+      events.push("Someone else: changes a table");
+    },
     /** No more than ten fit. */
     assemblyTabs,
     addAssembly: (assembly: FakeAssembly) => void assemblies.push(assembly),
@@ -638,7 +719,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId),
     addWorkspace: (name: string) => {
       const main = workspaces.get(mainId)!;
-      return create(OnshapeWorkspaceId.make(nextHex()), name, main.studio, main.microversion);
+      return create(
+        OnshapeWorkspaceId.make(nextHex()),
+        name,
+        main.studio,
+        main.microversion,
+        main.tables,
+      );
     },
     removeWorkspace: (id: OnshapeWorkspaceId) => {
       workspaces.delete(id);

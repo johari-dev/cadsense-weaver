@@ -100,6 +100,8 @@ export const CadPlan = Schema.Struct({
   source: CadPartStudioRef,
   draftRevision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** Sent before the operations, which may need them. Absent when there are none. */
+  variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
 });
 export type CadPlan = typeof CadPlan.Type;
 
@@ -147,6 +149,15 @@ export const CadConflict = Schema.Union([
     ...conflictFields,
     deletedBy: Schema.Literals(["local", "main"]),
   }),
+  /** Main has another value than the draft for a variable that both changed. */
+  Schema.TaggedStruct("variable-value", {
+    /** The Variable Studio's name. */
+    table: Schema.String,
+    name: Schema.String,
+    local: Schema.String,
+    /** Null when main no longer has the variable. */
+    main: Schema.NullOr(Schema.String),
+  }),
 ]);
 export type CadConflict = typeof CadConflict.Type;
 
@@ -170,7 +181,7 @@ export const CadBatchFailure = Schema.Union([
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
   /** Onshape answered, and refused. */
   Schema.TaggedStruct("rejected", {
-    step: Schema.Literals(["create-branch", "operation", "check", "merge", "discard"]),
+    step: Schema.Literals(["create-branch", "variables", "operation", "check", "merge", "discard"]),
     /** Set for the `operation` step only. */
     operationIndex: Schema.NullOr(NonNegativeInt),
     status: Schema.Int,

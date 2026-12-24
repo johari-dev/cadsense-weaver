@@ -65,6 +65,7 @@ const standInSpec = {
       post: operation("updatePartStudioFeature", true),
       delete: operation("deletePartStudioFeature"),
     },
+    "/variables/d/{did}/w/{wid}/e/{eid}/variables": { post: operation("setVariables", true) },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
       post: operation("evalFeatureScript", true),
     },

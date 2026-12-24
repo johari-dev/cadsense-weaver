@@ -380,6 +380,6 @@ export const make = (
   const sketchText = (microversionId: OnshapeMicroversionId) =>
     bytes(`${pinned(microversionId)}/featurescriptrepresentation`, "application/json");
 
-  return { microversion, variables, features, names, geometry, faceMakers, sketchText };
+  return { microversion, ownTable, variables, features, names, geometry, faceMakers, sketchText };
 };
 export type Reads = ReturnType<typeof make>;

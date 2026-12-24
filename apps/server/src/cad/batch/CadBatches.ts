@@ -11,6 +11,7 @@ import {
   type CadPartStudioRef,
   type CadSetTargetInput,
   type CadUpdateDraftResult,
+  CadVariableStudio,
   type CadBatchState,
   type CadMismatch,
   type CadError,
@@ -59,6 +60,7 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
+import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
   afterSteps,
@@ -152,6 +154,16 @@ const SavedBatch = Schema.Struct({
   isRolledToEnd: Schema.optionalKey(Schema.Literal(true)),
   /** The branch before the first step, which is main as it was at `checkedAgainst`. */
   start: Schema.NullOr(Features),
+  /** The Variable Studios the draft has new values for. Absent when there are none. */
+  tables: Schema.optionalKey(
+    Schema.Struct({
+      /** As the draft knew them when the user clicked Apply. */
+      base: Schema.Array(CadVariableStudio),
+      /** As they were on the branch before it was written to, which is as main had them. */
+      start: Schema.NullOr(Schema.Array(CadVariableStudio)),
+      isSent: Schema.Boolean,
+    }),
+  ),
   /** The manifest's, when the user clicked Apply. */
   unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
@@ -307,7 +319,10 @@ const mayHaveLanded = (error: OnshapeError | BatchOnshape.OnshapeRejected) =>
 
 /** Applying was cut off before every step was answered. One may have landed all the same. */
 const hasStepsLeft = (saved: SavedBatch) =>
-  saved.start !== null && saved.landedSteps < stepsOf(saved, saved.start).steps.length;
+  saved.start !== null &&
+  (saved.tables?.isSent === false || saved.landedSteps < stepsOf(saved, saved.start).steps.length);
+
+const valuesOf = ({ batch }: SavedBatch) => batch.plan.variableChanges ?? [];
 
 /**
  * Whether the branch has changed since the first look at it, although this Part Studio is as it was sent. So
@@ -322,7 +337,7 @@ const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
  * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, versionAfter, retiredBranches } = saved;
+  const { batch, versionAfter, retiredBranches, tables } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
@@ -335,6 +350,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
         ? retiredBranches
         : [...retiredBranches, { workspaceId, microversionId }],
     start: null,
+    ...(tables && { tables: { ...tables, start: null, isSent: false } }),
     movedRollbackBar: false,
     landedSteps: 0,
     answers: {},
@@ -710,7 +726,15 @@ const didLand = (saved: SavedBatch, main: Features): boolean | "unclear" => {
   return mayHave && isShownIn(saved, main);
 };
 
-const make = Effect.gen(function* () {
+export interface CadBatchesOptions {
+  /**
+   * Whether a draft with new values for a Variable Studio may be sent. Off until the check covers the
+   * other Part Studios that use it, because a merge changes those as well.
+   */
+  readonly sendsVariables: boolean;
+}
+
+const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions) {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
   const models = yield* CadModels.CadModels;
@@ -1262,6 +1286,7 @@ const make = Effect.gen(function* () {
     if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
+    yield* verifyTables(job, branchId);
 
     const { problems } = yield* findProblems(job, branchId, now, stillLost);
     if (problems.some(blocks)) {
@@ -1359,6 +1384,87 @@ const make = Effect.gen(function* () {
     return now === asLeft ? now : null;
   });
 
+  /** The tables the draft has values for, as they are in a workspace now, without those that are gone. */
+  const readTables = Effect.fn("CadBatches.readTables")(function* (
+    { saved }: Job,
+    workspaceId: OnshapeWorkspaceId,
+  ) {
+    const { documentId, elementId } = saved.batch.plan.source;
+    const reads = PartStudioReads.make(
+      bridge,
+      { documentId, elementId, workspaceId },
+      saved.accountId,
+    );
+    const read = yield* Effect.forEach(saved.tables?.base ?? [], ({ elementId: tab, name }) =>
+      Effect.map(reads.ownTable(tab), (table) => table && { ...table, name }),
+    );
+    return read.filter((table) => table !== null);
+  });
+
+  /**
+   * Main's tables as the branch got them, before anything is written to it. The version is asked last, so
+   * whatever somebody else did there in between shows.
+   */
+  const findTables = Effect.fn("CadBatches.findTables")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { tables } = job.saved;
+    if (tables === undefined || tables.start !== null) return tables?.start ?? [];
+    const start = yield* readTables(job, branchId);
+    const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (now !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
+    yield* job.set({ ...job.saved, tables: { ...tables, start } });
+    return start;
+  });
+
+  /**
+   * Writes the new values. Onshape does not say which version came of it, so until that is known, and also
+   * when an answer is lost, the branch counts as one that nobody knows, and applying starts over.
+   */
+  const sendTables = Effect.fn("CadBatches.sendTables")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    start: ReadonlyArray<CadVariableStudio>,
+  ) {
+    const { tables } = job.saved;
+    if (tables === undefined || tables.isSent) return;
+    const sent = { ...tables, isSent: true };
+    const changed = withValues(start, valuesOf(job.saved)).filter(
+      (table, index) => !sameRows(table, start[index]!),
+    );
+    // Main has them all already.
+    if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
+    yield* job.set({ ...job.saved, versionAfter: null });
+    for (const table of changed)
+      yield* job.onshape
+        .writeTable(branchId, table.elementId, rowsToSend(table))
+        .pipe(rejected("variables"));
+    const versionAfter = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    yield* job.set({ ...job.saved, versionAfter, tables: sent });
+  });
+
+  /** Stops unless the branch's tables are main's with the draft's values. */
+  const verifyTables = Effect.fn("CadBatches.verifyTables")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { tables } = job.saved;
+    if (tables === undefined) return;
+    const now = yield* readTables(job, branchId);
+    const expected = withValues(tables.start ?? [], valuesOf(job.saved));
+    const isAsSent =
+      now.length === expected.length &&
+      expected.every((table, index) => sameRows(table, now[index]!));
+    if (!isAsSent) return yield* stopped("unexpected-result");
+  });
+
+  /** Whether main has all of the draft's values. */
+  const hasValuesInMain = Effect.fn("CadBatches.hasValuesInMain")(function* (job: Job) {
+    if (job.saved.tables === undefined) return true;
+    return holdsValues(yield* readTables(job, job.mainId), valuesOf(job.saved));
+  });
+
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
     if (job.saved.start !== null && job.saved.firstSeen === undefined) {
@@ -1396,7 +1502,16 @@ const make = Effect.gen(function* () {
     if (problems.length > 0) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
-    const { conflicts, unreadable, hasMissingPick } = stepsOf(job.saved, start);
+    const { unreadable, hasMissingPick, ...planned } = stepsOf(job.saved, start);
+    const startTables = yield* findTables(job, branchId);
+    const conflicts = [
+      ...findValueConflicts({
+        base: job.saved.tables?.base ?? [],
+        main: startTables,
+        changes: valuesOf(job.saved),
+      }),
+      ...planned.conflicts,
+    ];
     if (conflicts.length > 0) return yield* job.setState({ _tag: "conflicted", conflicts });
     if (hasMissingPick) return yield* stopped("pick-missing");
     if (unreadable.length > 0) {
@@ -1406,7 +1521,10 @@ const make = Effect.gen(function* () {
       return yield* stopped("picks-unreadable");
     }
 
-    if (isResumed && !hasStepsLeft(job.saved)) {
+    const isAllSent = !hasStepsLeft(job.saved);
+    // First, because Onshape refuses a feature that needs a variable it does not know.
+    yield* sendTables(job, branchId, startTables);
+    if (isResumed && isAllSent) {
       yield* job.setState({ _tag: "checking" });
       const read = yield* readBranch(job, branchId);
       if (read.now.isRolledToEnd) return yield* checkBranch(job, branchId, start, read);
@@ -1464,7 +1582,15 @@ const make = Effect.gen(function* () {
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
-    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    if (isBlocked || !hasReferences || !isAllInMain(job.saved, main.features)) return false;
+    // The merge is done either way. Without an answer the draft just stays.
+    return yield* hasValuesInMain(job).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not look for the draft's values in main.", { error }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
@@ -1589,7 +1715,11 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
-      const landed = didLand(job.saved, main.features);
+      // Values alone leave no feature to recognize a merge by.
+      const isOnlyValues = job.saved.batch.plan.operations.length === 0;
+      const landed = isOnlyValues
+        ? job.saved.checked !== null && (yield* hasValuesInMain(job))
+        : didLand(job.saved, main.features);
       if (landed === "unclear") {
         // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
         yield* rememberDoubt(job);
@@ -1860,8 +1990,9 @@ const make = Effect.gen(function* () {
         return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
-      // Nothing sends these yet, and leaving them out would go unnoticed.
-      if (draft.variableChanges.length > 0) return yield* requestError("invalid-edit");
+      // Leaving them out would go unnoticed.
+      if (draft.variableChanges.length > 0 && !options.sendsVariables)
+        return yield* requestError("invalid-edit");
       const { source } = manifest;
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};
@@ -1906,12 +2037,22 @@ const make = Effect.gen(function* () {
       const operations = yield* Effect.fromResult(
         diffFeatures(now.baseFeatures, now.workingFeatures),
       );
-      if (operations.length === 0) return yield* requestError("nothing-to-apply");
+      const { variableChanges, variableStudios } = now;
+      if (operations.length === 0 && variableChanges.length === 0)
+        return yield* requestError("nothing-to-apply");
+      const base = variableStudios.filter((table) =>
+        variableChanges.some(({ elementId }) => elementId === table.elementId),
+      );
       const next: SavedBatch = {
         formatVersion: 1,
         batch: {
           batchId: CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-          plan: { source: now.manifest.source, draftRevision: now.revision, operations },
+          plan: {
+            source: now.manifest.source,
+            draftRevision: now.revision,
+            operations,
+            ...(variableChanges.length > 0 && { variableChanges }),
+          },
           state: { _tag: "draft" },
           branchWorkspaceId: null,
           checkedAgainst: null,
@@ -1924,6 +2065,7 @@ const make = Effect.gen(function* () {
         workingFeatures: now.workingFeatures,
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
         start: null,
+        ...(base.length > 0 && { tables: { base, start: null, isSent: false } }),
         ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
         statuses: now.manifest.featureStatuses,
         movedRollbackBar: false,
@@ -2192,4 +2334,5 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CadBatches, make);
+export const layerWith = (options: CadBatchesOptions) => Layer.effect(CadBatches, make(options));
+export const layer = layerWith({ sendsVariables: false });

@@ -2,6 +2,7 @@ import {
   type CadPartStudioRef,
   type OnshapeCall,
   OnshapeBlockedError,
+  type OnshapeElementId,
   OnshapeFeature,
   type OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -190,6 +191,20 @@ export const make = (input: {
         path: workspaces,
         body: { name, workspaceId: mainId },
       }),
+
+    /** Replaces the whole table. Onshape answers without a word, not even which version came of it. */
+    writeTable: (
+      branchId: OnshapeWorkspaceId,
+      table: OnshapeElementId,
+      rows: ReadonlyArray<Schema.JsonObject>,
+    ) =>
+      branchId === mainId
+        ? Effect.die(new Error("A CAD batch tried to write a table in the main workspace."))
+        : send({
+            method: "POST",
+            path: `/variables/d/${documentId}/w/${branchId}/e/${table}/variables`,
+            body: rows,
+          }).pipe(Effect.asVoid),
 
     /** Succeeds when the branch is already gone. */
     deleteBranch: (branchId: OnshapeWorkspaceId) =>

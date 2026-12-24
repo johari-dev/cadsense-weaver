@@ -30,13 +30,15 @@ export const changeableStudioOf = ({ variableStudioReference }: OnshapeVariableT
   });
 
 /**
- * `changes` in the order of the rows, without those that change nothing, so that equal drafts are
+ * `changes` by table and then in the order of the rows, without those that change nothing, so that equal drafts are
  * equal. Null when one is empty, is for a row that does not exist, or is there twice.
  */
 export const variableChangesOn = (studios: Studios, changes: Changes): Changes | null => {
   const wanted = new Map(changes.map((change) => [`${change.elementId} ${change.name}`, change]));
   if (wanted.size < changes.length) return null;
-  const known = studios.flatMap(({ elementId, variables }) =>
+  // Onshape may list the tables in another order next time.
+  const byId = studios.toSorted((a, b) => (a.elementId < b.elementId ? -1 : 1));
+  const known = byId.flatMap(({ elementId, variables }) =>
     variables.flatMap(({ name, expression: before }) => {
       const change = wanted.get(`${elementId} ${name}`);
       return change === undefined
