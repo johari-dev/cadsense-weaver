@@ -31,11 +31,14 @@ export class CadPlacedSends extends Context.Service<
   CadPlacedSends,
   {
     /**
-     * The parts to send, each as the draft names it now, which are those that the user saw or `places-changed`. `robot` is the assembly as the
+     * The parts to send, each as the draft names it at that revision or `draft-changed`, which are those that the user saw or `places-changed`. `robot` is the assembly as the
      * user knows it, and `bodies` are those of the
      * draft if any of its parts is placed, as they are here. Fails with `placed-part-gone` without its part.
      */
-    readonly take: (input: CadThreadInput & Pick<CadPlacing, "on" | "revision">) => Effect.Effect<
+    readonly take: (
+      input: CadThreadInput &
+        Pick<CadPlacing, "on" | "revision"> & { readonly draftRevision: number },
+    ) => Effect.Effect<
       {
         readonly assembly: string;
         readonly robot: Pick<CadAssembly, "sources" | "pieces">;
@@ -74,12 +77,17 @@ const make = Effect.gen(function* () {
     threadId,
     on,
     revision,
+    draftRevision,
   }) {
     const now = yield* placed.read({ threadId });
     if (now.revision !== revision || !sameJson(now.on, on))
       return yield* new CadRequestError({ reason: "places-changed" });
     const { assembly } = yield* assemblies.read({ threadId });
-    const { parts, bodies } = yield* drawing.inDraft({ threadId, parts: now.parts });
+    const { parts, bodies } = yield* drawing.inDraft({
+      threadId,
+      parts: now.parts,
+      draftRevision,
+    });
     if (parts.length < now.parts.length)
       return yield* new CadRequestError({ reason: "placed-part-gone" });
     const { name, sources, pieces } = assembly;

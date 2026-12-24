@@ -413,9 +413,11 @@ const startWorld = Effect.fn("startWorld")(function* (
   const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadPlacedSends.CadPlacedSends)({
-        take: ({ revision }) =>
+        take: ({ revision, draftRevision }) =>
           Effect.suspend(() => {
             const { parts, robot, here } = placing;
+            if (draftRevision !== draft.revision)
+              return Effect.fail(new CadRequestError({ reason: "draft-changed" }));
             if (revision !== placing.revision)
               return Effect.fail(new CadRequestError({ reason: "places-changed" }));
             const extrudes = draft.workingFeatures.filter(isExtrude);
@@ -9722,7 +9724,7 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     );
     yield* world.apply;
     const ready = yield* world.settled;
-    const nothing = { changedSinceSync: [], alsoChanged: [] };
+    const nothing = { changedSinceSync: [], alsoChanged: [], otherSize: [] };
     assert.deepEqual(placedIn(ready.state), { count: 4, others: 2, ...nothing });
     assert.deepEqual(world.robotInMain(), untouched);
     const own = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
@@ -9916,6 +9918,22 @@ const body = (partId: string, madeBy: string | null, nth: number, from: number):
       ? null
       : { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth, since: 2 },
 });
+placing("B5 a part that came out in another size than on screen is named on the card", (world) =>
+  Effect.gen(function* () {
+    // Such as an edit that this computer cannot build, so the robot shows it as of the last sync.
+    world.placing.here = [body("here", "Boss", 0, 0)];
+    const longer = body("Boss", "Boss", 0, 0);
+    world.placing.inOnshape = [{ ...longer, box: { min: [0, 0, 0], max: [0.1, 0.01, 0.01] } }];
+    const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Boss") };
+    yield* world.place(
+      placedAt("Long spacer", part, 0.4),
+      placedAt("Spare base", known("Extrude/1+0"), 0.5),
+    );
+    yield* world.apply;
+    assert.deepEqual(placedIn((yield* world.settled).state)?.otherSize, ["Long spacer"]);
+  }),
+);
+
 for (const [title, here, inOnshape, expected] of [
   // Somebody replaced the feature in Onshape by another one, which also makes one body.
   ["is of another feature", ["Boss", 0], ["Extrude/1+0", 0], "placed-part-gone"],

@@ -337,6 +337,11 @@ export const CadPlacedCheck = Schema.Struct({
   others: NonNegativeInt,
   /** What others changed on the assembly since the user's last sync. */
   changedSinceSync: Schema.Array(CadPieceChange),
+  /**
+   * Names of placed parts that came out in another size in Onshape than they have on the robot here, such as
+   * when this computer cannot build the draft and shows them as of the last sync.
+   */
+  otherSize: Schema.Array(Schema.String),
   /** What this send does to other parts, such as moving one by its mates. */
   alsoChanged: Schema.Array(CadPieceChange),
 });
