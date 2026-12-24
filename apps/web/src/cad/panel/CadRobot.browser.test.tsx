@@ -1243,13 +1243,19 @@ it("N16 what others changed is orange while the card says so, with the robot fad
     { pieceId: "gone", name: "Old spacer <1>", change: "gone" },
   ] as const;
   await using app = await openRobot({ ...world, batch: sentBatch(world, { changedSinceSync }) });
+  // One that is gone has nothing to be orange.
   await expect
-    .element(page.getByText(/^Somebody changed 2 parts of the robot since your last sync\./))
+    .element(
+      page.getByText(
+        "Somebody changed Bumper <1> on the robot since your last sync. What changed is orange now. " +
+          "Somebody took Old spacer <1> off the robot since your last sync. Look if yours still fit.",
+      ),
+    )
     .toBeVisible();
-  expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"], marked: ["bumper", "gone"] });
+  expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"], marked: ["bumper"] });
   await shot("robot-new-orange");
   await button("Show the robot").click();
-  expect(app.asked.focus?.marked).toEqual(["bumper", "gone"]);
+  expect(app.asked.focus?.marked).toEqual(["bumper"]);
   expect(app.asked.focus?.clear).toContain("arm p1");
   // Only parts are sent, so there are no changes to count.
   await expect.element(button("Merge 2 new parts")).toBeVisible();
@@ -1261,6 +1267,61 @@ it("N16 what others changed is orange while the card says so, with the robot fad
   await vi.waitFor(() => expect(app.asked.focus).toBeNull());
 });
 
+it("sends a number that was still being typed, and nothing when an agent was faster", async () => {
+  const world = sendable(BRACES);
+  await using app = await openRobot(world);
+  await app.click("placed-1");
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
+  await moved("Up").fill("20");
+  await button("Apply").click();
+  await expect.element(button("Apply")).toBeDisabled();
+  expect(sent(app, "apply")).toEqual([]);
+  answer.resolve();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { placing: { revision: 8 } } }]),
+  );
+
+  app.cad.refuseNextPlacing();
+  await moved("Up").fill("30");
+  await button("Apply").click();
+  await expect.element(page.getByText(/changed a moment ago/)).toBeVisible();
+  await expect.element(button("Apply")).toBeEnabled();
+  expect(sent(app, "apply")).toHaveLength(1);
+});
+
+it("does not go on with a send whose parts have changed, nor merge without a word when all are gone", async () => {
+  const world = sendable(BRACES);
+  const cutOff = { _tag: "interrupted", during: "applying" } as CadBatchState;
+  await using app = await openRobot({ ...world, batch: sentBatch(world, null, cutOff) });
+  await expect.element(button("Check and continue")).toBeVisible();
+  const { placing } = world;
+  await act(() => app.cad.set({ placing: { ...placing, revision: 8 } }));
+  await expect.element(page.getByText(/^The new parts have changed since/)).toBeVisible();
+  await expect.element(button("Check and continue")).not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({ batch: sentBatch(world), placing: { ...placing, revision: 9, parts: [] } }),
+  );
+  await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();
+});
+
+it("does not call parts unsent while nobody knows if their merge arrived", async () => {
+  const world = sendable(BRACES);
+  const lost = { _tag: "interrupted", during: "merging" } as CadBatchState;
+  const batch = { ...sentBatch(world, null, lost), mayBeInMain: true };
+  await using app = await openRobot({ ...world, batch });
+  await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
+  await app.click("placed-1");
+  await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
+  expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
+  // The same assembly in another workspace is another robot.
+  const { on } = world.placing;
+  const workspaceId = OnshapeWorkspaceId.make(id("9"));
+  const placed = { ...batch.plan.placed!, on: { ...on, workspaceId } };
+  await act(() => app.cad.set({ batch: { ...batch, plan: { ...batch.plan, placed } } }));
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+});
+
 it("names what a merge would do besides, and what looks different in Onshape", async () => {
   const world = sendable(BRACES);
   const batch = sentBatch(world, {
@@ -1269,7 +1330,7 @@ it("names what a merge would do besides, and what looks different in Onshape", a
   });
   await using app = await openRobot({ ...world, batch });
   await expect
-    .element(page.getByText(/Your change also moves or replaces Arm plate <1>\./))
+    .element(page.getByText(/This also changes Arm plate <1> on the robot\./))
     .toBeVisible();
   await expect
     .element(page.getByText(/^Tower brace may look different in Onshape than on the robot here\./))

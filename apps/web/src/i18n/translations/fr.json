@@ -4246,6 +4246,7 @@
   "2972f2817ea47c52": "Connexion…",
   "fb4516dffeebe159": "Terminé",
   "87ad265aed249d1e": "Le brouillon a changé depuis, cette opération ne peut donc pas continuer. Revenez-y et appliquez à nouveau.",
+  "e062eeb3c88c6d94": "Les nouvelles pièces ont changé depuis, cela ne peut donc pas continuer. Revenez au brouillon et appliquez à nouveau.",
   "7420704474a4f991": "Les fonctions situées en dessous ne peuvent pas être vérifiées. Déplacez-la à la fin de la liste des fonctions dans Onshape, puis revenez à votre brouillon et appliquez à nouveau.",
   "867e2f06dda10ab0": "Elle a été supprimée dans Onshape. Revenez à votre brouillon et appliquez à nouveau.",
   "908494ff89a9e6b3": "Elle a été modifiée dans Onshape : elle ne correspond plus à votre brouillon. Revenez à votre brouillon et appliquez à nouveau.",
@@ -4443,6 +4444,7 @@
   "da160fc1ca06fab5": ["Fermer ", ["name"]],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "a30bab612a9993f9": "Pièces",
+  "4dacce77e010579a": "Nouvelles, peut-être dans Onshape",
   "9be426e640eebca3": "Nouvelles, non envoyées",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
   "207fdb9952893c4f": "Aucune pièce ne porte ce nom.",
@@ -4577,6 +4579,7 @@
   "d7447ac64dd53b0f": "Rien ne vérifie si elles s'ajustent.",
   "6209e8087d5fbe12": "Estomper le robot",
   "14698c3ab01e81c9": "Afficher le robot",
+  "852b649af9d06325": "Nouvelle, peut-être dans Onshape.",
   "81b714281467b343": "Nouvelle, non envoyée.",
   "5493ac1df23dbf78": "Placée par l'agent.",
   "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
@@ -4668,6 +4671,7 @@
   "378d7fad5b775524": "Direction",
   "174af081bb5d832c": ["Déplacé, ", ["direction"], ", en millimètres"],
   "c26f3c997f11a240": "Tourner de 90°",
+  "56314eef0bc1ea89": "Les nouvelles pièces sont peut-être déjà dans Onshape.",
   "69e96dad1074204d": "Dessus",
   "b266af5ba2f74dba": "Dessous",
   "97e1337fc23efa5f": "Ajuster au panneau",
@@ -8095,34 +8099,23 @@
       }
     ]
   ],
-  "21e406521acc6acc": ["Votre modification déplace ou remplace aussi ", ["names"], "."],
+  "ae4a9586180359aa": ["Cela modifie aussi ", ["names"], " sur le robot."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " peut avoir un autre aspect dans Onshape qu'ici sur le robot. Regardez la pièce reconstruite avant de fusionner."
   ],
-  "93a63c49aba17193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièce du robot depuis votre dernière synchronisation. Elle est maintenant orange. Vérifiez si les vôtres vont encore."
-        ],
-        "many": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
-        ],
-        "other": [
-          "Quelqu'un a modifié ",
-          ["count"],
-          " pièces du robot depuis votre dernière synchronisation. Elles sont maintenant orange. Vérifiez si les vôtres vont encore."
-        ]
-      }
-    ]
+  "7ab0af5d83b276cb": [
+    "Quelqu'un a modifié ",
+    ["names"],
+    " sur le robot depuis votre dernière synchronisation."
   ],
+  "5cad7bc9fe3687c8": "Ce qui a changé est maintenant en orange.",
+  "19cf59c3245af06f": [
+    "Quelqu'un a retiré ",
+    ["names"],
+    " du robot depuis votre dernière synchronisation."
+  ],
+  "bdba148286ea9941": "Vérifiez si les vôtres vont encore.",
   "c3b7fd4cb1c74a89": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et appliquez à nouveau.",
   "ac8a79370e791a81": "La nouvelle pièce est libre. Fixez-la avec des contraintes (mates) dans Onshape.",
   "123d6c75ae9be0f1": "Les nouvelles pièces sont libres. Fixez-les avec des contraintes (mates) dans Onshape.",

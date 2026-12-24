@@ -25,11 +25,11 @@ import { cadEnvironment } from "./cadEnvironment";
 
 const NONE: CadPlacing["parts"] = [];
 
-/** Whether the list belongs to the robot on screen. Right after another one is opened it does not. */
-const isOf = (placing: CadPlacing | null, { ref }: CadAssembly) =>
-  placing?.on.documentId === ref.documentId &&
-  placing.on.workspaceId === ref.workspaceId &&
-  placing.on.elementId === ref.elementId;
+/** Whether something is about this robot. Right after another one is opened, the list is not. */
+export const isOn = (on: CadPlacing["on"] | undefined, { ref }: Pick<CadAssembly, "ref">) =>
+  on?.documentId === ref.documentId &&
+  on.workspaceId === ref.workspaceId &&
+  on.elementId === ref.elementId;
 
 /** Give or take what the server rounds. */
 const isSamePlace = (one: CadPlace, other: CadPlace) =>
@@ -47,12 +47,21 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const newest = (...lists: ReadonlyArray<CadPlacing | null>) =>
     lists.reduce(
       (last, one) =>
-        one !== null && isOf(one, assembly) && one.revision > (last?.revision ?? -1) ? one : last,
+        one !== null && isOn(one.on, assembly) && one.revision > (last?.revision ?? -1)
+          ? one
+          : last,
       null,
     );
   const placing = newest(query.data, answered);
-  /** The list that the last edit left. */
-  const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
+  /** The list that the last edit left, and whether the edit is in it. */
+  const last = useRef(
+    Promise.resolve<{ readonly list: CadPlacing | null; readonly isDone: boolean }>({
+      list: null,
+      isDone: true,
+    }),
+  );
+  /** How many edits still wait for their answers. */
+  const open = useRef(0);
 
   /** One after the other, each on what the one before it left or what the user has seen since. */
   const run = (
@@ -61,23 +70,23 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
       seen: CadPlacing,
     ) => ReturnType<typeof update> | ReturnType<typeof step> | CadRequestError | null,
   ) => {
+    open.current += 1;
     last.current = last.current.then(async (left) => {
-      const seen = newest(placing, left);
-      if (seen === null) return null;
-      const result = await call(seen);
-      if (result === null) return seen;
-      if (result._tag === "CadRequestError") {
-        setFailure(result);
-        return seen;
-      }
+      const seen = newest(placing, left.list);
+      const result = seen && (await call(seen));
+      open.current -= 1;
+      if (result === null) return { list: seen, isDone: true };
       if (result._tag === "Success") {
         setAnswered(result.value);
         setFailure(null);
-        return result.value;
+        return { list: result.value, isDone: true };
       }
       // Without an answer the list says what became of it.
-      setFailure(isAtomCommandOutcomeUnknown(result) ? null : squashAtomCommandFailure(result));
-      return seen;
+      const isUnknown = result._tag === "Failure" && isAtomCommandOutcomeUnknown(result);
+      setFailure(
+        isUnknown ? null : result._tag === "Failure" ? squashAtomCommandFailure(result) : result,
+      );
+      return { list: seen, isDone: false };
     });
     return last.current;
   };
@@ -93,6 +102,15 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     failure,
     /** The list could not be read. What is known of it stays, and may be old. */
     broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
+    /**
+     * The list as the user sees it, once the server has every edit of theirs. Null when it refused the last
+     * one, which is not on screen any more by then.
+     */
+    asOnScreen: async () => {
+      if (open.current === 0) return placing;
+      const { list, isDone } = await last.current;
+      return isDone ? list : null;
+    },
     /** Takes back what is still there by then. */
     takeBack: (these: ReadonlyArray<CadPlacedPart>) =>
       run(({ on, revision, parts, movedTooLate }) => {

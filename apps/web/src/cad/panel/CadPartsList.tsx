@@ -71,6 +71,8 @@ export function CadPartsList(props: {
   readonly newPieces: ReadonlyArray<CadAssemblyPiece>;
   /** Those of them that cannot be shown now. */
   readonly unbuilt: ReadonlySet<string>;
+  /** Of the new parts: as in `NewPartsTag`. */
+  readonly mayBeSent: boolean;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
   /** The last click, when it was on a part of the model. A new one for every click. */
@@ -139,7 +141,7 @@ export function CadPartsList(props: {
           <li className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
-                <T>New, not sent</T>
+                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
               </span>
               <span className="tabular-nums">{newPieces.length}</span>
             </h3>

@@ -147,9 +147,17 @@ function OpenedRobot(props: {
   const batch = batchQuery.data;
   // What others changed, for as long as the user has that before them on the card.
   const marked =
-    batch?.state._tag === "ready-to-merge" && isOfRobot(batch, assembly)
-      ? (batch.state.placed?.changedSinceSync ?? []).map(({ pieceId }) => pieceId)
+    batch?.state._tag === "ready-to-merge" &&
+    isOfRobot(batch, assembly) &&
+    canSendWith(copy, assembly)
+      ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
+          change === "gone" ? [] : pieceId,
+        )
       : [];
+  const mayBeSent =
+    batch !== null &&
+    isOfRobot(batch, assembly) &&
+    (batch.mayBeInMain || batch.state._tag === "merged-unverified");
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
     ? drawnNew
@@ -289,6 +297,7 @@ function OpenedRobot(props: {
           assembly={assembly}
           pieces={newPieces}
           picked={pickedNew}
+          mayBeSent={mayBeSent}
           drawn={drawn}
           onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
@@ -322,6 +331,7 @@ function OpenedRobot(props: {
           count={newParts.parts.length}
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
+          mayBeSent={mayBeSent}
           hint={
             canSendWith(copy, assembly) ? null : copy === null ? (
               <T>To send them, open one of your parts of this robot.</T>
@@ -356,6 +366,7 @@ function OpenedRobot(props: {
           status={isListCurrent ? status : null}
           count={count}
           newPieces={newPieces}
+          mayBeSent={mayBeSent}
           unbuilt={
             new Set(newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)))
           }
@@ -396,7 +407,7 @@ function OpenedRobot(props: {
             copy={copy}
             syncing={props.syncing}
             batchQuery={batchQuery}
-            placing={hasNew ? newParts.placing : null}
+            newParts={newParts}
           />
         </div>
       )}

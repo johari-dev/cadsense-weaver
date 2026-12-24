@@ -4258,6 +4258,7 @@
   "2972f2817ea47c52": "Verbinde…",
   "fb4516dffeebe159": "Fertig",
   "87ad265aed249d1e": "Der Entwurf wurde seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zu ihm zurück und wende ihn erneut an.",
+  "e062eeb3c88c6d94": "Die neuen Teile haben sich seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zurück zum Entwurf und wende ihn erneut an.",
   "7420704474a4f991": "Features darunter können nicht geprüft werden. Verschiebe ihn in Onshape ans Ende der Feature-Liste, geh dann zurück zu deinem Entwurf und wende ihn erneut an.",
   "867e2f06dda10ab0": "Er wurde in Onshape gelöscht. Geh zurück zu deinem Entwurf und wende ihn erneut an.",
   "908494ff89a9e6b3": "Er wurde in Onshape geändert und passt daher nicht mehr zu deinem Entwurf. Geh zurück zu deinem Entwurf und wende ihn erneut an.",
@@ -4455,6 +4456,7 @@
   "da160fc1ca06fab5": [["name"], " schließen"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
   "a30bab612a9993f9": "Teile",
+  "4dacce77e010579a": "Neu, vielleicht in Onshape",
   "9be426e640eebca3": "Neu, nicht gesendet",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
   "207fdb9952893c4f": "Kein Teil heißt so.",
@@ -4588,6 +4590,7 @@
   "d7447ac64dd53b0f": "Nichts prüft, ob sie passen.",
   "6209e8087d5fbe12": "Roboter ausblenden",
   "14698c3ab01e81c9": "Roboter zeigen",
+  "852b649af9d06325": "Neu, vielleicht in Onshape.",
   "81b714281467b343": "Neu, nicht gesendet.",
   "5493ac1df23dbf78": "Vom Agenten platziert.",
   "3f43171afdb752a5": "Gerade nicht gezeichnet. Es wird noch gebaut, oder dein Teil erzeugt es nicht mehr.",
@@ -4679,6 +4682,7 @@
   "378d7fad5b775524": "Richtung",
   "174af081bb5d832c": ["Bewegt, ", ["direction"], ", in Millimetern"],
   "c26f3c997f11a240": "Um 90° drehen",
+  "56314eef0bc1ea89": "Die neuen Teile sind vielleicht schon in Onshape.",
   "69e96dad1074204d": "Oben",
   "b266af5ba2f74dba": "Unten",
   "97e1337fc23efa5f": "An Bereich anpassen",
@@ -8092,29 +8096,23 @@
       }
     ]
   ],
-  "21e406521acc6acc": ["Deine Änderung bewegt oder ersetzt auch ", ["names"], "."],
+  "ae4a9586180359aa": ["Das ändert auch ", ["names"], " auf dem Roboter."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " kann in Onshape anders aussehen als hier auf dem Roboter. Sieh dir vor dem Merge das neu berechnete Teil an."
   ],
-  "93a63c49aba17193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Jemand hat seit deiner letzten Synchronisierung ",
-          ["count"],
-          " Teil des Roboters geändert. Es ist jetzt orange. Sieh nach, ob deine noch passen."
-        ],
-        "other": [
-          "Jemand hat seit deiner letzten Synchronisierung ",
-          ["count"],
-          " Teile des Roboters geändert. Sie sind jetzt orange. Sieh nach, ob deine noch passen."
-        ]
-      }
-    ]
+  "7ab0af5d83b276cb": [
+    "Jemand hat seit deiner letzten Synchronisierung ",
+    ["names"],
+    " auf dem Roboter geändert."
   ],
+  "5cad7bc9fe3687c8": "Was sich geändert hat, ist jetzt orange.",
+  "19cf59c3245af06f": [
+    "Jemand hat seit deiner letzten Synchronisierung ",
+    ["names"],
+    " vom Roboter genommen."
+  ],
+  "bdba148286ea9941": "Sieh nach, ob deine noch passen.",
   "c3b7fd4cb1c74a89": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und wende den Entwurf erneut an.",
   "ac8a79370e791a81": "Das neue Teil ist lose. Befestige es in Onshape mit Verknüpfungen (Mates).",
   "123d6c75ae9be0f1": "Die neuen Teile sind lose. Befestige sie in Onshape mit Verknüpfungen (Mates).",

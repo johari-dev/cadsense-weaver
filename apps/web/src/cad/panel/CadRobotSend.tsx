@@ -3,7 +3,6 @@ import type {
   CadAssembly,
   CadBatch,
   CadLocalCopyStatus,
-  CadPlacing,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -15,12 +14,13 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
 import { NO_MODEL } from "../edit/useBatchChecks";
-import { CadBatchCard } from "./CadBatchCard";
+import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { changeCount } from "./cadChanges";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
 import { dismissalOf, hasBranches, isOfOtherPart, shownBatch } from "./cadStage";
+import { isOn, type NewParts } from "./newParts";
 import { CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { SignInButton } from "./SignInButton";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -30,14 +30,13 @@ type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 const Dismissed = Schema.NullOr(Schema.String);
 
 /** Parts go to Onshape together with the open part, which has to be in the robot's own document. */
-export const canSendWith = (copy: OpenCopy | null, { ref }: CadAssembly) =>
+export const canSendWith = (copy: OpenCopy | null, { ref }: Pick<CadAssembly, "ref">) =>
   copy?.onshape?.source.documentId === ref.documentId &&
   copy.onshape.source.workspaceId === ref.workspaceId;
 
 /** The batch that put parts on this robot, while there is something to say about it. */
-export const isOfRobot = (batch: CadBatch, { ref }: CadAssembly) =>
-  batch.plan.placed?.on.elementId === ref.elementId &&
-  batch.plan.placed.on.documentId === ref.documentId;
+export const isOfRobot = (batch: CadBatch, assembly: CadAssembly) =>
+  isOn(batch.plan.placed?.on, assembly);
 
 /** Sends the open part's changes and the new parts as one, and shows how that stands, like beside the part. */
 export function RobotSend(props: {
@@ -46,10 +45,11 @@ export function RobotSend(props: {
   readonly copy: OpenCopy;
   readonly syncing: boolean;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
-  /** The new parts as they are on screen. Null without any. */
-  readonly placing: CadPlacing | null;
+  readonly newParts: Pick<NewParts, "placing" | "asOnScreen">;
 }) {
-  const { threadRef, assembly, copy, batchQuery, placing } = props;
+  const { threadRef, assembly, copy, batchQuery, newParts } = props;
+  const { placing } = newParts;
+  const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
   const messages = useMessages();
@@ -69,6 +69,7 @@ export function RobotSend(props: {
     null,
     Dismissed,
   );
+  const [isSaving, setSaving] = useState(false);
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
   const draft = draftQuery.data;
   const batch = shownBatch(latest, draft, dismissed);
@@ -114,13 +115,14 @@ export function RobotSend(props: {
   if (batch !== null) {
     // One without parts for this robot is of the open part alone, and shown beside that.
     if (!isOfRobot(batch, assembly))
-      return placing === null ? null : (
+      return !hasNew ? null : (
         <p className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full p-3")}>
           <T>Your part's last changes are still open. Finish them beside the part first.</T>
         </p>
       );
     return (
       <>
+        <BatchAnnouncement batch={batch} />
         <CadBatchCard
           key={batch.batchId}
           batch={batch}
@@ -134,7 +136,7 @@ export function RobotSend(props: {
           unreadableEdits={copy.workingFilesProblem !== null}
           notices={notices}
           rebuiltModel={NO_MODEL}
-          placing={placing}
+          robot={{ placing }}
           onDismiss={() => setDismissed(dismissalOf(batch))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
         />
@@ -142,9 +144,17 @@ export function RobotSend(props: {
       </>
     );
   }
-  if (placing === null || draft === null) return null;
-  const changes = changeCount(draft);
+  if (!hasNew) return null;
+  const changes = draft === null ? 0 : changeCount(draft);
   const count = placing.parts.length;
+  const send = async () => {
+    if (draft === null) return;
+    // A number that was still being typed is on its way when the user clicks here.
+    setSaving(true);
+    const now = await newParts.asOnScreen();
+    setSaving(false);
+    if (now !== null && now.parts.length > 0) await actions.apply(draft.revision, now);
+  };
   const hasNotices =
     isSignedOut ||
     actions.failed !== null ||
@@ -171,13 +181,17 @@ export function RobotSend(props: {
         <Button
           size="xs"
           disabled={
+            draft === null ||
+            // Applying before the last batch is known could start on top of unfinished work.
+            !batchQuery.isSuccess ||
+            isSaving ||
             props.syncing ||
             isSignedOut ||
             actions.pending !== null ||
             broken !== undefined ||
             copy.workingFilesProblem !== null
           }
-          onClick={() => void actions.apply(draft.revision, placing)}
+          onClick={() => void send()}
         >
           <T>Apply</T>
         </Button>
