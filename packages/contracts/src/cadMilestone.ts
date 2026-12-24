@@ -38,7 +38,7 @@ export const CadMilestoneDraft = Schema.Struct({
   /** What the draft was made from. */
   baseFeatures: Schema.Array(OnshapeFeature),
   workingFeatures: Schema.Array(OnshapeFeature),
-  /** New values for Variable Studios. */
-  variableChanges: Schema.Array(CadVariableChange),
+  /** New values for Variable Studios. An older server leaves them out. */
+  variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
 });
 export type CadMilestoneDraft = typeof CadMilestoneDraft.Type;
