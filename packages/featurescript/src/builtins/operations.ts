@@ -46,6 +46,7 @@ import {
   normalNear,
   planeAround,
   roundness,
+  openedSeams,
   seamsClear,
   shellCheck,
   shellOf,
@@ -1984,7 +1985,7 @@ export const OPERATION_BUILTINS = {
       let history = historyOf(oc, splitter);
       if (target.bodyType === "SOLID") {
         // Onshape's cylinders have no seam, so none may be left across the halves of a rim.
-        const tidy = tidied(oc, splitter, [target.shape]);
+        const tidy = tidied(oc, splitter, [target.shape, tool]);
         if (!tidy) return regenError(call, "SPLIT_FAILED");
         history = tidy.history;
         pieces = subShapes(oc, tidy.shape, "SOLID");
@@ -1996,6 +1997,10 @@ export const OPERATION_BUILTINS = {
             "Splitting a sheet or wire body with a tool that isn't planar is not supported locally yet.",
           );
         const plane = side;
+        if (openedSeams(oc, target.shape, splitter.Shape(), history, [tool]).length)
+          return call.unsupported(
+            "Splitting a round surface that comes apart at its seam is not supported locally yet.",
+          );
         const items = subShapes(
           oc,
           splitter.Shape(),

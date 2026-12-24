@@ -430,7 +430,52 @@ export function tooMany(pick: string, things: readonly Entity[]): string {
   return `${nameOf(pick.slice(0, at))}: pick ${pick.slice(at + 1)} finds ${counted(things)} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
 }
 
-/** The one of an extrude's `profiles` that `body` was made from: the one whose edges it came from. */
+/**
+ * Vertices of `body` where only OpenCascade ends an edge: on a round face's seam, or (on a curve its
+ * merging can't rejoin) where one was, with just the edge's other piece going on from there.
+ */
+function seamCuts(oc: Oc, body: Entity): ShapeSet<true> {
+  const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
+  const real = new ShapeSet<true>(oc);
+  for (const edge of topology(oc, body.shape).edges) real.set(edge, true);
+  for (const edge of subShapes(oc, body.shape, "EDGE")) {
+    if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge))) continue;
+    for (const vertex of subShapes(oc, edge, "VERTEX")) {
+      const at = ends.get(vertex) ?? { real: [], seam: false };
+      ends.set(
+        vertex,
+        real.has(edge) ? { ...at, real: [...at.real, edge] } : { ...at, seam: true },
+      );
+    }
+  }
+  const rejoins = (edge: Shape) =>
+    ["Line", "Circle"].includes(curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))));
+  const cuts = new ShapeSet<true>(oc);
+  for (const vertex of subShapes(oc, body.shape, "VERTEX")) {
+    const at = ends.get(vertex);
+    if (at?.real.length !== 2) continue;
+    if (at.seam || (body.bodyType === "SOLID" && !at.real.some(rejoins))) cuts.set(vertex, true);
+  }
+  return cuts;
+}
+
+/** True when one of `edges` is a piece of an edge that {@link seamCuts} says is one in Onshape. */
+function cutBySeam(env: QueryEnv, edges: readonly Entity[]): boolean {
+  return [...new Set(edges.map((edge) => edge.body))].some((id) => {
+    const body = env.state.entities.get(id);
+    if (!body) return false;
+    const cuts = seamCuts(env.oc, body);
+    return edges.some(
+      (edge) =>
+        edge.body === id && subShapes(env.oc, edge.shape, "VERTEX").some((end) => cuts.has(end)),
+    );
+  });
+}
+
+/**
+ * Those of an extrude's `profiles` that `body` was made from: they share an edge with what it came
+ * from. Regions that touch make one body, which no longer comes from the edges between them.
+ */
 function profileOf(
   env: QueryEnv,
   body: Entity,
@@ -451,7 +496,7 @@ function profileOf(
   };
   const own = profiles.filter((profile) => {
     const edges = edgesOf(profile);
-    return edges.length > 0 && edges.every((edge) => from.has(edge));
+    return edges.some((edge) => from.has(edge));
   });
   return own.length ? own : null;
 }
@@ -886,7 +931,29 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         .map((entity) => ({ entity, size: measure(env.oc, entity.shape, top, env.unsupported) }));
       const sizes = sized.map((candidate) => candidate.size);
       const best = type === "LARGEST" ? Math.max(...sizes) : Math.min(...sizes);
-      const slack = 1e-9 * Math.max(...sizes.map(Math.abs));
+      const largest = Math.max(...sizes.map(Math.abs));
+      const slack = 1e-9 * largest;
+      // Curved shapes are measured to about a millionth, so nearly equal ones may well be equal.
+      if (
+        env.pick !== undefined &&
+        sizes.some(
+          (size) => Math.abs(size - best) > slack && Math.abs(size - best) < 1e-5 * largest,
+        )
+      )
+        return env.unsupported(
+          "Two of these are too close in size to tell which is the largest or smallest. Pick them by the feature that made them, by direction or by shape.",
+        );
+      if (
+        env.pick !== undefined &&
+        top === 1 &&
+        cutBySeam(
+          env,
+          sized.map(({ entity }) => entity),
+        )
+      )
+        return env.unsupported(
+          "One of these edges is in two pieces here that are one edge in Onshape, so which is the largest or smallest isn't known. Pick them by the feature that made them, by direction or by shape.",
+        );
       return sized
         .filter((candidate) => Math.abs(candidate.size - best) <= slack)
         .map((candidate) => candidate.entity);

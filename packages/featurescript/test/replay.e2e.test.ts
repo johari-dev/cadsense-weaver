@@ -2794,7 +2794,9 @@ export const third = function(context is Context, id is Id) { println(getVariabl
      * Ways this goes wrong: a part gets what belongs to the other (a draft's plane, an edge they
      * share, its maker); a rim is in pieces where the kernel starts its circle; one edge of several
      * doesn't get its own setting; an edge that runs almost along a direction counts as along it; a
-     * pick of a feature finds what another kind of feature made in its place.
+     * pick of a feature finds what another kind of feature made in its place; profiles that touch
+     * count as none; sizes that only differ by how they're measured, or pieces of one edge, are
+     * compared; a wall split on purpose is split where the kernel starts it too.
      */
     const volumes = (features: readonly FeatureJson[]) => {
       const result = replay(features);
@@ -2838,6 +2840,31 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         expect.closeTo(frustum, 5),
         expect.closeTo(frustum, 5),
       ]);
+
+    // Profiles that touch make one part: two squares side by side, and a disc in its ring.
+    const together = (profiles: FeatureJson) =>
+      volumes([
+        profiles,
+        ...drafted("Low_1")
+          .slice(-1)
+          .map((one) => set(one, regionsOf("Low_1"))),
+      ]);
+    const side = 2 * tan;
+    expect(
+      together(
+        sketch("Low_1", TOP, [
+          line("bottom", [0, 0], [40, 0]),
+          line("right", [40, 0], [40, 20]),
+          line("top", [40, 20], [0, 20]),
+          line("left", [0, 20], [0, 0]),
+          line("middle", [20, 0], [20, 20]),
+        ]),
+      ),
+    ).toEqual([expect.closeTo(8000 - side * 60 * 50 + (side ** 2 * 1000) / 3, 5)]);
+    const top = 10 - 10 * tan;
+    expect(
+      together(sketch("Low_1", TOP, [circle("in", [0, 0], 5), circle("out", [0, 0], 10)])),
+    ).toEqual([expect.closeTo(((Math.PI * 10) / 3) * (100 + 10 * top + top ** 2), 5)]);
 
     // Two halves share the edges between them. The left one's top and the right one's bottom.
     const halved = (tool: string, features: readonly FeatureJson[], part: string) => [
@@ -2894,6 +2921,70 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       expect.closeTo(one, 5),
       expect.closeTo(one, 5),
     ]);
+
+    // Cut at a slant, the halves measure a little differently, and a rim that isn't a circle can
+    // stay in two pieces: which one is the largest isn't known.
+    const slanted = (angle: number, ...axis: Parameters<typeof line>) => [
+      ...halved(
+        'qCreatedBy(makeId("Tilt_1"), EntityType.FACE)',
+        [
+          ...disc,
+          lifted("Up_1", 5),
+          sketch("Ax_1", upper, [line(...axis)]),
+          feature("Tilt_1", "cPlane", [
+            choice("cplaneType", "CPlaneType", "LINE_ANGLE"),
+            written(
+              "entities",
+              'qCreatedBy(makeId("Ax_1"), EntityType.EDGE)',
+              'qCreatedBy(makeId("Up_1"), EntityType.FACE)',
+            ),
+            amount("angle", `${angle} deg`),
+          ]),
+        ],
+        "Disc_2",
+      ),
+    ];
+    const largestPart = 'qLargest(qCreatedBy(makeId("Disc_2"), EntityType.BODY))';
+    expect(why(replay([...slanted(15, "axis", [0, -20], [0, 20]), drop(largestPart)]))).toMatch(
+      /too close in size/,
+    );
+    const largestSlant =
+      "qLargest(qGeometry(qOwnedByBody(qAllSolidBodies(), EntityType.EDGE), GeometryType.OTHER_CURVE))";
+    expect(
+      why(
+        replay([
+          ...slanted(45, "axis", [-20, 0], [20, 0]),
+          rounded("Round_1", oneMillimeter, largestSlant),
+        ]),
+      ),
+    ).toMatch(/in two pieces here/);
+
+    // Its wall split in two first, a cylinder cut in half has two walls and four half rims a part.
+    const corner = 1 - Math.PI / 4;
+    const rim = 2 * Math.PI * (10 * corner - (5 / 6 - Math.PI / 4));
+    for (const tool of ["Right", "Front"]) {
+      const marked = halved(
+        'qCreatedBy(makeId("Up_1"), EntityType.FACE)',
+        [
+          ...disc,
+          feature("Mark_1", "splitPart", [
+            choice("splitType", "SplitType", "FACE"),
+            written(
+              "faceTargets",
+              "qGeometry(qOwnedByBody(qAllSolidBodies(), EntityType.FACE), GeometryType.CYLINDER)",
+            ),
+            written("faceTools", `qCreatedBy(makeId("${tool}"), EntityType.FACE)`),
+            flag("keepTools", true),
+          ]),
+          lifted("Up_1", 5),
+        ],
+        "Disc_2",
+      );
+      expect(volumes([...marked, rounded("Round_1", oneMillimeter, largestArcs)])).toEqual([
+        expect.closeTo(500 * Math.PI - 2 * rim, 4),
+        expect.closeTo(500 * Math.PI - 2 * rim, 4),
+      ]);
+    }
 
     // By distance and angle, one rim the other way round: 2 mm along the end, not down the wall.
     const across = 2 * Math.tan(Math.PI / 6);
