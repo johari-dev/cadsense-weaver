@@ -145,6 +145,8 @@ const APP_MCP_TOOL_DEFINITIONS = {
   cad_read: tool(["Read", "Reading", "Read", "the CAD draft"], "cad"),
   cad_edit: tool(["Edit", "Editing", "Edited", "the CAD draft"], "cad"),
   cad_view: tool(["Look at", "Looking at", "Looked at", "the CAD model"], "cad"),
+  cad_read_robot: tool(["Read", "Reading", "Read", "the robot"], "cad"),
+  cad_view_robot: tool(["Look at", "Looking at", "Looked at", "the robot"], "cad"),
   cad_check: tool(["Check", "Checking", "Checked", "the CAD draft"], "cad"),
   cad_milestone: tool(["Save", "Saving", "Saved", "a CAD milestone"], "cad"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
