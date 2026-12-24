@@ -3,7 +3,6 @@ import {
   type CadLocalError,
   CadPlacedId,
   CadPlacedPart,
-  type CadPlacedOn,
   type CadPlacing,
   type CadPlacingEdit,
   CadRequestError,
@@ -27,6 +26,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
+import { placeOf } from "./readAssembly.ts";
 import { rigidPlace } from "./rigidPlace.ts";
 
 /** More would be a mistake, and every one is drawn. */
@@ -82,11 +82,7 @@ const encodeSaved = Schema.encodeEffect(Saved);
 const NOTHING: Saved = { formatVersion: 1, revision: 0, parts: [], before: [], after: [] };
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
-const placeOf = ({ ref: { documentId, workspaceId, elementId } }: CadAssembly): CadPlacedOn => ({
-  documentId,
-  workspaceId,
-  elementId,
-});
+
 const shown = (assembly: CadAssembly, { revision, parts, before, after }: Saved): CadPlacing => ({
   on: placeOf(assembly),
   revision,
@@ -141,7 +137,7 @@ const make = Effect.gen(function* () {
       const saved = (yield* fs.exists(file))
         ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
         : NOTHING;
-      if (!isSound(assembly, saved)) return yield* storageFailed(`${file} holds unknown changes.`);
+      if (!isSound(assembly, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
       return { assembly, file, saved };
     }).pipe(Effect.catch(storageFailed));
   });

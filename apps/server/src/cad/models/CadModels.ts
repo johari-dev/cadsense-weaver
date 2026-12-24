@@ -153,12 +153,15 @@ export class CadShapes extends Context.Service<
     /**
      * Puts the pieces together from the shapes there are, null for one that is not here yet, and makes that
      * the thread's assembly. `modelId` is null when there is nothing to draw. `missing` are the ids of
-     * pieces whose part is not in its shape.
+     * pieces whose part is not in its shape. For the `movable` ones, by id, `own` is how they lie in it.
      */
     readonly saveAssembly: (input: {
       readonly threadId: ThreadId;
       readonly pieces: CadAssembly["pieces"];
       readonly shapes: ReadonlyArray<string | null>;
+      readonly movable: ReadonlyArray<string>;
+      /** No shape is still to come. Until then, all that the thread has asked for stays in use. */
+      readonly isWhole: boolean;
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -660,7 +663,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes, whenSaved }) {
+    function* ({ threadId, pieces, shapes, movable, isWhole, whenSaved }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -672,6 +675,7 @@ const make = Effect.gen(function* () {
       const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
       const wanted: RobotRequest = {
         pieces,
+        movable,
         shapes: shapes.map((modelId) => modelId && modelPath(modelId)),
       };
       yield* fs.writeFileString(request!, yield* encodeDetails(wanted));
@@ -685,13 +689,15 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
         const needed = new Set(shapes.flatMap((shape) => shape ?? []));
-        for (const [shape, at] of now.asked) if (at > startedAt) needed.add(shape);
+        // Whoever asked may not have come to say so yet.
+        for (const [shape, at] of now.asked) if (!isWhole || at > startedAt) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
           assembly: { modelId, shapes: [...needed] },
         }));
         now.savedAt = startedAt;
-        for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
+        if (isWhole)
+          for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
         yield* whenSaved(answer);
       }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;

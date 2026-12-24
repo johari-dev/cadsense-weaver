@@ -110,7 +110,7 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
     syncedAt: "2026-03-17T19:12:28.000Z",
     isLoading: false,
     shapes: ["ready", "ready", "ready"],
-    robot: { modelId: `robot ${revision}`, revision, missing: [], isWhole: true },
+    robot: { modelId: `robot ${revision}`, revision, missing: [], isWhole: true, placed: [] },
     isDrawingBroken: false,
     stoppedBy: null,
     ...fields,

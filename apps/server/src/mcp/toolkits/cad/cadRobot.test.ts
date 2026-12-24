@@ -88,7 +88,7 @@ const status: CadAssemblyStatus = {
   syncedAt: "2026-03-17T19:12:28.000Z",
   isLoading: false,
   shapes: ["ready", "ready", "ready"],
-  robot: { modelId: "robot file", revision: 7, missing: [], isWhole: true },
+  robot: { modelId: "robot file", revision: 7, missing: [], isWhole: true, placed: [] },
   isDrawingBroken: false,
   stoppedBy: null,
 };
@@ -144,6 +144,7 @@ const connect = Effect.fn("connect")(function* (
             open: () => Effect.die("An agent opens nothing."),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
+            drawWith: () => Effect.die("unused"),
             status: ({ threadId }) =>
               Stream.make(threadId === mine ? (world?.status ?? null) : THEIRS.status),
             read: ({ threadId }) =>

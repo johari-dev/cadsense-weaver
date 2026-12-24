@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -114,6 +115,14 @@ export const CadAssemblyStatus = Schema.Struct({
       missing: Schema.Array(Schema.String),
       /** No shape was still to come when it was put together. */
       isWhole: Schema.Boolean,
+      /**
+       * The parts in it that were placed here and are not in Onshape, by `CadPlacedPart.placedId`. A move
+       * makes no new file, so where one is now is its place times `own`, column by column: that is how the
+       * part lies in its own shape.
+       */
+      placed: Schema.Array(
+        Schema.Struct({ placedId: TrimmedNonEmptyString, own: Schema.Array(Schema.Finite) }),
+      ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
     }),
   ),
   /** The shapes there are could not be put together on this computer. `robot` is the last that could. */

@@ -1,6 +1,7 @@
 import {
   type CadAssembly,
   type CadAssemblyPiece,
+  type CadPlacedOn,
   type CadPartStudioRef,
   type CadShapeSource,
   OnshapeDocumentId,
@@ -71,6 +72,12 @@ const sourceOf = (reference: typeof Reference.Type): CadShapeSource => ({
   microversionId: reference.documentMicroversion,
   versionId: reference.documentVersion ?? null,
   configuration: reference.fullConfiguration || reference.configuration || "default",
+});
+/** Which assembly it is, whatever its version. */
+export const placeOf = ({ ref }: Pick<CadAssembly, "ref">): CadPlacedOn => ({
+  documentId: ref.documentId,
+  workspaceId: ref.workspaceId,
+  elementId: ref.elementId,
 });
 /** The same for two sources that have the same shapes. */
 export const keyOf = (source: CadShapeSource) =>

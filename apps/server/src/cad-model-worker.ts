@@ -37,14 +37,17 @@ const buildPart = ([facesPath, edgesPath, detailsPath, outputPath]: ReadonlyArra
 
 const buildRobot = ([requestPath, outputPath]: ReadonlyArray<string>) => {
   if (!requestPath || !outputPath) throw new Error("Missing a path.");
-  const { pieces, shapes } = JSON.parse(NodeFS.readFileSync(requestPath, "utf8")) as RobotRequest;
-  const { file, missing } = writeRobotFile({ pieces }, (source) => {
+  const { pieces, shapes, movable } = JSON.parse(
+    NodeFS.readFileSync(requestPath, "utf8"),
+  ) as RobotRequest;
+  const { file, missing, own } = writeRobotFile({ pieces }, (source) => {
     const shape = shapes[source];
     return shape ? NodeFS.readFileSync(shape) : null;
   });
   return JSON.stringify({
     modelId: file && publish(file, outputPath),
     missing: missing.map(({ path }) => pieceId(path)),
+    own: Object.fromEntries(movable.flatMap((id) => (own.has(id) ? [[id, own.get(id)!]] : []))),
   } satisfies RobotAnswer);
 };
 
