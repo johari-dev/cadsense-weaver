@@ -234,6 +234,8 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
   // All of the bolts, or all that is in a group.
   await list.getByRole("button", { name: "Bolt 4" }).click();
   expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
+  await expect.element(page.getByText("4 × Bolt")).toBeVisible();
+  await expect.element(page.getByText("In Arm. Yours.")).toBeVisible();
   await list.getByRole("button", { name: "Gearbox 1" }).click();
   expect(app.asked.lit).toEqual(["arm gear motor"]);
   // One of the bolts is their row.

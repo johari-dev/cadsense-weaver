@@ -22,23 +22,22 @@ import { type CadActions, wouldDropWork } from "./useCadActions";
 
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
+const groupOf = ({ path }: CadAssemblyPiece) => pieceId(path.slice(0, -1));
+
 /** What is picked, when that is one part or several of the same. Null for anything else. */
-export const pickedPart = (
-  { pieces }: CadAssembly,
-  lit: ReadonlyArray<string>,
-): CadAssemblyPiece | null => {
+export const pickedPart = ({ pieces }: CadAssembly, lit: ReadonlyArray<string>) => {
   const wanted = new Set(lit);
-  const [first, ...others] = pieces.filter(({ path }) => wanted.has(pieceId(path)));
+  const [piece, ...others] = pieces.filter(({ path }) => wanted.has(pieceId(path)));
   const isSame = ({ shape }: CadAssemblyPiece) =>
-    shape !== null && shape.source === first?.shape?.source && shape.partId === first.shape.partId;
-  return first !== undefined && others.every(isSame) ? first : null;
+    shape !== null && shape.source === piece?.shape?.source && shape.partId === piece.shape.partId;
+  if (piece === undefined || !others.every(isSame)) return null;
+  const isTogether = others.every((other) => groupOf(other) === groupOf(piece));
+  return { piece, count: others.length + 1, group: isTogether ? groupOf(piece) : null };
 };
 
 /** What the user clicked, where it is and whose it is, and the way into it. */
 export function PickedPart(props: {
-  readonly piece: CadAssemblyPiece;
-  /** How many of it are picked. */
-  readonly count: number;
+  readonly picked: NonNullable<ReturnType<typeof pickedPart>>;
   readonly assembly: CadAssembly;
   /** Null while the list is still the one from before a sync. */
   readonly status: CadAssemblyStatus | null;
@@ -49,7 +48,8 @@ export function PickedPart(props: {
   readonly isSignedIn: boolean;
   readonly onShowPart: () => void;
 }) {
-  const { piece, count, assembly, status, copy, actions, onShowPart } = props;
+  const { assembly, status, copy, actions, onShowPart } = props;
+  const { piece, count } = props.picked;
   const gt = useGT();
   const m = useMessages();
   /** Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen. */
@@ -60,8 +60,7 @@ export function PickedPart(props: {
     readonly isOpen: boolean;
   } | null>(null);
   const name = nameAmong(assembly.pieces, piece);
-  const above = pieceId(piece.path.slice(0, -1));
-  const group = assembly.pieces.find(({ path }) => pieceId(path) === above);
+  const group = assembly.pieces.find(({ path }) => pieceId(path) === props.picked.group);
   const studio = studioOf(assembly, piece);
   const note = status && noteOf(piece, status);
   const open = copy?.onshape?.source;

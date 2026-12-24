@@ -1621,7 +1621,7 @@ chapter("The whole robot", async () => {
   await step("The search finds the motors", async () => {
     await parts().getByRole("searchbox").fill("motor");
     await row(/^Drive motor/).click();
-    await until("all four", async () => (await panel().getByText("In Drivetrain.").count()) === 0);
+    await sees("4 × Drive motor");
   });
   await step("The bracket opens from the robot, to be changed as ever", async () => {
     await parts().getByRole("searchbox").fill("bracket");

@@ -183,8 +183,7 @@ function OpenedRobot(props: {
       ) : null}
       {picked === null ? null : (
         <PickedPart
-          piece={picked}
-          count={lit.length}
+          picked={picked}
           assembly={assembly}
           status={isListCurrent ? status : null}
           copy={copy}
