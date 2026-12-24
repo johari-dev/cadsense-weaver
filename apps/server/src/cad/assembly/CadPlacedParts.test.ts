@@ -265,10 +265,21 @@ live(
       expect(undone.parts).toEqual(one.parts);
       const [file] = yield* world.files;
       const text = yield* world.fs.readFileString(file!);
-      // The second is a mirrored part that only undo would bring back.
-      const mirrored = text.replace(/"after":\[\[(.*?)"place":\[1,/, '"after":[[$1"place":[-1,');
-      expect(mirrored).not.toBe(text);
-      for (const broken of ["{", mirrored]) {
+      /** The part that only redo brings back, changed by hand. */
+      const withRedo = (from: string, to: string) => {
+        const at = text.indexOf('"after"');
+        const changed = text.slice(0, at) + text.slice(at).replace(from, to);
+        expect(changed).not.toBe(text);
+        return changed;
+      };
+      const step = text.slice(text.indexOf('"after":[') + 9, text.lastIndexOf("]}"));
+      for (const broken of [
+        "{",
+        withRedo('"place":[1,', '"place":[-1,'),
+        withRedo('"place":[1,', '"place":[1.0005,'),
+        withRedo(`"documentId":"${DOCUMENT}"`, `"documentId":"${id("e")}"`),
+        withRedo(step, Array.from({ length: 50 }, () => step).join()),
+      ]) {
         yield* world.fs.writeFileString(file!, broken);
         const damaged = yield* world.start;
         expect(yield* reasonOf(damaged.read({ threadId }))).toBe("storage-failed");

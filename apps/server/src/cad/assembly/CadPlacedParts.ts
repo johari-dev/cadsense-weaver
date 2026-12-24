@@ -65,23 +65,15 @@ export class CadPlacedParts extends Context.Service<
   }
 >()("t3/cad/assembly/CadPlacedParts") {}
 
-/** Also what is read back is only what an edit could have made, or undo would bring back something else. */
-const Parts = Schema.Array(CadPlacedPart).check(
-  Schema.isMaxLength(MAX_PARTS),
-  Schema.makeFilter(
-    (parts) =>
-      parts.every(({ place }) => rigidPlace(place) !== null) || "A place does more than move.",
-  ),
-);
-const Steps = Schema.Array(Parts).check(Schema.isMaxLength(MAX_STEPS));
+const Parts = Schema.Array(CadPlacedPart);
 const Saved = Schema.fromJsonString(
   Schema.Struct({
     formatVersion: Schema.Literal(1),
     revision: NonNegativeInt,
     parts: Parts,
     /** What undo and redo lead to, the next step last. */
-    before: Steps,
-    after: Steps,
+    before: Schema.Array(Parts),
+    after: Schema.Array(Parts),
   }),
 );
 type Saved = typeof Saved.Type;
@@ -104,10 +96,20 @@ const shown = (assembly: CadAssembly, { revision, parts, before, after }: Saved)
 });
 
 /** A copy of somebody else's part can only go in at a version, or it would change by itself. */
-const canGoOn = ({ ref }: CadAssembly, { part }: Extract<CadPlacingEdit, { _tag: "place" }>) =>
+const canGoOn = ({ ref }: CadAssembly, { part }: Pick<CadPlacedPart, "part">) =>
   part._tag === "draft" ||
   part.source.versionId !== null ||
   part.source.documentId === ref.documentId;
+
+/** Whether edits could have led here. Otherwise undo would bring back what no edit is allowed to make. */
+const isSound = (assembly: CadAssembly, { parts, before, after }: Saved) =>
+  before.length + after.length <= MAX_STEPS &&
+  [parts, ...before, ...after].every(
+    (list) =>
+      list.length <= MAX_PARTS &&
+      // An exact place comes back as the same one.
+      list.every((one) => canGoOn(assembly, one) && rigidPlace(one.place) === one.place),
+  );
 
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -139,6 +141,7 @@ const make = Effect.gen(function* () {
       const saved = (yield* fs.exists(file))
         ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
         : NOTHING;
+      if (!isSound(assembly, saved)) return yield* storageFailed(`${file} holds unknown changes.`);
       return { assembly, file, saved };
     }).pipe(Effect.catch(storageFailed));
   });
