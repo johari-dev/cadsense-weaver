@@ -94,6 +94,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const [asking, setAsking] = useState<{
     readonly threadKey: string;
     readonly after: CadBatchId | null;
+    /** The last batch at that moment. Any other one says that the part has gone somewhere since. */
+    readonly known: CadBatchId | null;
   } | null>(null);
   const root = useRef<HTMLElement>(null);
   const holdsFocus = useRef(false);
@@ -214,14 +216,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
-    const isSending = batch !== null && batch.state._tag !== "discarded";
-    // The answer to a send can be lost, and then only its batch tells that it arrived.
-    if (asking?.threadKey === threadKey && isSending && batch.batchId !== asking.after) {
+    const askForLink = (after: CadBatchId | null) =>
+      setAsking({ threadKey, after, known: latest?.batchId ?? null });
+    const isSent = batch !== null && batch.state._tag !== "discarded";
+    // The answer to a send can be lost, and another window can send too. Only the batch tells.
+    if (asking?.threadKey === threadKey && isSent && batch.batchId !== asking.known) {
       setAsking(null);
     }
     const isAsking =
       asking?.threadKey === threadKey &&
-      !isSending &&
+      // One that has landed is no reason not to ask. The server then says why there is no other place.
+      (!isSent || (batch.batchId === asking.known && "mergedInto" in batch.state)) &&
       (asking.after === null ||
         // Of another part as soon as this one is linked elsewhere, so not only among its own.
         (latest?.batchId === asking.after &&
@@ -291,7 +296,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
             isAskingForLink={isAsking}
-            onAskForLink={(after) => setAsking({ threadKey, after: after ?? null })}
+            onAskForLink={(after) => askForLink(after ?? null)}
             onStopAsking={stopAsking}
             onMilestoneGone={() => {
               if (choice === null || choice.isRepeat) return;
@@ -315,7 +320,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             syncing={syncing}
             showsMilestone={isMilestoneShown}
             isAsking={isAsking}
-            onAsk={() => setAsking({ threadKey, after: null })}
+            onAsk={() => askForLink(null)}
             onClose={() => stopAsking()}
           />
         )}
@@ -665,7 +670,9 @@ function OpenedPartStudio(props: {
     const page = panel.ownerDocument;
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (!panel.contains(event.target as Node)) return;
+      const target = event.target as Element;
+      // A text field has its own use for Escape.
+      if (!panel.contains(target) || target.closest("input, textarea")) return;
       event.preventDefault();
       setCutPart(null);
     };

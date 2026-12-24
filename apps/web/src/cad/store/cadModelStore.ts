@@ -252,8 +252,6 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live === null) return;
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
-      // A cut is this panel's own. The next one could show the same model, which would keep it.
-      live.viewer.setSection(null);
       live = null;
       const page = host.ownerDocument;
       left = page.defaultView && { page, painted: painted(page.defaultView) };
@@ -305,6 +303,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const canHandOver = live !== null && models.has(live.modelId);
       const from = canHandOver ? "current" : (still?.camera ?? view ?? last?.camera ?? null);
       forgetDrawn();
+      // A cut belongs to the panel or thread that was here before, and the same model would keep it.
+      // Not when that left, or the model would show whole until the page has painted without it.
+      if (live === null) viewer.setSection(null);
       await viewer.show(file.modelId, from);
       if (signal.aborted) return;
       viewer.canvas.style.visibility = "";

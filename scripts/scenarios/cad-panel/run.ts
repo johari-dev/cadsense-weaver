@@ -14,7 +14,9 @@ import * as NodeUtil from "node:util";
 
 import {
   type CadDraft,
+  CadModelHeader,
   CadOperation,
+  type OnshapeFeature,
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
@@ -34,6 +36,7 @@ import {
   isListRead,
   isMerge,
   isUpdate,
+  valueOf,
   withParameter,
 } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
 import {
@@ -114,6 +117,7 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
 };
 const currentThread = async (page: Page) =>
   ThreadId.make(await page.evaluate(() => decodeURIComponent(location.hash.split("/").at(-1)!)));
+const decodeModelHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
 const decodeOperations = Schema.decodeUnknownSync(Schema.Array(CadOperation));
 const chapters: Array<{ readonly title: string; readonly play: () => Promise<void> }> = [];
 const chapter = (title: string, play: () => Promise<void>) => void chapters.push({ title, play });
@@ -124,8 +128,8 @@ const check = (what: string, seen: unknown, expected: unknown) => {
   }
   return `${what}: ${JSON.stringify(seen)}`;
 };
-const until = async (what: string, look: () => boolean) => {
-  for (const deadline = Date.now() + 10_000; !look();) {
+const until = async (what: string, look: () => boolean | Promise<boolean>) => {
+  for (const deadline = Date.now() + 10_000; !(await look());) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -157,13 +161,26 @@ const openCadPanel = async () => {
   await running.page.getByRole("button", { name: "Toggle right panel" }).click();
   await running.page.getByRole("button", { name: /^CAD/ }).click();
 };
+/**
+ * The panel can come a moment after its thread, and a click before that would close it again. A crash can
+ * also lose that it was open, because that is only a convenience. The button knows at once.
+ */
+const bringBackCadPanel = async () => {
+  const toggle = running.page.getByRole("button", { name: "Toggle right panel" });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await openCadPanel();
+  await panel().waitFor();
+};
+/** What a chapter that ended early may have left in a document it shares. */
+const removeBranches = (document: typeof onshape.fake) => {
+  for (const { id } of document.branches()) document.removeWorkspace(id);
+};
 /** A thread of its own with the bracket open, so no chapter depends on how another one ended. */
 const openBracket = async (title: string) => {
   onshape.fake.clearInterference();
   onshape.sealHoles(false);
   onshape.refuseScripts(false);
   onshape.sitDown("ada");
-  for (const { id } of onshape.fake.branches()) onshape.fake.removeWorkspace(id);
+  removeBranches(onshape.fake);
   await openThread(title);
   await openCadPanel();
   await panel().getByLabel("Onshape Part Studio link").fill(Onshape.PART_STUDIO_LINK);
@@ -476,7 +493,7 @@ chapter("A window of its own", async () => {
   await step("Closing it gives the panel back to the main window", async (page) => {
     await own!.close();
     await showThread("Popped out");
-    if (!(await panel().isVisible())) await openCadPanel();
+    await bringBackCadPanel();
     await panel().getByText("14 features").waitFor();
     await pickBore(page);
     await untilShows(page, "live");
@@ -892,8 +909,7 @@ chapter("A restart during Apply", async () => {
     running = await start();
     await running.page.getByText("Restart").first().waitFor({ timeout: STARTUP_MS });
     await showThread("Restart");
-    // Which panel is open is a convenience the app may lose in a crash. The batch is not.
-    if (!(await panel().isVisible())) await openCadPanel();
+    await bringBackCadPanel();
     await card("Lost contact while applying").waitFor();
     return rememberCutOffBranch();
   });
@@ -1102,12 +1118,189 @@ const sendTo = async (link: string) => {
 const writesTo = (document: typeof onshape.fake) =>
   document.calls.filter(({ method }) => method !== "GET").length;
 
+const agentSaid = (page: Page, text: string) => page.getByText(text).first().waitFor();
+/** Its shape is on screen, and the label says whose it is. */
+const seesMilestone = async (page: Page, name: string) => {
+  await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
+  await panel().getByText(`${name}, on this computer`).waitFor();
+  return widthOnScreen(page);
+};
+const withoutUnits = (feature: OnshapeFeature | undefined) =>
+  Number.parseFloat(String(valueOf(feature, "lengthValue")));
+/** A size of the new part, whose features have ids of their own, in millimeters. */
+const sizeInDraft = async (page: Page, name: "#width" | "#thk") => {
+  const threadId = await currentThread(page);
+  const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+  return withoutUnits(featureNamed(draft, name));
+};
+const untilWidth = (page: Page, width: number) =>
+  until(
+    `a width of ${width} mm in the draft`,
+    async () => (await sizeInDraft(page, "#width")) === width,
+  );
+/**
+ * How wide a milestone's own model is, in millimeters, whatever the camera shows. After a restart that can
+ * stand elsewhere. The one that Weaver kept by itself has no name.
+ */
+const widthOfMilestone = async (page: Page, name: string | null) => {
+  const threadId = await currentThread(page);
+  const { modelId } = await ask(page, (client) =>
+    Effect.gen(function* () {
+      const all = yield* Stream.runHead(client["cad.subscribeMilestones"]({ threadId }));
+      const { milestoneId } = Option.getOrThrow(all).find((one) => one.name === name)!;
+      return yield* client["cad.readModel"]({
+        threadId,
+        source: { _tag: "milestone", milestoneId },
+      });
+    }),
+  );
+  const file = NodeFS.readFileSync(
+    NodePath.join(home.data, "userdata/cad-models", `${modelId}.cadm`),
+  );
+  const { bounds } = decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4)));
+  return Math.round((bounds.max[0] - bounds.min[0]) * 1_000);
+};
+const milestones = () =>
+  panel()
+    .getByRole("button", { name: /, a milestone$/ })
+    .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute("aria-label")));
+
+chapter("Milestones", async () => {
+  const { first } = onshape.empty;
+  const widths = { plate: 0, wider: 0 };
+  const all = ["Plate, a milestone", "Wider, a milestone", "Before going back, a milestone"];
+  let calls = 0;
+  await step("A new part, built on this computer", async (page) => {
+    NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
+    onshape.fake.clearInterference();
+    removeBranches(first);
+    onshape.sitDown("ada");
+    await openThread("Milestones");
+    await openCadPanel();
+    calls = onshape.asked();
+    await button("New part").click();
+    await sendMessage("Build written-bracket.json");
+    await button(`${NEW_FEATURES} features`).waitFor();
+    await seesLocalShape(page);
+    widths.plate = await widthOnScreen(page);
+    await agentSaid(page, "The bracket is built on this computer");
+  });
+  await step("The user saves a milestone", async () => {
+    await button("Save milestone").click();
+    await panel().getByLabel("Milestone name").fill("Plate");
+    await button("Save").click();
+    await button("Plate, a milestone").waitFor();
+  });
+  await step("The agent makes it wider and saves one too", async (page) => {
+    await sendMessage("Set #width to 100 mm");
+    await untilWidth(page, 100);
+    await seesLocalShape(page);
+    await until("the wider shape", async () => (await widthOnScreen(page)) > widths.plate + 2);
+    widths.wider = await widthOnScreen(page);
+    // Each message waits for the answer to the one before it.
+    await agentSaid(page, "I set #width to 100 mm");
+    await sendMessage("Save the milestone Wider");
+    await button("Wider, a milestone").waitFor();
+    await agentSaid(page, "I saved the milestone Wider");
+    return [`Plate ${widths.plate}% of the view, now ${widths.wider}%`];
+  });
+  await step("One more change, which no milestone has", async (page) => {
+    await sendMessage("Set #thk to 20 mm");
+    // It says so once this computer has rebuilt the draft with it.
+    await agentSaid(page, "I set #thk to 20 mm");
+    await seesLocalShape(page);
+    return [check("The draft's thickness", await sizeInDraft(page, "#thk"), 20)];
+  });
+  await step("The first one shows its own shape, and what changed since", async (page) => {
+    await button("Plate, a milestone").click();
+    const compared = panel().getByRole("region", { name: "Plate compared with now" });
+    await compared.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
+    const seen = await seesMilestone(page, "Plate");
+    await compared.getByText("#width").first().waitFor();
+    await compared.getByText("100 mm").first().waitFor();
+    return [
+      check("As wide as when it was saved", Math.abs(seen - widths.plate) <= 1, true),
+      check("The draft's width", await sizeInDraft(page, "#width"), 100),
+    ];
+  });
+  await step("Going back keeps the present as a milestone", async (page) => {
+    await button("Continue from Plate").click();
+    await untilWidth(page, 80);
+    await button("Before going back, a milestone").waitFor();
+    await seesLocalShape(page);
+    const isAsWide = async () => Math.abs((await widthOnScreen(page)) - widths.plate) <= 1;
+    await until("the narrower shape", isAsWide);
+    // What was not saved before is in it, and its shape can still be seen.
+    await button("Before going back, a milestone").click();
+    const compared = panel().getByRole("region", { name: "Before going back compared with now" });
+    await compared.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
+    await compared.getByText("#thk").first().waitFor();
+    await seesMilestone(page, "Before going back");
+    await button("Close", compared).click();
+    return [
+      check("Milestones", await milestones(), all),
+      check("Width of the kept one", await widthOfMilestone(page, null), 100),
+    ];
+  });
+  await step("They are all there after a restart", async () => {
+    await running.kill();
+    running = await start();
+    await running.page.getByText("Milestones").first().waitFor({ timeout: STARTUP_MS });
+    await showThread("Milestones");
+    await bringBackCadPanel();
+    await seesLocalShape(running.page);
+    const now = await widthOnScreen(running.page);
+    await button("Wider, a milestone").click();
+    const compared = panel().getByRole("region", { name: "Wider compared with now" });
+    await compared.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
+    const wider = await seesMilestone(running.page, "Wider");
+    return [
+      check("Milestones", await milestones(), all),
+      check("On screen it is wider than now", wider > now + 2, true),
+      check("As wide as the agent made it", await widthOfMilestone(running.page, "Wider"), 100),
+      check("Asked of Onshape so far", onshape.asked() - calls, 0),
+    ];
+  });
+  await step("Continuing from the agent's one, and sending it", async (page) => {
+    await button("Continue from Wider").click();
+    await untilWidth(page, 100);
+    await seesLocalShape(page);
+    const signInAgain = page.getByRole("button", { name: "Sign in to Onshape" });
+    await button("Send to Onshape").click();
+    // Machines without a keyring keep no sign-in.
+    if (await signInAgain.first().isVisible()) await signIn();
+    await panel().getByLabel("Onshape Part Studio link").waitFor();
+    await sendTo(Onshape.EMPTY_LINKS.first);
+    await card("Ready to merge").waitFor({ timeout: 30_000 });
+    const { features } = first.branches()[0]!.studio;
+    const sizeOf = (name: string) => withoutUnits(features.find((one) => one.name === name));
+    return [
+      check("On the branch", features.length, NEW_FEATURES),
+      // The later one, "Before going back", is as wide but 20 mm thick.
+      check("Its width and thickness", [sizeOf("#width"), sizeOf("#thk")], [100, 12]),
+      // The present was the same as "Plate", so nothing had to be kept.
+      check("Milestones", await milestones(), all),
+    ];
+  });
+  await step("Discarded, and the milestones stay", async () => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    await button("Apply").waitFor();
+    return [
+      check("Branches", first.branches().length, 0),
+      check("In main", namesIn(first.main()), []),
+      check("Milestones", await milestones(), all),
+    ];
+  });
+});
+
 chapter("A part from nothing", async () => {
   const { first, second } = onshape.empty;
   const before = { calls: 0, writes: 0 };
   await step("It starts without a link", async () => {
     NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
     onshape.fake.clearInterference();
+    removeBranches(first);
     onshape.sitDown("ada");
     await openThread("From nothing");
     await openCadPanel();
@@ -1131,7 +1324,7 @@ chapter("A part from nothing", async () => {
     running = await start();
     await running.page.getByText("From nothing").first().waitFor({ timeout: STARTUP_MS });
     await showThread("From nothing");
-    if (!(await panel().isVisible())) await openCadPanel();
+    await bringBackCadPanel();
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(running.page);
     const signInAgain = running.page.getByRole("button", { name: "Sign in to Onshape" });

@@ -132,8 +132,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
 
-  /** What saving does to a feature: new node ids, filled-in ids, frozen picks, and dropped queries. */
-  const stored = (feature: { readonly [key: string]: Schema.Json }): Schema.JsonObject => {
+  /**
+   * What saving does to a feature: new node ids, filled-in ids, frozen picks, and dropped queries. Picks
+   * that were there before (`isRecorded`) keep their text beside their ids, as in recorded lists.
+   */
+  const stored = (
+    feature: { readonly [key: string]: Schema.Json },
+    isRecorded = false,
+  ): Schema.JsonObject => {
     const visit = (value: Schema.Json, isInConstraint: boolean): Schema.Json => {
       if (Array.isArray(value))
         return value.map((item: Schema.Json) => visit(item, isInConstraint));
@@ -174,7 +180,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         ...visited,
         nodeId: `M${nextHex()}`,
         queryString:
-          sentIds && !query.includes("qCompressed(")
+          sentIds && !isRecorded && !query.includes("qCompressed(")
             ? `query=qCompressed(1.0,"frozen from ${query.replaceAll('"', "'")}",id);`
             : query,
         deterministicIds: sentIds ? ids : [`J${nextHex()}`],
@@ -237,7 +243,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   const start: Studio = {
-    features: initial.map((feature) => stored(feature) as OnshapeFeature),
+    features: initial.map((feature) => stored(feature, true) as OnshapeFeature),
     rollbackIndex: initial.length,
   };
   const create = (
@@ -602,6 +608,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     /** Main as a sync reads it. */
     readMain: () =>
       workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),
+    isMainRolledToEnd: () => {
+      const { features, rollbackIndex } = workspaces.get(mainId)!.studio;
+      return rollbackIndex === features.length;
+    },
     /** What a sync would save about main. */
     reportedStatuses: () =>
       Object.fromEntries(

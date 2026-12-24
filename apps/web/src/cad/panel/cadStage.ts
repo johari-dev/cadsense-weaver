@@ -73,7 +73,8 @@ export function shownBatch(
       // Until the local copy catches up, its changes are already in Onshape and must not look pending.
       if (isCopyBehind(batch, draft)) return batch;
       if (hasBranches(batch)) return batch;
-      const movedOn = draft.operations.length > 0;
+      // A draft that holds nothing from main was only synced past the merge, and does not know of it.
+      const movedOn = draft.operations.length > 0 && draft.baseFeatures.length > 0;
       return movedOn || dismissalOf(batch) === dismissed ? null : batch;
     }
     case "discarded":

@@ -32,7 +32,16 @@ import { distance, reach } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { cutEach, type CutParts } from "./cuts.ts";
 import { tidied } from "./faceEdit.ts";
-import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
+import {
+  idOf,
+  kernel,
+  magnitude,
+  normalized,
+  resolve,
+  resolveFirst,
+  transient,
+  vector,
+} from "./geometryArgs.ts";
 import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdPlane } from "./std.ts";
@@ -298,7 +307,9 @@ export const GEOMETRY_BUILTINS = {
    */
   evPlane: ([ctx, args], call) => {
     const { model, oc } = kernel(call, ctx);
-    const entity = resolve(call, model, oc, map(call, args, "definition").getField("face"))[0];
+    const entity = resolveFirst(call, model, oc, map(call, args, "definition").getField("face"), {
+      plane: true,
+    });
     // A mate connector's body and vertex carry its coordinate system; std's `plane(cSys)`.
     if (entity?.frame)
       return stdPlane(call, entity.frame.origin, entity.frame.zAxis, entity.frame.xAxis);

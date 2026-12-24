@@ -1160,6 +1160,15 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
   await expect.element(button("Send")).toBeDisabled();
   await expect.element(page.getByText(/Choose Now to send your draft/)).toBeVisible();
+  // Escape in the field is not for the cut.
+  const cut = page.getByRole("group", { name: "Section" });
+  await toolbar.getByRole("button", { name: "Section" }).click();
+  await expect.element(cut).toBeVisible();
+  await userEvent.click(link);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(cut).toBeVisible();
+  await cut.getByRole("button", { name: "Close section" }).click();
+  await expect.element(cut).not.toBeInTheDocument();
   await userEvent.click(link);
   await userEvent.keyboard("{Enter}");
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-not-sent.png" });
