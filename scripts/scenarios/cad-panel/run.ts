@@ -1646,6 +1646,12 @@ chapter("The whole robot", async () => {
     await button("Back to Practice robot").click();
     await seesLiveModel(page);
   });
+  await step("Asking about a part puts it in the chat box", async () => {
+    await parts().getByRole("searchbox").fill("arm plate");
+    await row("Arm plate <2>").click();
+    await button("Ask about this").click();
+    await running.page.getByTestId("composer-editor").getByText("Arm plate <2>").waitFor();
+  });
   await step("The agent looks at the robot too, and reads nothing from Onshape", async (page) => {
     const before = onshape.asked();
     await sendMessage("Look at Arm plate on the robot");

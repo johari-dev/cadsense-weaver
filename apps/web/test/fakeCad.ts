@@ -244,7 +244,8 @@ export interface CadWorld {
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
-    readonly pieces: { readonly revision: number; readonly assembly: CadAssembly };
+    /** Null when they cannot be read. */
+    readonly pieces: { readonly revision: number; readonly assembly: CadAssembly } | null;
   } | null;
 }
 
@@ -344,13 +345,15 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
       // Late, as long as the list a test gives is older than the status.
       pick(({ assembly }) => assembly).pipe(
-        Stream.filter((one) => one === null || one.pieces.revision >= one.status.revision),
+        Stream.filter((one) => !one?.pieces || one.pieces.revision >= one.status.revision),
         Stream.runHead,
         Effect.flatMap((found) => {
           const assembly = Option.getOrNull(found);
           return assembly === null
             ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
-            : Effect.succeed(assembly.pieces);
+            : assembly.pieces === null
+              ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+              : Effect.succeed(assembly.pieces);
         }),
       ),
     ),

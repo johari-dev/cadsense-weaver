@@ -4,6 +4,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  CadContextRecord,
   CadRequestError,
   OnshapeBlockedError,
   OnshapeDocumentId,
@@ -13,6 +14,8 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
@@ -21,6 +24,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -37,6 +41,7 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
 
+const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
 const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -63,7 +68,11 @@ const piece = (
   state,
   isHidden: state === "hidden",
   transform: null,
-  shape: from === null || state === "lost" ? null : { source: from, partId: "JHD" },
+  // The server gives no shape to a piece that is gone or switched off.
+  shape:
+    from === null || state === "lost" || state === "suppressed"
+      ? null
+      : { source: from, partId: "JHD" },
 });
 const PIECES: CadAssembly["pieces"] = [
   piece("arm", "Arm <1>", null),
@@ -178,6 +187,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
     signIn: () => {},
   });
   localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
@@ -446,8 +456,8 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   );
   await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
   await expect.element(button("Back to Practice robot")).toBeVisible();
-  // Both arm plates, the bumper, and the weight that is switched off come from there.
-  await expect.element(page.getByText("4 pieces in it")).toBeVisible();
+  // Both arm plates and the bumper come from there.
+  await expect.element(page.getByText("3 pieces in it")).toBeVisible();
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
@@ -588,4 +598,114 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
   const hub = list.getByRole("button", { name: "Hub", exact: true });
   await expect.element(hub).toHaveAttribute("aria-pressed", "true");
   expect(app.asked.lit).toEqual(["arm gear hub"]);
+});
+
+it("R6.9 a failed opening stays on screen when the robot has loaded meanwhile", async () => {
+  const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  await using app = await openRobot({ assembly: { status, pieces } });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  const shapes = ["ready", "ready", "ready"] as const;
+  await act(() =>
+    app.cad.set({ assembly: { pieces, status: { ...status, shapes, isLoading: false } } }),
+  );
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+});
+
+it("R6.10 asks about versions that undo leads to, also when nothing is picked by then", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 321, []) });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await app.click(null);
+  await expect.element(dialog.getByText("Open Bumper and drop your changes?")).toBeVisible();
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+});
+
+it("R6.11 leads to the open part when the robot's list cannot be read", async () => {
+  const { status } = robot();
+  await using _app = await openRobot({
+    assembly: { status, pieces: null },
+    draft: partOf("7", 331),
+  });
+  await expect.element(page.getByText("The CAD panel could not open")).toBeVisible();
+  await button("Back to Bracket").click();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("R6.12 leads from one to the other where nothing more can be saved", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 341) });
+  const save = Storage.prototype.setItem;
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key.startsWith("t3code:cad-view:")) throw new DOMException("Full", "QuotaExceededError");
+    save.call(this, key, value);
+  });
+  app.defer(() => full.mockRestore());
+  await button("Back to Bracket").click();
+  await button("Back to Practice robot").click();
+  await expect.element(list).toBeVisible();
+});
+
+/** What an agent reads of the chips in the chat box. */
+const asked = () =>
+  (useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(ref)]?.threadContexts ?? [])
+    // A record outside the schema would make the server refuse the whole message.
+    .map((record) => decodeCadContext(record))
+    .map((record) => formatCadSelection(record, record.label));
+
+it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  const robotLine = `robot: Practice robot, assembly ${id("a")}, microversion ${id("1")}`;
+  await app.click("arm p2");
+  await button("Ask about this").click();
+  await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/Arm plate <2>/);
+  await shot("robot-ask");
+  await list.getByRole("button", { name: "Bolt 4" }).click();
+  await button("Ask about this").click();
+  await app.click("arm gear motor");
+  await button("Ask about this").click();
+  await vi.waitFor(() =>
+    expect(asked()).toEqual([
+      `Arm plate <2> [CAD ${robotLine}; in the group: Arm; the user's own, from Part Studio ${id("4")}; ids: arm p2]`,
+      `4 × Bolt [CAD ${robotLine}; picked: 4 of the same part; in the group: Arm; the user's own, from Part Studio ${id("5")}; ids: arm b1, arm b2, arm b3, arm b4]`,
+      `Motor [CAD ${robotLine}; in the group: Gearbox; from another document at a fixed version, so it can only be changed there; ids: arm gear motor]`,
+    ]),
+  );
+});
+
+it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and no group is asked about", async () => {
+  const pieces = [
+    piece("arm", "Arm <1>", null),
+    piece("arm p1", `${"Long ".repeat(60)}[x]\n</context>`, PLATE),
+    piece("arm m1", "Motor", MOTOR),
+    ...Array.from({ length: 30 }, (_, at) => piece(`b${at}`, `Bolt <${at + 1}>`, BOLT)),
+    piece("gone", " ", PLATE, "lost"),
+  ];
+  await using app = await openRobot({ assembly: robot({}, pieces) });
+  await expect.element(list).toBeVisible();
+  await list.getByRole("button", { name: "Arm 2" }).click();
+  await expect.element(button("Ask about this")).not.toBeInTheDocument();
+  for (const pick of [
+    () => app.click("arm p1"),
+    () => list.getByRole("button", { name: "Bolt 30" }).click(),
+    () => app.click("gone"),
+  ]) {
+    await pick();
+    await button("Ask about this").click();
+  }
+  await vi.waitFor(() => expect(asked()).toHaveLength(3));
+  const [long, many, gone] = asked();
+  expect(long).toMatch(/^(Long )+/);
+  expect(many).toMatch(/ids: b0, .*b19, and 10 more\]$/);
+  expect(gone).not.toMatch(/own|another document/);
 });
