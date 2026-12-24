@@ -135,6 +135,8 @@ export const make = (input: {
     if (branchId === mainId) throw new Error("A CAD batch tried to write to the main workspace.");
     return studio(branchId);
   };
+  const featureIn = (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
+    `${branchStudio(branchId)}/features/featureid/${encodeURIComponent(featureId)}`;
 
   const sendFor = <S extends Schema.Top & { readonly DecodingServices: never }>(
     schema: S,
@@ -208,8 +210,11 @@ export const make = (input: {
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
       }).pipe(Effect.map((body) => ({ answer: body.feature, version: versionIn(body) }))),
 
-    /** The feature as Onshape stored it. An answer without it counts as lost. */
-    updateFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
+    /**
+     * The feature as Onshape stored it. An answer without it counts as lost. This call stores parameters
+     * only: Onshape answers 200, and keeps the lines, the name and the suppression it had.
+     */
+    updateParameters: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
       sendFor(Schema.Struct({ ...unreadVersion, features: Schema.Array(OnshapeFeature) }), {
         method: "POST",
         path: `${branchStudio(branchId)}/features/updates`,
@@ -223,10 +228,24 @@ export const make = (input: {
         }),
       ),
 
+    /** The same for a change of anything else, which this call stores as a whole. */
+    replaceFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
+      sendFor(Schema.Struct({ ...unreadVersion, feature: OnshapeFeature }), {
+        method: "POST",
+        path: featureIn(branchId, feature.featureId),
+        body: { btType: "BTFeatureDefinitionCall-1406", feature },
+      }).pipe(
+        Effect.flatMap((body) =>
+          body.feature.featureId === feature.featureId
+            ? Effect.succeed({ answer: body.feature, version: versionIn(body) })
+            : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+        ),
+      ),
+
     deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
       send({
         method: "DELETE",
-        path: `${branchStudio(branchId)}/features/featureid/${encodeURIComponent(featureId)}`,
+        path: featureIn(branchId, featureId),
       }).pipe(Effect.map((body) => ({ version: versionIn(body) }))),
 
     /** New features go in at the rollback bar. `left` is how many moves Onshape still allows, if it says. */

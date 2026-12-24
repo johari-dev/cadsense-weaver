@@ -62,6 +62,7 @@ const standInSpec = {
       post: operation("updateRollback", true),
     },
     "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}": {
+      post: operation("updatePartStudioFeature", true),
       delete: operation("deletePartStudioFeature"),
     },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
@@ -326,6 +327,9 @@ const scenarios = {
       ADD,
       apply("POST", `${STUDIO}/features/updates`, { features: [] }),
       apply("POST", `${STUDIO}/features/rollback`, { rollbackIndex: 0 }),
+      apply("POST", `${STUDIO}/features/featureid/${encodeURIComponent("Fa/b+c_0")}`, {
+        feature: {},
+      }),
       apply("DELETE", `${STUDIO}/features/featureid/${encodeURIComponent("Fa/b+c_0")}`),
       apply("POST", `${STUDIO}/featurescript`, { script: "x" }),
       apply("POST", `/documents/${DID}/workspaces/${WID}/merge`, { type: "workspace", id: WID }),

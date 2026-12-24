@@ -53,6 +53,7 @@ const EXPLORER_SPEC = {
       post: operation("updateRollback", true),
     },
     "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}": {
+      post: operation("updatePartStudioFeature", true),
       delete: operation("deletePartStudioFeature"),
     },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {

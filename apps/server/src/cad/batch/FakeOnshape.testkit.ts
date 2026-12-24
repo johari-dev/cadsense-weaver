@@ -32,6 +32,8 @@ interface Workspace {
   readonly origin: Studio;
 }
 
+type Answer = Partial<OnshapeResponse> & { readonly status: number };
+
 /** Interferes with the next call that matches, once. */
 export interface Interference {
   readonly on: (call: OnshapeCall) => boolean;
@@ -43,7 +45,7 @@ export interface Interference {
    * `fail`, only the first takes effect. */
   readonly twice?: true;
   /** Answers this without doing anything. */
-  readonly answer?: Partial<OnshapeResponse> & { readonly status: number };
+  readonly answer?: Answer | ((call: OnshapeCall) => Answer);
   readonly fail?: OnshapeError;
 }
 
@@ -100,8 +102,20 @@ export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/ro
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isAdd = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/features");
-export const isUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
-export const isDeleteFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
+const isFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
+/** Of parameters only. Real Onshape answers 200 to anything else and leaves it as it was. */
+const isParameterUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
+export const isUpdate = (call: OnshapeCall) =>
+  isParameterUpdate(call) || (call.method === "POST" && isFeature(call));
+/** What either call for an update answers when Onshape now has these features. */
+export const updateAnswer =
+  (features: ReadonlyArray<OnshapeFeature>) =>
+  (call: OnshapeCall): Answer => {
+    const id = decodeURIComponent(call.path.split("/featureid/")[1] ?? "");
+    const feature = features.find(({ featureId }) => featureId === id);
+    return { status: 200, body: isParameterUpdate(call) ? { features } : { feature } };
+  };
+export const isDeleteFeature = (call: OnshapeCall) => call.method === "DELETE" && isFeature(call);
 export const isCreateBranch = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/workspaces");
 export const isDeleteBranch = (call: OnshapeCall) =>
@@ -408,8 +422,16 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
     }
     if (isUpdate(call)) {
-      const { features } = decodeUpdateCall(body);
-      const update = features[0]!;
+      const isPartly = isParameterUpdate(call);
+      const sent = isPartly
+        ? decodeUpdateCall(body).features[0]!
+        : decodeFeature(decodeFeatureCall(body).feature);
+      const old = studio.features.find(({ featureId }) => featureId === sent.featureId);
+      const update: OnshapeFeature = {
+        // Seen on real Onshape: without the field, a suppressed feature stays suppressed.
+        ...(old?.suppressed === undefined ? {} : { suppressed: old.suppressed }),
+        ...(isPartly && old !== undefined ? { ...old, parameters: sent.parameters ?? [] } : sent),
+      };
       const place = studio.features.findIndex(({ featureId }) => featureId === update.featureId);
       // Nobody has seen what real Onshape does here, so Weaver must never try.
       if (place >= studio.rollbackIndex) return refuse(400, "The feature is below the bar.");
@@ -427,7 +449,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       };
       const { microversion } = save(workspace, next);
       return ok({
-        features: [resolved(updated)],
+        ...(isPartly ? { features: [resolved(updated)] } : { feature: resolved(updated) }),
         ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
       });
     }
@@ -445,7 +467,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       if (index === -1) return refuse(404, "Not found.");
       const { microversion } = save(workspace, {
         features: studio.features.toSpliced(index, 1),
-        rollbackIndex: Math.min(studio.rollbackIndex, studio.features.length - 1),
+        // Seen on real Onshape: the bar stays before the same feature.
+        rollbackIndex: studio.rollbackIndex - (index < studio.rollbackIndex ? 1 : 0),
       });
       return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
@@ -507,7 +530,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         log("connection lost (it never arrived)");
         return yield* new OnshapeUnavailableError({ maybeSent: true });
       }
-      const answered = interference?.answer;
+      const given = interference?.answer;
+      const answered = typeof given === "function" ? given(request) : given;
       const response = answered ? { headers: {}, ...answered } : perform(request);
       if (interference?.lose === "answer") log("connection lost (it took effect)");
       else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
