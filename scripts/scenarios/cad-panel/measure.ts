@@ -92,6 +92,9 @@ const watchNextPress = () => {
 };
 
 const switchTo = async (page: Page, title: string, hasModel: boolean) => {
+  // The sidebar shows only the newest threads at first.
+  const more = page.getByText(/^Show \d+ more$/);
+  if (await more.isVisible()) await more.click();
   await page.mouse.move(700, 450);
   await page.evaluate(watchNextPress);
   await page.locator("li[data-thread-item]", { hasText: title }).getByText(title).click();
