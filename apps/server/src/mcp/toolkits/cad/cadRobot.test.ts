@@ -179,14 +179,19 @@ const connect = Effect.fn("connect")(function* (
               return Effect.void;
             }),
             (placed) => ({
-              adoptIds: () => Effect.void,
+              inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [] }),
               bodies: () =>
                 Effect.succeed(
                   (world?.bodies ?? []).map((name, nth) => ({
                     partId: name,
                     name,
                     box: { min: [0, 0, 0], max: [1, 1, 1] },
-                    part: { _tag: "draft", madeBy: OnshapeFeatureId.make("own-1"), nth } as const,
+                    part: {
+                      _tag: "draft",
+                      madeBy: OnshapeFeatureId.make("own-1"),
+                      nth,
+                      since: 1,
+                    } as const,
                   })),
                 ),
               whereabouts: ({ ids }) =>

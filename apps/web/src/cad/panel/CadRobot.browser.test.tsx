@@ -750,7 +750,7 @@ const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const at = (x: number) => UNMOVED.with(12, x);
 const newPart = (nth: number, name: string, x: number, madeBy = "own-1"): CadPlacedPart => ({
   placedId: CadPlacedId.make(`placed-${nth}`),
-  part: { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth: 0 },
+  part: { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth: 0, since: 1 },
   name,
   place: at(x),
   placedBy: "agent",
@@ -888,7 +888,9 @@ it("says that a move came too late for its merge, until the user has read it", a
     ...world,
     placing: { ...world.placing, movedTooLate: late },
   });
-  await expect.element(page.getByText(/^Tower brace was moved here after you sent it\./)).toBeVisible();
+  await expect
+    .element(page.getByText(/^Tower brace was moved here after you sent it\./))
+    .toBeVisible();
   await shot("robot-new-too-late");
   await button("Got it").click();
   await expect.element(page.getByText(/was moved here after you sent it/)).not.toBeInTheDocument();

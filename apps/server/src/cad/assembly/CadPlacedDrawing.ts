@@ -28,7 +28,7 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
-import { type Box, boxAt, type DraftBody, draftBodies } from "./draftBodies.ts";
+import { asInDraft, type Box, boxAt, type DraftBody, draftBodies } from "./draftBodies.ts";
 
 /**
  * Has the parts that were placed on a thread's assembly drawn with it, each in the shape it has now.
@@ -52,8 +52,19 @@ export class CadPlacedDrawing extends Context.Service<
     readonly whereabouts: (
       input: CadThreadInput & { readonly ids: ReadonlyArray<string> },
     ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
-    /** Placed parts of the draft follow it when a merge gave its features other ids. */
-    readonly adoptIds: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
+    /**
+     * These parts as the draft names them now, without those that it does not make, and its bodies, which are
+     * rebuilt for it if any of them is a part of the draft.
+     */
+    readonly inDraft: (
+      input: CadThreadInput & { readonly parts: ReadonlyArray<CadPlacedPart> },
+    ) => Effect.Effect<
+      {
+        readonly parts: ReadonlyArray<CadPlacedPart>;
+        readonly bodies: ReadonlyArray<DraftBody>;
+      },
+      CadLocalError
+    >;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
@@ -86,7 +97,9 @@ const make = Effect.gen(function* () {
    */
   const bodiesOf = Effect.fn("CadPlacedDrawing.bodiesOf")(
     function* (threadId: ThreadId, result: CadLocalResult | null) {
-      const { manifest, workingFeatures } = yield* mirror.readDraft({ threadId });
+      const { manifest, workingFeatures, baseFeatures } = yield* mirror.readDraft({ threadId });
+      // The oldest version that is kept is always the one that the history began with.
+      const since = (yield* mirror.readHistory({ threadId })).at(-1)?.revision ?? 0;
       const synced =
         manifest === null
           ? Effect.succeed(null)
@@ -102,7 +115,12 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
       );
       const order = workingFeatures.map(({ featureId }) => featureId);
-      return { modelId, bodies: draftBodies(header, order) };
+      return {
+        modelId,
+        since,
+        fromOnshape: new Set(baseFeatures.map(({ featureId }) => featureId)),
+        bodies: draftBodies(header, order, since),
+      };
     },
     // The other parts are drawn without it.
     Effect.catch((cause) =>
@@ -112,39 +130,37 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const adoptIds: CadPlacedDrawing["Service"]["adoptIds"] = Effect.fn("CadPlacedDrawing.adoptIds")(
-    function* ({ threadId }) {
-      const { workingFeatures } = yield* mirror.readDraft({ threadId });
-      const inDraft = new Set(workingFeatures.map(({ featureId }) => featureId));
-      yield* placed.adoptIds({ threadId, inDraft });
-    },
-    // Without a draft there is nothing to follow.
-    Effect.catchIf(
-      (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
-      () => Effect.void,
-    ),
-  );
+  /** The parts that the bodies are of, or are none of the draft, each with the id of its body if it is one. */
+  const foundIn = Effect.fn("CadPlacedDrawing.foundIn")(function* (
+    threadId: ThreadId,
+    parts: ReadonlyArray<CadPlacedPart>,
+    draft: Effect.Success<ReturnType<typeof bodiesOf>>,
+  ) {
+    const newIds = yield* placed.newIds({ threadId });
+    return parts.flatMap((one) => {
+      if (one.part._tag === "known") return [{ ...one, partId: one.part.partId }];
+      const part = draft && asInDraft(one.part, draft, newIds);
+      const body = part && draft?.bodies.find((body) => sameJson(body.part, part));
+      return part && body ? [{ ...one, part, partId: body.partId }] : [];
+    });
+  });
 
   const drawAs = Effect.fn("CadPlacedDrawing.drawAs")(
     function* (threadId: ThreadId, result: CadLocalResult | null) {
-      yield* adoptIds({ threadId });
       const { on, parts } = yield* placed.read({ threadId });
       const draft = parts.some(isOfDraft) ? yield* bodiesOf(threadId, result) : null;
       const shapes: Array<string> = [];
       const pieces: Array<CadAssemblyPiece> = [];
-      for (const { placedId, part, name, place } of parts) {
-        const found =
+      for (const { placedId, part, name, place, partId } of yield* foundIn(
+        threadId,
+        parts,
+        draft,
+      )) {
+        const modelId =
           part._tag === "known"
-            ? {
-                modelId: yield* assemblies.shapeOf({ threadId, source: part.source }),
-                partId: part.partId,
-              }
-            : {
-                modelId: draft?.modelId ?? null,
-                partId: draft?.bodies.find((body) => sameJson(body.part, part))?.partId,
-              };
-        const { modelId, partId } = found;
-        if (modelId === null || partId === undefined) continue;
+            ? yield* assemblies.shapeOf({ threadId, source: part.source })
+            : (draft?.modelId ?? null);
+        if (modelId === null) continue;
         if (!shapes.includes(modelId)) shapes.push(modelId);
         pieces.push({
           path: [placedId],
@@ -217,6 +233,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
+    function* ({ threadId, parts }) {
+      const draft = parts.some(isOfDraft)
+        ? yield* bodiesOf(threadId, yield* rebuilt(threadId))
+        : null;
+      const found = yield* foundIn(threadId, parts, draft);
+      return {
+        parts: found.map(({ partId: _, ...part }) => part),
+        bodies: draft?.bodies ?? [],
+      };
+    },
+  );
+
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
     // A full disk passes, for example. Until then nobody else would try again.
     const again = <A>(changes: Stream.Stream<A, CadLocalError>) =>
@@ -257,7 +286,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ adoptIds, bodies, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({ inDraft, bodies, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);

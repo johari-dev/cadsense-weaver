@@ -23,7 +23,15 @@ export const CadPlaceablePart = Schema.Union([
    * Of the thread's open part, as its draft is now. Named by the feature that made it and its number among
    * that feature's bodies, because Onshape will call it something else than this computer does.
    */
-  Schema.TaggedStruct("draft", { madeBy: OnshapeFeatureId, nth: NonNegativeInt }),
+  Schema.TaggedStruct("draft", {
+    madeBy: OnshapeFeatureId,
+    nth: NonNegativeInt,
+    /**
+     * The draft's revision that its history began with, when this was placed. A merge gives new features other
+     * ids, and somebody may use an old one again, but never within one history.
+     */
+    since: NonNegativeInt,
+  }),
 ]);
 export type CadPlaceablePart = typeof CadPlaceablePart.Type;
 

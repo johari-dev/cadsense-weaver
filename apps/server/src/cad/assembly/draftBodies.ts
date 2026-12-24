@@ -1,4 +1,10 @@
-import type { CadModelHeader, CadPlaceablePart, OnshapeFeatureId } from "@t3tools/contracts";
+import {
+  type CadModelHeader,
+  type CadPlaceablePart,
+  NonNegativeInt,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 /** The smallest box around something, in meters. */
 export interface Box {
@@ -34,6 +40,8 @@ export const boxAt = (transform: ReadonlyArray<number>, { min, max }: Box): Box 
 export function draftBodies(
   { parts, meshes }: Pick<CadModelHeader, "parts" | "meshes">,
   buildOrder: ReadonlyArray<OnshapeFeatureId>,
+  /** Of the draft that has these features. */
+  since: number,
 ) {
   const rank = new Map(buildOrder.map((featureId, at) => [featureId, at]));
   const made = new Map<OnshapeFeatureId, number>();
@@ -46,8 +54,37 @@ export function draftBodies(
     if (madeBy === undefined) return { partId, name, box, part: null };
     const nth = made.get(madeBy) ?? 0;
     made.set(madeBy, nth + 1);
-    const part = { _tag: "draft", madeBy, nth } satisfies CadPlaceablePart;
+    const part = { _tag: "draft", madeBy, nth, since } satisfies CadPlaceablePart;
     return { partId, name, box, part };
   });
 }
 export type DraftBody = ReturnType<typeof draftBodies>[number];
+
+export const NewId = Schema.Struct({
+  since: NonNegativeInt,
+  from: OnshapeFeatureId,
+  to: OnshapeFeatureId,
+});
+export type NewId = typeof NewId.Type;
+
+/**
+ * A placed part as the draft names it now, null when it has no such feature. After a sync that began a new
+ * history, its feature can only be one of those from Onshape, and then by the id that Onshape gave it.
+ */
+export function asInDraft(
+  part: Extract<CadPlaceablePart, { readonly _tag: "draft" }>,
+  draft: { readonly since: number; readonly fromOnshape: ReadonlySet<OnshapeFeatureId> },
+  newIds: ReadonlyArray<NewId>,
+) {
+  const { since, fromOnshape } = draft;
+  if (part.since === since) return part;
+  const ids = [
+    part.madeBy,
+    ...newIds.flatMap(({ since, from, to }) =>
+      since === part.since && from === part.madeBy ? to : [],
+    ),
+  ].filter((id) => fromOnshape.has(id));
+  // Merged twice, it could be either.
+  const [madeBy, ...others] = new Set(ids);
+  return madeBy === undefined || others.length > 0 ? null : { ...part, madeBy, since };
+}

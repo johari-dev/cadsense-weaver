@@ -230,6 +230,8 @@ const SavedBatch = Schema.Struct({
   ),
   /** The same of all earlier batches. */
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
+  /** The revision that the draft's history had begun with when the user clicked Apply. */
+  historySince: Schema.optionalKey(Schema.Int),
   /** The manifest's, when the user clicked Apply. */
   unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
@@ -914,13 +916,34 @@ const make = Effect.gen(function* () {
     return withState(left, { _tag: "failed", failure });
   }, Effect.catch(storageFailed));
 
+  /**
+   * Parts that were placed on an assembly are of features by the draft's own ids, also those that this does not
+   * send. Whenever it comes, it is in time, so it is only tried again, and never in the way of a send.
+   */
+  const noteNewIds = (
+    threadId: ThreadId,
+    { createdFeatureIds, madeFor = {}, historySince: since }: SavedBatch,
+  ) => {
+    const newIds = createdFeatureIds.flatMap((to) => {
+      const from = madeFor[to];
+      return from === undefined || since === undefined ? [] : [{ since, from, to }];
+    });
+    return newIds.length === 0
+      ? Effect.void
+      : placedSends
+          .rename({ threadId, newIds })
+          .pipe(logOnly("Could not note the new ids of features for placed parts"));
+  };
+
   const open = (threadId: ThreadId) =>
     loading.withLock(
       threadId,
       Effect.gen(function* () {
         const known = refs.get(threadId);
         if (known !== undefined) return known;
-        const ref: Ref = yield* SubscriptionRef.make(yield* load(threadId));
+        const loaded = yield* load(threadId);
+        if (loaded !== null) yield* noteNewIds(threadId, loaded);
+        const ref: Ref = yield* SubscriptionRef.make(loaded);
         refs.set(threadId, ref);
         return ref;
       }),
@@ -1786,13 +1809,6 @@ const make = Effect.gen(function* () {
       microversionId: checkedVersion,
       checkedAgainst: batch.checkedAgainst,
     });
-    // Before a merge can bring them, by whom ever. Parts can be placed later, also when none is sent now.
-    const { madeFor = {}, createdFeatureIds } = job.saved;
-    const pairs = createdFeatureIds.flatMap((to) => {
-      const from = madeFor[to];
-      return from === undefined ? [] : [{ from, to }];
-    });
-    if (pairs.length > 0) yield* placedSends.rename({ threadId: job.threadId, pairs });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings,
@@ -2195,9 +2211,6 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
-      yield* placedSends
-        .adoptIds({ threadId })
-        .pipe(logOnly("Placed parts did not follow the draft to its new ids"));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
       }
@@ -2362,6 +2375,8 @@ const make = Effect.gen(function* () {
       ),
       Effect.orDie,
       Effect.asVoid,
+      // However it ended: somebody may merge the branch in Onshape as it is.
+      Effect.ensuring(Effect.suspend(() => noteNewIds(job.threadId, job.saved))),
     );
   };
 
@@ -2591,7 +2606,9 @@ const make = Effect.gen(function* () {
         diffFeatures(now.baseFeatures, now.workingFeatures),
       );
       const { variableChanges, variableStudios } = now;
+      if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken = placing && (yield* placedSends.take({ threadId, ...placing }));
+      const historySince = (yield* mirror.readHistory({ threadId })).at(-1)?.revision;
       const count = taken?.parts.length ?? 0;
       if (operations.length === 0 && variableChanges.length === 0 && count === 0)
         return yield* requestError("nothing-to-apply");
@@ -2620,6 +2637,7 @@ const make = Effect.gen(function* () {
         baseFeatures: now.baseFeatures,
         workingFeatures: now.workingFeatures,
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
+        ...(historySince !== undefined && { historySince }),
         start: null,
         ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
         ...(taken &&
