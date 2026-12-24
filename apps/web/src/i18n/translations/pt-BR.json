@@ -2115,6 +2115,17 @@
   "8ff51b08b0915a60": "O Part Studio mudou no Onshape desde este marco, então você pode ver o que mudou, mas não voltar a ele.",
   "461c9ff56144b839": "Suas alterações foram mescladas no Onshape, e seu rascunho é de antes disso. Sincronize-o primeiro.",
   "e9787fb7160934a0": "Você não pode voltar enquanto suas alterações estão a caminho do Onshape. Depois de mescladas, você ainda poderá ver o que mudou desde então.",
+  "8455422b0528b5f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova, não está no Onshape."],
+        "many": [["count"], " peças novas, não estão no Onshape."],
+        "other": [["count"], " peças novas, não estão no Onshape."]
+      }
+    ]
+  ],
   "ed51fdcbb49c93c1": "Não foi possível abrir o link.",
   "8d870b2068d01d62": "Não foi possível abrir a peça.",
   "e0f68c2e11d6a0a1": "Reiniciando…",
@@ -4416,6 +4427,7 @@
   "b433f99c466e8844": "O Onshape não informa o suficiente para mostrar isto.",
   "5fbfec0c734c31cf": "Oculto no Onshape",
   "2afe95e18ac58b48": "Desativado no Onshape",
+  "403b9dad385ad2d0": "Sua peça não a gera no momento.",
   "7babc2cceaf32bd5": "Peças",
   "8e46e326dde961df": [
     [
@@ -4430,6 +4442,7 @@
   "da160fc1ca06fab5": ["Fechar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Peças",
+  "9be426e640eebca3": "Novas, não enviadas",
   "5b9a5d5bab8d0285": "Esta montagem está vazia.",
   "207fdb9952893c4f": "Nenhuma peça tem esse nome.",
   "71e76e863097aec0": "De outro documento",
@@ -4537,6 +4550,30 @@
   "ade87c0b94288d1a": "As restrições de montagem não são verificadas",
   "00468ccfa8a2ee1b": "Carregar o restante",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "6580f3cb89bf5670": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Retirar",
+        "many": ["Retirar ", ["count"]],
+        "other": ["Retirar ", ["count"]]
+      }
+    ]
+  ],
+  "9de32eab2e830001": [
+    ["names"],
+    " foi movida aqui depois do envio. No Onshape ela ainda está onde você a enviou. Mova-a lá."
+  ],
+  "7f65a96032220666": "Desfazer posicionamento",
+  "58166bcf8fb42af3": "Refazer posicionamento",
+  "d7447ac64dd53b0f": "Nada verifica se encaixam.",
+  "6209e8087d5fbe12": "Esmaecer o robô",
+  "14698c3ab01e81c9": "Mostrar o robô",
+  "81b714281467b343": "Nova, não enviada.",
+  "5493ac1df23dbf78": "Colocada pelo agente.",
+  "0306af52ade3c3f8": "Sua peça não a gera no momento, por isso não pode ser mostrada.",
+  "a28dff6e4d10f8e1": "Entendi",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
   "6c7a041009211754": "Carregando peças",

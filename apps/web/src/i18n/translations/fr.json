@@ -2100,6 +2100,17 @@
   "8ff51b08b0915a60": "Le Part Studio a changé dans Onshape depuis ce jalon. Vous pouvez voir ce qui a changé, mais pas y revenir.",
   "461c9ff56144b839": "Vos modifications ont été fusionnées dans Onshape, et votre brouillon date d'avant. Synchronisez-le d'abord.",
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
+  "8455422b0528b5f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce, pas dans Onshape."],
+        "many": [["count"], " nouvelles pièces, pas dans Onshape."],
+        "other": [["count"], " nouvelles pièces, pas dans Onshape."]
+      }
+    ]
+  ],
   "ed51fdcbb49c93c1": "Impossible d'ouvrir le lien.",
   "8d870b2068d01d62": "Impossible d'ouvrir la pièce.",
   "e0f68c2e11d6a0a1": "Redémarrage…",
@@ -4417,6 +4428,7 @@
   "b433f99c466e8844": "Onshape n'en dit pas assez pour l'afficher.",
   "5fbfec0c734c31cf": "Masqué dans Onshape",
   "2afe95e18ac58b48": "Désactivé dans Onshape",
+  "403b9dad385ad2d0": "Votre pièce ne la produit pas en ce moment.",
   "7babc2cceaf32bd5": "Pièces",
   "8e46e326dde961df": [
     [
@@ -4431,6 +4443,7 @@
   "da160fc1ca06fab5": ["Fermer ", ["name"]],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "a30bab612a9993f9": "Pièces",
+  "9be426e640eebca3": "Nouvelles, non envoyées",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
   "207fdb9952893c4f": "Aucune pièce ne porte ce nom.",
   "71e76e863097aec0": "D'un autre document",
@@ -4544,6 +4557,30 @@
   "ade87c0b94288d1a": "Les contraintes ne sont pas vérifiées",
   "00468ccfa8a2ee1b": "Charger le reste",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "6580f3cb89bf5670": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Retirer",
+        "many": ["Retirer ", ["count"]],
+        "other": ["Retirer ", ["count"]]
+      }
+    ]
+  ],
+  "9de32eab2e830001": [
+    ["names"],
+    " a été déplacée ici après l'envoi. Dans Onshape, elle est toujours là où vous l'avez envoyée. Déplacez-la là-bas."
+  ],
+  "7f65a96032220666": "Annuler le placement",
+  "58166bcf8fb42af3": "Rétablir le placement",
+  "d7447ac64dd53b0f": "Rien ne vérifie si elles s'ajustent.",
+  "6209e8087d5fbe12": "Estomper le robot",
+  "14698c3ab01e81c9": "Afficher le robot",
+  "81b714281467b343": "Nouvelle, non envoyée.",
+  "5493ac1df23dbf78": "Placée par l'agent.",
+  "0306af52ade3c3f8": "Votre pièce ne la produit pas en ce moment, elle ne peut donc pas être affichée.",
+  "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
   "6c7a041009211754": "Chargement des pièces",
