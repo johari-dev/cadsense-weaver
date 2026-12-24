@@ -573,6 +573,9 @@ robotTest("R4.8 says that the shapes could not be put together, and keeps the li
     assert.isTrue(status.isDrawingBroken);
     assert.deepEqual(status.robot, before.robot);
     assert.lengthOf((yield* assemblies.read({ threadId })).assembly.pieces, 5);
+    const restarted = yield* settled(yield* world.start);
+    assert.isTrue(restarted.isDrawingBroken);
+    assert.notInclude(restarted.shapes, "waiting");
   }),
 );
 
@@ -1125,5 +1128,16 @@ robotTest(
       const status = yield* settled(assemblies);
       assert.isFalse(status.isDrawingBroken);
       assert.deepEqual((yield* settled(yield* world.start)).robot, status.robot);
+
+      // Also when the last of them goes.
+      yield* fs.rename(folder, `${folder}-away`);
+      yield* fs.writeFileString(folder, "in the way");
+      yield* assemblies.drawWith({ threadId, on, extra: NOTHING });
+      assert.isTrue((yield* settled(assemblies)).isDrawingBroken);
+      yield* fs.remove(folder);
+      yield* fs.rename(`${folder}-away`, folder);
+      yield* assemblies.drawWith({ threadId, on, extra: NOTHING });
+      assert.deepInclude(yield* settled(assemblies), { isDrawingBroken: false, robot: null });
+      assert.isNull((yield* settled(yield* world.start)).robot);
     }),
 );

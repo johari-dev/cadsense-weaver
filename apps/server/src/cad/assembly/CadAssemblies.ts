@@ -354,6 +354,7 @@ const make = Effect.gen(function* () {
         })),
       ],
       shapes: [...own, ...extra],
+      isWhole,
       movable: pieces.map(({ path }) => pieceId(path)),
       whenSaved: Effect.fnUntraced(function* ({ modelId, missing, own }) {
         opened.drawn = wanted;
@@ -387,6 +388,9 @@ const make = Effect.gen(function* () {
         Effect.catch((cause) =>
           Effect.logError("Could not put a CAD assembly together.", { cause }).pipe(
             Effect.andThen(changeSaved(threadId, opened, { isDrawingBroken: true })),
+            // A restart has to know it too, unless it is the disk that fails.
+            Effect.andThen(Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void))),
+            Effect.ignore({ log: true }),
           ),
         ),
         opened.drawing.withPermit,
@@ -505,7 +509,9 @@ const make = Effect.gen(function* () {
       if (saved === null) return yield* refuse("no-assembly");
       if (!sameJson(placeOf(saved.assembly), on)) return yield* refuse("places-changed");
       opened.extra = extra;
-      if (extra.pieces.length > 0 || saved.robot?.placed.length) yield* draw(threadId, opened);
+      // After a failure also without any, because the last file may not be noted yet.
+      if (extra.pieces.length > 0 || saved.robot?.placed.length || saved.isDrawingBroken)
+        yield* draw(threadId, opened);
     },
     // Or it could end after another assembly was opened, and be taken for that one.
     (effect, { threadId }) => threadLock.withLock(threadId, effect),
