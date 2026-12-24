@@ -198,7 +198,8 @@ const removeBranches = (document: typeof onshape.fake) => {
   for (const { id } of document.branches()) document.removeWorkspace(id);
 };
 /** A thread of its own with the bracket open, so no chapter depends on how another one ended. */
-const openBracket = async (title: string) => {
+/** An earlier chapter may have merged features of its own. */
+const openBracket = async (title: string, featureCount = 14) => {
   onshape.fake.clearInterference();
   onshape.sealHoles(false);
   onshape.refuseScripts(false);
@@ -208,7 +209,7 @@ const openBracket = async (title: string) => {
   await openCadPanel();
   await panel().getByLabel("Onshape Part Studio link").fill(Onshape.PART_STUDIO_LINK);
   await button("Open").click();
-  await button("14 features").waitFor();
+  await button(`${featureCount} features`).waitFor();
 };
 const sendMessage = async (text: string) => {
   await running.page.getByTestId("composer-editor").click();
@@ -1446,7 +1447,7 @@ chapter("An agent's hole", async () => {
 });
 
 chapter("An assembly loses a part", async () => {
-  await step("Open the bracket", () => openBracket("Lost part"));
+  await step("Open the bracket", () => openBracket("Lost part", 16));
   await step("The assembly is named before the merge", async (page) => {
     await editDraft(page, (draft) => {
       const { featureId } = featureNamed(draft, "Root fillet");
