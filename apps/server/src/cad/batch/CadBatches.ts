@@ -1348,14 +1348,19 @@ const make = Effect.gen(function* () {
         return status === "ERROR" || (now.isRolledToEnd && status === "UNKNOWN");
       });
       if (broken.length > 0) {
-        // Gone from main by now, it cannot break there. The merge starts over anyway, since main has moved.
-        const main = yield* onshape
-          .features(job.mainId)
-          .pipe(
-            Effect.catchIf(BatchOnshape.isRejected, (error) =>
-              error.status === 404 ? Effect.succeed(null) : Effect.fail(failed(name, [])),
-            ),
-          );
+        // Gone from main by now, it cannot break there, and the merge starts over because main has moved.
+        const main = yield* onshape.features(job.mainId).pipe(
+          Effect.catchIf(
+            BatchOnshape.isRejected,
+            Effect.fnUntraced(function* (error) {
+              const isGone =
+                error.status === 404 &&
+                (yield* job.onshape.microversion(job.mainId).pipe(rejected("check"))) !==
+                  batch.checkedAgainst;
+              return isGone ? null : yield* failed(name, []);
+            }),
+          ),
+        );
         // Without a state on either side, nothing says that it got worse.
         const news = broken.filter(({ featureId }) => {
           if (main === null) return false;
