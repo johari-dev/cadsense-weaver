@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { BoxIcon, CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
+import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -19,7 +19,7 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
-import { PickedPart, pickedPart } from "./CadRobotPart";
+import { PickedPart, pickedPart, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { countParts } from "./robotRows";
@@ -57,6 +57,7 @@ export function CadRobot(props: {
         text={cadFailureText(pieces.failure, messages)}
       >
         <RetryButton onClick={pieces.refresh} />
+        {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
       </Centered>
     );
   }
@@ -102,8 +103,10 @@ function OpenedRobot(props: {
   const session = useOnshapeSession(props.threadRef).data;
   const actions = useCadActions(
     props.threadRef,
-    `${session?._tag}:${status.syncedAt}:${status.isLoading}`,
+    // Not whether it is loading: that ends while a part is being opened, whose failure has to stay.
+    `${session?._tag}:${status.syncedAt}`,
   );
+  const opening = useOpenPart({ copy, actions, onShowPart });
   const [isListOpen, setListOpen] = useState(true);
   /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
@@ -176,7 +179,6 @@ function OpenedRobot(props: {
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
-  const partName = copy?.onshape?.name ?? gt`New part`;
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -197,6 +199,7 @@ function OpenedRobot(props: {
           copy={copy}
           actions={actions}
           isSignedIn={session?._tag !== "signed-out"}
+          onOpen={(url, name) => void opening.open(url, name)}
           onShowPart={onShowPart}
         />
       )}
@@ -208,6 +211,7 @@ function OpenedRobot(props: {
   );
   return (
     <div ref={root} className="pointer-events-none absolute inset-0">
+      {opening.question}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
@@ -240,18 +244,7 @@ function OpenedRobot(props: {
         </Button>
       )}
       <div className="pointer-events-auto absolute top-2.5 right-2.5 flex max-w-[45%] items-center gap-1">
-        {copy === null ? null : (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            className="min-w-0"
-            aria-label={gt`Back to ${{ name: partName }}`}
-            onClick={onShowPart}
-          >
-            <BoxIcon aria-hidden />
-            <span className="truncate">{partName}</span>
-          </Button>
-        )}
+        {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">

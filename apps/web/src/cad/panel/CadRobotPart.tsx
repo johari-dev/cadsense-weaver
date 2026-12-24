@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, BoxIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -35,6 +35,70 @@ export const pickedPart = ({ pieces }: CadAssembly, lit: ReadonlyArray<string>) 
   return { piece, count: others.length + 1, group: isTogether ? groupOf(piece) : null };
 };
 
+/**
+ * Opens a part of the robot instead of the one that is open, and asks when that would drop work. For
+ * whoever stays on screen meanwhile: the server can take a while, and only it knows of some versions.
+ */
+export function useOpenPart(props: {
+  /** The part that is open beside the robot, null when there is none. */
+  readonly copy: OpenCopy | null;
+  readonly actions: CadActions;
+  readonly onShowPart: () => void;
+}) {
+  const { copy, actions, onShowPart } = props;
+  const gt = useGT();
+  /** Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen. */
+  const [asked, setAsked] = useState<{
+    readonly url: string;
+    readonly name: string;
+    readonly of: OpenCopy;
+    readonly isOpen: boolean;
+  } | null>(null);
+  const open = async (url: string, name: string, discardRevision?: number) => {
+    const ask = (of: OpenCopy) => setAsked({ url, name, of, isOpen: true });
+    if (copy !== null && copy.operationCount > 0 && discardRevision === undefined) return ask(copy);
+    // Only the server knows of versions that undo or redo leads to.
+    const result = await actions.openPart(url, discardRevision);
+    if (result._tag === "Success") onShowPart();
+    else if (copy !== null && discardRevision === undefined && wouldDropWork(result)) ask(copy);
+  };
+  const question =
+    asked === null ? null : (
+      <CadConfirm
+        open={asked.isOpen}
+        onOpenChange={(isOpen) => setAsked({ ...asked, isOpen })}
+        title={gt`Open ${{ name: asked.name }} and drop your changes?`}
+        description={
+          asked.of.onshape === null
+            ? gt`Your new part is only on this computer. It is lost with everything in it.`
+            : gt`What you or an agent changed in ${{ name: asked.of.onshape.name }} and did not merge is lost, and so is its history.`
+        }
+        confirmLabel={gt`Drop changes and open`}
+        variant="destructive"
+        onConfirm={() => void open(asked.url, asked.name, asked.of.draftRevision)}
+      />
+    );
+  return { open, question };
+}
+
+/** The way from the robot to the part that is open beside it. */
+export function ShowPartButton(props: { readonly copy: OpenCopy; readonly onClick: () => void }) {
+  const gt = useGT();
+  const name = props.copy.onshape?.name ?? gt`New part`;
+  return (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      className="min-w-0"
+      aria-label={gt`Back to ${{ name }}`}
+      onClick={props.onClick}
+    >
+      <BoxIcon aria-hidden />
+      <span className="truncate">{name}</span>
+    </Button>
+  );
+}
+
 /** What the user clicked, where it is and whose it is, and the way into it. */
 export function PickedPart(props: {
   readonly picked: NonNullable<ReturnType<typeof pickedPart>>;
@@ -46,19 +110,13 @@ export function PickedPart(props: {
   readonly actions: CadActions;
   /** Signed out, only the part that is open already can be shown. */
   readonly isSignedIn: boolean;
+  readonly onOpen: (url: string, name: string) => void;
   readonly onShowPart: () => void;
 }) {
   const { assembly, status, copy, actions, onShowPart } = props;
   const { piece, count } = props.picked;
   const gt = useGT();
   const m = useMessages();
-  /** Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen. */
-  const [asked, setAsked] = useState<{
-    readonly url: string;
-    readonly name: string;
-    readonly of: OpenCopy;
-    readonly isOpen: boolean;
-  } | null>(null);
   const name = nameAmong(assembly.pieces, piece);
   const group = assembly.pieces.find(({ path }) => pieceId(path) === props.picked.group);
   const studio = studioOf(assembly, piece);
@@ -70,14 +128,6 @@ export function PickedPart(props: {
     open.workspaceId === studio.workspaceId &&
     open.elementId === studio.elementId;
 
-  const openPart = async (url: string, discardRevision?: number) => {
-    const ask = (of: OpenCopy) => setAsked({ url, name, of, isOpen: true });
-    if (copy !== null && copy.operationCount > 0 && discardRevision === undefined) return ask(copy);
-    // Only the server knows of versions that undo or redo leads to.
-    const result = await actions.openPart(url, discardRevision);
-    if (result._tag === "Success") onShowPart();
-    else if (copy !== null && discardRevision === undefined && wouldDropWork(result)) ask(copy);
-  };
   const isOpening = actions.pending === "open-part";
   return (
     <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
@@ -108,28 +158,14 @@ export function PickedPart(props: {
             const { documentId, workspaceId, elementId } = studio;
             if (isOpenAlready) onShowPart();
             else
-              void openPart(
+              props.onOpen(
                 `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+                name,
               );
           }}
         >
           {isOpening ? <T>Opening</T> : <T>Open part</T>}
         </Button>
-      )}
-      {asked === null ? null : (
-        <CadConfirm
-          open={asked.isOpen}
-          onOpenChange={(isOpen) => setAsked({ ...asked, isOpen })}
-          title={gt`Open ${{ name: asked.name }} and drop your changes?`}
-          description={
-            asked.of.onshape === null
-              ? gt`Your new part is only on this computer. It is lost with everything in it.`
-              : gt`What you or an agent changed in ${{ name: asked.of.onshape.name }} and did not merge is lost, and so is its history.`
-          }
-          confirmLabel={gt`Drop changes and open`}
-          variant="destructive"
-          onConfirm={() => void openPart(asked.url, asked.of.draftRevision)}
-        />
       )}
     </div>
   );

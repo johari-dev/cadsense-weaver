@@ -21,6 +21,8 @@ export function useRobotOrPart(threadRef: ScopedThreadRef) {
     keyOf(threadRef),
     "robot",
     RobotOrPart,
+    // The way between the two has to work also where nothing more can be saved.
+    { keepRejected: true },
   );
   return {
     choose,
