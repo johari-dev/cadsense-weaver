@@ -57,7 +57,15 @@ const setUp = Effect.fn("setUp")(function* (
   });
   const modelPath = path.join(folder, "model.cadm");
   const build = (draft: string, features: ReadonlyArray<OnshapeFeature> = []) =>
-    builder.build({ draft, features, sketchText: null, mayFail: [], modelPath, onshape: null });
+    builder.build({
+      draft,
+      features,
+      variables: [],
+      sketchText: null,
+      mayFail: [],
+      modelPath,
+      onshape: null,
+    });
   /** Waits until the worker is in such a state. */
   const until = (isSo: (state: LocalBuilder.WorkerState) => boolean) =>
     builder.state.pipe(Stream.filter(isSo), Stream.runHead, Effect.timeout("10 seconds"));

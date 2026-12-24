@@ -18,10 +18,18 @@ import {
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 
+export interface TableVariable {
+  readonly name: string;
+  /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
+  readonly value: string;
+}
+
 export interface DraftToBuild {
   /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
   readonly features: ReadonlyArray<OnshapeFeature>;
+  /** What the part's Variable Studios give it. Of two with one name, the last counts. */
+  readonly variables: ReadonlyArray<TableVariable>;
   /** What a sketch refers to where the list has only Onshape's ids, by the engine's own key. */
   readonly references: ReadonlyArray<readonly [string, string]>;
   /** Features that fail in Onshape too, and are unchanged since. */
@@ -115,6 +123,45 @@ const linesOf = (
   return { ids, points, ends };
 };
 
+/** A number, a length or an angle. Onshape's other values, such as lists, cannot be written in an input. */
+const READABLE_VALUE = /^[-+]?[\d.]+(?:[eE][-+]?\d+)?(?: (?:meter|radian|degree))?$/;
+
+/**
+ * Variable features that set the table's values. They go before the part's own, so a variable feature
+ * with the same name still has the last word, as in Onshape.
+ */
+const featuresOf = (variables: ReadonlyArray<TableVariable>): FeatureListJson["features"] =>
+  variables
+    .filter(({ value }) => READABLE_VALUE.test(value))
+    .map(({ name, value }, index) => ({
+      btType: "BTMFeature-134",
+      featureId: `Variable Studio row ${index}`,
+      featureType: "assignVariable",
+      name: `#${name}`,
+      namespace: "",
+      suppressed: false,
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "name", value: name },
+        {
+          btType: "BTMParameterEnum-145",
+          parameterId: "variableType",
+          enumName: "VariableType",
+          value: "ANY",
+        },
+        { btType: "BTMParameterQuantity-147", parameterId: "anyValue", expression: value },
+      ],
+    }));
+
+/** Says what is really missing when a feature stops for a value that was left out above. */
+const withUnreadable = (message: string, variables: ReadonlyArray<TableVariable>) => {
+  const missing = variables.findLast(
+    ({ name, value }) => !READABLE_VALUE.test(value) && message.includes(`"${name}"`),
+  );
+  return missing === undefined
+    ? message
+    : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
+};
+
 const readable = (code: string) => {
   const words = code.replaceAll("_", " ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -131,20 +178,24 @@ export const makeBuilder = (
 ) => {
   let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
 
-  return ({ draft, features, references, mayFail }: DraftToBuild): BuiltDraft => {
+  return ({ draft, features, variables, references, mayFail }: DraftToBuild): BuiltDraft => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
     const sketchReferences: SketchReferences = new Map(references);
+    const rows = featuresOf(variables);
     const rebuild = current.studio.rebuild(
       // The engine checks what it reads, and stops at anything it does not know.
-      { features: features as unknown as FeatureListJson["features"] },
+      { features: [...rows, ...(features as unknown as FeatureListJson["features"])] },
       {
         references: sketchReferences,
         mayFail: new Set<string>(mayFail),
-        onFeature: (_index, featureId) => on.onFeature(featureId as OnshapeFeatureId),
+        onFeature: (index, featureId) => {
+          if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
+        },
       },
     );
     const last = rebuild.complete ? undefined : rebuild.features.at(-1);
     const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
+    const reused = Math.max(0, rebuild.reused - rows.length);
     let isPastStop = false;
 
     const states = features.map(({ featureId: id }): CadLocalFeature => {
@@ -168,10 +219,12 @@ export const makeBuilder = (
       ? {
           featureId: last.featureId as OnshapeFeatureId,
           reason: last.fault ? "not-supported" : "failed",
-          message:
+          message: withUnreadable(
             last.fault?.message.replace(/^Uncaught: /, "") ??
-            last.message ??
-            (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+              last.message ??
+              (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+            variables,
+          ),
         }
       : null;
     const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
@@ -186,9 +239,9 @@ export const makeBuilder = (
         features: states,
         stop: stop ?? { featureId: null, reason: "crashed", message },
         model: null,
-        reused: rebuild.reused,
+        reused,
       };
     }
-    return { features: states, stop, model, reused: rebuild.reused };
+    return { features: states, stop, model, reused };
   };
 };

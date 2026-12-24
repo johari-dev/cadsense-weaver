@@ -116,9 +116,14 @@ const startWorld = Effect.fn("startWorld")(function* (
   {
     puppet = false,
     brokenState = false,
-  }: { readonly puppet?: boolean; readonly brokenState?: boolean } = {},
+    variableTables = [],
+  }: {
+    readonly puppet?: boolean;
+    readonly brokenState?: boolean;
+    readonly variableTables?: ReadonlyArray<unknown>;
+  } = {},
 ) {
-  const copies = yield* importParts(new Map(parts));
+  const copies = yield* importParts(new Map(parts), variableTables);
   const callsAtStart = copies.calls.length;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1057,6 +1062,126 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });
+    }),
+  ),
+);
+
+/** The bracket as someone draws it who keeps its sizes in a Variable Studio. */
+const withoutSizes = bracket.filter(({ featureType }) => featureType !== "assignVariable");
+type Row = readonly [name: string, expression: string, value: string];
+const tableOf = (variableStudioReference: unknown, rows: ReadonlyArray<Row>) => ({
+  variableStudioReference,
+  variables: rows.map(([name, expression, value]) => ({
+    name,
+    type: "LENGTH",
+    expression,
+    value,
+    description: "",
+  })),
+});
+/** A Variable Studio the part uses, as Onshape lists it. */
+const studioTable = (...rows: ReadonlyArray<Row>) =>
+  tableOf({ referenceElementId: "0".repeat(24), entireVariableStudio: true }, rows);
+/** The part's own variables, which come last. */
+const ownTable = (...rows: ReadonlyArray<Row>) => tableOf(null, rows);
+const width = ["width", "80 mm", "0.08 meter"] as const;
+const thk = ["thk", "#width * 0.15", "0.012 meter"] as const;
+
+it.live("T1 T5 T7 a part with its sizes in a Variable Studio is built like one with its own", () =>
+  run(
+    Effect.gen(function* () {
+      const own = yield* startWorld();
+      yield* own.rebuild();
+      // `#gone` is not inserted into this part, so only the finished value can be used.
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, ["thk", "#gone / 2", "0.012 meter"]), ownTable()],
+      });
+      const result = yield* world.rebuild();
+      assert.isNull(result.stop, JSON.stringify(result.stop));
+      assert.deepEqual(
+        result.features.map(({ featureId }) => featureId),
+        withoutSizes.map(({ featureId }) => featureId),
+      );
+      assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+    }),
+  ),
+);
+
+it.live(
+  "T2 T8 the part's own variable feature wins over a table, and the last table over others",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const own = yield* startWorld();
+        yield* own.rebuild();
+        const wrong = ["thk", "50 mm", "0.05 meter"] as const;
+        const overridden = yield* startWorld([[mine, bracket]], {
+          variableTables: [studioTable(width, wrong), ownTable(width, thk)],
+        });
+        yield* overridden.rebuild();
+        assert.strictEqual(overridden.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+
+        const twice = yield* startWorld([[mine, withoutSizes]], {
+          variableTables: [studioTable(width, wrong), studioTable(thk), ownTable()],
+        });
+        yield* twice.rebuild();
+        assert.strictEqual(twice.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+      }),
+    ),
+);
+
+it.live(
+  "T3 T5 the part's own variables count from their feature on, and a stop names a feature",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const [first, ...others] = withoutSizes;
+        const late = [first!, ...bracket.slice(0, 2), ...others];
+        const world = yield* startWorld([[mine, late]], {
+          variableTables: [ownTable(width, thk)],
+        });
+        const result = yield* world.rebuild();
+        assert.strictEqual(result.stop?.featureId, first!.featureId);
+        assert.isNull(result.modelId);
+      }),
+    ),
+);
+
+it.live("T4 a sync that changes only the table is built with the new values", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk), ownTable()],
+      });
+      yield* world.rebuild();
+      const before = world.saved.get(mine)!.bytes;
+      yield* world.syncTables(mine, [
+        studioTable(width, ["thk", "20 mm", "0.02 meter"]),
+        ownTable(),
+      ]);
+      const result = yield* world.rebuild();
+      assert.isNull(result.stop, JSON.stringify(result.stop));
+      assert.notStrictEqual(world.saved.get(mine)!.bytes, before);
+    }),
+  ),
+);
+
+it.live("T6 a value that cannot be read stops only what uses it, and is named", () =>
+  run(
+    Effect.gen(function* () {
+      const list = "[ 1 , 2 ]";
+      const unused = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, thk, ["sizes", list, list]), ownTable()],
+      });
+      const fine = yield* unused.rebuild();
+      assert.isNull(fine.stop, JSON.stringify(fine.stop));
+
+      const used = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width, ["thk", list, list]), ownTable()],
+      });
+      const { stop } = yield* used.rebuild();
+      assert.strictEqual(stop?.featureId, named("Base").featureId);
+      assert.match(stop!.message, /cannot read the value of #thk/);
     }),
   ),
 );

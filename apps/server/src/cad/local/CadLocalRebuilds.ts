@@ -62,7 +62,10 @@ const SETTLE_TIME = "400 millis";
 type Features = ReadonlyArray<OnshapeFeature>;
 
 /** Everything the comparison of the unedited part with Onshape's shape depends on. */
-type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText" | "onshape">;
+type BaseRequest = Pick<
+  BuildRequest,
+  "features" | "variables" | "mayFail" | "sketchText" | "onshape"
+>;
 
 type OnshapeShape = Pick<
   Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
@@ -124,6 +127,15 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
     return [{ featureId, name, change: operation._tag === "add-feature" ? "added" : "edited" }];
   });
 };
+
+/**
+ * What the part gets from Variable Studios. Its own variables are listed beside them, but those are
+ * features here, and only count from their place in the list on.
+ */
+const tableVariables = ({ variableTables }: CadDraft) =>
+  variableTables
+    .filter(({ variableStudioReference }) => variableStudioReference)
+    .flatMap(({ variables }) => variables.map(({ name, value }) => ({ name, value })));
 
 const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
   featureId,
@@ -212,6 +224,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly threadId: ThreadId;
     readonly modelPath: string;
     readonly features: Features;
+    readonly variables: BuildRequest["variables"];
     readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
     readonly sketchText: BuildRequest["sketchText"];
   }
@@ -282,7 +295,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
   ) {
     const { baseFeatures, workingFeatures, revision } = draft;
-    const { sketchText, onshape, mayFail } = base.request;
+    const { sketchText, onshape, mayFail, variables } = base.request;
     const inBase = wordlessReferences(baseFeatures);
     const inDraft = wordlessReferences(workingFeatures);
     const changed = changedIds(draft);
@@ -296,6 +309,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       threadId,
       modelPath,
       features: workingFeatures,
+      variables,
       mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
       // The text says what the base referred to, which is wrong for a reference that was changed.
       sketchText: sketchText && {
@@ -348,13 +362,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    { baseFeatures: features, manifest }: CadDraft,
+    draft: CadDraft,
     { onshapePath, synced }: OnshapeShape,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
+    const { baseFeatures: features, manifest } = draft;
     const wordless = wordlessReferences(features);
     const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
     return {
       features,
+      variables: tableVariables(draft),
       mayFail: features
         .map(({ featureId }) => featureId)
         .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
