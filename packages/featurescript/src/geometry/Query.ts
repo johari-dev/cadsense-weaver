@@ -510,7 +510,8 @@ function profileOf(
  */
 export function inOrder(env: QueryEnv, query: FsValue | undefined, pieces = false): boolean {
   if (query === undefined) return false;
-  if (evaluateQuery({ ...env, pick: undefined }, query).length < 2) return true;
+  // As strictly as the pick itself is read, without telling about what it finds twice.
+  if (evaluateQuery({ ...env, picked: undefined }, query).length < 2) return true;
   const map = untag(query) as FsMap;
   if (map.getField("savedPick") === true) return pieces;
   switch (text(map.getField("queryType"))) {
@@ -534,7 +535,7 @@ function startKnown(env: QueryEnv, query: FsValue | undefined, n: number): boole
   const found = new Set<string>();
   for (const part of untag(map.getField("subqueries")) as FsArray) {
     if (!inOrder(env, part)) return false;
-    for (const { id } of evaluateQuery({ ...env, pick: undefined }, part)) found.add(id);
+    for (const { id } of evaluateQuery({ ...env, picked: undefined }, part)) found.add(id);
     if (found.size > n) return true;
   }
   return false;

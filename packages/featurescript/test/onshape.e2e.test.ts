@@ -3,6 +3,7 @@ import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import { FsFault } from "../src/runtime/Errors.ts";
 import type { FsValue } from "../src/runtime/Value.ts";
+import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
 import recording from "./recorded/made-by.json" with { type: "json" };
 
 /**
@@ -25,6 +26,12 @@ const { features, questions } = recording as unknown as {
   }[];
 };
 const run = runtime.partStudio().rebuild({ features });
+/** The studio with more features at the end, and why it stopped there, if it did. */
+const goingOn = (...more: readonly FeatureJson[]): string => {
+  const longer = runtime.partStudio().rebuild({ features: [...features, ...more] });
+  const last = longer.features.at(-1)!;
+  return last.fault?.message ?? last.statusEnum ?? "";
+};
 let modules = 0;
 /** Calls a FeatureScript function of a context with the rebuilt studio. */
 const ask = (body: string): FsValue => {
@@ -38,6 +45,13 @@ const ask = (body: string): FsValue => {
 };
 /** The way a feature's input holds a pick, which is what makes a doubtful one stop. */
 const picked = (query: string) => `(mergeMaps(${query}, {"replayedPick" : "asked 1"}) as Query)`;
+
+const sketchOn = (plane: string, id = "On_1", entities = [circle("dot", [0, 0], 1)]) =>
+  feature(id, "newSketch", [written("sketchPlane", plane)], {
+    btType: "BTMSketch-151",
+    entities,
+    constraints: [],
+  });
 
 describe("what Onshape answered", () => {
   it("finds what Onshape found for every pick it doesn't stop at", () => {
@@ -66,15 +80,56 @@ describe("what Onshape answered", () => {
     );
   });
 
-  it("takes no axis from several edges, however alike they are", () => {
+  it("doesn't count what it isn't sure of on the way to an answer", () => {
+    // The pocket has no ends, so the first of these is the block's, in an order that isn't known.
+    const made = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.FACE)`;
+    const ends = `qSubtraction(${made("A_pocket_1")}, qNonCapEntity(makeId("A_pocket_1"), EntityType.FACE))`;
+    const first = `qNthElement(qUnion([${ends}, ${made("N_next_1")}]), 0)`;
+    expect(goingOn(sketchOn(first))).toMatch(/order arbitrary/);
+    // The widened pocket without its floor. Of the edges left at the top, two are the newer pocket's.
+    const below = [
+      sketchOn('qCreatedBy(makeId("Top"), EntityType.FACE)', "Trim_1", [
+        line("s1", [190, -10], [250, -10]),
+        line("s2", [250, -10], [250, 30]),
+        line("s3", [250, 30], [190, 30]),
+        line("s4", [190, 30], [190, -10]),
+      ]),
+      feature("Trim_2", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "REMOVE"),
+        regionsOf("Trim_1"),
+        choice("endBound", "BoundingType", "BLIND"),
+        flag("oppositeDirection", false),
+        amount("depth", "7 mm"),
+        flag("defaultScope", false),
+        written("booleanScope", 'qCreatedBy(makeId("W_block_1"), EntityType.BODY)'),
+      ]),
+    ];
+    expect(goingOn(...below)).toBe("");
+    for (const query of ["qCreatedBy", "qNonCapEntity"])
+      expect(
+        goingOn(
+          ...below,
+          feature("Round_1", "fillet", [
+            written("entities", `${query}(makeId("W_old_1"), EntityType.EDGE)`),
+            choice("blendControlType", "BlendControlType", "RADIUS"),
+            amount("radius", "0.2 mm"),
+          ]),
+        ),
+        query,
+      ).toMatch(/isn't known/);
+  });
+
+  it("takes no axis from several things, however alike they are", () => {
     const lines = ["front", "back"].map(
       (side) => `sketchEntityQuery(makeId("N_next_sketch_1"), EntityType.EDGE, "${side}")`,
     );
     for (const query of [
       'qCreatedBy(makeId("A_through_1"), EntityType.EDGE)',
       `qUnion([${lines.join(", ")}])`,
+      `qUnion([${lines[0]}, qCreatedBy(makeId("A_through_1"), EntityType.FACE)])`,
     ])
-      expect(() => ask(`return evAxis(context, { "axis" : ${query} });`)).toThrow(/several edges/);
+      expect(() => ask(`return evAxis(context, { "axis" : ${query} });`)).toThrow(/several things/);
     expect(ask(`return evAxis(context, { "axis" : ${lines[0]} }).direction[0];`)).toBeCloseTo(1, 9);
   });
 });

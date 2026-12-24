@@ -176,6 +176,17 @@ function liesWithin(oc: Oc, part: Shape, other: Shape): boolean {
   return !runOn(oc, rest).HasErrors() && subShapes(oc, rest.Shape(), kind).length === 0;
 }
 
+/** Whether an edge is longer than the one it goes on from: a cut beside it lengthened it. */
+function isLonger(oc: Oc, edge: Shape, before: Shape): boolean {
+  if (edge.IsSame(before)) return false;
+  const [now, then] = [edge, before].map((shape) => {
+    const properties = new oc.GProp_GProps();
+    oc.BRepGProp.LinearProperties(shape, properties, false, false);
+    return properties.Mass();
+  }) as [number, number];
+  return now > then * (1 + 1e-9);
+}
+
 export const emptyGeometry: GeometryState = {
   entities: new Map(),
   next: 1,
@@ -602,10 +613,12 @@ export function replaceBodies(
     tools: readonly Entity[],
     wasSplit: boolean,
     createdBy: readonly string[],
+    grew = false,
   ): Pick<Entity, "alsoCreatedBy" | "maybeCreatedBy" | "ranOn"> => {
     const type = (sources[0] ?? tools[0])?.type;
     const ranOn =
       [...sources, ...tools].some((source) => source.ranOn) ||
+      grew ||
       (type === "EDGE" &&
         (tools.length > 0
           ? sources.length > 0
@@ -876,6 +889,10 @@ export function replaceBodies(
             cutters,
             [...from, ...cutters].some((source) => splitEntities.has(source.id)),
             createdBy,
+            replacement.boolean !== undefined &&
+              type === "EDGE" &&
+              goesOn.length === 1 &&
+              isLonger(oc, shape, goesOn[0]!.shape),
           ),
           construction: link?.from?.construction ?? false,
           sketch: link?.from?.sketch ?? null,
