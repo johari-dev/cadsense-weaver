@@ -2602,8 +2602,20 @@
   "3cbc97f9fabbdbea": "Descartado",
   "86915327e6ba860b": "Crear una rama temporal",
   "0234b76f8b489b51": "Cambios enviados",
+  "00b2a0f192deea6a": "Enviar cambios",
   "e5f63f225c4e0bb1": ["Enviar cambios, ", ["sent"], " de ", ["total"]],
   "df93f8f56248b1f3": "Reconstruir todas las operaciones",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Poner ", ["count"], " pieza nueva en el robot"],
+        "many": ["Poner ", ["count"], " piezas nuevas en el robot"],
+        "other": ["Poner ", ["count"], " piezas nuevas en el robot"]
+      }
+    ]
+  ],
   "d988300118aca95b": "Operaciones con problemas",
   "b2dd2461a0256116": [
     [
@@ -2637,8 +2649,31 @@
       }
     ]
   ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fusionar ", ["count"], " pieza nueva"],
+        "many": ["Fusionar ", ["count"], " piezas nuevas"],
+        "other": ["Fusionar ", ["count"], " piezas nuevas"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Fusionar todo",
   "c48605b120b24f1f": "¿Fusionar en tu espacio de trabajo principal?",
   "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva va a ", ["robot"], "."],
+        "many": [["count"], " piezas nuevas van a ", ["robot"], "."],
+        "other": [["count"], " piezas nuevas van a ", ["robot"], "."]
+      }
+    ]
+  ],
   "351e448945b7d9a3": "Eliminar rama temporal",
   "2991857777d30ac2": [
     "Para añadir operaciones entre otras, hay que mover la barra de retroceso de Onshape ",
@@ -2670,6 +2705,56 @@
   ],
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La pieza nueva está donde la colocaste.",
+        "many": ["Las ", ["count"], " piezas nuevas están donde las colocaste."],
+        "other": ["Las ", ["count"], " piezas nuevas están donde las colocaste."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La otra pieza está como en main.",
+        "many": ["Las otras ", ["count"], " piezas están como en main."],
+        "other": ["Las otras ", ["count"], " piezas están como en main."]
+      }
+    ]
+  ],
+  "21e406521acc6acc": ["Tu cambio también mueve o reemplaza ", ["names"], "."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " puede verse distinto en Onshape que aquí en el robot. Mira la pieza reconstruida antes de fusionar."
+  ],
+  "93a63c49aba17193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Alguien cambió ",
+          ["count"],
+          " pieza del robot desde tu última sincronización. Ahora está en naranja. Mira si las tuyas aún encajan."
+        ],
+        "many": [
+          "Alguien cambió ",
+          ["count"],
+          " piezas del robot desde tu última sincronización. Ahora están en naranja. Mira si las tuyas aún encajan."
+        ],
+        "other": [
+          "Alguien cambió ",
+          ["count"],
+          " piezas del robot desde tu última sincronización. Ahora están en naranja. Mira si las tuyas aún encajan."
+        ]
+      }
+    ]
+  ],
   "8596753f9284469c": ["También cambia ", ["names"], "."],
   "b602abfc34b8c215": ["Sin comprobar: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " pierde una pieza."],
@@ -4294,6 +4379,8 @@
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
+  "c3b7fd4cb1c74a89": "Las piezas nuevas cambiaron después de esta comprobación. La fusión las envía como estaban, y solo mientras sigan en su sitio. Para enviarlas como están ahora, descarta y aplica de nuevo.",
+  "123d6c75ae9be0f1": "Las piezas nuevas están sueltas. Sujétalas con relaciones de posición (mates) en Onshape.",
   "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
@@ -4389,6 +4476,7 @@
   "a4e9d446f2be169e": "Haz clic en una o dos caras o aristas. Las curvas son aproximadas.",
   "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
   "e321d312eb7386a8": "Aplicar",
+  "de3e6e6da9ba47da": "Esto envía solo la pieza. Para enviar también las piezas nuevas del robot, aplica desde allí.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Cargando el modelo",
   "59943ef3d2b22064": "Cargando el modelo. Esta es tu última vista.",
@@ -4460,6 +4548,18 @@
   ],
   "1f40c29145ca5402": "Abriendo",
   "5e40b66f7fcd5a6d": "Abrir pieza",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva"],
+        "many": [["count"], " piezas nuevas"],
+        "other": [["count"], " piezas nuevas"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "57c8f213ebfbd653": "Dirección del corte",
   "2026ae903a221b82": ["Cortar perpendicular a ", ["name"]],
   "8b680354c3f74429": "Posición del corte",
@@ -4589,6 +4689,8 @@
   "8b8d3e8f3faa2477": "No se pudieron juntar las piezas en este ordenador. Sincroniza para volver a intentarlo.",
   "9b724fe5f9568900": "No se pudo mostrar el modelo.",
   "eabfd405fc468135": "Nada en este ensamblaje tiene una forma que mostrar.",
+  "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
+  "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
   "4fecf13bd3938bde": "¿Descartar tus versiones anteriores y sincronizar?",
   "93907bfdcd618aba": "¿Sustituir tu borrador por lo que hay en Onshape?",
   "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",
@@ -4635,6 +4737,10 @@
   "186b7640b82171ba": "Posterior",
   "f5fbdebd9d0cfc73": "Izquierda",
   "74e5d6f67adddcb2": "Derecha",
+  "d2453a82c09650a9": ["Mover: ", ["direction"]],
+  "378d7fad5b775524": "Dirección",
+  "174af081bb5d832c": ["Movido, ", ["direction"], ", en milímetros"],
+  "c26f3c997f11a240": "Girar 90°",
   "69e96dad1074204d": "Superior",
   "b266af5ba2f74dba": "Inferior",
   "97e1337fc23efa5f": "Ajustar al panel",
