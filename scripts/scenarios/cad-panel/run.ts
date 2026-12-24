@@ -1779,6 +1779,7 @@ chapter("New parts on the robot", async () => {
       await sees("1 new part, not in Onshape.");
       robot.moveBattery();
       await apply();
+      await ready().getByText("The new part is loose. Hold it with mates in Onshape.").waitFor();
       await ready()
         .getByText(/^Somebody changed 1 part of the robot since your last sync\./)
         .waitFor();

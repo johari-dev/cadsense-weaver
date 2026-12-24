@@ -314,7 +314,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
             suppressed: false,
           })),
           // What the app put on it.
-          ...more.map(({ id: instance, name, partId, source }) => ({
+          ...more.map(({ id: instance, partId, source }, at) => ({
             ...own(source?.elementId ?? bracket.tab),
             ...(source?.versionId && {
               documentId: source.documentId,
@@ -322,7 +322,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
               documentVersion: source.versionId,
             }),
             id: instance,
-            name,
+            name: `${partId} <${more.slice(0, at + 1).filter((one) => one.partId === partId).length}>`,
             type: "Part",
             suppressed: false,
             partId,
