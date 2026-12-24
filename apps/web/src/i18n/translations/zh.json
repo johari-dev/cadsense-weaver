@@ -1990,7 +1990,7 @@
   "8ff51b08b0915a60": "自此里程碑以来，Part Studio 已在 Onshape 中更改，因此你可以查看更改内容，但无法返回到它。",
   "461c9ff56144b839": "你的更改已合并到 Onshape，而草稿是合并之前的。请先同步。",
   "e9787fb7160934a0": "更改正在发送到 Onshape 时无法返回。合并后，你仍可查看此后发生的变化。",
-  "ed51fdcbb49c93c1": "Could not open the link.",
+  "ed51fdcbb49c93c1": "无法打开链接。",
   "e0f68c2e11d6a0a1": "正在重启…",
   "791034d8f578b489": "复制更新命令",
   "8df5e79b235d946a": ["正在重新生成…（", ["count"], "）"],
@@ -4074,7 +4074,7 @@
   "ce0f9fc4dc271bdf": "无法合并。",
   "a5ead274d8d5e7cd": "无法检查合并结果。",
   "1b943196d2ee29f8": "无法删除临时分支。",
-  "d78d65583d67ebf9": "This link does not open an Onshape Part Studio or assembly.",
+  "d78d65583d67ebf9": "此链接无法打开 Onshape Part Studio 或装配体。",
   "b2f7eb99ddad8e4d": "无法打开 CAD 面板",
   "4dee5b05d907e4dd": ["CAD：", ["name"]],
   "3cd5655c19b9e56a": "CAD",
@@ -4082,12 +4082,12 @@
   "c72fa6fca71a90b2": "登录以打开 Part Studio",
   "389cde33ff35694b": "你将在 Onshape 自己的页面上登录，使用智能体无法打开的独立浏览器配置文件。",
   "dfaaf0c3d11182bb": "正在开始新零件",
-  "b82b5f0740ce9a55": "Opening the link",
-  "959d5581d55a3666": "Open a part or a whole robot",
+  "b82b5f0740ce9a55": "正在打开链接",
+  "959d5581d55a3666": "打开零件或整个机器人",
   "eac3fdbd54f6745c": "Weaver 正在从 Onshape 读取。",
-  "832d82ca1ef04aae": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.",
-  "4c889dc7c72a6eb9": "Onshape link",
-  "813f70dd17ad8496": "Paste an Onshape link",
+  "832d82ca1ef04aae": "粘贴 Part Studio 或装配体的链接。对零件的更改会留在这里,直到你应用它们。",
+  "4c889dc7c72a6eb9": "Onshape 链接",
+  "813f70dd17ad8496": "粘贴 Onshape 链接",
   "823ac4923057da19": "Onshape Part Studio 链接",
   "96819f7d630127c1": "粘贴 Onshape Part Studio 链接",
   "999f23e3d03f1bde": [
@@ -4126,42 +4126,40 @@
   "2641e96ead74fb75": "已同步",
   "92d7e58218ba8458": "临时分支上的内容",
   "d4e5d648a4dd8fae": "上次同步时的状态",
-  "6bdd62873b488333": "Its shape could not be loaded. Sync to try again.",
-  "48a9a5c1919b27d3": "Onshape has no shape for it.",
-  "5b222bdaab2b71a7": "Its part is gone from the Part Studio.",
-  "b433f99c466e8844": "Onshape does not say enough to show it.",
-  "5fbfec0c734c31cf": "Hidden in Onshape",
-  "2afe95e18ac58b48": "Switched off in Onshape",
-  "7babc2cceaf32bd5": "Parts",
+  "6bdd62873b488333": "无法加载其形状。请同步后重试。",
+  "48a9a5c1919b27d3": "Onshape 中没有它的形状。",
+  "5b222bdaab2b71a7": "对应的零件已不在 Part Studio 中。",
+  "b433f99c466e8844": "Onshape 提供的信息不足,无法显示。",
+  "5fbfec0c734c31cf": "在 Onshape 中已隐藏",
+  "2afe95e18ac58b48": "在 Onshape 中已停用",
+  "7babc2cceaf32bd5": "零件",
   "8e46e326dde961df": [
     [
       "count",
       "plural",
       {
-        "one": ["Search ", ["count"], " part"],
-        "other": ["Search ", ["count"], " parts"]
+        "other": ["搜索 ", ["count"], " 个零件"]
       }
     ]
   ],
-  "da160fc1ca06fab5": ["Close ", ["name"]],
-  "b7fc3c8b11777d62": ["Open ", ["name"]],
-  "a30bab612a9993f9": "Parts",
-  "5b9a5d5bab8d0285": "This assembly is empty.",
-  "207fdb9952893c4f": "No part has this name.",
-  "71e76e863097aec0": "From another document",
+  "da160fc1ca06fab5": ["收起 ", ["name"]],
+  "b7fc3c8b11777d62": ["展开 ", ["name"]],
+  "a30bab612a9993f9": "零件",
+  "5b9a5d5bab8d0285": "此装配体为空。",
+  "207fdb9952893c4f": "没有使用此名称的零件。",
+  "71e76e863097aec0": "来自其他文档",
   "7d04b60f57cfa3bf": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " part"],
-        "other": [["count"], " parts"]
+        "other": [["count"], " 个零件"]
       }
     ]
   ],
-  "484c26a6d6198f32": ["In ", ["group"], "."],
-  "f4b71fb27c7353cb": "Yours.",
-  "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
+  "484c26a6d6198f32": ["位于 ", ["group"], " 中。"],
+  "f4b71fb27c7353cb": "你的零件。",
+  "8a87998706dbd7fd": "来自其他文档的固定版本。只能在那里更改。",
   "57c8f213ebfbd653": "剖切方向",
   "2026ae903a221b82": ["垂直于 ", ["name"], " 轴剖切"],
   "8b680354c3f74429": "剖切位置",
@@ -4225,19 +4223,18 @@
   "e217dbc4deaaabfe": "形状",
   "367a5ea266971759": "在此电脑上",
   "6b44e6302dbc5271": "来自 Onshape",
-  "09ac823980548f5e": "As before the last sync",
-  "ade87c0b94288d1a": "Mates are not checked",
-  "00468ccfa8a2ee1b": "Load the rest",
+  "09ac823980548f5e": "上次同步之前的状态",
+  "ade87c0b94288d1a": "不检查配合",
+  "00468ccfa8a2ee1b": "加载其余部分",
   "368eb73a01ecd1b4": "同步",
   "f2ae40a0adc330c1": [["time"], "已同步。同步"],
-  "6c7a041009211754": "Loading parts",
+  "6c7a041009211754": "正在加载零件",
   "3a0664a2c7e03e17": [
     [
       "all",
       "plural",
       {
-        "one": [["done"], " of ", ["all"], " kind"],
-        "other": [["done"], " of ", ["all"], " kinds"]
+        "other": [["done"], " / ", ["all"], " 种"]
       }
     ]
   ],
@@ -4246,14 +4243,13 @@
       "all",
       "plural",
       {
-        "one": [["done"], " of ", ["all"], " kind of part is loaded."],
-        "other": [["done"], " of ", ["all"], " kinds of parts are loaded."]
+        "other": ["已加载 ", ["all"], " 种零件中的 ", ["done"], " 种。"]
       }
     ]
   ],
-  "8b8d3e8f3faa2477": "The parts could not be put together on this computer. Sync to try again.",
-  "9b724fe5f9568900": "The model could not be shown.",
-  "eabfd405fc468135": "Nothing in this assembly has a shape to show.",
+  "8b8d3e8f3faa2477": "无法在此计算机上将零件组合在一起。请同步后重试。",
+  "9b724fe5f9568900": "无法显示模型。",
+  "eabfd405fc468135": "此装配体中没有可显示的形状。",
   "4fecf13bd3938bde": "放弃之前的版本并同步？",
   "93907bfdcd618aba": "用 Onshape 中的内容替换你的草稿？",
   "97aa021f60c451e1": "放弃较新的更改并同步？",
@@ -4289,7 +4285,7 @@
     },
     "已同步"
   ],
-  "6fda358c2ed072bc": "Loading parts",
+  "6fda358c2ed072bc": "正在加载零件",
   "a309d533bcc3f0ae": "测量",
   "8a3b77f5ea3eb3f7": "视图",
   "8843cf37b4cbf2ad": "中心距",
