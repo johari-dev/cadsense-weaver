@@ -1359,6 +1359,9 @@ it("fades parts that are not in focus, which still hide what is behind them", as
     ),
   );
   await userEvent.unhover(viewer.canvas);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
+  viewer.select([]);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
   viewer.select(["near"]);
   await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
   expect(hueAt(viewer, 200, 150)).toBe("blue");
@@ -1471,6 +1474,69 @@ it("puts parts at other places as if the file had them there", async () => {
     const back = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
     expect(changed(back, before)).toBeLessThan(SAME_PICTURE);
   });
+});
+
+it("fits and picks the model where its parts are now, also after a capture while suspended", async () => {
+  using opened = await openCubes([
+    {
+      ...THREE_CUBES[0]!,
+      turned: [
+        [0.6, 0, 0.8],
+        [0, 1, 0],
+        [-0.8, 0, 0.6],
+      ],
+    },
+  ]);
+  const { viewer } = opened;
+  const model = viewer.model();
+  const to = (x: number, y: number) =>
+    new Map([["near", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1]]]);
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  viewer.setPlaces(to(0, 0.1));
+  await until(() => expect(viewer.model()?.min[1]).toBeCloseTo(0.095, 6));
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeCloseTo(0.1, 6));
+  // Exploded, a part is farther from the middle of the file, and that is where the camera turns around it.
+  viewer.setExplode(1);
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeGreaterThan(0.17));
+  const apart = viewer.project([0, 0.1, 0], "near")!;
+  expect(Math.hypot(apart.x - 200, apart.y - 150)).toBeLessThan(10);
+  viewer.setExplode(0);
+  // What nobody has does not count, not even for how large the model is.
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  await until(() => expect(viewer.model()).toEqual(model));
+
+  await viewer.show("cubes", FRONT_CAMERA);
+  viewer.suspend();
+  viewer.setPlaces(to(0.015, 0));
+  await viewer.capture();
+  const right = 200 + 0.015 * PIXELS_PER_METER;
+  const around = (x: number) => [
+    { x: x - 5, y: 145 },
+    { x: x + 5, y: 145 },
+    { x: x + 5, y: 155 },
+    { x: x - 5, y: 155 },
+  ];
+  expect((await viewer.pickInside(around(right))).map(({ id }) => id)).toEqual([
+    `near-face${FRONT}`,
+  ]);
+  expect(await viewer.pickInside(around(140))).toEqual([]);
+  expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
+});
+
+it("can still zoom out once a part is far from where the file has it", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  viewer.setPlaces(new Map([["beside", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]]]));
+  viewer.setView("front");
+  viewer.setView("fit");
+  // Two meters of model in a picture a third wider than it is tall.
+  const fits = 2 / (400 / 300) / (2 * Math.tan((12 * Math.PI) / 180));
+  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(fits));
+  const { distance } = viewer.camera()!;
+  viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
+  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(distance * 1.1));
 });
 
 it("forgets a measurement of a part that moves, and no other", async () => {
@@ -2067,6 +2133,43 @@ it("draws only a soft black shadow around the model, and nothing else", async ()
   const shadow = front.map(([, , , alpha]) => alpha!).filter((alpha) => alpha > 0 && alpha < 80);
   expect(shadow.length).toBeGreaterThan(3);
   expect(Math.max(...shadow)).toBeGreaterThan(20);
+});
+
+it("draws whole lines on the edges in sight", async () => {
+  const [cube] = THREE_CUBES as [TestPart];
+  using opened = await openCubes([cube]);
+  const { viewer } = opened;
+  for (const turn of [0.35, 0.8, 1.2])
+    for (const elevation of [0.3, 0.7]) {
+      const azimuth = FRONT_CAMERA.azimuth + turn;
+      await viewer.show("cubes", { target: cube.at, azimuth, elevation, distance: 0.06 });
+      const { width, height } = viewer.canvas;
+      const data = pixels(viewer.canvas, width, height);
+      const ratio = width / 400;
+      const isDark = (x: number, y: number) =>
+        [-1, 0, 1].some((down) =>
+          [-1, 0, 1].some((right) => {
+            const row = Math.floor(y * ratio) + down;
+            const at = (row * width + Math.floor(x * ratio) + right) * 4;
+            return data[at + 3]! > 100 && data[at]! < 110;
+          }),
+        );
+      // Around the top, beside the brightest faces.
+      for (const [from, to] of [
+        [4, 5],
+        [5, 7],
+        [1, 5],
+      ] as const) {
+        const spots = Array.from({ length: 60 }, (_, i) => {
+          const at = (axis: 0 | 1 | 2) => {
+            const [start, end] = [CORNERS[from]![axis], CORNERS[to]![axis]];
+            return (start + ((end - start) * (i + 2)) / 64 - 0.5) * 0.01;
+          };
+          return viewer.project([at(0), at(1), at(2)])!;
+        });
+        expect(spots.filter(({ x, y }) => isDark(x, y)).length).toBeGreaterThan(55);
+      }
+    }
 });
 
 it("outlines a black part, which a dark panel would swallow, and no other", async () => {

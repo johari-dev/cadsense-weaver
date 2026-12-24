@@ -117,20 +117,31 @@ function explodeOffset(part: CadPart, mesh: CadMesh, center: Vec3, diagonal: num
 }
 
 /**
- * The same model with some parts at other places, by id. Its center and size stay the file's, so
- * nothing that is measured by them jumps while a part is dragged.
+ * A model with some parts at other places than its file has them, by id. Gives `last`, or the file's
+ * own, if nothing is anywhere else than there, and keeps the parts that did not move since. The center and
+ * size stay the file's, so nothing that is measured by them jumps while a part is dragged.
  */
-export function withPlaces(geometry: CadGeometry, places: CadPlaces): CadGeometry {
-  const { header, center, diagonal } = geometry;
-  const explodeOffsets = [...geometry.explodeOffsets];
+export function withPlaces(
+  file: CadGeometry,
+  places: CadPlaces | null,
+  last: CadGeometry,
+): CadGeometry {
+  const { header, center, diagonal } = file;
+  const explodeOffsets: Array<Vec3> = [];
   const parts = header.parts.map((part, index) => {
-    const transform = places.get(part.partId);
-    if (!transform) return part;
+    const transform = places?.get(part.partId) ?? part.transform;
+    for (const known of [last, file])
+      if (known.header.parts[index]!.transform.every((value, i) => value === transform[i])) {
+        explodeOffsets.push(known.explodeOffsets[index]!);
+        return known.header.parts[index]!;
+      }
     const moved = { ...part, transform };
-    explodeOffsets[index] = explodeOffset(moved, header.meshes[part.mesh]!, center, diagonal);
+    explodeOffsets.push(explodeOffset(moved, header.meshes[part.mesh]!, center, diagonal));
     return moved;
   });
-  const moved = { ...geometry, header: { ...header, parts }, explodeOffsets };
+  for (const known of [last, file])
+    if (parts.every((part, index) => part === known.header.parts[index])) return known;
+  const moved = { ...file, header: { ...header, parts }, explodeOffsets };
   const { min, max } = boxAround(partCorners(moved, 0));
   return { ...moved, header: { ...moved.header, bounds: { min, max } } };
 }
