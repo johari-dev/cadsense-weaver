@@ -17,7 +17,6 @@ import {
   type SetStateAction,
   useEffect,
   useEffectEvent,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -58,8 +57,7 @@ export function CadPartsList(props: {
   const [first] = props.selected;
   const isOne = props.selected.length === 1;
 
-  // The status changes with every shape that arrives, and these only with the list itself.
-  const rows = useMemo(() => robotRows(assembly, opened, search), [assembly, opened, search]);
+  const rows = robotRows(assembly, opened, search);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
   const picked = isOne ? first : undefined;
   const [shown, setShown] = useState(picked);
