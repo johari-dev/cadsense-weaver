@@ -156,7 +156,13 @@ const SavedBatch = Schema.Struct({
       start: Schema.NullOr(Schema.Array(CadVariableStudio)),
       isSent: Schema.Boolean,
       /** The other Part Studios that were looked at on this branch. Each look costs one of few reads. */
-      checked: Schema.Array(OnshapeElementId),
+      checked: Schema.Array(
+        Schema.Struct({
+          tab: OnshapeElementId,
+          /** Its rollback bar is not at the end, so nobody knows about the features below. */
+          isRolledBack: Schema.Boolean,
+        }),
+      ),
     }),
   ),
   /** The manifest's, when the user clicked Apply. */
@@ -1323,9 +1329,9 @@ const make = Effect.gen(function* () {
     if (unread !== null) return yield* failed(unread.name, []);
     if (users.length === 0) return null;
 
-    const hiding: Array<string> = [];
+    const seen = () => job.saved.tables?.checked ?? [];
     for (const { id, name } of users) {
-      if (job.saved.tables?.checked.includes(id)) continue;
+      if (seen().some(({ tab }) => tab === id)) continue;
       const onshape = BatchOnshape.make({
         bridge,
         source: { ...source, elementId: id },
@@ -1337,14 +1343,25 @@ const make = Effect.gen(function* () {
           .pipe(Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))));
       const now = yield* read(branchId);
       // Features below the bar have no state. They are not built in main either.
-      const isBrokenIn = ({ statuses, isRolledToEnd }: typeof now, featureId: OnshapeFeatureId) => {
-        const status = statuses[featureId] ?? "UNKNOWN";
-        return status === "ERROR" || (isRolledToEnd && status === "UNKNOWN");
-      };
-      const broken = now.features.filter(({ featureId }) => isBrokenIn(now, featureId));
+      const broken = now.features.filter(({ featureId }) => {
+        const status = now.statuses[featureId] ?? "UNKNOWN";
+        return status === "ERROR" || (now.isRolledToEnd && status === "UNKNOWN");
+      });
       if (broken.length > 0) {
-        const main = yield* read(job.mainId);
-        const news = broken.filter(({ featureId }) => !isBrokenIn(main, featureId));
+        // Gone from main by now, it cannot break there. The merge starts over anyway, since main has moved.
+        const main = yield* onshape
+          .features(job.mainId)
+          .pipe(
+            Effect.catchIf(BatchOnshape.isRejected, (error) =>
+              error.status === 404 ? Effect.succeed(null) : Effect.fail(failed(name, [])),
+            ),
+          );
+        // Without a state on either side, nothing says that it got worse.
+        const news = broken.filter(({ featureId }) => {
+          if (main === null) return false;
+          const before = main.statuses[featureId] ?? "UNKNOWN";
+          return before !== "ERROR" && before !== (now.statuses[featureId] ?? "UNKNOWN");
+        });
         if (news.length > 0) {
           const reasons = yield* Effect.option(onshape.failureReasons(branchId, idsOf(news)));
           const problems = news.map(({ featureId, name, featureType }): CadFeatureProblem => ({
@@ -1361,11 +1378,13 @@ const make = Effect.gen(function* () {
           return yield* failed(name, problems);
         }
       }
-      if (!now.isRolledToEnd) hiding.push(name);
       const { tables } = job.saved;
-      if (tables && now.isRolledToEnd)
-        yield* job.set({ ...job.saved, tables: { ...tables, checked: [...tables.checked, id] } });
+      const checked = [...seen(), { tab: id, isRolledBack: !now.isRolledToEnd }];
+      if (tables) yield* job.set({ ...job.saved, tables: { ...tables, checked } });
     }
+    const hiding = users.flatMap(({ id, name }) =>
+      seen().some(({ tab, isRolledBack }) => tab === id && isRolledBack) ? name : [],
+    );
     const assemblies = tabs.flatMap(({ elementType, name }) =>
       elementType === "ASSEMBLY" ? name : [],
     );

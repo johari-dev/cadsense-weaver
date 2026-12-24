@@ -2136,7 +2136,9 @@ it("P1 P2 saves a shared size to its table, and undo and redo follow", async () 
   await expect.poll(() => server.values).toEqual([span("100 mm")]);
   expect(server.features).toEqual(bracket);
   await expect.element(field).toHaveValue("100 mm");
-  await expect.element(screen.getByText("80 mm", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("region", { name: "Sizes" }))
+    .toMatchTextContent(/#span\s*Before: 80 mm/);
   await expect
     .element(screen.getByText("The model still shows the old shape. It updates after Apply."))
     .toBeVisible();
