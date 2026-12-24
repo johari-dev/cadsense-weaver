@@ -1749,7 +1749,7 @@ describe("sketch constraints", () => {
       const anti = outcome(type, "ANTI_ALIGNED", b);
       expect(anti.status, `${type} ${anti.fault ?? anti.exceptions}`).toBe("OK");
     }
-    // They're parallel all the same, even one so short that its ends hardly tell.
+    // A line so short that its ends hardly tell which way it runs would hide a contradiction.
     const short = run(
       sketch([
         line("a", [0, 0], [20, 0]),
@@ -1762,7 +1762,25 @@ describe("sketch constraints", () => {
         constrain("t", "ANGLE", '"localFirst" : "a", "localSecond" : "b", "angle" : 0.4 * degree'),
       ]),
     );
-    expect(short.statusEnum).toBe("SKETCH_SOLVE_FAILED");
+    expect(short.fault).toMatch(/shorter than 0\.01 mm/);
+    // Drawn far from parallel, two lines still find their place, whatever the alignment.
+    for (const alignment of ["UNSPECIFIED", "ALIGNED", "ANTI_ALIGNED"]) {
+      const crossing = run(
+        sketch([
+          line("a", [0, 0], [20, 0]),
+          line("b", [20, 30], [0, 50]),
+          constrain("f1", "FIX", '"localFirst" : "a.start"'),
+          constrain("f2", "FIX", '"localFirst" : "b.start"'),
+          constrain("v", "VERTICAL", '"localFirst" : "a.end", "localSecond" : "b.end"'),
+          constrain(
+            "d",
+            "DISTANCE",
+            `"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.${alignment}, "length" : 12 * millimeter`,
+          ),
+        ]),
+      );
+      expect(crossing.status, `${alignment} ${crossing.fault ?? crossing.statusEnum}`).toBe("OK");
+    }
     // Where we don't know what an alignment would mean, it stops rather than being dropped.
     const perpendicular = run(
       sketch([

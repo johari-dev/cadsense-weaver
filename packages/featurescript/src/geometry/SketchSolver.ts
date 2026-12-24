@@ -740,20 +740,13 @@ const ALIGNMENTS: Readonly<Record<SketchConstraint["alignment"], readonly number
   ANTI_ALIGNED: [Math.PI],
   UNSPECIFIED: [0, Math.PI],
 };
+/** Below this, in meters, two ends within zeroLength of where they belong can turn a line visibly. */
+const SHORT_LINE = 1e-5;
 /** Holds two lines the way an ALIGNED or ANTI_ALIGNED alignment says; nothing when unspecified. */
 const aligned = (l: LineGeometry, m: LineGeometry, constraint: SketchConstraint, x0: Vars) =>
   constraint.alignment === "UNSPECIFIED"
     ? []
     : angleBetween(l, m, ALIGNMENTS[constraint.alignment], x0)[0]!.residuals;
-
-/** Holds two lines parallel, whichever way each runs. */
-const parallel = (l: LineGeometry, m: LineGeometry): Residual =>
-  heldAngle(l, m, (x) => {
-    const angle = wrap(
-      direction(sub(m.end.at(x), m.start.at(x))) - direction(sub(l.end.at(x), l.start.at(x))),
-    );
-    return Math.abs(angle) > Math.PI / 2 ? wrap(angle - Math.PI) : angle;
-  });
 
 const coincide = (p: Point, q: Point): Residual[] =>
   [0, 1].map((axis) => residual([p, q], (x) => p.at(x)[axis]! - q.at(x)[axis]!));
@@ -1002,20 +995,23 @@ function distance(
     // the side it's drawn on. Onshape solves it with any alignment, also when that says the lines run
     // the other way from how they're drawn, and takes -12 mm for 12 mm.
     const [l, m] = lines;
+    // The ends of a line this short hardly say which way it runs, so an angle that contradicts the
+    // distance would pass. The alignment used to hold it.
+    if (constraint.alignment !== "UNSPECIFIED" && lines.some((g) => lengthOf(g, x0) < SHORT_LINE))
+      return {
+        unsupported:
+          "A distance with an alignment to a line shorter than 0.01 mm is not supported locally yet.",
+      };
     const middle = side(midpoint(m.start.at(x0), m.end.at(x0)), l.start.at(x0), l.end.at(x0));
     // At distance 0 both sides are the same equation: one branch.
     return nearest(
       (length === 0 ? [1] : [1, -1]).map((s) => ({
-        residuals: [
-          ...[m.start, m.end].map((p) =>
-            residual(
-              [p, ...lineParts(l)],
-              (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
-            ),
+        residuals: [m.start, m.end].map((p) =>
+          residual(
+            [p, ...lineParts(l)],
+            (x) => side(p.at(x), l.start.at(x), l.end.at(x)) - s * length,
           ),
-          // The ends alone don't hold a line shorter than a few micrometers parallel.
-          parallel(l, m),
-        ],
+        ),
         off: Math.abs(middle - s * length),
       })),
     );
