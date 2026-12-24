@@ -17,14 +17,14 @@ const MAX_ARC_SHARE = 0.04;
 const ARC_PARTS = 8;
 /** and by this share of its height a curve that is no circle, such as an oval, can differ from one. */
 const ARC_TOLERANCE_SHARE = 0.25;
-/** The normals at both ends of a chord tell the height of an arc much better, by this share of it. */
-const HEIGHT_TOLERANCE_SHARE = 0.02;
+/** On a curve that is no circle, the two ends of a chord say different heights: so much of that is allowed. */
+const UNEVEN_SHARE = 0.25;
 /** The normals of a flat face are as good as the same. */
 const FLAT_METERS = 1e-7;
 /**
  * Our own meshes are fine. Their edges stay within half of `LENGTH_METERS`, but the triangles on a narrow
- * round face stray by this much more, and by what their normals show on a large one. Those are averages,
- * so nothing else is concluded from them.
+ * round face stray by this much more, and by what the normals of that face show on a large one. Those are
+ * averages, so nothing else is concluded from them.
  */
 const OUR_HEIGHT_METERS = 1e-4;
 /** So many pieces are looked at one by one. */
@@ -44,6 +44,8 @@ interface Face {
   readonly size: number;
   /** How far its flat triangles are at most from the round face they stand for. */
   readonly height: number;
+  /** The same by both ends of each side alone, for our own normals: at the tip of a cone, one is far off. */
+  readonly leastHeight: number;
   readonly whole: Whole;
 }
 /** What a mesh knows of the true surface of a part, where it stands in the Part Studio. */
@@ -256,6 +258,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
         points[mesh.positions.start + corners[mesh.indices.start + corner]! * 3 + axis]!;
       let area = 0;
       let height = 0;
+      let leastHeight = 0;
       const sum: [number, number, number] = [0, 0, 0];
       const min: [number, number, number] = [Infinity, Infinity, Infinity];
       const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -283,6 +286,13 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
             normalsHere[other]!,
           );
           height = Math.max(height, Math.abs(over));
+          const along: Vector = [
+            places[other]![0] - places[one]![0],
+            places[other]![1] - places[one]![1],
+            places[other]![2] - places[one]![2],
+          ];
+          const byEnds = heightsBy(along, [normalsHere[one]!, normalsHere[other]!]);
+          leastHeight = Math.max(leastHeight, Math.min(...byEnds.map(Math.abs)));
           for (const [from, to] of chordsAt.size === 0
             ? []
             : ([
@@ -312,6 +322,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
         whole: { area, middle: middle as unknown as Vector },
         size,
         height: isOurs ? OUR_HEIGHT_METERS : height,
+        leastHeight,
       };
     });
     // Our edges are drawn with many chords, and our normals are not exact.
@@ -338,20 +349,22 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
 
     const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
     const used = new Set<number>();
+    let face = 0;
     for (let at = 0; at < own.indices.count; at += 3) {
+      while (at >= ends[own.faces.start + face]!) face += 1;
       const vertices = [0, 1, 2].map((corner) => corners[own.indices.start + at + corner]!);
       const three = vertices.map((vertex) => vectorAt(points, own.positions.start + vertex * 3));
       const normalsHere = vertices.map((vertex) => normalAt(own.positions.start / 3 + vertex));
-      const highest = Math.max(
-        ...SIDES.map(([one, other]) => {
-          const [from, to] = [three[one]!, three[other]!];
-          const pair = [normalsHere[one]!, normalsHere[other]!] as const;
-          if (!isOurs) return Math.abs(heightOver(from, to, ...pair));
-          // Of ours, only what both ends say: at the tip of a cone, one of them is far off.
-          const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-          return Math.min(...heightsBy(along, pair).map(Math.abs));
-        }),
-      );
+      // Of ours, one triangle can hide what the others of its face show.
+      const highest = isOurs
+        ? facesOf[mesh]![face]!.leastHeight
+        : Math.max(
+            ...SIDES.map(([one, other]) =>
+              Math.abs(
+                heightOver(three[one]!, three[other]!, normalsHere[one]!, normalsHere[other]!),
+              ),
+            ),
+          );
       // In the middle of a triangle the surface is at most a third higher than over its sides.
       const slack = (isOurs ? OUR_HEIGHT_METERS : 0) + CURVE_MARGIN * (4 / 3) * highest;
       surface.pieces.push(...three.flatMap(place), slack);
@@ -593,22 +606,24 @@ const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * heig
 
 /**
  * Whether an edge that goes this far over the middle of its chord can lie in Onshape's faces beside it. It
- * has to leave each end at a right angle to their normals. One end is enough, since where a face comes
- * to a point, the other one says nothing. For a curve that is no circle, only both together tell the height.
+ * has to leave each end at a right angle to their normals, as a circle does. One end is enough, since where
+ * a face comes to a point, the other one says nothing. For another curve, both together tell the height.
  */
 const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   const height = Math.hypot(...over);
-  const allowed = LENGTH_METERS + HEIGHT_TOLERANCE_SHARE * height;
+  // By this much less, a circle is steeper at the ends of its chord than a parabola.
+  const roundness = 1 - ((2 * height) / Math.hypot(...along)) ** 2;
   return normals.every((pair) => {
     const [first, second] = heightsBy(along, pair).map(
-      (one, end) => one - dot(pair[end]!, over),
+      (one, end) => one * roundness - dot(pair[end]!, over),
     ) as [number, number];
-    const isAlike =
-      Math.abs(first - second) / 2 <= 2 * LENGTH_METERS + ARC_TOLERANCE_SHARE * height;
-    const ends = Math.min(Math.abs(first), Math.abs(second));
-    const off = isAlike ? Math.min(ends, Math.abs(first + second) / 2) : ends;
-    return off <= allowed;
+    if (Math.min(Math.abs(first), Math.abs(second)) <= LENGTH_METERS) return true;
+    const uneven = Math.abs(first - second) / 2;
+    return (
+      uneven <= 2 * LENGTH_METERS + ARC_TOLERANCE_SHARE * height &&
+      Math.abs(first + second) / 2 <= LENGTH_METERS + UNEVEN_SHARE * uneven
+    );
   });
 };
 

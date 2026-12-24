@@ -785,6 +785,8 @@ it.each([
   [{ wide: 0.25, deep: 0.03, height: 0.002 }, 0.0008, 0.0011],
   [{ wide: 1.2, deep: 0.11, height: 0.003 }, 0.00325, 0.0035],
   [{ wide: 1, deep: 0.2, height: 0.008 }, 0.029, 0.03],
+  [{ wide: 1, deep: 0.2, height: 0.008 }, 0.0295, 0.03],
+  [{ wide: 0.3, deep: 0.05, height: 0.005 }, 0.00775, 0.008],
 ])(
   "tells how far a side bends, though it is one chord either way: %o, by %d or %d m",
   (size, rise, other) => {
