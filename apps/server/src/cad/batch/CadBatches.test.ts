@@ -7170,7 +7170,8 @@ for (const [title, change] of [
         world.changeVariable();
         // Onshape itself made something else of Weaver's write, so no version tells.
         const [width, ...rest] = sizes;
-        const variables = [{ ...width!, expression: "50 mm", ...change }, ...rest];
+        const stored = [{ ...width!, expression: "50 mm", ...change }, ...rest];
+        const variables = stored.map((row) => ({ ...row, value: null }));
         onshape.interfere({
           on: (call) => isTableRead(call) && onshape.calls.some(isTableWrite),
           answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
