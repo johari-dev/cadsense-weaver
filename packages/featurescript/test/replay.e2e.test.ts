@@ -2447,7 +2447,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     ];
     const both = `qLoopEdges(qUnion([${top}, ${facesOfFeature("Spare_2")}]))`;
     expect(why(replay([...studded, ...spare, rounded("Round_1", "1 mm", both)]))).toMatch(
-      /a face's holes/,
+      /edges of holes in qLoopEdges of several faces/,
     );
     // Nor by a second face that meets the first at a corner only: two steps of a cube at one height.
     const upward = (id: string, depth: string) =>

@@ -564,12 +564,12 @@ function grouped(oc: Oc, entities: readonly Entity[], by: "EDGE" | "VERTEX"): En
 }
 
 /**
- * Whether what bounds several of `faces` that hang together isn't one simple loop. For one face
- * alone, Onshape counts its holes' edges too, as recorded.
+ * Whether what bounds some of several `faces`, those that hang together, isn't one simple loop. Of
+ * a single face Onshape counts the holes' edges too, as recorded.
  */
 function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
+  if (faces.length === 1) return false;
   return grouped(env.oc, faces, "EDGE").some((group) => {
-    if (group.length === 1) return false;
     const edges = loopEdges(env, group);
     if (grouped(env.oc, edges, "VERTEX").length > 1) return true;
     // Loops that touch at a corner hang together too. A closed edge has both its ends at one.
@@ -1177,7 +1177,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const faces = seeds.filter((seed) => seed.type === "FACE");
       if (env.pick !== undefined && haveHoles(env, faces))
         return env.unsupported(
-          "Whether Onshape counts the edges of the holes in several faces that meet in qLoopEdges isn't known: std speaks of their outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
+          "Whether Onshape counts the edges of holes in qLoopEdges of several faces isn't known: std speaks of their outer boundary. Pick the edges by the feature that made them, by direction or by shape.",
         );
       return loopEdges(env, seeds);
     }
