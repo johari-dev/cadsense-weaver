@@ -154,9 +154,10 @@ const makeViewer = () => {
   return { viewer, asked, click, turn };
 };
 
-async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760) {
+async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760, at = thread) {
+  const ref = scopeThreadRef(ENVIRONMENT_ID, at.id);
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([thread]));
+  stack.use(installFakeEnvironment([at]));
   const cad = stack.use(installFakeCad(world));
   const { viewer, asked, click, turn } = makeViewer();
   const shipped = { ...cadPanelSlots };
@@ -633,10 +634,13 @@ it("R6.13 says why, when an agent has started a part that nobody has seen yet", 
 
 it("R6.11 leads to the open part when the robot's list cannot be read", async () => {
   const { status } = robot();
-  await using _app = await openRobot({
-    assembly: { status, pieces: null },
-    draft: partOf("7", 331),
-  });
+  // One of its own, as the app keeps a list that it could read once.
+  const other = threadWithHistory("thread-unreadable", 1);
+  await using _app = await openRobot(
+    { assembly: { status, pieces: null }, draft: partOf("7", 331) },
+    760,
+    other,
+  );
   await expect.element(page.getByText("The CAD panel could not open")).toBeVisible();
   await button("Back to Bracket").click();
   await expect.element(button("Back to Practice robot")).toBeVisible();
