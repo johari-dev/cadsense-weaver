@@ -334,7 +334,7 @@ const make = Effect.gen(function* () {
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables, studioTables } = yield* reads.variables(
+    const { microversionId, variableTables, studioTables, tablesRead } = yield* reads.variables(
       current,
       neededTables,
     );
@@ -369,7 +369,7 @@ const make = Effect.gen(function* () {
       ...list,
       ...(lacksIds(features) ? { idsMissing: true as const } : {}),
     } as const;
-    return { features, variableTables, variableStudios, manifest };
+    return { features, variableTables, variableStudios, tablesRead, manifest };
   });
 
   /**
@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
     const { threadId, studio, discardRevision } = input;
-    const { features, variableTables, variableStudios, manifest } = yield* readMain(
+    const { features, variableTables, variableStudios, tablesRead, manifest } = yield* readMain(
       studio,
       input.accountId,
       input.current,
@@ -481,7 +481,7 @@ const make = Effect.gen(function* () {
           variableTables,
           variableStudios,
           variableChanges,
-          tablesRead: true,
+          tablesRead,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
             : faceFeatureIds !== null,
@@ -587,7 +587,7 @@ const make = Effect.gen(function* () {
             manifest,
             variableTables: main.variableTables,
             variableStudios: main.variableStudios,
-            tablesRead: true,
+            tablesRead: main.tablesRead,
           },
           { author: "user", history: "continue" },
         );

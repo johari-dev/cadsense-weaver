@@ -44,7 +44,7 @@ const StoredCopy = Schema.Struct({
   /** Neither is in a copy that an older Weaver saved. */
   variableStudios: CadDraft.fields.variableStudios.pipe(Schema.withDecodingDefault(noneYet)),
   variableChanges: CadDraft.fields.variableChanges.pipe(Schema.withDecodingDefault(noneYet)),
-  /** False when an older Weaver read the part, which did not look for tables that can be changed. */
+  /** False when a table that can be changed could not be reached, or an older Weaver did not look. */
   tablesRead: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   faceMakersKnown: Schema.Boolean,
   /** Newest first. Each version's edits are in `versions`, under their `contentId`. */

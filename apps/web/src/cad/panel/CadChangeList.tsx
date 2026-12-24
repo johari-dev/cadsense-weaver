@@ -55,7 +55,7 @@ const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
           <del aria-hidden>{from}</del>{" "}
         </>
       )}
-      <span className="text-foreground">{to ?? <T>Deleted</T>}</span>
+      <span className="text-foreground">{to ?? <T>Not in the draft now</T>}</span>
     </>
   );
 };
