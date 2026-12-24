@@ -18,12 +18,12 @@ import {
   OnshapeVariableTable,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
-import { changeableStudioOf } from "./variableChanges.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
 export type PartStudio = Omit<CadPartStudioRef, "microversionId">;

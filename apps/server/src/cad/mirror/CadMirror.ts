@@ -31,6 +31,7 @@ import {
   type ThreadId,
   OnshapeApiVersion,
 } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -68,7 +69,7 @@ import {
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { changeableStudioOf, hasSameTables, variableChangesOn } from "./variableChanges.ts";
+import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
@@ -860,15 +861,19 @@ const make = Effect.gen(function* () {
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(
-      Effect.map(({ draft: { baseFeatures, workingFeatures } }) => ({
+      Effect.map(({ draft: { baseFeatures, workingFeatures, variableChanges } }) => ({
         baseFeatures,
         workingFeatures,
+        variableChanges,
       })),
       // Milestones outlive a damaged copy.
       Effect.catch(() =>
-        copyLock
-          .withLock(input.threadId, findMilestone(input))
-          .pipe(Effect.map(({ draft }) => draft)),
+        copyLock.withLock(input.threadId, findMilestone(input)).pipe(
+          Effect.map(({ draft, variables }) => ({
+            ...draft,
+            variableChanges: variables?.changes ?? [],
+          })),
+        ),
       ),
     );
 

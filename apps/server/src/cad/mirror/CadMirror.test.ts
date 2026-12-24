@@ -1306,7 +1306,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           yield* Fiber.join(importing);
           const [table] = (yield* world.draft).variableStudios;
           expect(table).toEqual({ elementId: TABLE, name: "Sizes", variables: SIZES });
-        }),
+        }).pipe(Effect.provide(TestClock.layer())),
     );
 
     it.effect("U3 cost a part without a table nothing", () =>
