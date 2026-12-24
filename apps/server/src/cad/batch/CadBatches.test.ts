@@ -7370,10 +7370,14 @@ tableScenario(
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
-      onshape.editTable(onshape.main().id, OUTER, () => sizes.slice(0, 1));
+      // Listed before the one it holds, so one look at each is not enough.
+      const outermost = "8".repeat(24);
+      for (const table of [outermost, OUTER])
+        onshape.editTable(onshape.main().id, table, () => sizes.slice(0, 1));
+      onshape.putInside(outermost, OUTER);
       onshape.putInside(OUTER, SIZES);
       onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
-      onshape.addStudio({ tab: COVER, name: "Cover", uses: [OUTER] });
+      onshape.addStudio({ tab: COVER, name: "Cover", uses: [outermost] });
       onshape.addStudio({ tab: "4".repeat(24), name: "Bolt", uses: [] });
       const reference = { referenceVersionId: "9".repeat(24) };
       onshape.addStudio({ tab: "6".repeat(24), name: "Fixed", uses: [SIZES], reference });
