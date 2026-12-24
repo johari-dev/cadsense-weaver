@@ -1799,7 +1799,7 @@ const rebuiltHere = (server: StandInServer): CadLocalResult => ({
   })),
   stop: { featureId: null, reason: "not-supported", message: "Not supported." },
   leftOut: [],
-  hasModel: true,
+  modelId: "rebuilt-here",
 });
 
 it("edits sizes on this computer's shape, and lets none of its ids out", async () => {

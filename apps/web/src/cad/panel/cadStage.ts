@@ -124,8 +124,9 @@ export const shapesOf = (
 ): ReadonlyArray<CadModelSource> => {
   const shapes: CadModelSource[] = copy.onshape === null ? [] : [{ _tag: "synced" }];
   const local = rebuild?.result;
-  if (copy.operationCount > 0 && local?.hasModel) {
-    shapes.push({ _tag: "local", draftRevision: local.draftRevision });
+  if (copy.operationCount > 0 && local?.modelId) {
+    const { draftRevision, modelId } = local;
+    shapes.push({ _tag: "local", draftRevision, modelId });
   }
   if (batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging") {
     shapes.push({ _tag: "batch", batchId: batch.batchId });
@@ -145,10 +146,8 @@ export const isOfPart = ({ source, canRestore }: CadMilestone, { onshape }: Loca
   canRestore || source === null || (onshape !== null && isSamePart(source, onshape.source));
 
 /** The draft's features that are not in this computer's shape, in build order. */
-export const missingFeatures = ({ features, stop }: CadLocalResult) =>
-  features.filter(
-    ({ featureId, status }) => status === "NOT_BUILT" || featureId === stop?.featureId,
-  );
+export const missingFeatures = ({ features }: CadLocalResult) =>
+  features.filter(({ status }) => status === "NOT_BUILT" || status === "ERROR");
 
 /**
  * Changes whenever `source` has another model than before. All Part Studios of a document share its
@@ -165,10 +164,8 @@ export const modelRevision = (
         ? "none"
         : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}`;
     case "local":
-      return String(source.draftRevision);
     case "milestone":
-      // The server drops the shape when the part changes in Onshape.
-      return `${source.milestoneId} ${copy.onshape?.source.microversionId}`;
+      return source.modelId;
     case "batch":
       return batch?.checkedBranch ?? source.batchId;
   }

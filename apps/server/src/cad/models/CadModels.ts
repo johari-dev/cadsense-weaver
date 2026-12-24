@@ -81,15 +81,14 @@ export class CadModels extends Context.Service<
     /** For a copy that Onshape has no model of. */
     readonly dropSynced: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /**
-     * Takes over the file at `modelPath`, which `modelId` is the hash of, as the thread's model of the
-     * draft or of a milestone. Says false, and keeps nothing, when `comparedWith` is no longer Onshape's
-     * shape in `shapesOf`. For the same reason both go when a synced one is saved or dropped.
+     * Takes over the file at `modelPath`, whose hash is the source's `modelId`, as the thread's model
+     * of the draft or of a milestone. Says false, and keeps nothing, when `comparedWith` is no longer
+     * Onshape's shape in `shapesOf`. For the same reason both go when a synced one is saved or dropped.
      */
     readonly saveLocal: (input: {
       readonly threadId: ThreadId;
       readonly source: LocalSource;
       readonly modelPath: string;
-      readonly modelId: string;
       readonly comparedWith: string | null;
     }) => Effect.Effect<boolean, CadLocalError>;
     readonly dropLocal: (
@@ -407,13 +406,13 @@ const make = Effect.gen(function* () {
     threadId,
     source,
     modelPath: output,
-    modelId,
     comparedWith,
   }) {
     const isSaved = yield* Effect.gen(function* () {
       if ((yield* readShapes(threadId)).onshapePath !== comparedWith) return false;
       // Before a thread's first model there is no folder yet.
       yield* fs.makeDirectory(modelsDir, { recursive: true });
+      const { modelId } = source;
       yield* publish(output, modelPath(modelId));
       yield* update(threadId, (models) =>
         source._tag === "local"
@@ -442,13 +441,11 @@ const make = Effect.gen(function* () {
         return yield* new CadRequestError({ reason: "no-model" });
       const { synced, batch, local, milestone } = yield* readThreadModels(recordPath);
       if (source._tag === "local" || source._tag === "milestone") {
-        // Another revision's or milestone's shape is not this one.
-        const kept =
-          source._tag === "local"
-            ? local?.draftRevision === source.draftRevision && local
-            : milestone?.milestoneId === source.milestoneId && milestone;
-        if (!kept) return yield* new CadRequestError({ reason: "no-model" });
-        return yield* describe({ modelId: kept.modelId, source });
+        const { modelId } = source;
+        const kept = source._tag === "local" ? local : milestone;
+        // Built again since, it can hold more or less than whoever asks was told.
+        if (kept?.modelId !== modelId) return yield* new CadRequestError({ reason: "no-model" });
+        return yield* describe({ modelId, source });
       }
       const model =
         source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;

@@ -1148,10 +1148,7 @@ const widthOfMilestone = async (page: Page, name: string | null) => {
     Effect.gen(function* () {
       const all = yield* Stream.runHead(client["cad.subscribeMilestones"]({ threadId }));
       const { milestoneId } = Option.getOrThrow(all).find((one) => one.name === name)!;
-      return yield* client["cad.readModel"]({
-        threadId,
-        source: { _tag: "milestone", milestoneId },
-      });
+      return yield* client["cad.rebuildMilestone"]({ threadId, milestoneId });
     }),
   );
   const file = NodeFS.readFileSync(

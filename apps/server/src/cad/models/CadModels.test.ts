@@ -603,27 +603,37 @@ it.layer(layerTest)("CadModels", (it) => {
       const models = yield* CadModels.CadModels;
       const fs = yield* FileSystem.FileSystem;
       const threadId = thread("started here");
-      const source = { _tag: "local", draftRevision: 3 } as const;
-      const milestone = { _tag: "milestone", milestoneId: CadMilestoneId.make("kept") } as const;
+      const [modelId, otherId] = ["a", "b"].map((digit) => digit.repeat(64)) as [string, string];
+      const source = { _tag: "local", draftRevision: 3, modelId } as const;
+      const milestoneId = CadMilestoneId.make("kept");
+      const milestone = { _tag: "milestone", milestoneId, modelId } as const;
       const saveLocal = Effect.fn("saveLocal")(function* (
         comparedWith: string | null,
-        of: typeof source | typeof milestone = source,
+        of: Parameters<typeof models.saveLocal>[0]["source"] = source,
       ) {
         const modelPath = yield* fs.makeTempFileScoped();
         yield* fs.writeFileString(modelPath, "shape");
-        const modelId = "a".repeat(64);
-        const input = { threadId, source: of, modelPath, modelId, comparedWith };
+        const input = { threadId, source: of, modelPath, comparedWith };
         return yield* models.saveLocal(input);
       });
       expect(yield* saveLocal(null)).toBe(true);
       expect((yield* read("started here", source)).byteLength).toBe(5);
-      // A milestone's has a place of its own, and is of that milestone alone.
+      // X3: the same shape again, after an edit that changes nothing in it.
+      expect(yield* saveLocal(null, { ...source, draftRevision: 4 })).toBe(true);
+      expect((yield* read("started here", source)).modelId).toBe(modelId);
+      expect(yield* saveLocal(null)).toBe(true);
+      // A milestone's has a place of its own.
       expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
       expect(yield* saveLocal(null, milestone)).toBe(true);
       expect((yield* read("started here", milestone)).source).toEqual(milestone);
       expect((yield* models.shapesOf(threadId)).milestoneId).toBe(milestone.milestoneId);
-      const another = { ...milestone, milestoneId: CadMilestoneId.make("another") };
-      expect(yield* reasonOf(read("started here", another))).toBe("no-model");
+      // X1: built again, it came out differently, and nobody gets one for the other.
+      const again = { ...milestone, modelId: otherId };
+      expect(yield* reasonOf(read("started here", again))).toBe("no-model");
+      expect(yield* saveLocal(null, again)).toBe(true);
+      expect((yield* read("started here", again)).modelId).toBe(otherId);
+      expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
+      expect(yield* saveLocal(null, milestone)).toBe(true);
       yield* models.dropLocal(threadId, "local");
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect((yield* read("started here", milestone)).byteLength).toBe(5);

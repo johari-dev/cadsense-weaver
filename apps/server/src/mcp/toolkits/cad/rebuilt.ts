@@ -37,7 +37,7 @@ const ADVICE = {
  */
 const describeRebuild = (
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
-  { features, stop, leftOut, hasModel }: CadLocalResult,
+  { features, stop, leftOut, modelId }: CadLocalResult,
 ): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map(({ featureId, name }) => [featureId, name]));
   const nameOf = (featureId: CadLocalResult["features"][number]["featureId"]) =>
@@ -45,7 +45,7 @@ const describeRebuild = (
   const at = stop?.featureId ? ` at ${nameOf(stop.featureId)}` : "";
   const outcome = (): ReadonlyArray<string> => {
     if (stop === null) {
-      return hasModel || features.length === 0
+      return modelId !== null || features.length === 0
         ? [
             "The whole draft was rebuilt on this computer.",
             "Onshape has not seen it. Only its own rebuild, after the user applies or sends it, counts.",

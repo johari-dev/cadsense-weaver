@@ -6,7 +6,7 @@ import {
   type CadLocalResult,
   type CadLocalStop,
   CadRequestError,
-  type CadModelSource,
+  type CadMilestoneId,
   type CadReadMilestoneInput,
   type CadThreadInput,
   type OnshapeFeature,
@@ -259,13 +259,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  /** False once another part has taken the place of the one that had this revision. */
+  const isInHistory = (threadId: ThreadId, revision: number) =>
+    mirror
+      .readHistory({ threadId })
+      .pipe(Effect.map((history) => history.some((version) => version.revision === revision)));
+
   /**
-   * Rebuilds what `draft` holds, and keeps its shape as `source` if it may be shown. The unedited part
-   * is checked against Onshape's shape first.
+   * Rebuilds what `draft` holds, and keeps its shape, as the one of `of`, if it may be shown. The
+   * unedited part is checked against Onshape's shape first.
    */
   const rebuildAs = Effect.fn("CadLocalRebuilds.rebuildAs")(function* (
     threadId: ThreadId,
-    source: Extract<CadModelSource, { readonly _tag: "local" | "milestone" }>,
+    of:
+      | { readonly _tag: "local"; readonly draftRevision: number }
+      | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId },
     modelPath: string,
     base: Base,
     draft: CadDraft,
@@ -303,15 +311,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Only a part that is known to be built here as in Onshape has a shape to show.
     let isTrusted = base.comparison?.result === "same";
     const modelId = isTrusted ? built.modelId : null;
-    if (modelId === null) yield* models.dropLocal(threadId, source._tag);
-    else
-      isTrusted = yield* models.saveLocal({
-        threadId,
-        source,
-        modelPath,
-        modelId,
-        comparedWith: onshape.path,
-      });
+    if (modelId === null) yield* models.dropLocal(threadId, of._tag);
+    else {
+      const source = { ...of, modelId };
+      const comparedWith = onshape.path;
+      isTrusted = yield* models.saveLocal({ threadId, source, modelPath, comparedWith });
+      // Two parts without a base are compared with the same nothing, so that cannot tell them apart.
+      if (isTrusted && of._tag === "local" && !(yield* isInHistory(threadId, revision))) {
+        yield* models.dropLocal(threadId, "local");
+        isTrusted = false;
+      }
+    }
     const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
     const inShape = new Set(
       built.features.flatMap(({ featureId, status }) =>
@@ -324,7 +334,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       stop,
       // Without a feature to blame, nothing that was built can be relied on.
       leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
-      hasModel: isTrusted && modelId !== null,
+      modelId: isTrusted ? modelId : null,
     } satisfies CadLocalResult;
   });
 
@@ -374,7 +384,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (entry.running !== null) yield* Fiber.interrupt(entry.running);
     const last = (yield* SubscriptionRef.get(entry.state)).result;
     // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
-    const isKept = !last?.hasModel || localRevision === last.draftRevision;
+    const isKept = !last?.modelId || localRevision === last.draftRevision;
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision) return;
 
@@ -464,7 +474,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         features: draft.workingFeatures.map(({ featureId }) => notBuilt(featureId)),
         stop: { featureId: null, reason: "not-compared", message: OLDER_BASE },
         leftOut: leftOutOf(draft, new Set(), false),
-        hasModel: false,
+        modelId: null,
       };
     }
     const entry = yield* entryOf(threadId);
@@ -482,7 +492,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       sameJson(yield* baseRequest(threadId, now.draft, shapes.onshapePath), base.request) &&
       sameJson(now.draft.workingFeatures, draft.workingFeatures) &&
       // Last, because any of the above can wait for what drops it.
-      (!result.hasModel || (yield* models.shapesOf(threadId)).milestoneId === milestoneId);
+      (result.modelId === null || (yield* models.shapesOf(threadId)).milestoneId === milestoneId);
     if (isStill) return result;
     // A shape that goes each time, as a deleted thread's does, would keep this going forever.
     if (triesLeft === 1) return yield* new CadRequestError({ reason: "storage-failed" });
