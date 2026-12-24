@@ -11,15 +11,17 @@ const AREA_SQUARE_METERS = 1e-8;
 
 /** What follows from a few normals or corners is no more than close to how far a curve is from a mesh. */
 const CURVE_MARGIN = 2;
-/** Of its chord, for an arc that Onshape draws as a single one. It has a vertex every 15 degrees. */
+/** Of its chord, for the height of an arc that Onshape draws as a single one. It has a vertex every 15 degrees. */
 const MAX_ARC_SHARE = 0.04;
+/** An arc is held against ours in so many straight parts, */
+const ARC_PARTS = 8;
+/** and by this share of its height a curve that is no circle, such as an oval, can differ from one. */
+const ARC_TOLERANCE_SHARE = 0.25;
 /**
  * Our own meshes are fine, and stay this close to the true shape: twice what the mesher is told. Their
  * normals are averages over the triangles of a face, so nothing is concluded from those.
  */
 const OUR_HEIGHT_METERS = 1e-4;
-/** The square of the angle between two faces, in radians, from which on an edge between them is sharp. */
-const SHARP_ANGLE_SQUARED = 4e-4;
 /** So many pieces are looked at one by one. */
 const LEAF_SIZE = 8;
 
@@ -33,7 +35,7 @@ interface Face {
   /** How far its flat triangles are at most from the round face they stand for. */
   readonly height: number;
 }
-/** What a mesh knows of the true surface of a part, or of its edges, where it stands in the Part Studio. */
+/** What a mesh knows of the true surface of a part, where it stands in the Part Studio. */
 interface Drawn {
   /** Four numbers each: a place, and how far from it the true shape may be. A vertex is right on it. */
   readonly places: ReadonlyArray<number>;
@@ -43,7 +45,7 @@ interface Drawn {
 interface Part {
   readonly faces: ReadonlyArray<Face>;
   /** Only worked out for a part whose faces are the same. */
-  readonly drawn: () => { readonly surface: Drawn; readonly edges: Drawn };
+  readonly drawn: () => { readonly surface: Drawn; readonly chords: ReadonlyArray<Chord> };
   /** Undefined when the file does not say, as those from before it did. */
   readonly isSolid: boolean | undefined;
 }
@@ -69,59 +71,19 @@ const SIDES = [
   [2, 0],
 ] as const;
 
-/** A straight piece of one of Onshape's edges, which may be round. */
+/** A straight piece of an edge that may be round. Its two ends are on the true edge. */
 interface Chord {
   readonly from: Vector;
   readonly to: Vector;
-  /** By how much its edge turns at its ends, the larger one. Null for an edge of one piece. */
-  readonly turn: number | null;
-  /** The faces that meet here: how high each is over the chord, along its normal. */
-  readonly beside: Array<{ readonly height: number; readonly normal: Vector }>;
+  /** Of the edge over it, at most. */
+  readonly maxHeight: number;
 }
-/** Ten micrometers. Edges and faces come in two answers, whose numbers can differ a little. */
-const SAME_PLACE_METERS = 1e-5;
-const keyOf = (at: Vector) => at.map((value) => Math.round(value / SAME_PLACE_METERS)).join();
-/** Under every key that a place next to it can have. */
-const keysAround = (at: Vector) => {
-  const near = SAME_PLACE_METERS / 4;
-  const keys = [-near, near].flatMap((x) =>
-    [-near, near].flatMap((y) =>
-      [-near, near].map((z) => keyOf([at[0] + x, at[1] + y, at[2] + z])),
-    ),
-  );
-  return new Set(keys);
-};
 /**
  * How high a surface is over the line between two of its points, along its normal. Only as far as it
  * bends along that line: a long bar does not bend along its length, however much it does across.
  */
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
-/**
- * How high one of Onshape's edges is at most over its chord, and whether the surface ends or folds there.
- * A sharp edge lies on both of its faces, so it is where both heights are right. Where they pass smoothly
- * into each other, or are flat, or there is only one, they do not tell: then the turns of the edge do.
- */
-const readChord = ({ from, to, turn, beside }: Chord) => {
-  const length = distance(from, to);
-  // The height of an arc over its chord. A single chord can be any arc that is short enough, so a line
-  // that is drawn on a flat face and bows by less than that in ours is taken for the same one.
-  const byTurn =
-    turn === null ? MAX_ARC_SHARE * length : CURVE_MARGIN * (length / 2) * Math.tan(turn / 4);
-  const heights: Array<number> = [];
-  for (const [at, one] of beside.entries())
-    for (const other of beside.slice(at + 1)) {
-      const together = dot(one.normal, other.normal);
-      const apart = 1 - together * together;
-      // At a thin rim they point away from each other, and then it is as sharp as can be.
-      if (together > 0 && apart < SHARP_ANGLE_SQUARED) continue;
-      const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
-      heights.push(apart < 1e-6 ? byTurn : CURVE_MARGIN * Math.sqrt(Math.max(0, square) / apart));
-    }
-  return heights.length > 0
-    ? { slack: Math.max(...heights), isOutline: true }
-    : { slack: byTurn, isOutline: beside.length < 2 };
-};
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
   const one: Vector = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
@@ -213,27 +175,23 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       t[2]! * x + t[6]! * y + t[10]! * z + t[14]!,
     ];
     const chords: Array<Chord> = [];
-    /** Chords by where their middle is, to find the sides of triangles that lie along them. */
-    const byMiddle = new Map<string, Array<Chord>>();
     for (let edge = 0; edge < own.edges.count; edge += 1) {
       const first = edge === 0 ? 0 : lineEnds[own.edges.start + edge - 1]!;
-      const line = Array.from({ length: lineEnds[own.edges.start + edge]! - first }, (_, at) =>
-        vectorAt(edgePoints, own.edgePoints.start + (first + at) * 3),
-      );
+      const line: Array<Vector> = [];
+      for (let at = first; at < lineEnds[own.edges.start + edge]!; at += 1) {
+        const point = place(vectorAt(edgePoints, own.edgePoints.start + at * 3));
+        const last = line.at(-1);
+        // Onshape gives the points within an edge twice, one after the other.
+        if (last === undefined || distance(last, point) > 0) line.push(point);
+      }
       const turns = line.map((point, at) =>
         at === 0 || at === line.length - 1 ? 0 : turnAt(line[at - 1]!, point, line[at + 1]!),
       );
       for (const [at, to] of line.slice(1).entries()) {
         const from = line[at]!;
-        const turn = line.length === 2 ? null : Math.max(turns[at]!, turns[at + 1]!);
-        const chord: Chord = { from, to, turn, beside: [] };
-        chords.push(chord);
-        if (isOurs) continue;
-        for (const key of keysAround(middleOf([from, to]))) {
-          const known = byMiddle.get(key);
-          if (known === undefined) byMiddle.set(key, [chord]);
-          else known.push(chord);
-        }
+        const turn = Math.max(turns[at]!, turns[at + 1]!);
+        const share = line.length === 2 ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
+        chords.push({ from, to, maxHeight: share * distance(from, to) });
       }
     }
 
@@ -252,19 +210,6 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
           normalsHere[other]!,
         );
         highest = Math.max(highest, Math.abs(height));
-        const [here, there] = [three[one]!, three[other]!];
-        for (const { from, to, beside } of byMiddle.get(keyOf(middleOf([here, there]))) ?? []) {
-          // Other lines can cross in the middle.
-          const apart = Math.min(distance(here, from), distance(here, to));
-          if (apart > SAME_PLACE_METERS) continue;
-          const normal = middleOf([normalsHere[one]!, normalsHere[other]!]);
-          const size = Math.hypot(...normal);
-          if (size > 0)
-            beside.push({
-              height,
-              normal: normal.map((value) => value / size) as unknown as Vector,
-            });
-        }
       }
       // In the middle of a triangle the surface is at most a third higher than over its sides.
       const slack = isOurs ? OUR_HEIGHT_METERS : CURVE_MARGIN * (4 / 3) * highest;
@@ -277,20 +222,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       }
     }
 
-    const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
-    for (const chord of chords) {
-      const { slack, isOutline } = isOurs
-        ? { slack: OUR_HEIGHT_METERS, isOutline: true }
-        : readChord(chord);
-      const [from, to] = [place(chord.from), place(chord.to)];
-      const piece = [...from, ...to, ...to, slack];
-      edges.pieces.push(...piece);
-      edges.places.push(...from, 0, ...to, 0, ...middleOf([from, to]), slack);
-      // Up to a round outline, the surface reaches over the straight sides of its triangles as the edge
-      // does. Beside any other edge it goes on, and is drawn there too.
-      if (isOutline) surface.pieces.push(...piece);
-    }
-    return { surface, edges };
+    return { surface, chords };
   };
   return parts.map(({ isSolid, ...part }) => ({
     isSolid,
@@ -385,10 +317,9 @@ const squaredDistance = (
   );
 };
 
-/** Whether every place of one shape is on the other, as far as that one's pieces can tell. */
-const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "pieces">) => {
+/** Finds which of these pieces are near a place. */
+const treeOf = (pieces: ReadonlyArray<number>) => {
   const count = pieces.length / 10;
-  if (count === 0) return places.length === 0;
   // The box around each piece, as far as the true shape can be from it.
   const boxes = new Float64Array(count * 6);
   for (let piece = 0; piece < count; piece += 1)
@@ -433,20 +364,18 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
     return squaredDistance(pieces, piece * 10, x, y, z) <= reach * reach;
   };
   let last = 0;
-  const open: Array<number> = [];
-  const find = (x: number, y: number, z: number, own: number) => {
-    // The next place is mostly near the last one.
-    if (isOn(last, x, y, z, own)) return true;
-    open.length = 0;
-    open.push(0);
+  /** Goes through the pieces whose box a ball reaches, until one is the one looked for. */
+  const find = (at: Vector, radius: number, isIt: (piece: number) => boolean) => {
+    const [x, y, z] = at;
+    const open = count > 0 ? [0] : [];
     for (let node = open.pop(); node !== undefined; node = open.pop()) {
       if (
-        x + own < nodes[node]! ||
-        y + own < nodes[node + 1]! ||
-        z + own < nodes[node + 2]! ||
-        x - own > nodes[node + 3]! ||
-        y - own > nodes[node + 4]! ||
-        z - own > nodes[node + 5]!
+        x + radius < nodes[node]! ||
+        y + radius < nodes[node + 1]! ||
+        z + radius < nodes[node + 2]! ||
+        x - radius > nodes[node + 3]! ||
+        y - radius > nodes[node + 4]! ||
+        z - radius > nodes[node + 5]!
       )
         continue;
       const [start, end, second] = [nodes[node + 6]!, nodes[node + 7]!, nodes[node + 8]!];
@@ -454,17 +383,70 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
         open.push(second, node + 9);
         continue;
       }
-      for (let at = start; at < end; at += 1)
-        if (isOn(order[at]!, x, y, z, own)) {
-          last = order[at]!;
+      for (let index = start; index < end; index += 1)
+        if (isIt(order[index]!)) {
+          last = order[index]!;
           return true;
         }
     }
     return false;
   };
-  for (let at = 0; at < places.length; at += 4)
-    if (!find(places[at]!, places[at + 1]!, places[at + 2]!, places[at + 3]!)) return false;
-  return true;
+  /** Whether the true shape can be at a place that is itself this far from the true shape at most. */
+  const holds = (at: Vector, own: number) => {
+    const isHere = (piece: number) => isOn(piece, at[0], at[1], at[2], own);
+    // The next place is mostly near the last one.
+    return count > 0 && (isHere(last) || find(at, own, isHere));
+  };
+  const holdsAll = (places: ReadonlyArray<number>) => {
+    for (let at = 0; at < places.length; at += 4)
+      if (!holds([places[at]!, places[at + 1]!, places[at + 2]!], places[at + 3]!)) return false;
+    return true;
+  };
+  return { find, holds, holdsAll };
+};
+type Tree = ReturnType<typeof treeOf>;
+
+/** One of our chords, or a part of one of Onshape's arcs, as a piece with its end twice. */
+const lineOf = (from: Vector, to: Vector, slack: number) => [...from, ...to, ...to, slack];
+
+/**
+ * What one of Onshape's chords stands for, by our own edges, which are drawn finely: the straight line, or
+ * one short arc over it. Nothing when ours have neither, and so another edge or none between its ends. Both
+ * for a sliver between the two, for which Onshape has the same chord twice.
+ */
+const readChord = ({ from, to, maxHeight }: Chord, ourChords: ReadonlyArray<Chord>, ours: Tree) => {
+  const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  const middle = middleOf([from, to]);
+  const arcs: Array<{
+    readonly points: ReadonlyArray<Vector>;
+    readonly over: Vector;
+    readonly height: number;
+  }> = [];
+  ours.find(middle, maxHeight + LENGTH_METERS, (piece) => {
+    // Where our edge passes over the middle of the chord tells how high the arc would be.
+    const one = ourChords[piece]!;
+    const [before, after] = [dot(one.from, along), dot(one.to, along)];
+    const share = before === after ? 0 : (dot(middle, along) - before) / (after - before);
+    if (share < -1e-6 || share > 1 + 1e-6) return false;
+    const over = ([0, 1, 2] as const).map(
+      (axis) => one.from[axis] + share * (one.to[axis] - one.from[axis]) - middle[axis],
+    ) as unknown as Vector;
+    const height = Math.hypot(...over);
+    if (height > maxHeight + LENGTH_METERS) return false;
+    if (arcs.some((known) => distance(known.over, over) <= LENGTH_METERS)) return false;
+    const points = Array.from({ length: ARC_PARTS + 1 }, (_, part) => {
+      const at = part / ARC_PARTS;
+      const lift = 4 * at * (1 - at);
+      return ([0, 1, 2] as const).map(
+        (axis) => from[axis] + at * along[axis] + lift * over[axis],
+      ) as unknown as Vector;
+    });
+    if (points.every((point) => ours.holds(point, ARC_TOLERANCE_SHARE * height)))
+      arcs.push({ points, over, height });
+    // There can be another one.
+    return false;
+  });
+  return arcs;
 };
 
 /**
@@ -473,9 +455,28 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
  */
 const hasSameSurface = (ours: Part, theirs: Part) => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
-  const isWithin = (inner: typeof one, outer: typeof one) =>
-    liesOn(inner.edges, outer.edges) && liesOn(inner.surface, outer.surface);
-  return isWithin(one, other) && isWithin(other, one);
+  const ourEdges = treeOf(
+    one.chords.flatMap(({ from, to }) => lineOf(from, to, OUR_HEIGHT_METERS)),
+  );
+  const edges: Array<number> = [];
+  /** Between an arc and its chord, where one mesh has surface and the other may have none. */
+  const gaps: Array<number> = [];
+  for (const chord of other.chords) {
+    const arcs = readChord(chord, one.chords, ourEdges);
+    if (arcs.length === 0) return false;
+    for (const { points, height } of arcs)
+      for (const [at, to] of points.slice(1).entries()) {
+        edges.push(...lineOf(points[at]!, to, ARC_TOLERANCE_SHARE * height));
+        if (height > LENGTH_METERS) gaps.push(...chord.from, ...points[at]!, ...to, height);
+      }
+  }
+  return (
+    treeOf(edges).holdsAll(
+      one.chords.flatMap(({ from, to }) => [...from, 0, ...to, 0, ...middleOf([from, to]), 0]),
+    ) &&
+    treeOf(other.surface.pieces.concat(gaps)).holdsAll(one.surface.places) &&
+    treeOf(one.surface.pieces.concat(gaps)).holdsAll(other.surface.places)
+  );
 };
 
 /**

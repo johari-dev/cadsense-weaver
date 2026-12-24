@@ -574,6 +574,88 @@ it("accepts a round sheet, which has only one face beside its edge", () => {
   assert.isString(shapeDifference(sheet(160, 0.1005), sheet(24)));
 });
 
+/** A flat sheet with this outline, counterclockwise, whose corners the middle can see. */
+const sheetOf = (outline: ReadonlyArray<readonly [number, number]>, rims: ReadonlyArray<Quad>) => {
+  const all = outline.map(([x, y]) => [x, y, 0]);
+  const middle = [0, 0, 0];
+  const face = all.map((from, at): Quad => [middle, from, all[(at + 1) % all.length]!, middle]);
+  return fileOf([face], { isSolid: false, edges: rims });
+};
+const lineBy = (count: number, at: (share: number) => readonly [number, number]) =>
+  Array.from({ length: count + 1 }, (_, step) => at(step / count));
+
+it("tells a straight edge from one with tabs and notches, or that bends both ways", () => {
+  const [half, high] = [0.03, 0.005];
+  /** The upper side from right to left, and the lower one turned by half around the middle. */
+  const sheet = (upper: ReadonlyArray<readonly [number, number]>) => {
+    const lower = upper.map(([x, y]) => [-x, -y] as const);
+    const rim = (line: typeof upper) => line.map(([x, y]) => [x, y, 0]);
+    const outline = [...upper, ...lower];
+    const corners = [rim([upper.at(-1)!, lower[0]!]), rim([lower.at(-1)!, upper[0]!])];
+    return (isOneEdge: boolean) =>
+      sheetOf(outline, [
+        ...[upper, lower].flatMap((line) =>
+          isOneEdge ? [rim(line)] : line.slice(1).map((to, at) => rim([line[at]!, to])),
+        ),
+        ...corners,
+      ]);
+  };
+  const plain = sheet([
+    [half, high],
+    [-half, high],
+  ])(true);
+  const tabbed = sheet([
+    [half, high],
+    [0.02, high],
+    [0.02, high + 0.002],
+    [0.01, high + 0.002],
+    [0.01, high],
+    [-0.01, high],
+    [-0.01, high - 0.002],
+    [-0.02, high - 0.002],
+    [-0.02, high],
+    [-half, high],
+  ])(false);
+  const wavy = (depth: number) =>
+    sheet(
+      lineBy(48, (share) => [
+        half - 2 * half * share,
+        high + depth * Math.sin(2 * Math.PI * share),
+      ]),
+    )(true);
+  assert.isNull(shapeDifference(plain, plain));
+  assert.isString(shapeDifference(tabbed, plain));
+  assert.isString(shapeDifference(wavy(0.002), plain));
+  assert.isString(shapeDifference(wavy(0.0006), plain));
+});
+
+it("accepts a face that is split by an arc and by the straight line between its ends", () => {
+  const [half, high, rise] = [0.03, 0.005, 0.0009];
+  const box = [
+    [half, high],
+    [-half, high],
+    [-half, -high],
+    [half, -high],
+  ] as const;
+  const rims = box.map(([x, y], at): Quad => {
+    const [nextX, nextY] = box[(at + 1) % 4]!;
+    return [
+      [x, y, 0],
+      [nextX, nextY, 0],
+    ];
+  });
+  /** Two lines on the sheet from one short side to the other: one straight, one an arc over it. */
+  const split = (parts: number) =>
+    sheetOf(box, [
+      ...rims,
+      lineBy(1, (share) => [half - 2 * half * share, 0]).map(([x, y]) => [x!, y!, 0]),
+      lineBy(parts, (share) => [half - 2 * half * share, 4 * rise * share * (1 - share)]).map(
+        ([x, y]) => [x!, y!, 0],
+      ),
+    ]);
+  assert.isNull(shapeDifference(split(24), split(1)));
+});
+
 it("does not go by the normals of our own mesh, which are only averages", () => {
   const disk = roundedDisk();
   const [ours, theirs] = [
@@ -672,10 +754,14 @@ const fileOf = (
     faceEnds: ends(6),
   };
   let end = 0;
+  // As in Onshape's answers, every point within an edge comes twice.
+  const drawn = edges.map((line) =>
+    line.flatMap((point, at) => (at === 0 || at === line.length - 1 ? [point] : [point, point])),
+  );
   const lines = {
     ids: edges.map((_, edge) => `E${edge}`),
-    points: edges.flat(2),
-    ends: edges.map((line) => (end += line.length)),
+    points: drawn.flat(2),
+    ends: drawn.map((line) => (end += line.length)),
   };
   const solidParts = isSolid === undefined ? {} : { body: isSolid };
   const details = { partColors: {}, solidParts, faceFeatureIds: {} };
