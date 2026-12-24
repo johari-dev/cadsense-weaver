@@ -1,4 +1,5 @@
-import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import type { CadDraft, CadVariableStudio, OnshapeFeature } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import { allInputs, inputsOf, inputText, isObject, NOT_SHOWN, withoutNoise } from "./feature.ts";
@@ -72,10 +73,32 @@ const editsBetween = (before: OnshapeFeature, after: OnshapeFeature) => {
   return edits.length === 0 ? "picks or geometry changed" : firstFew(edits, MAX_CHANGES);
 };
 
-/** The draft against Onshape's last synced list, one line for each feature. */
-export const changeLines = ({ baseFeatures, operations }: CadDraft): ReadonlyArray<string> => {
+/** Who else a table's sizes are for. The user has to hear of it before they send. */
+const usersOf = ({ usedBy }: CadVariableStudio) =>
+  usedBy === undefined
+    ? "other Part Studios may use it too"
+    : usedBy.length === 0
+      ? "no other Part Studio uses it"
+      : `also used by ${firstFew(usedBy, MAX_CHANGES)}`;
+
+/** The draft against Onshape's last synced list, one line for each value and each feature. */
+export const changeLines = ({
+  baseFeatures,
+  operations,
+  variableStudios,
+  variableChanges,
+}: CadDraft): ReadonlyArray<string> => {
   const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
-  return operations.map((operation) => {
+  const values = variableChanges.flatMap(({ elementId, name, expression }) => {
+    const studio = variableStudios.find((one) => one.elementId === elementId);
+    const before = studio?.variables.find((one) => one.name === name)?.expression;
+    return studio === undefined || before === undefined
+      ? []
+      : [
+          `Set #${name} in Variable Studio "${studio.name}" (${usersOf(studio)}): ${before} -> ${expression}`,
+        ];
+  });
+  const features = operations.map((operation) => {
     if (operation._tag === "delete-feature")
       return `Deleted "${base.get(operation.featureId)?.name ?? operation.featureId}"`;
     const { feature } = operation;
@@ -84,6 +107,7 @@ export const changeLines = ({ baseFeatures, operations }: CadDraft): ReadonlyArr
       ? `Added ${feature.featureType} "${feature.name}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
       : `Edited "${before.name}" ${editsBetween(before, feature)}`;
   });
+  return [...values, ...features];
 };
 
 /** `name = expression` for every variable, taken from the draft and not from the last sync. */
@@ -95,8 +119,23 @@ export const variableLines = (draft: CadDraft): ReadonlyArray<string> => [
       ? [`#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`]
       : [];
   }),
+  ...draft.variableStudios.flatMap((studio) => [
+    `Variable Studio "${studio.name}" (${studio.elementId}), ${usersOf(studio)}. Its sizes, for set_variable:`,
+    ...studio.variables.map(({ name, expression: before }) => {
+      const change = draft.variableChanges.find(
+        (one) => one.elementId === studio.elementId && one.name === name,
+      );
+      return change === undefined
+        ? `#${name}: ${before} (in "${studio.name}")`
+        : `#${name}: ${change.expression} (in "${studio.name}", ${before} in Onshape)`;
+    }),
+  ]),
   ...draft.variableTables
-    .filter((table) => table.variableStudioReference)
+    .filter((table) => {
+      const elementId = changeableStudioOf(table);
+      const isListed = draft.variableStudios.some((studio) => studio.elementId === elementId);
+      return table.variableStudioReference && !isListed;
+    })
     .flatMap((table) =>
       table.variables.map(
         ({ name, expression }) =>

@@ -35,12 +35,12 @@ const Revision = NonNegativeInt.annotate({
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. Your context can be shortened at any time, and requirements get lost. So keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before you plan or change anything.",
+    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. Your context can be shortened at any time, and requirements get lost. So keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before you plan or change anything.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(
       Schema.String.annotate({
-        description: "List only features whose name, type or id has this.",
+        description: "List only features whose name, type or id has this, and variables with it.",
       }),
     ),
     cursor: Schema.optional(NonNegativeInt),
@@ -95,6 +95,14 @@ const CadEdit = Schema.Union([
     }),
   }),
   Schema.Struct({ action: Schema.Literal("delete"), featureId: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("set_variable"),
+    table: Schema.String.annotate({
+      description: "The Variable Studio's name, or its id where two have the same name.",
+    }),
+    name: Schema.String.annotate({ description: "An existing variable, such as `width`." }),
+    expression: Schema.String.annotate({ description: "Such as `12 mm` or `#width / 2`." }),
+  }),
 ]);
 
 export type CadEdit = typeof CadEdit.Type;
@@ -102,7 +110,7 @@ export type CadEdit = typeof CadEdit.Type;
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can apply it, or send a new part. Use cad_check to rebuild it on this computer.',
+    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can apply it, or send a new part. Use cad_check to rebuild it on this computer.',
   parameters: Schema.Struct({
     revision: Revision,
     edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
