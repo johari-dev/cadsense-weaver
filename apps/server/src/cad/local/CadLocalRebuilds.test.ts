@@ -1312,14 +1312,16 @@ it.live("R1 R4 a new value reaches every formula, also through a row the part do
   run(
     Effect.gen(function* () {
       const part = ["thk", "#half / 2 + #gap", "0.012 meter"] as const;
-      const whole = [
+      const whole: ReadonlyArray<Row> = [
         ["gone", "32 mm", "0.032 meter"],
         ["half", "#gone / 2", "0.016 meter"],
         ["gap", "ceil(3.2) * 1 mm", "0.004 meter"],
         part,
         width,
-      ] as const;
-      const table = studioTable(width, part);
+        // Nothing uses it, and no change reaches it.
+        ["sizes", "[1, 2]", "[ 1 , 2 ]"],
+      ];
+      const table = studioTable(width, part, whole.at(-1)!);
       const world = yield* startWorld([[mine, withoutSizes]], {
         variableTables: [{ ...table, whole: studioTable(...whole).variables }, ownTable()],
       });

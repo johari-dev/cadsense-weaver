@@ -61,21 +61,20 @@ export const insertedVariables = ({
       expression,
     ]),
   );
+  /** The rows that a change reaches. */
   const workedOut = new Set<string>();
   const rows = variableStudios
     .filter(({ elementId }) => variableChanges.some((change) => change.elementId === elementId))
     .flatMap(({ elementId, variables }) => {
-      const reached = new Set<string>();
       return variables.map(({ name, expression: before, value }): TableVariable => {
         const row = inTable(elementId, name);
-        workedOut.add(row);
         const change = changed.get(row);
         const expression = change ?? before;
         const refersToChange = Array.from(expression.matchAll(REFERENCE)).some(([, other]) =>
-          reached.has(other!),
+          workedOut.has(inTable(elementId, other!)),
         );
         if (change === undefined && !refersToChange) return { name: row, value };
-        reached.add(name);
+        workedOut.add(row);
         const formula = expression.replaceAll(
           REFERENCE,
           (_reference, other: string) => `#${inTable(elementId, other)}`,
