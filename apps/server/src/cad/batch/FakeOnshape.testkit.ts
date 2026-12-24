@@ -464,7 +464,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       if (index === -1) return refuse(404, "Not found.");
       const { microversion } = save(workspace, {
         features: studio.features.toSpliced(index, 1),
-        rollbackIndex: Math.min(studio.rollbackIndex, studio.features.length - 1),
+        // Seen on real Onshape: the bar stays before the same feature.
+        rollbackIndex: studio.rollbackIndex - (index < studio.rollbackIndex ? 1 : 0),
       });
       return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }

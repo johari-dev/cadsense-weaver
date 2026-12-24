@@ -1566,6 +1566,20 @@ scenario(
   [...plate, outline([a, b, c, d])],
 );
 
+scenario("M10 main's bar is before the last feature, and the draft deletes one above it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.setRollback(onshape.mainId, plate.length - 1);
+    world.sync();
+    world.change(remove("Fillet"));
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "rolled-back" },
+    });
+  }),
+);
+
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
   Effect.gen(function* () {
     world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));
