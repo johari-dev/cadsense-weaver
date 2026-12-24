@@ -136,7 +136,7 @@ const makeOnshape = Effect.fn("harness.makeOnshape")(function* (name: string) {
   session.protocol.handle("https", async (request) => {
     const url = new URL(request.url);
     if (url.origin !== ORIGIN) return new Response(null, { status: 204 });
-    if (!/^\/api\/v\d+\/(documents|partstudios)\//.test(url.pathname)) {
+    if (!/^\/api\/v\d+\/(documents|partstudios|variables)\//.test(url.pathname)) {
       return servePage(url.pathname);
     }
     const seen = {
