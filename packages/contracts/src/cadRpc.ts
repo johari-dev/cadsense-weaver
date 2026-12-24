@@ -72,6 +72,9 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "not-a-part-studio",
     "not-an-assembly",
     "no-assembly",
+    "places-changed",
+    "unknown-placed-part",
+    "not-placeable",
     "no-local-copy",
     "not-in-onshape",
     "already-in-onshape",
@@ -104,6 +107,12 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This link does not open an Onshape assembly.";
       case "no-assembly":
         return "No assembly is open in this thread.";
+      case "places-changed":
+        return "The placed parts changed since you last read them. Read them again and retry.";
+      case "unknown-placed-part":
+        return "No placed part has this id. It may have been taken back, or it is in Onshape already.";
+      case "not-placeable":
+        return "This cannot be placed. A part is of the assembly's own document or at a fixed version, and a place only turns and moves it.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":

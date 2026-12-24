@@ -16,6 +16,12 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This link does not open an Onshape assembly."));
     case "no-assembly":
       return resolve(msg("Open an assembly in this thread first."));
+    case "places-changed":
+      return resolve(msg("The new parts changed a moment ago. Look at them and try again."));
+    case "unknown-placed-part":
+      return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
+    case "not-placeable":
+      return resolve(msg("This part cannot be placed there."));
     case "no-local-copy":
       return resolve(msg("Open a Part Studio in this thread first."));
     case "not-in-onshape":

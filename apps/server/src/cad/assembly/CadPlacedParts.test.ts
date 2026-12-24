@@ -1,0 +1,325 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, expect, it } from "@effect/vitest";
+import {
+  type CadLocalError,
+  type CadPlace,
+  type CadPlaceablePart,
+  type CadPlacingEdit,
+  CadPlacedId,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+  OnshapeVersionId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadModels from "../models/CadModels.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadPlacedParts from "./CadPlacedParts.ts";
+
+// The failures (K1 to K10) are in the lane's list for keeping placed parts. Everything is real but Onshape,
+// which has two assemblies without a piece.
+
+const id = (digit: string) => digit.repeat(24);
+const threadId = ThreadId.make("mine");
+const other = ThreadId.make("other");
+const DOCUMENT = OnshapeDocumentId.make(id("d"));
+const linkTo = (tab: string) =>
+  `https://cad.onshape.com/documents/${DOCUMENT}/w/${id("9")}/e/${id(tab)}`;
+const [ROBOT, SECOND] = [linkTo("a"), linkTo("b")];
+
+const plate = (documentId = DOCUMENT, versionId: OnshapeVersionId | null = null) =>
+  ({
+    _tag: "known",
+    source: {
+      documentId,
+      elementId: OnshapeElementId.make(id("4")),
+      microversionId: OnshapeMicroversionId.make(id("1")),
+      versionId,
+      configuration: "default",
+    },
+    partId: "JHD",
+  }) satisfies CadPlaceablePart;
+const brace = {
+  _tag: "draft",
+  madeBy: OnshapeFeatureId.make("own-1"),
+  nth: 0,
+} satisfies CadPlaceablePart;
+const at = (x: number, y = 0, z = 0): CadPlace => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+const place = (x: number, name = "Plate", part: CadPlaceablePart = plate()) =>
+  ({ _tag: "place", name, part, place: at(x) }) satisfies CadPlacingEdit;
+
+const makeWorld = Effect.gen(function* () {
+  const onshape = { now: id("1") };
+  const bridge = OnshapeBridge.OnshapeBridge.of({
+    call: ({ path }) =>
+      Effect.sync(() => {
+        const elementId = /\/e\/([0-9a-f]{24})/.exec(path)?.[1];
+        const ref = { documentId: DOCUMENT, documentMicroversion: onshape.now, elementId };
+        const body = path.startsWith("/assemblies/")
+          ? { rootAssembly: { ...ref, instances: [], occurrences: [] }, subAssemblies: [] }
+          : ["a", "b"].map((tab) => ({ id: id(tab), name: `Robot ${tab}` }));
+        return { status: 200, headers: {}, body };
+      }),
+    session: Stream.make({ _tag: "signed-in", accountId: id("c"), name: "Someone" } as never),
+  });
+  const assemblies = Context.get(
+    yield* Layer.build(
+      CadAssemblies.layer.pipe(Layer.provide(Layer.succeed(OnshapeBridge.OnshapeBridge, bridge))),
+    ),
+    CadAssemblies.CadAssemblies,
+  );
+  const context = yield* Effect.context<Layer.Services<typeof CadPlacedParts.layer>>().pipe(
+    Effect.provideService(CadAssemblies.CadAssemblies, assemblies),
+  );
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const folder = `${stateDir}/cad-assemblies/placed`;
+  return {
+    fs,
+    onshape,
+    assemblies,
+    /** Starts the service. A second time is as after a restart. */
+    start: Layer.build(Layer.fresh(CadPlacedParts.layer)).pipe(
+      Effect.map(Context.get(CadPlacedParts.CadPlacedParts)),
+      Effect.provide(context),
+    ),
+    open: (url: string, thread = threadId) => assemblies.open({ threadId: thread, url }),
+    files: fs
+      .readDirectory(folder)
+      .pipe(Effect.map((names) => names.map((name) => `${folder}/${name}`))),
+  };
+});
+type World = Effect.Success<typeof makeWorld>;
+type Service = CadPlacedParts.CadPlacedParts["Service"];
+
+const layer = CadModels.layer.pipe(
+  Layer.provideMerge(AssetSigner.layer),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(
+    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cad-placed-parts-test-" }),
+  ),
+  Layer.provideMerge(NodeCrypto.layer),
+  Layer.provideMerge(NodeServices.layer),
+);
+/** Starts with the first robot open. */
+const live = <A, E>(
+  name: string,
+  test: (
+    service: Service,
+    world: World,
+  ) => Effect.Effect<A, E, Scope.Scope | Effect.Services<typeof makeWorld>>,
+) =>
+  it.effect(name, () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.open(ROBOT);
+      return yield* test(yield* world.start, world);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+const reasonOf = <A>(effect: Effect.Effect<A, CadLocalError>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => ("reason" in error ? error.reason : error._tag)),
+  );
+const edit = (
+  service: Service,
+  revision: number,
+  edits: ReadonlyArray<CadPlacingEdit>,
+  author: "user" | "agent" = "agent",
+) => service.edit({ threadId, revision, edits }, author);
+const namesIn = ({ parts }: { readonly parts: ReadonlyArray<{ readonly name: string }> }) =>
+  parts.map(({ name }) => name);
+
+live("K1 K3 refuses an edit of an old list, and one of a part that is gone", (service) =>
+  Effect.gen(function* () {
+    const empty = yield* service.read({ threadId });
+    expect(empty).toEqual({ revision: 0, parts: [], canUndo: false, canRedo: false });
+    const one = yield* edit(service, 0, [place(0.1, "Left"), place(0.2, "Right")]);
+    expect(yield* reasonOf(edit(service, 0, [place(0.3)]))).toBe("places-changed");
+    const [left, right] = one.parts;
+    const { placedId } = left!;
+    const gone = CadPlacedId.make("placed-nothing");
+    // All or nothing: the first of the two would fit.
+    const wrong = edit(service, one.revision, [
+      { _tag: "take-back", placedId },
+      { _tag: "move", placedId: gone, place: at(1) },
+    ]);
+    expect(yield* reasonOf(wrong)).toBe("unknown-placed-part");
+    expect(yield* service.read({ threadId })).toEqual(one);
+    const two = yield* edit(
+      service,
+      one.revision,
+      [
+        { _tag: "take-back", placedId },
+        { _tag: "move", placedId: right!.placedId, place: at(0.5) },
+      ],
+      "user",
+    );
+    // Moved by the user, and still the agent's part.
+    expect(two.parts).toEqual([{ ...right!, place: at(0.5), placedBy: "agent" }]);
+  }),
+);
+
+live("K2 only takes places that turn and move, and keeps them exact", (service) =>
+  Effect.gen(function* () {
+    const refused: Record<string, CadPlace> = {
+      mirrored: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      stretched: [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      sheared: [1, 0, 0, 0, 0.5, 0.866, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      // Row by row, as Onshape has it.
+      "the other way round": [1, 0, 0, 0.1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      "a kilometer away": at(1_000),
+    };
+    for (const [name, wrong] of Object.entries(refused)) {
+      const reason = yield* reasonOf(edit(service, 0, [{ ...place(0), place: wrong }]));
+      assert.strictEqual(reason, "not-placeable", name);
+    }
+    // 46 degrees with few digits, as a model writes it.
+    const [c, s] = [0.694658, 0.71934];
+    const turned: CadPlace = [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0.1, 0.2, 0.3, 1];
+    const { parts } = yield* edit(service, 0, [{ ...place(0), place: turned }]);
+    const kept = parts[0]!.place;
+    kept.forEach((value, at) => expect(value).toBeCloseTo(turned[at]!, 5));
+    expect(Math.hypot(kept[4]!, kept[5]!, kept[6]!)).toBeCloseTo(1, 14);
+    expect(kept.slice(12)).toEqual([0.1, 0.2, 0.3, 1]);
+  }),
+);
+
+live("K2 takes a part of the robot's document, one at a version, and one of the draft", (service) =>
+  Effect.gen(function* () {
+    const elsewhere = OnshapeDocumentId.make(id("e"));
+    const loose = edit(service, 0, [place(0, "Loose", plate(elsewhere))]);
+    expect(yield* reasonOf(loose)).toBe("not-placeable");
+    const placing = yield* edit(service, 0, [
+      place(0, "Plate"),
+      place(0, "Motor", plate(elsewhere, OnshapeVersionId.make(id("3")))),
+      place(0, "Brace", brace),
+    ]);
+    expect(namesIn(placing)).toEqual(["Plate", "Motor", "Brace"]);
+    expect(new Set(placing.parts.map(({ placedId }) => placedId)).size).toBe(3);
+  }),
+);
+
+live("K4 undo and redo go one step at a time, whoever made it", (service) =>
+  Effect.gen(function* () {
+    const step = (revision: number, step: "undo" | "redo") =>
+      service.step({ threadId, revision, step });
+    const one = yield* edit(service, 0, [place(0, "One")]);
+    const two = yield* edit(service, one.revision, [place(0, "Two")], "user");
+    const undone = yield* step(two.revision, "undo");
+    expect(namesIn(undone)).toEqual(["One"]);
+    expect([undone.canUndo, undone.canRedo]).toEqual([true, true]);
+    expect(undone.revision).toBeGreaterThan(two.revision);
+    const redone = yield* step(undone.revision, "redo");
+    expect(redone.parts).toEqual(two.parts);
+    expect(yield* reasonOf(step(undone.revision, "undo"))).toBe("places-changed");
+    // Nothing leads forward any more after another edit.
+    const again = yield* step(redone.revision, "undo");
+    const three = yield* edit(service, again.revision, [place(0, "Three")]);
+    expect([namesIn(three), three.canRedo]).toEqual([["One", "Three"], false]);
+    // Where there is nothing to go to, nothing changes.
+    expect(yield* step(three.revision, "redo")).toEqual(three);
+    // Nor is an edit that changes nothing a step of its own.
+    const same = { _tag: "move", placedId: three.parts[0]!.placedId, place: at(0) } as const;
+    expect(yield* edit(service, three.revision, [same])).toEqual(three);
+  }),
+);
+
+live(
+  "K5 is all there after a restart, and does not start over from a damaged file",
+  (service, world) =>
+    Effect.gen(function* () {
+      const one = yield* edit(service, 0, [place(0.1, "Left")]);
+      const two = yield* edit(service, one.revision, [place(0.2, "Right")]);
+      const restarted = yield* world.start;
+      expect(yield* restarted.read({ threadId })).toEqual(two);
+      const undone = yield* restarted.step({ threadId, revision: two.revision, step: "undo" });
+      expect(undone.parts).toEqual(one.parts);
+      const [file] = yield* world.files;
+      yield* world.fs.writeFileString(file!, "{");
+      const damaged = yield* world.start;
+      expect(yield* reasonOf(damaged.read({ threadId }))).toBe("storage-failed");
+      expect(yield* reasonOf(edit(damaged, 0, [place(0)]))).toBe("storage-failed");
+      expect(yield* world.fs.readFileString(file!)).toBe("{");
+    }),
+);
+
+live("K6 K7 K8 every robot of every chat has its own", (service, world) =>
+  Effect.gen(function* () {
+    const mine = yield* edit(service, 0, [place(0)]);
+    expect(yield* reasonOf(service.read({ threadId: other }))).toBe("no-assembly");
+    const theirs = { threadId: other, revision: 0, edits: [place(0)] };
+    expect(yield* reasonOf(service.edit(theirs, "agent"))).toBe("no-assembly");
+    yield* world.open(ROBOT, other);
+    expect((yield* service.read({ threadId: other })).parts).toEqual([]);
+    yield* world.open(SECOND);
+    expect((yield* service.read({ threadId })).parts).toEqual([]);
+    // Read on the first robot, so it is none of this one's.
+    expect(yield* reasonOf(edit(service, mine.revision, [place(0)]))).toBe("places-changed");
+    yield* world.open(ROBOT);
+    expect(yield* service.read({ threadId })).toEqual(mine);
+    world.onshape.now = id("2");
+    yield* world.assemblies.sync({ threadId });
+    expect(yield* service.read({ threadId })).toEqual(mine);
+  }),
+);
+
+live("K9 has a limit for parts, and keeps only the last steps", (service, world) =>
+  Effect.gen(function* () {
+    const many = Array.from({ length: 1_001 }, () => place(0));
+    expect(yield* reasonOf(edit(service, 0, many))).toBe("not-placeable");
+    let { revision } = yield* service.read({ threadId });
+    for (let step = 0; step < 60; step += 1)
+      ({ revision } = yield* edit(service, revision, [place(0, `Part ${step}`)]));
+    let undone = 0;
+    for (let now = yield* service.read({ threadId }); now.canUndo; undone += 1)
+      now = yield* service.step({ threadId, revision: now.revision, step: "undo" });
+    expect(undone).toBe(50);
+    expect(yield* world.files).toHaveLength(1);
+  }),
+);
+
+live("K10 tells of a change once it is saved, and of another robot", (service, world) =>
+  Effect.gen(function* () {
+    const seen = yield* Queue.unbounded<ReadonlyArray<string> | null>();
+    yield* service.status({ threadId: other }).pipe(
+      Stream.tap((placing) =>
+        Effect.gen(function* () {
+          if (placing?.parts.length === 1)
+            // What a client hears of is what it finds after a restart.
+            expect((yield* (yield* world.start).read({ threadId: other })).parts).toEqual(
+              placing.parts,
+            );
+          yield* Queue.offer(seen, placing && namesIn(placing));
+        }),
+      ),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    expect(yield* Queue.take(seen)).toBeNull();
+    yield* world.open(ROBOT, other);
+    expect(yield* Queue.take(seen)).toEqual([]);
+    yield* service.edit({ threadId: other, revision: 0, edits: [place(0, "One")] }, "agent");
+    expect(yield* Queue.take(seen)).toEqual(["One"]);
+    yield* world.open(SECOND, other);
+    expect(yield* Queue.take(seen)).toEqual([]);
+    yield* world.open(ROBOT, other);
+    expect(yield* Queue.take(seen)).toEqual(["One"]);
+  }),
+);
