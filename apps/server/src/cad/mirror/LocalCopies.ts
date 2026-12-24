@@ -397,11 +397,11 @@ export const make = Effect.gen(function* () {
       return { ...copy, ...(yield* writeFiles(paths, copy)) };
 
     const { features } = file.success;
+    if (sameJson(features, copy.workingFeatures))
+      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
     const listProblem = workingListProblem(copy.baseFeatures, features);
     if (listProblem !== null)
       return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);
-    if (sameJson(features, copy.workingFeatures))
-      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
 
     // Rewriting the file with its new revision is what catches a second save made from the old one.
     const edited = {

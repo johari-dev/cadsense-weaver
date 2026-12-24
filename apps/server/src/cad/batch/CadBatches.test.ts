@@ -805,6 +805,31 @@ const applyAndMerge = Effect.fn("applyAndMerge")(function* (world: World) {
 
 // The plain path
 
+for (const [title, change] of [
+  [
+    "a parameter twice",
+    (features) =>
+      features.map((one) =>
+        one.featureId === "Boss"
+          ? decodeFeature({
+              ...one,
+              parameters: [...(one.parameters as Array<Schema.Json>), quantity("depth", "9 mm")],
+            })
+          : one,
+      ),
+  ],
+  ["the id of Onshape's own plane", addLast(extrude("Top", "Tooling", "Sketch", "1 mm"))],
+] as ReadonlyArray<readonly [string, Change]>) {
+  scenario(`R15 an old draft has ${title}, so the card and the send would differ`, (world) =>
+    Effect.gen(function* () {
+      const calls = world.onshape.calls.length;
+      world.change(all(setValue("Fillet", "radius", "4 mm"), change));
+      assert.strictEqual(yield* reasonOf(world.apply), "invalid-edit");
+      assert.strictEqual(world.onshape.calls.length, calls);
+    }),
+  );
+}
+
 scenario("M8 a part started here is refused before anything is saved or sent", (world) =>
   Effect.gen(function* () {
     world.startPart(plate);

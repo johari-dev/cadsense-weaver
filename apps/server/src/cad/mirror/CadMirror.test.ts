@@ -1868,6 +1868,29 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect("lets go of a feature with a built-in id that an older version accepted", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.editWorking((features) => [...features, added("Tooling")]);
+        yield* world.draft;
+        const stored = world.path.join(world.directory, "..", "local-copy.json");
+        for (const file of [stored, world.workingPath]) {
+          const text = yield* world.fs.readFileString(file);
+          const older = text.replace(/"featureId":(\s*)"Tooling"/, '"featureId":$1"Top"');
+          expect(older).not.toBe(text);
+          yield* world.fs.writeFileString(file, older);
+        }
+        const draft = yield* world.draft;
+        expect(draft.workingFeatures.at(-1)?.featureId).toBe("Top");
+        expect(draft.workingFilesProblem).toBeNull();
+        yield* world.update(draft.revision, { _tag: "delete-feature", featureId: id("Top") });
+        const fixed = yield* world.draft;
+        expect(fixed.workingFeatures).toHaveLength(base.length);
+        expect(fixed.workingFilesProblem).toBeNull();
+      }),
+    );
+
     it.effect("refuses a file that is not UTF-8, and keeps its bytes", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

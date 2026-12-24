@@ -188,12 +188,31 @@ export const contentIdOf = (base: Features, working: Features) =>
 /** Every Part Studio starts with these, and the feature list leaves them out. */
 export const BUILT_IN: ReadonlySet<string> = new Set(["Origin", "Top", "Front", "Right"]);
 
-/** The parameters a feature has more than once. Which of them counts, nobody could tell. */
+/** The parameters that share an id with another one of the feature. Which of them counts, nobody could tell. */
 const repeatedParameters = ({ parameters }: OnshapeFeature): ReadonlyArray<Json> => {
-  const ids = listIn(parameters).flatMap((one) =>
-    isJsonObject(one) && one.parameterId !== undefined ? [one.parameterId] : [],
-  );
-  return ids.filter((id, index) => ids.indexOf(id) !== index);
+  const idIn = (one: Json) => (isJsonObject(one) ? one.parameterId : undefined);
+  const ids = listIn(parameters).map(idIn);
+  return listIn(parameters).filter((one) => {
+    const id = idIn(one);
+    return id !== undefined && ids.indexOf(id) !== ids.lastIndexOf(id);
+  });
+};
+
+/**
+ * What in a draft would be sent as something else than it says, or null. Drafts and milestones from before
+ * this was looked for can still have it, so it counts again when a draft is sent.
+ */
+export const misleadingProblem = (base: Features, working: Features): string | null => {
+  const originals = new Map(base.map((feature) => [feature.featureId, feature]));
+  for (const feature of working) {
+    const original = originals.get(feature.featureId);
+    const repeated = repeatedParameters(feature);
+    if (repeated.length > 0 && !(original && sameJson(repeatedParameters(original), repeated)))
+      return `"${feature.name}" has the parameter ${String((repeated[0] as JsonObject).parameterId)} more than once. Keep only one.`;
+    if (original === undefined && BUILT_IN.has(feature.featureId))
+      return `"${feature.name}" has the id ${feature.featureId}, which Onshape uses itself. Give it an id of its own.`;
+  }
+  return null;
 };
 
 /** Why `working` cannot be a draft of `base`, or null when it can. */
@@ -209,19 +228,12 @@ export const workingListProblem = (base: Features, working: Features): string | 
   let last = -1;
   for (const feature of working) {
     const index = position.get(feature.featureId);
-    const original = index === undefined ? undefined : base[index];
-    const known = original === undefined ? [] : repeatedParameters(original);
-    const repeated = repeatedParameters(feature).find((id) => !known.includes(id));
-    if (repeated !== undefined)
-      return `"${feature.name}" has the parameter ${String(repeated)} more than once. Keep only one.`;
-    if (index === undefined && BUILT_IN.has(feature.featureId))
-      return `"${feature.name}" has the id ${feature.featureId}, which Onshape uses itself. Give it an id of its own.`;
     if (index === undefined) continue;
     if (index < last)
       return `"${feature.name}" moved. Features that came from Onshape must stay in their original order.`;
     last = index;
   }
-  return null;
+  return misleadingProblem(base, working);
 };
 
 /**
