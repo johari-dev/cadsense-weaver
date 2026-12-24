@@ -353,13 +353,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     draft = { ...draft, workingFeatures, workingFilesProblem };
     return Effect.void;
   });
-  // Everything about values is tried with a Variable Studio, and all the rest as it ships.
-  const options = {
-    get sendsVariables() {
-      return draft.variableStudios.length > 0;
-    },
-  };
-  const layerWorld = CadBatches.layerWith(options).pipe(
+  const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
@@ -893,16 +887,6 @@ scenario("M8 a part started here is refused before anything is saved or sent", (
     assert.strictEqual(yield* reasonOf(world.apply), "not-in-onshape");
     assert.isNull(yield* world.read);
     assert.strictEqual(world.saves(), 0);
-    assert.deepEqual(world.onshape.calls, []);
-  }),
-);
-
-scenario("A1 values of a Variable Studio are never left out of a send unsaid", (world) =>
-  Effect.gen(function* () {
-    world.change(setValue("Fillet", "radius", "4 mm"));
-    world.changeVariable();
-    assert.strictEqual(yield* reasonOf(world.apply), "invalid-edit");
-    assert.isNull(yield* world.read);
     assert.deepEqual(world.onshape.calls, []);
   }),
 );
@@ -4473,8 +4457,8 @@ const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
 const CALLS = 19;
 const plans = [
   { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
-  { what: "values and features, ", calls: 26, prepare: withSizes, edits: true, value: true },
-  { what: "only a value, ", calls: 20, prepare: withSizes, edits: false, value: true },
+  { what: "values and features, ", calls: 27, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 21, prepare: withSizes, edits: false, value: true },
 ] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],
@@ -7353,12 +7337,12 @@ for (const [status, body] of [
   );
 
 scenario(
-  "V1 only the tables with new values are read and written",
+  "V1 only the tables with new values are written",
   (world) =>
     Effect.gen(function* () {
       world.changeVariable("width", "50 mm", "c".repeat(24));
       yield* applyAndMerge(world);
-      const touched = world.onshape.calls.filter((call) => isTableRead(call) || isTableWrite(call));
+      const touched = world.onshape.calls.filter(isTableWrite);
       assert.isNotEmpty(touched);
       assert.isTrue(touched.every(({ path }) => path.includes("c".repeat(24))));
       assert.deepEqual(world.onshape.main().tables[SIZES], sizes);
@@ -7368,6 +7352,250 @@ scenario(
     withSizes(onshape);
     onshape.editTable(onshape.main().id, "c".repeat(24), () => sizes);
   },
+);
+
+// Other Part Studios that a new value changes. The failures (O1 to O9) are in the lane's list for them.
+
+const [SIDE, COVER, OUTER] = ["1", "2", "3"].map((digit) => digit.repeat(24)) as [
+  string,
+  string,
+  string,
+];
+const isRead = (tab: string) => (call: OnshapeCall) => call.path.includes(`/e/${tab}/`);
+const widthIn = (tables: Record<string, ReadonlyArray<FakeRow>>) =>
+  tables[SIZES]?.find(({ name }) => name === "width")?.expression;
+
+tableScenario(
+  "O1 O2 every user is named, directly or through another table, and no other tab is",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // Listed before the one it holds, so one look at each is not enough.
+      const outermost = "8".repeat(24);
+      for (const table of [outermost, OUTER])
+        onshape.editTable(onshape.main().id, table, () => sizes.slice(0, 1));
+      onshape.putInside(outermost, OUTER);
+      onshape.putInside(OUTER, SIZES);
+      onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+      onshape.addStudio({ tab: COVER, name: "Cover", uses: [outermost] });
+      onshape.addStudio({ tab: "4".repeat(24), name: "Bolt", uses: [] });
+      const reference = { referenceVersionId: "9".repeat(24) };
+      onshape.addStudio({ tab: "6".repeat(24), name: "Fixed", uses: [SIZES], reference });
+      onshape.addAssembly({ name: "Robot", copies: [] });
+      world.changeVariable();
+      yield* world.apply;
+      const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Robot"] };
+      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      assert.deepEqual((yield* world.settled).state, ready);
+      yield* world.restart;
+      assert.deepEqual((yield* world.read)!.state, ready);
+      // Main moves, and by then one more uses it.
+      onshape.addStudio({ tab: "7".repeat(24), name: "New", uses: [SIZES] });
+      onshape.editElsewhere(onshape.main().id);
+      yield* world.merge;
+      const { state } = yield* world.settled;
+      const partStudios = [...alsoChanges.partStudios, "New"];
+      assert.deepEqual(state, { ...ready, alsoChanges: { ...alsoChanges, partStudios } });
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+tableScenario(
+  "O3 a feature that breaks elsewhere stops the merge and is named with its reason",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.addStudio({
+        tab: SIDE,
+        name: "Side plate",
+        uses: [SIZES],
+        status: (tables) => (widthIn(tables) === "50 mm" ? "ERROR" : "OK"),
+      });
+      world.changeVariable();
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.strictEqual(state._tag, "failed");
+      if (state._tag !== "failed" || state.failure._tag !== "other-part-studio")
+        return assert.fail(describeState(state));
+      assert.strictEqual(state.failure.name, "Side plate");
+      assert.deepInclude(state.failure.problems[0], {
+        name: "Side plate extrude",
+        reason: "Extrude too thin",
+      });
+      assert.isNull(world.shape());
+      yield* world.discard;
+      assert.deepEqual(world.onshape.branches(), []);
+      assert.deepEqual(
+        sizesIn(world),
+        sizes.map(({ name, expression }) => `${name} ${expression}`),
+      );
+    }),
+);
+
+tableScenario("O3 what was broken there before does not stop the merge", (world) =>
+  Effect.gen(function* () {
+    world.onshape.addStudio({
+      tab: SIDE,
+      name: "Side plate",
+      uses: [SIZES],
+      status: () => "ERROR",
+    });
+    world.changeVariable();
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+const isListOf = (tab: string) => (call: OnshapeCall) => isListRead(call) && isRead(tab)(call);
+const breaksSide = {
+  tab: SIDE,
+  name: "Side plate",
+  uses: [SIZES],
+  status: (tables: Parameters<typeof widthIn>[0]) =>
+    widthIn(tables) === "50 mm" ? ("ERROR" as const) : ("OK" as const),
+};
+
+tableScenario("O3 a feature that main says nothing about is not taken for a broken one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    const isMain = (call: OnshapeCall) => call.path.includes(onshape.main().id);
+    onshape.interfere({
+      on: (call) => isListOf(SIDE)(call) && isMain(call),
+      answer: {
+        status: 200,
+        body: {
+          features: [{ featureId: "Theirs", featureType: "extrude", name: "Side plate extrude" }],
+          featureStates: {},
+          rollbackIndex: 1,
+          isComplete: true,
+          sourceMicroversion: onshape.main().microversion,
+        },
+      },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
+  }),
+);
+
+for (const hasMoved of [true, false])
+  tableScenario(
+    hasMoved
+      ? "O3 one that somebody deleted from main meanwhile cannot break there"
+      : "O3 a main that says it lacks one, and has not changed, excuses nothing",
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.addStudio(breaksSide);
+        onshape.interfere({
+          on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.main().id),
+          before: Effect.sync(() => hasMoved && onshape.editElsewhere(onshape.main().id)),
+          answer: { status: 404, body: { message: "Not found." } },
+        });
+        world.changeVariable();
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (hasMoved) return assert.strictEqual(state._tag, "ready-to-merge");
+        const failure = { _tag: "other-part-studio", name: "Side plate", problems: [] } as const;
+        assert.deepEqual(state, { _tag: "failed", failure });
+      }),
+  );
+
+tableScenario("O4 a table whose contents nobody can tell apart stops the send", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editTable(onshape.main().id, OUTER, () => sizes.slice(0, 1));
+    onshape.putInside(OUTER, SIZES);
+    onshape.addStudio({ ...breaksSide, uses: [OUTER] });
+    const table = { variableStudioReference: null, variables: [] };
+    onshape.interfere({
+      on: (call) => isTableRead(call) && isRead(OUTER)(call),
+      answer: { status: 200, body: [table, table] },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const failure = { _tag: "other-part-studio", name: "Table 3", problems: [] } as const;
+    assert.deepEqual((yield* world.settled).state, { _tag: "failed", failure });
+  }),
+);
+
+tableScenario("O3 one whose rollback bar hides features is named as not checked", (world) =>
+  Effect.gen(function* () {
+    const status = () => "UNKNOWN" as const;
+    world.onshape.addStudio({
+      tab: SIDE,
+      name: "Side plate",
+      uses: [SIZES],
+      status,
+      isRolledBack: true,
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const alsoChanges = { partStudios: ["Side plate"], notChecked: ["Side plate"] };
+    const { state } = yield* world.settled;
+    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], alsoChanges });
+  }),
+);
+
+for (const [title, on] of [
+  ["what it uses", (call: OnshapeCall) => isTableRead(call) && isRead(SIDE)(call)],
+  ["its features", (call: OnshapeCall) => isListRead(call) && isRead(SIDE)(call)],
+] as const)
+  tableScenario(
+    `O4 a Part Studio that refuses to show ${title} stops the send, which can go on`,
+    (world) =>
+      Effect.gen(function* () {
+        world.onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+        world.onshape.interfere({ on, answer: { status: 403, body: { message: "no" } } });
+        world.changeVariable();
+        yield* world.apply;
+        const failure = { _tag: "other-part-studio", name: "Side plate", problems: [] } as const;
+        assert.deepEqual((yield* world.settled).state, { _tag: "failed", failure });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.strictEqual(state._tag, "ready-to-merge");
+        assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      }),
+  );
+
+tableScenario(
+  "O5 when the reads run out, the next try does not look again at what it has seen",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.addStudio({ ...breaksSide, status: () => "OK", isRolledBack: true });
+      world.onshape.addStudio({ tab: COVER, name: "Cover", uses: [SIZES] });
+      world.onshape.interfere({ on: isListOf(COVER), fail: limited });
+      world.changeVariable();
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.deepInclude(state, { _tag: "failed" });
+      if (state._tag === "failed")
+        assert.deepInclude(state.failure, { _tag: "onshape", during: "checking" });
+      yield* world.restart;
+      yield* world.apply;
+      const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Side plate"] };
+      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      assert.deepEqual((yield* world.settled).state, ready);
+      assert.lengthOf(world.onshape.calls.filter(isListOf(SIDE)), 1);
+      assert.lengthOf(world.onshape.calls.filter(isListOf(COVER)), 2);
+    }),
+);
+
+tableScenario("O7 O8 nobody else is looked at when no value has to be written", (world) =>
+  Effect.gen(function* () {
+    world.onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.changeVariable();
+    world.onshape.editTable(world.onshape.main().id, SIZES, ([width, ...rest]) => [
+      { ...width!, expression: "50 mm" },
+      ...rest,
+    ]);
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.isFalse(world.onshape.calls.some(isRead(SIDE)));
+  }),
 );
 
 // Parts that an assembly loses. The failures (L1 to L10) are in the lane's list for this warning.

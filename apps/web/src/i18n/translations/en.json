@@ -2549,6 +2549,8 @@
   "c3fd6c7544ce614e": [["name"], " does not work in Onshape, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " problems, ", ["more"]],
   "f61eb3c3e9e442a9": "The Part Studio is no longer empty",
+  "e94e9d42c51707e0": ["Weaver could not check ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " would break in Onshape"],
   "3b875e4979a798c4": "The changes were not applied",
   "e611e51dc36f7a0d": "The changes could not be checked",
   "e02a11db9a4f23d0": "This merge did not go through",
@@ -2628,6 +2630,13 @@
   ],
   "aeab7d9dfc90cf04": "Onshape may also have newer edits that the draft does not have yet.",
   "54aa046892677e0e": "Try again",
+  "c3f2828f6799851e": [
+    "The draft's new values in a Variable Studio break these features of another Part Studio, ",
+    ["name"],
+    ": ",
+    ["names"],
+    ". Find values that work for both."
+  ],
   "28c1a7d3e60f91d2": "Use another link",
   "2c0ba99068606e4d": [
     "The draft conflicts with newer edits in Onshape on these features: ",
@@ -2636,6 +2645,8 @@
   ],
   "e1609479ef833e4e": "Conflicts",
   "8da2cb2319c96a81": "Discard",
+  "8596753f9284469c": ["Also changes ", ["names"], "."],
+  "b602abfc34b8c215": ["Not checked: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " loses a part."],
   "e992fe44772d3680": "These changes leave copies in assemblies without a part.",
   "10b3aab1494055a6": "a part without a name",
@@ -4174,6 +4185,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "It may use the values you changed, and Onshape did not show it to Weaver.",
+  "165dab9b44491be9": "It uses the values you changed.",
   "726c6f21572a3e44": "It has features by now, and Weaver only adds a new part to an empty Part Studio. Your part is safe here.",
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
   "b17654c8ef0d2da0": "They cannot be merged from here.",
@@ -4186,6 +4199,7 @@
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
+  "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",

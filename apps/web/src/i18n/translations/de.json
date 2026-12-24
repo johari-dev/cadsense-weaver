@@ -2576,6 +2576,8 @@
   "c3fd6c7544ce614e": [["name"], " funktioniert in Onshape nicht, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " Probleme, ", ["more"]],
   "f61eb3c3e9e442a9": "Das Part Studio ist nicht mehr leer",
+  "e94e9d42c51707e0": ["Weaver konnte ", ["name"], " nicht prüfen"],
+  "c83fb0deeb0f277a": [["name"], " würde in Onshape nicht mehr funktionieren"],
   "3b875e4979a798c4": "Die Änderungen wurden nicht angewendet",
   "e611e51dc36f7a0d": "Die Änderungen konnten nicht geprüft werden",
   "e02a11db9a4f23d0": "Diese Zusammenführung ist nicht durchgegangen",
@@ -2655,6 +2657,13 @@
   ],
   "aeab7d9dfc90cf04": "Onshape enthält möglicherweise auch neuere Änderungen, die der Entwurf noch nicht hat.",
   "54aa046892677e0e": "Erneut versuchen",
+  "c3f2828f6799851e": [
+    "Die neuen Werte des Entwurfs in einem Variable Studio machen diese Features eines anderen Part Studios kaputt, ",
+    ["name"],
+    ": ",
+    ["names"],
+    ". Finde Werte, die für beide passen."
+  ],
   "28c1a7d3e60f91d2": "Anderen Link verwenden",
   "2c0ba99068606e4d": [
     "Der Entwurf steht bei diesen Features im Konflikt mit neueren Änderungen in Onshape: ",
@@ -2663,6 +2672,8 @@
   ],
   "e1609479ef833e4e": "Konflikte",
   "8da2cb2319c96a81": "Verwerfen",
+  "8596753f9284469c": ["Ändert auch ", ["names"], "."],
+  "b602abfc34b8c215": ["Nicht geprüft: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " verliert ein Teil."],
   "e992fe44772d3680": "Durch diese Änderungen bleiben Kopien in Baugruppen ohne Teil stehen.",
   "10b3aab1494055a6": "ein Teil ohne Namen",
@@ -4245,6 +4256,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Es verwendet vielleicht die Werte, die du geändert hast, und Onshape hat es Weaver nicht gezeigt.",
+  "165dab9b44491be9": "Es verwendet die Werte, die du geändert hast.",
   "726c6f21572a3e44": "Es enthält inzwischen Features, und Weaver fügt ein neues Teil nur in ein leeres Part Studio ein. Dein Teil ist hier sicher.",
   "6be0ba08a9c11595": "Alle Änderungen sind auf dem temporären Branch, und ein neuer Versuch macht dort weiter.",
   "b17654c8ef0d2da0": "Sie können von hier aus nicht zusammengeführt werden.",
@@ -4257,6 +4270,7 @@
   "3fb9aa59d0f30584": "Deine Änderungen haben in diesem Part Studio keine neuen Fehler verursacht.",
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
+  "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",

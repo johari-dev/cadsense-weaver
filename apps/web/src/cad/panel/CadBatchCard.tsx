@@ -3,6 +3,7 @@ import type {
   CadBatch,
   CadBatchFailure,
   CadConflict,
+  CadOtherTabs,
   CadDraft,
   CadFeatureProblem,
 } from "@t3tools/contracts";
@@ -119,6 +120,10 @@ function useFailureTitle() {
       }
       case "target-not-empty":
         return gt`The Part Studio is no longer empty`;
+      case "other-part-studio":
+        return failure.problems.length === 0
+          ? gt`Weaver could not check ${{ name: failure.name }}`
+          : gt`${{ name: failure.name }} would break in Onshape`;
       case "rejected":
         return rejectedTitle(failure.step);
       case "onshape":
@@ -590,6 +595,7 @@ function ReadyToMerge(
   props: BatchCardProps & {
     readonly problems: ReadonlyArray<CadFeatureProblem>;
     readonly assemblies: CadAssemblyCheck | undefined;
+    readonly alsoChanges: CadOtherTabs | undefined;
   },
 ) {
   const { batch, draft, problems } = props;
@@ -628,6 +634,7 @@ function ReadyToMerge(
         </p>
       )}
       {warning}
+      {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
       <ProblemList problems={problems} />
       {hasNewerChanges(batch, draft) ? (
@@ -639,6 +646,28 @@ function ReadyToMerge(
       )}
       {props.notices}
     </Card>
+  );
+}
+
+/** A shared table can reach every tab of the document. */
+const MOST_NAMES = 4;
+
+/** The other Part Studios that change with the merge, because they use the same Variable Studio. */
+function AlsoChanges({ partStudios, notChecked }: CadOtherTabs) {
+  const gt = useGT();
+  const listed = (names: ReadonlyArray<string>) => {
+    const shown = names.slice(0, MOST_NAMES).join(", ");
+    const more = names.length - MOST_NAMES;
+    return more <= 0 ? shown : gt`${{ names: shown }} and ${{ count: more }} more`;
+  };
+  return (
+    <p>
+      <span className="font-medium text-foreground">
+        {gt`Also changes ${{ names: listed(partStudios) }}.`}
+      </span>{" "}
+      <T>That caused no new errors there, but Weaver does not show it.</T>
+      {notChecked.length === 0 ? null : <> {gt`Not checked: ${{ names: listed(notChecked) }}.`}</>}
+    </p>
   );
 }
 
@@ -947,6 +976,40 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           {props.notices}
         </Card>
       );
+    case "other-part-studio": {
+      const { name, problems } = failure;
+      const isUnread = problems.length === 0;
+      return (
+        <Card
+          tone="error"
+          batch={batch}
+          buttons={
+            <>
+              {isUnread ? (
+                <ResumeButton {...props} label={gt`Try again`} />
+              ) : (
+                <AskAgent
+                  isOfOtherPart={props.isOfOtherPart}
+                  text={gt`The draft's new values in a Variable Studio break these features of another Part Studio, ${{ name }}: ${{ names: problems.map(problemName).join(", ") }}. Find values that work for both.`}
+                />
+              )}
+              {back}
+            </>
+          }
+        >
+          <p>
+            {isUnread ? (
+              <T>It may use the values you changed, and Onshape did not show it to Weaver.</T>
+            ) : (
+              <T>It uses the values you changed.</T>
+            )}{" "}
+            <MainUntouched />
+          </p>
+          <ProblemList problems={problems} />
+          {props.notices}
+        </Card>
+      );
+    }
     case "target-not-empty":
       return (
         <Card
@@ -1136,7 +1199,14 @@ export function CadBatchCard(props: BatchCardProps) {
         </Card>
       );
     case "ready-to-merge":
-      return <ReadyToMerge {...props} problems={state.problems} assemblies={state.assemblies} />;
+      return (
+        <ReadyToMerge
+          {...props}
+          problems={state.problems}
+          assemblies={state.assemblies}
+          alsoChanges={state.alsoChanges}
+        />
+      );
     case "merging":
       return (
         <Card batch={batch}>

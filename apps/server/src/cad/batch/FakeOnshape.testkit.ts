@@ -41,15 +41,18 @@ export interface FakeRow {
   readonly expression: string;
   readonly description: string;
 }
-type Tables = Readonly<Record<string, ReadonlyArray<FakeRow>>>;
-
-/** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
-export interface FakeAssembly {
+/** Another Part Studio of the document, with one feature. */
+export interface FakeStudio {
+  readonly tab: string;
   readonly name: string;
-  readonly copies: ReadonlyArray<{ readonly name: string; readonly madeBy: OnshapeFeatureId }>;
-  /** As Onshape lists them, without `partId`: main has one, and branches have lost it. */
-  readonly others?: ReadonlyArray<Readonly<Record<string, Schema.Json>>>;
+  /** Tabs of Variable Studios. */
+  readonly uses: ReadonlyArray<string>;
+  readonly status?: (tables: Tables) => OnshapeFeatureStatus;
+  readonly isRolledBack?: boolean;
+  /** How it names what it uses, when that is not simply a tab of this document. */
+  readonly reference?: Readonly<Record<string, Schema.Json>>;
 }
+type Tables = Readonly<Record<string, ReadonlyArray<FakeRow>>>;
 
 /** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
 export interface FakeAssembly {
@@ -179,6 +182,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
   const assemblies: Array<FakeAssembly> = [];
+  const studios: Array<FakeStudio> = [];
+  /** Which Variable Studios have others inside, by tab. */
+  const inside = new Map<string, ReadonlyArray<string>>();
   /** Geometry that nothing is left of, and whether main has lost it too. */
   const goneGeometry = new Map<string, { readonly inMain: boolean }>();
   const storage = new Map<
@@ -422,6 +428,12 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     if (isTabsRead(call))
       return ok([
         { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
+        ...studios.map(({ tab, name }) => ({ id: tab, name, elementType: "PARTSTUDIO" })),
+        ...Object.keys(workspaces.get(mainId)!.tables).map((id) => ({
+          id,
+          name: `Table ${id[0]}`,
+          elementType: "VARIABLESTUDIO",
+        })),
         ...assemblyTabs(),
       ]);
     const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/5*(\d)$/.exec(call.path);
@@ -482,12 +494,45 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     const { studio } = workspace;
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
+    const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
+    const tablesIn = (tabs: ReadonlyArray<string>, more = {}) =>
+      tabs.map((id) => ({
+        variableStudioReference: { referenceElementId: id, referenceVersionId: "", ...more },
+        variables: [],
+      }));
+    const own = { variableStudioReference: null, variables: [] };
+    if (other !== undefined && isTableRead(call))
+      return ok([...tablesIn(other.uses, other.reference), own]);
+    if (other !== undefined && isAskWhy(call))
+      return ok({
+        result: {
+          value: [
+            {
+              key: { value: "Theirs" },
+              value: {
+                value: [{ key: { value: "statusEnum" }, value: { value: "EXTRUDE_TOO_THIN" } }],
+              },
+            },
+          ],
+        },
+      });
+    if (other !== undefined)
+      return ok({
+        features: [{ featureId: "Theirs", featureType: "extrude", name: `${other.name} extrude` }],
+        featureStates: { Theirs: { featureStatus: other.status?.(workspace.tables) ?? "OK" } },
+        rollbackIndex: other.isRolledBack ? 0 : 1,
+        isComplete: true,
+        sourceMicroversion: workspace.microversion,
+      });
     if (tab !== undefined) {
       const rows = workspace.tables[tab];
       if (rows === undefined) return refuse(404, "Not found.");
       if (isTableRead(call)) {
         const variables = rows.map((row) => ({ ...row, value: `${row.expression}, worked out` }));
-        return ok([{ variableStudioReference: null, variables }]);
+        return ok([
+          ...tablesIn(inside.get(tab) ?? []),
+          { variableStudioReference: null, variables },
+        ]);
       }
       const next = decodeRows(body);
       // Seen on real Onshape: a formula may only use what the table has already, whatever comes along.
@@ -705,6 +750,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     edit,
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
+    addStudio: (studio: FakeStudio) => void studios.push(studio),
+    putInside: (outer: string, inner: string) => void inside.set(outer, [inner]),
     /** Someone else working in a Variable Studio, or making one. Null deletes it. */
     editTable: (
       workspaceId: OnshapeWorkspaceId,

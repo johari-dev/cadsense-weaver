@@ -8,6 +8,7 @@ import {
   type CadDiscardInput,
   CadManifest,
   type CadMergeInput,
+  CadOtherTabs,
   type CadPartStudioRef,
   type CadSetTargetInput,
   type CadUpdateDraftResult,
@@ -20,6 +21,7 @@ import {
   CadRequestError,
   type CadThreadInput,
   type OnshapeError,
+  OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -57,6 +59,7 @@ import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
@@ -152,6 +155,14 @@ const SavedBatch = Schema.Struct({
       /** As they were on the branch before it was written to, which is as main had them. */
       start: Schema.NullOr(Schema.Array(CadVariableStudio)),
       isSent: Schema.Boolean,
+      /** The other Part Studios that were looked at on this branch. Each look costs one of few reads. */
+      checked: Schema.Array(
+        Schema.Struct({
+          tab: OnshapeElementId,
+          /** Its rollback bar is not at the end, so nobody knows about the features below. */
+          isRolledBack: Schema.Boolean,
+        }),
+      ),
     }),
   ),
   /** The manifest's, when the user clicked Apply. */
@@ -187,6 +198,7 @@ const SavedBatch = Schema.Struct({
       features: Features,
       problems: Schema.Array(CadFeatureProblem),
       assemblies: Schema.optionalKey(CadAssemblyCheck),
+      alsoChanges: Schema.optionalKey(CadOtherTabs),
     }),
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
@@ -352,7 +364,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
         ? retiredBranches
         : [...retiredBranches, { workspaceId, microversionId }],
     start: null,
-    ...(tables && { tables: { ...tables, start: null, isSent: false } }),
+    ...(tables && { tables: { ...tables, start: null, isSent: false, checked: [] } }),
     movedRollbackBar: false,
     landedSteps: 0,
     answers: {},
@@ -539,6 +551,7 @@ const isCutOff = (state: CadBatchState) =>
   (state._tag === "interrupted" && state.during === "applying") ||
   (state._tag === "failed" &&
     (state.failure._tag === "onshape" ||
+      (state.failure._tag === "other-part-studio" && state.failure.problems.length === 0) ||
       (state.failure._tag === "stopped" && MAY_BE_OVER.has(state.failure.reason))));
 
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
@@ -733,15 +746,7 @@ const didLand = (
   return hasValues === "unclear" ? hasValues : isShownIn(saved, main);
 };
 
-export interface CadBatchesOptions {
-  /**
-   * Whether a draft with new values for a Variable Studio may be sent. Off until the check covers the
-   * other Part Studios that use it, because a merge changes those as well.
-   */
-  readonly sendsVariables: boolean;
-}
-
-const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions) {
+const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
   const models = yield* CadModels.CadModels;
@@ -1297,6 +1302,101 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
     return lostIn(job.saved, main.features, now);
   });
 
+  /**
+   * Looks at every other Part Studio that the new values change. Null when they change none, because main
+   * had them already, or there are none. Whatever cannot be looked at stops the send.
+   */
+  const checkOthers = Effect.fn("CadBatches.checkOthers")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    microversionId: OnshapeMicroversionId,
+  ) {
+    const { accountId, batch } = job.saved;
+    const changed = changedTables(job.saved).map(({ before }) => before.elementId);
+    if (changed.length === 0) return null;
+    const { source } = batch.plan;
+    const { tabs, uses } = yield* readUses({
+      bridge,
+      source,
+      accountId,
+      workspaceId: branchId,
+      microversionId,
+      tables: changed,
+    });
+    const { users, unread } = usersOf(uses, changed);
+    const failed = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
+      new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
+    if (unread !== null) return yield* failed(unread.name, []);
+    if (users.length === 0) return null;
+
+    const seen = () => job.saved.tables?.checked ?? [];
+    for (const { id, name } of users) {
+      if (seen().some(({ tab }) => tab === id)) continue;
+      const onshape = BatchOnshape.make({
+        bridge,
+        source: { ...source, elementId: id },
+        accountId,
+      });
+      const read = (workspaceId: OnshapeWorkspaceId) =>
+        onshape
+          .features(workspaceId)
+          .pipe(Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))));
+      const now = yield* read(branchId);
+      // Features below the bar have no state. They are not built in main either.
+      const broken = now.features.filter(({ featureId }) => {
+        const status = now.statuses[featureId] ?? "UNKNOWN";
+        return status === "ERROR" || (now.isRolledToEnd && status === "UNKNOWN");
+      });
+      if (broken.length > 0) {
+        // Gone from main by now, it cannot break there, and the merge starts over because main has moved.
+        const main = yield* onshape.features(job.mainId).pipe(
+          Effect.catchIf(
+            BatchOnshape.isRejected,
+            Effect.fnUntraced(function* (error) {
+              const isGone =
+                error.status === 404 &&
+                (yield* job.onshape.microversion(job.mainId).pipe(rejected("check"))) !==
+                  batch.checkedAgainst;
+              return isGone ? null : yield* failed(name, []);
+            }),
+          ),
+        );
+        // Without a state on either side, nothing says that it got worse.
+        const news = broken.filter(({ featureId }) => {
+          if (main === null) return false;
+          const before = main.statuses[featureId] ?? "UNKNOWN";
+          return before !== "ERROR" && before !== (now.statuses[featureId] ?? "UNKNOWN");
+        });
+        if (news.length > 0) {
+          const reasons = yield* Effect.option(onshape.failureReasons(branchId, idsOf(news)));
+          const problems = news.map(({ featureId, name, featureType }): CadFeatureProblem => ({
+            featureId,
+            name,
+            featureType,
+            status: "ERROR",
+            reason: null,
+            parameterId: null,
+            operationIndex: null,
+            brokenBefore: false,
+            ...Option.getOrUndefined(reasons)?.get(featureId),
+          }));
+          return yield* failed(name, problems);
+        }
+      }
+      const { tables } = job.saved;
+      const checked = [...seen(), { tab: id, isRolledBack: !now.isRolledToEnd }];
+      if (tables) yield* job.set({ ...job.saved, tables: { ...tables, checked } });
+    }
+    const hiding = users.flatMap(({ id, name }) =>
+      seen().some(({ tab, isRolledBack }) => tab === id && isRolledBack) ? name : [],
+    );
+    const assemblies = tabs.flatMap(({ elementType, name }) =>
+      elementType === "ASSEMBLY" ? name : [],
+    );
+    const notChecked = [...hiding, ...assemblies];
+    return { partStudios: users.map(({ name }) => name), notChecked };
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -1334,6 +1434,7 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       return { ...doubt, reason: `${doubt.reason} ${also}` };
     });
     const warnings = [...doubts, ...others.values()];
+    const alsoChanges = yield* checkOthers(job, branchId, microversionId);
     yield* saveShape(job, branchId, microversionId);
     const { accountId, batch } = job.saved;
     // After the shape, because a refusal can stop every later read, and the shape matters more.
@@ -1346,7 +1447,11 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       checkedAgainst: batch.checkedAgainst,
     });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
-    const found = { problems: warnings, ...(hasNews && { assemblies }) };
+    const found = {
+      problems: warnings,
+      ...(hasNews && { assemblies }),
+      ...(alsoChanges && { alsoChanges }),
+    };
     yield* job.set({
       ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
       checked: { microversionId, features: now.features, ...found },
@@ -1771,11 +1876,12 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      const { problems = [], assemblies } = checked ?? {};
+      const { problems = [], assemblies, alsoChanges } = checked ?? {};
       yield* job.setState({
         _tag: "ready-to-merge",
         problems,
         ...(assemblies === undefined ? {} : { assemblies }),
+        ...(alsoChanges === undefined ? {} : { alsoChanges }),
       });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -2027,9 +2133,6 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
         return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
-      // Leaving them out would go unnoticed.
-      if (draft.variableChanges.length > 0 && !options.sendsVariables)
-        return yield* requestError("invalid-edit");
       const { source } = manifest;
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};
@@ -2102,7 +2205,7 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
         workingFeatures: now.workingFeatures,
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
         start: null,
-        ...(base.length > 0 && { tables: { base, start: null, isSent: false } }),
+        ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
         ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
         statuses: now.manifest.featureStatuses,
         movedRollbackBar: false,
@@ -2371,5 +2474,4 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
   });
 });
 
-export const layerWith = (options: CadBatchesOptions) => Layer.effect(CadBatches, make(options));
-export const layer = layerWith({ sendsVariables: false });
+export const layer = Layer.effect(CadBatches, make);
