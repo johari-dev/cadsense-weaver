@@ -176,9 +176,26 @@ export const CadMismatch = Schema.Struct({
 });
 export type CadMismatch = typeof CadMismatch.Type;
 
+/** What else a merge changes, because it uses a Variable Studio with new values. Names of tabs. */
+export const CadOtherTabs = Schema.Struct({
+  /** Each was rebuilt on the branch, and nothing in it broke. */
+  partStudios: Schema.Array(Schema.String),
+  /** The document's assemblies, and Part Studios whose rollback bar hides some features. */
+  notChecked: Schema.Array(Schema.String),
+});
+export type CadOtherTabs = typeof CadOtherTabs.Type;
+
 export const CadBatchFailure = Schema.Union([
   /** Some changes failed or were refused. Such a branch is never offered for merge. */
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
+  /**
+   * New values in a Variable Studio broke features of another Part Studio that uses it. Without any
+   * `problems` it could not be looked at, and applying the same draft again tries once more.
+   */
+  Schema.TaggedStruct("other-part-studio", {
+    name: Schema.String,
+    problems: Schema.Array(CadFeatureProblem),
+  }),
   /** Onshape answered, and refused. */
   Schema.TaggedStruct("rejected", {
     step: Schema.Literals(["create-branch", "variables", "operation", "check", "merge", "discard"]),
@@ -279,6 +296,8 @@ export const CadBatchState = Schema.Union([
     problems: Schema.Array(CadFeatureProblem),
     /** Absent when there is nothing to say, and in a batch of an older version. */
     assemblies: Schema.optionalKey(CadAssemblyCheck),
+    /** Absent when the send changes nothing outside this Part Studio. */
+    alsoChanges: Schema.optionalKey(CadOtherTabs),
   }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),
