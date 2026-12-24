@@ -1147,14 +1147,16 @@ it.layer(layerTest)("CadModels", (it) => {
         yield* held.reached();
         const queue = <A, E>(work: Effect.Effect<A, E>) =>
           work.pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-        const waiting = [
-          yield* queue(shapes.dropAssembly({ threadId })),
-          yield* queue(shapes.saveAssembly({ threadId, pieces, shapes: [rail, motor] })),
-          yield* queue(shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] })),
-        ];
+        const drop = yield* queue(shapes.dropAssembly({ threadId }));
+        const older = yield* queue(
+          shapes.saveAssembly({ threadId, pieces, shapes: [rail, motor] }),
+        );
+        const newer = yield* queue(shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] }));
         yield* held.release();
         yield* Fiber.join(other);
-        const [, , last] = yield* Effect.forEach(waiting, Fiber.join);
+        yield* Fiber.join(drop);
+        yield* Fiber.join(older);
+        const last = yield* Fiber.join(newer);
         const { modelId } = yield* shapes.readAssembly({ threadId });
         expect(last).toEqual(Exit.succeed({ modelId, missing: [] }));
         yield* age;
