@@ -610,11 +610,18 @@ const startWorld = Effect.fn("startWorld")(function* (
       }
       click("Merge");
       clicks.merge += 1;
+      ahead += 60_000;
       return yield* batches().merge({
         threadId,
         batchId,
         checkedBranch: checkedBranch ?? onshape.main().microversion,
       });
+    }),
+    mergeAtOnce: Effect.gen(function* () {
+      const { batchId, checkedBranch } = (yield* read)!;
+      click("Merge");
+      clicks.merge += 1;
+      return yield* batches().merge({ threadId, batchId, checkedBranch: checkedBranch! });
     }),
     /** Clicks made on an old view of the batch. */
     mergeSeen: ({ batchId, checkedBranch }: CadBatch) =>
@@ -4389,6 +4396,106 @@ scenario("L10 a merge the draft does not know is undone, applied again, and rest
     assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   }),
 );
+
+const rib = addLast(extrude("new-rib", "Rib", "Sketch", "2 mm"));
+const namesInMain = ({ onshape }: World) => onshape.main().studio.features.map(({ name }) => name);
+/** The pocket is merged and synced. Then someone deletes it, and the user syncs. Returns main as merged. */
+const deletePocketInMain = ({ onshape, sync }: World) => {
+  const merged = onshape.main().studio.features;
+  onshape.edit(onshape.mainId, "deletes the pocket", (features) =>
+    features.filter(({ name }) => name !== "Pocket"),
+  );
+  sync();
+  return merged;
+};
+
+scenario("L10 a synced merge is undone, sent again after another batch, and restored", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(pocket);
+    yield* applyAndMerge(world);
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* applyAndMerge(world);
+    const merged = deletePocketInMain(world);
+    world.change(pocket);
+    onshape.edit(onshape.mainId, "restores the merged version", () => merged);
+    assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  }),
+);
+
+for (const [title, change] of [
+  ["only edits", setValue("Fillet", "radius", "4 mm")],
+  ["another new feature", rib],
+] as const) {
+  for (const when of ["before Apply", "before Merge"] as const) {
+    scenario(
+      `U1 L10 someone undoes the deletion of a merged feature ${when}, of ${title}`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          world.change(pocket);
+          yield* applyAndMerge(world);
+          const merged = deletePocketInMain(world);
+          const undo = () => onshape.edit(onshape.mainId, "undoes the deletion", () => merged);
+          world.change(change);
+          if (when === "before Apply") undo();
+          yield* world.apply;
+          assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          if (when === "before Merge") {
+            undo();
+            yield* world.merge;
+            assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          }
+          yield* world.merge;
+          assert.strictEqual((yield* world.landed).state._tag, "merged");
+          const names = namesInMain(world);
+          assert.strictEqual(names.filter((name) => name === "Pocket").length, 1);
+          assert.strictEqual(names.includes("Rib"), change === rib);
+        }),
+    );
+  }
+}
+
+for (const crashes of [false, true]) {
+  const andThen = crashes ? ", and Weaver was restarted" : "";
+  scenario(`L10 R6 a lost merge lands while its branch is being replaced${andThen}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(pocket);
+      yield* world.apply;
+      yield* world.settled;
+      const reached = yield* Deferred.make<void>();
+      const hang = Deferred.succeed(reached, undefined).pipe(Effect.andThen(never));
+      onshape.interfere({ on: isMerge, ...(crashes ? { before: hang } : { lose: "request" }) });
+      yield* Effect.gen(function* () {
+        yield* world.merge;
+        if (crashes) {
+          yield* Deferred.await(reached);
+          yield* world.restart;
+        }
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        const request = onshape.calls.findLast(isMerge)!;
+        onshape.editElsewhere(onshape.mainId);
+        yield* world.merge;
+        const calls = yield* world.mergeAtOnce.pipe(Effect.map(() => onshape.calls.length));
+        let seconds = 0;
+        for (; onshape.calls.length === calls && seconds < 40; seconds += 1) {
+          if (seconds === 29) onshape.arriveLate(request);
+          yield* TestClock.adjust("1 second");
+          // As slow as a save of Weaver's, so that it has its turn in every second.
+          yield* Effect.promise(() =>
+            NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+          );
+        }
+        assert.isAtLeast(seconds, 30, "went on before a late merge can have arrived");
+      }).pipe(Effect.provide(TestClock.layer()));
+      assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(namesInMain(world).filter((name) => name === "Pocket").length, 1);
+    }),
+  );
+}
 
 scenario(
   "R6 U1 nobody answers whether a lost merge landed while Discard deleted its branch",

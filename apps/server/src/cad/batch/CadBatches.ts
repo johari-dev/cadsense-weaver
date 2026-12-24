@@ -157,7 +157,7 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
-  /** When contact was lost while applying, or the latest it can have been. Absent once that is settled. */
+  /** When contact was lost, or the latest it can have been. Absent once that is settled. */
   lostAt: Schema.optionalKey(Schema.Number),
   /** What it answered to each add and update, by Onshape's feature id. The check rests on these. */
   answers: Schema.optionalKey(Schema.Record(OnshapeFeatureId, OnshapeFeature)),
@@ -182,10 +182,12 @@ const SavedBatch = Schema.Struct({
   /** Every id Onshape gave this batch's features, on any branch. Found in main, they prove a merge. */
   createdFeatureIds: Schema.Array(OnshapeFeatureId),
   /**
-   * The same of earlier batches, unless the draft knows them from main. Found in main, they say that this
-   * batch would add something a second time, and nothing about its own merge.
+   * The same of earlier batches whose new features the draft may still hold. Found in main, they say that
+   * this batch may add something a second time, and nothing about its own merge.
    */
   earlierFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
+  /** Those whose features the draft has let go of. Someone may add one again by hand, or restore it in main. */
+  droppedFeatureIds: Schema.optionalKey(Schema.Array(OnshapeFeatureId)),
   /**
    * Main when a merge was first sent, null before that. While main is still that, no merge landed.
    * Kept when the plan starts over on a newer main, which may already hold the merge.
@@ -472,6 +474,13 @@ const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
   });
 };
 
+/** How long a request may still arrive whose answer was lost then. */
+const lateFor = Effect.fnUntraced(function* (lostAt: number) {
+  // The clock may have been set back since.
+  const since = Math.max(0, (yield* Clock.currentTimeMillis) - lostAt);
+  return Math.max(0, LATE_REQUEST_MS - since);
+});
+
 /** What another version of Weaver saved can be in another version of Onshape's API. */
 const isOfThisApp = ({ apiVersion }: { readonly apiVersion: string }) =>
   apiVersion === OnshapeApiVersion.literal;
@@ -592,20 +601,39 @@ const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
 };
 
 /** Every id Onshape gave the part's features, in this batch and those before it. */
-const partFeatureIds = ({ earlierFeatureIds = [], createdFeatureIds }: SavedBatch) => [
-  ...earlierFeatureIds,
-  ...createdFeatureIds,
+const partFeatureIds = (saved: SavedBatch) => [
+  ...(saved.droppedFeatureIds ?? []),
+  ...(saved.earlierFeatureIds ?? []),
+  ...saved.createdFeatureIds,
 ];
 
-/** What an earlier batch put into main, and this one would add again. Someone may have restored it there. */
-const addedBefore = ({ earlierFeatureIds = [], batch }: SavedBatch, main: Features) => {
-  const earlier = new Set(earlierFeatureIds);
+/** The draft's own ids of the features it adds. */
+const addedIn = (operations: SavedBatch["batch"]["plan"]["operations"]) =>
+  operations.flatMap((one) => (one._tag === "add-feature" ? [one.feature.featureId] : []));
+
+type Earlier = Pick<SavedBatch, "earlierFeatureIds" | "droppedFeatureIds" | "baseFeatures">;
+
+/** What an earlier batch put into main, and this draft would add again. Someone may have restored it there. */
+const addedBefore = (
+  { earlierFeatureIds = [], droppedFeatureIds = [], baseFeatures }: Earlier,
+  operations: SavedBatch["batch"]["plan"]["operations"],
+  main: Features,
+) => {
+  const held = new Set(earlierFeatureIds);
+  const dropped = new Set(droppedFeatureIds);
+  const known = new Set(idsOf(baseFeatures));
   return main.flatMap((one): ReadonlyArray<CadFeatureProblem> => {
     const { featureId, name, featureType } = one;
-    if (!earlier.has(featureId)) return [];
-    // By its name, or by its kind when someone has renamed it since. The draft may not add it any more.
-    const [at] = (["name", "featureType"] as const).flatMap((key) =>
-      batch.plan.operations.flatMap((operation, index) =>
+    if (known.has(featureId)) return [];
+    // By its name. One that the draft may still hold also by its kind, in case someone has renamed it
+    // in Onshape.
+    const keys = held.has(featureId)
+      ? (["name", "featureType"] as const)
+      : dropped.has(featureId)
+        ? (["name"] as const)
+        : [];
+    const [at] = keys.flatMap((key) =>
+      operations.flatMap((operation, index) =>
         operation._tag === "add-feature" && operation.feature[key] === one[key] ? [index] : [],
       ),
     );
@@ -705,7 +733,7 @@ const make = Effect.gen(function* () {
           return { ...withState(saved, { _tag: "interrupted", during: "applying" }), lostAt };
         }
         case "merging":
-          return withState(saved, { _tag: "interrupted", during: "merging" });
+          return { ...withState(saved, { _tag: "interrupted", during: "merging" }), lostAt: now };
         default:
           return saved;
       }
@@ -1281,6 +1309,8 @@ const make = Effect.gen(function* () {
 
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
+    // A lost merge of an earlier branch lands before main is read for the new one, or never.
+    if (job.saved.start === null && job.saved.mergeSentAt !== null) yield* Effect.sleep(wait);
     if (hasStepsLeft(job.saved) && !(yield* canGoOn(job, wait))) {
       yield* job.set(startedOver(job.saved));
     }
@@ -1298,7 +1328,7 @@ const make = Effect.gen(function* () {
       const failure = { _tag: "target-not-empty", featureCount: start.length } as const;
       return yield* new BatchStopped({ failure });
     }
-    const problems = addedBefore(job.saved, start);
+    const problems = addedBefore(job.saved, job.saved.batch.plan.operations, start);
     if (problems.length > 0) {
       return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
     }
@@ -1499,7 +1529,9 @@ const make = Effect.gen(function* () {
     work: Effect.Effect<void, OnshapeError | BatchStopped | CadRequestError>,
   ) => {
     const interrupted = Effect.fnUntraced(function* (during: "applying" | "merging") {
-      const lostAt = job.saved.lostAt ?? (yield* Clock.currentTimeMillis);
+      const now = yield* Clock.currentTimeMillis;
+      // Applying may go on from an earlier loss that is not settled. A merge has only just been sent.
+      const lostAt = during === "merging" ? now : (job.saved.lostAt ?? now);
       yield* job.set({ ...withState(job.saved, { _tag: "interrupted", during }), lostAt });
     });
     /** A 404 may mean the branch, but also the Part Studio or a feature in it. Only the branch itself can tell. */
@@ -1552,8 +1584,9 @@ const make = Effect.gen(function* () {
         (cause) => !Cause.hasInterruptsOnly(cause),
         Effect.fnUntraced(function* (cause) {
           yield* Effect.logError("A CAD batch stopped unexpectedly", cause);
-          const lostAt = job.saved.lostAt ?? (yield* Clock.currentTimeMillis);
           const during = merging() ? "merging" : "applying";
+          const now = yield* Clock.currentTimeMillis;
+          const lostAt = during === "merging" ? now : (job.saved.lostAt ?? now);
           const isMergedAlready = job.saved.batch.state._tag === "merged-unverified";
           yield* SubscriptionRef.set(
             job.ref,
@@ -1626,15 +1659,15 @@ const make = Effect.gen(function* () {
   ) => jobFor(threadId, ref, { ...previous, accountId });
 
   /**
-   * Whether main holds any of these, which it did not when it was `synced`. False when main's Part Studio is
+   * Whether main holds something that it did not when it was `synced`. False when main's Part Studio is
    * gone.
    */
-  const holdsAny = Effect.fn("CadBatches.holdsAny")(
-    function* (job: Job, made: ReadonlyArray<OnshapeFeatureId>, synced: OnshapeMicroversionId) {
+  const holdsNew = Effect.fn("CadBatches.holdsNew")(
+    function* (job: Job, synced: OnshapeMicroversionId, isIn: (main: Features) => boolean) {
       // An unchanged main costs no feature list.
       if ((yield* job.onshape.microversion(job.mainId)) === synced) return false;
       const { features } = yield* job.onshape.features(job.mainId);
-      return features.some(({ featureId }) => made.includes(featureId));
+      return isIn(features);
     },
     Effect.catchIf(
       (error) => BatchOnshape.isRejected(error) && error.status === 404,
@@ -1690,10 +1723,11 @@ const make = Effect.gen(function* () {
           if (hasLanded(job.saved.batch.state)) return yield* requestError(landed);
         }
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
-        if (placed !== null && previous.earlierFeatureIds !== undefined) {
+        const made = new Set(partFeatureIds(previous));
+        if (placed !== null && made.size > previous.createdFeatureIds.length) {
           const job = jobAsNow(threadId, ref, previous, placed);
-          const made = partFeatureIds(previous);
-          if (yield* holdsAny(job, made, placed.source.microversionId))
+          const isIn = (main: Features) => idsOf(main).some((id) => made.has(id));
+          if (yield* holdsNew(job, placed.source.microversionId, isIn))
             return yield* requestError(landed);
         }
       }
@@ -1739,7 +1773,7 @@ const make = Effect.gen(function* () {
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
 
-      let earlierFeatureIds: SavedBatch["createdFeatureIds"] = [];
+      let earlier: Omit<Earlier, "baseFeatures"> = {};
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
@@ -1747,25 +1781,37 @@ const make = Effect.gen(function* () {
         if (isCutOff(state) && sameSource && plan.draftRevision === revision) {
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
-          const now = yield* Clock.currentTimeMillis;
-          // The clock may have been set back since.
-          const since = Math.max(0, now - (previous.lostAt ?? now));
-          return yield* startApply(job, previous, Math.max(0, LATE_REQUEST_MS - since));
+          return yield* startApply(
+            job,
+            previous,
+            previous.lostAt === undefined ? LATE_REQUEST_MS : yield* lateFor(previous.lostAt),
+          );
         }
         const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
         // The draft may hold features that an earlier batch put into main, unseen or after a sync of another
         // tab, and would add them again. The branches are gone by now, so none can land any later.
-        const synced = new Set(idsOf(draft.baseFeatures));
-        const made = partFeatureIds(previous).filter((id) => !synced.has(id));
+        const made = partFeatureIds(previous);
         if (made.length > 0 && isSamePart(plan.source, source)) {
-          earlierFeatureIds = made;
+          const { baseFeatures, workingFeatures } = draft;
+          const operations = yield* Effect.fromResult(diffFeatures(baseFeatures, workingFeatures));
+          const added = addedIn(operations);
+          const isHeld = addedIn(plan.operations).some((id) => added.includes(id));
+          const known = new Set(idsOf(baseFeatures));
+          const gone = new Set([...known, ...(previous.droppedFeatureIds ?? [])]);
+          earlier = {
+            earlierFeatureIds: made.filter((id) => isHeld && !gone.has(id)),
+            droppedFeatureIds: made.filter((id) => !isHeld || gone.has(id)),
+          };
+          const mayAddAgain = added.length > 0 && made.some((id) => !known.has(id));
           // For a failed batch of this version, main has just been asked.
-          const isOnlyOne = previous.earlierFeatureIds === undefined;
+          const isOnlyOne = made.length === previous.createdFeatureIds.length;
           const isAsked = state._tag === "failed" && sameSource && isOnlyOne;
           const job = jobAsNow(threadId, ref, previous, manifest);
+          const isIn = (main: Features) =>
+            addedBefore({ ...earlier, baseFeatures }, operations, main).length > 0;
           // Which of several batches main has, and so whether it has all of the draft, nobody knows.
-          if (!isAsked && (yield* holdsAny(job, made, source.microversionId)))
+          if (mayAddAgain && !isAsked && (yield* holdsNew(job, source.microversionId, isIn)))
             return yield* requestError(isOnlyOne ? landed : "edited-since-merge");
         }
       }
@@ -1799,7 +1845,7 @@ const make = Effect.gen(function* () {
         creatingBranch: false,
         retiredBranches: [],
         createdFeatureIds: [],
-        ...(earlierFeatureIds.length > 0 && { earlierFeatureIds }),
+        ...earlier,
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);
@@ -1911,7 +1957,10 @@ const make = Effect.gen(function* () {
         // The lost merge may have landed only just now.
         if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
         yield* dropShape(job);
-        return yield* startApply(job, startedOver(job.saved));
+        // Without a time, an earlier branch has waited for it already, or no merge was lost.
+        const { lostAt } = job.saved;
+        const wait = lostAt === undefined ? 0 : yield* lateFor(lostAt);
+        return yield* startApply(job, startedOver(job.saved), wait);
       }
       return yield* startWork(
         job,
