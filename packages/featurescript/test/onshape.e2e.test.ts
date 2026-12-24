@@ -46,7 +46,11 @@ const ask = (body: string): FsValue => {
 /** The way a feature's input holds a pick, which is what makes a doubtful one stop. */
 const picked = (query: string) => `(mergeMaps(${query}, {"replayedPick" : "asked 1"}) as Query)`;
 
-const sketchOn = (plane: string, id = "On_1", entities = [circle("dot", [0, 0], 1)]) =>
+const sketchOn = (
+  plane: string,
+  id = "On_1",
+  entities: NonNullable<FeatureJson["entities"]> = [circle("dot", [0, 0], 1)],
+) =>
   feature(id, "newSketch", [written("sketchPlane", plane)], {
     btType: "BTMSketch-151",
     entities,
