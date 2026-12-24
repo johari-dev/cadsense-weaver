@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { OnshapeBridge } from "../OnshapeBridge.ts";
+import type { OnshapeBridge } from "./OnshapeBridge.ts";
 
 const Tab = Schema.Struct({
   id: OnshapeElementId,
@@ -34,19 +34,25 @@ const decodeTables = Schema.decodeUnknownOption(
   ),
 );
 
+type Uses = ReadonlyArray<{
+  readonly tab: Tab;
+  /** The Variable Studios it uses, or null when Onshape does not say. */
+  readonly uses: ReadonlyArray<string> | null;
+}>;
+
 /**
- * Everything in the document that uses one of these Variable Studios, directly or through another one. A
- * version of a tab says nothing about it: Onshape gives every tab a new one with every change.
+ * Every tab of the document, and which Variable Studios the others use. One read for each of them, but
+ * none for `tables`, which are known to use no other.
  */
-export const findUsers = Effect.fn("findUsers")(function* (input: {
+export const readUses = Effect.fn("readUses")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
-  readonly source: CadPartStudioRef;
+  readonly source: Pick<CadPartStudioRef, "documentId" | "elementId">;
   readonly accountId: OnshapeUserId;
-  readonly branchId: OnshapeWorkspaceId;
+  readonly workspaceId: OnshapeWorkspaceId;
   readonly microversionId: OnshapeMicroversionId;
-  readonly changed: ReadonlyArray<OnshapeElementId>;
+  readonly tables: ReadonlyArray<OnshapeElementId>;
 }) {
-  const { bridge, accountId, branchId, microversionId } = input;
+  const { bridge, accountId, workspaceId, microversionId } = input;
   const { documentId, elementId } = input.source;
   const get = (path: string, query?: Readonly<Record<string, string>>) =>
     bridge.call({ route: "read", method: "GET", path, accountId, ...(query && { query }) });
@@ -57,16 +63,15 @@ export const findUsers = Effect.fn("findUsers")(function* (input: {
       SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
     }),
   );
-  const others = tabs.filter(
-    ({ id, elementType }) =>
-      id !== elementId &&
-      !input.changed.includes(id) &&
-      (elementType === "PARTSTUDIO" || elementType === "VARIABLESTUDIO"),
-  );
-  const read = yield* Effect.forEach(
-    others,
+  const uses: Uses = yield* Effect.forEach(
+    tabs.filter(
+      ({ id, elementType }) =>
+        id !== elementId &&
+        !input.tables.includes(id) &&
+        (elementType === "PARTSTUDIO" || elementType === "VARIABLESTUDIO"),
+    ),
     (tab) =>
-      get(`/variables/d/${documentId}/w/${branchId}/e/${tab.id}/variables`, {
+      get(`/variables/d/${documentId}/w/${workspaceId}/e/${tab.id}/variables`, {
         includeValuesAndReferencedVariables: "true",
       }).pipe(
         Effect.map(({ status, body }) => ({
@@ -87,17 +92,26 @@ export const findUsers = Effect.fn("findUsers")(function* (input: {
       ),
     { concurrency: 4 },
   );
-  const affected = new Set<string>(input.changed);
-  const isUser = ({ uses }: (typeof read)[number]) => uses?.some((used) => affected.has(used));
+  return { tabs, uses };
+});
+
+/**
+ * The other Part Studios that use one of these Variable Studios, directly or through another one. A
+ * version of a tab says nothing about it: Onshape gives every tab a new one with every change.
+ */
+export const usersOf = (others: Uses, changed: ReadonlyArray<OnshapeElementId>) => {
+  const affected = new Set<string>(changed);
+  const isUser = ({ uses }: Uses[number]) => uses?.some((used) => affected.has(used));
   // One can use another that uses another, in whatever order they are listed.
   for (let known = -1; known !== affected.size;) {
     known = affected.size;
-    for (const one of read) if (isUser(one)) affected.add(one.tab.id);
+    for (const one of others) if (isUser(one)) affected.add(one.tab.id);
   }
   return {
-    users: read.filter(isUser).flatMap(({ tab }) => (tab.elementType === "PARTSTUDIO" ? tab : [])),
+    users: others
+      .filter(isUser)
+      .flatMap(({ tab }) => (tab.elementType === "PARTSTUDIO" ? tab : [])),
     /** It may use one of them, and nobody can tell. */
-    unread: read.find(({ uses }) => uses === null)?.tab ?? null,
-    assemblies: tabs.filter(({ elementType }) => elementType === "ASSEMBLY"),
+    unread: others.find(({ uses }) => uses === null)?.tab ?? null,
   };
-});
+};

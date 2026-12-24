@@ -59,9 +59,9 @@ import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
-import { findUsers } from "./otherTabs.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
@@ -1309,14 +1309,15 @@ const make = Effect.gen(function* () {
     const changed = changedTables(job.saved).map(({ before }) => before.elementId);
     if (changed.length === 0) return null;
     const { source } = batch.plan;
-    const { users, unread, assemblies } = yield* findUsers({
+    const { tabs, uses } = yield* readUses({
       bridge,
       source,
       accountId,
-      branchId,
+      workspaceId: branchId,
       microversionId,
-      changed,
+      tables: changed,
     });
+    const { users, unread } = usersOf(uses, changed);
     const failed = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
       new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
     if (unread !== null) return yield* failed(unread.name, []);
@@ -1365,7 +1366,10 @@ const make = Effect.gen(function* () {
       if (tables && now.isRolledToEnd)
         yield* job.set({ ...job.saved, tables: { ...tables, checked: [...tables.checked, id] } });
     }
-    const notChecked = [...hiding, ...assemblies.map(({ name }) => name)];
+    const assemblies = tabs.flatMap(({ elementType, name }) =>
+      elementType === "ASSEMBLY" ? name : [],
+    );
+    const notChecked = [...hiding, ...assemblies];
     return { partStudios: users.map(({ name }) => name), notChecked };
   });
 
