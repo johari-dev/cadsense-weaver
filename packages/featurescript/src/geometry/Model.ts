@@ -724,10 +724,15 @@ export function replaceBodies(
       if (votes.size > 0) break;
     }
     const candidates = [...votes].filter(([id]) => !usedBodyIds.has(id));
+    // A part cut on its own is known, even when nothing of its own faces is left: what a tool wholly
+    // inside it keeps of it.
+    const from = replacement.results[index]!.from;
     const keptBody =
-      replacement.keepIdBy === "earliest"
-        ? replacement.keepIds.find((id) => candidates.some(([candidate]) => candidate === id))
-        : candidates.sort((a, b) => b[1] - a[1])[0]?.[0];
+      from !== undefined && !usedBodyIds.has(from) && candidates.length === 0
+        ? from
+        : replacement.keepIdBy === "earliest"
+          ? replacement.keepIds.find((id) => candidates.some(([candidate]) => candidate === id))
+          : candidates.sort((a, b) => b[1] - a[1])[0]?.[0];
     const keptEntity = keptBody ? state.entities.get(keptBody) : undefined;
     const bodyId = keptBody ?? `T${next++}`;
     usedBodyIds.add(bodyId);

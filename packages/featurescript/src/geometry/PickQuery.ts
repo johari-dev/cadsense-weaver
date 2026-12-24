@@ -1,4 +1,4 @@
-import { stateAfter, stateBefore } from "../runtime/ModelContext.ts";
+import { creatorOf, stateAfter, stateBefore } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { ordered, type Entity, type EntityType, type GeometryState, type Origin } from "./Model.ts";
 import { evaluateQuery, type QueryEnv } from "./Query.ts";
@@ -67,6 +67,16 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
 const COMMON_FIELDS = ["entityType", "historyType", "operationId", "queryType", "savedPick"];
 /** Stops at a pick that says something about its entity this doesn't read. */
 function checkFields(env: QueryEnv, query: FsMap): void {
+  // A feature that was changed to another kind makes other things under the same id.
+  const named =
+    list(query.getField("operationId"))
+      .map((part) => String(untag(part)))
+      .at(-1) ?? "";
+  const ran = /^op[A-Z]/.test(named) ? creatorOf(env.state, parts(env, query))?.builtin : undefined;
+  if (ran !== undefined && ran !== named)
+    env.unsupported(
+      `A saved pick (${describe(env, query)}) names an operation that didn't run in the local model.`,
+    );
   const known = FIELDS[text(query, "queryType")];
   // An unknown type has its own message (see `madeAs`).
   const unread = known

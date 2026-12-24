@@ -1318,6 +1318,52 @@ function mergeAcrossStarts(
   }
   return null;
 }
+/**
+ * Edges of `result` that were seams of `input` until `history` split the face they close: Parasolid
+ * has none there. One that a cut (of `cuts`) runs along is a real edge.
+ */
+export function openedSeams(
+  oc: Oc,
+  input: Shape,
+  result: Shape,
+  history: History,
+  cuts: readonly Shape[],
+): Shape[] {
+  const real = new ShapeSet<true>(oc);
+  for (const edge of topology(oc, input).edges) real.set(edge, true);
+  for (const cut of cuts)
+    for (const edge of subShapes(oc, cut, "EDGE"))
+      for (const image of imagesOf(history, edge)) real.set(image, true);
+  const images = new ShapeSet<true>(oc);
+  for (const seam of subShapes(oc, input, "EDGE").filter((edge) => !real.has(edge)))
+    for (const image of imagesOf(history, seam)) images.set(image, true);
+  return topology(oc, result).edges.filter((edge) => images.has(edge) && !real.has(edge));
+}
+
+/**
+ * `solid` with the faces on both sides of each `opened` seam (see {@link openedSeams}) merged, and
+ * the history; null when OpenCascade can't.
+ */
+export function mergedAlong(
+  oc: Oc,
+  solid: Shape,
+  opened: readonly Shape[],
+): { shape: Shape; history: History } | null {
+  const merge = new ShapeSet<true>(oc);
+  for (const edge of opened) merge.set(edge, true);
+  const keep = redundancies(oc, solid).filter((shape) => !merge.has(shape));
+  const done = (result: { shape: Shape; history: History } | null) =>
+    result !== null &&
+    new oc.BRepCheck_Analyzer(result.shape, true, false).IsValid() &&
+    sameVolume(oc, result.shape, solid) &&
+    openedSeams(oc, solid, result.shape, result.history, []).length === 0 &&
+    redundancies(oc, result.shape).length <= keep.length;
+  const unified = unifyKeeping(oc, solid, keep);
+  if (done(unified)) return unified;
+  const moved = mergeAcrossStarts(oc, solid, keep);
+  return done(moved) ? moved : null;
+}
+
 /** Corners tried as a new start before giving up; each costs a boolean. */
 const START_TRIES = 8;
 
