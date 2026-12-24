@@ -119,6 +119,8 @@ export interface LookedAtMilestone {
   readonly failure: unknown;
   /** Its shape is the one on screen. */
   readonly isShown: boolean;
+  /** It can be seen, also while another shape was chosen and loads. */
+  readonly isOnScreen: boolean;
   /** The user wants to see it, and has not gone to another shape since. */
   readonly isWanted: boolean;
 }
@@ -134,7 +136,7 @@ export function CompareMilestone(props: {
   readonly onWentBack: () => void;
 }) {
   const { batch } = props;
-  const { milestone, result, failure, isShown, isWanted } = props.lookingAt;
+  const { milestone, result, failure, isShown, isOnScreen, isWanted } = props.lookingAt;
   const { environmentId, threadId } = props.threadRef;
   const { milestoneId } = milestone;
   const gt = useGT();
@@ -197,11 +199,11 @@ export function CompareMilestone(props: {
       return `${gt`The model does not show this milestone.`} ${cadFailureText(failure, messages)}`;
     }
     if (result === null) {
-      return isWanted
+      return isWanted && !isOnScreen
         ? gt`Building its shape. Until then the model shows another one.`
         : gt`Building its shape.`;
     }
-    if (isShown) {
+    if (isShown || isOnScreen) {
       // Not that the model shows it, which takes another moment. The label over the model says when.
       return [gt`Its shape is built.`, result.stop?.message]
         .filter((each) => each !== undefined)

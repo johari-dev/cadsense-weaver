@@ -13,7 +13,15 @@ import {
 import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
@@ -54,7 +62,7 @@ import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { lengthUnit } from "./cadChanges";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
-import { type CadModelPhase, cadPanelSlots } from "./slots";
+import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadAction, type CadActions, useCadActions } from "./useCadActions";
 
@@ -126,8 +134,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const milestoneShape = useMilestoneShape(
     threadRef,
     choice,
-    localCopy.data?.copy?.onshape?.source.microversionId ?? null,
+    // Not the version: at the same one, another tab can be opened, and ids can come that were missing.
+    localCopy.data?.copy?.onshape?.syncedAt ?? null,
+    lookingAt?.isWanted === true,
   );
+  /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
+  const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
+  const onScreen = seen?.threadKey === threadKey ? seen : null;
 
   const content = () => {
     if (localCopy.data === null) {
@@ -204,7 +217,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
-      if (isSame && milestoneModelId !== null) setHeld(null);
+      if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
     };
     const show = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
@@ -250,6 +263,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                   milestone,
                   ...milestoneShape,
                   isShown: isMilestoneShown,
+                  isOnScreen: onScreen?.facts.milestone?.milestoneId === milestone.milestoneId,
                   isWanted: lookingAt?.isWanted === true,
                 }
           }
@@ -268,6 +282,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           }
           shapes={shapes}
           shown={source._tag}
+          seen={onScreen && { shape: onScreen.facts.source._tag, isCurrent: onScreen.isCurrent }}
           onShow={show}
         />
       ) : null;
@@ -277,8 +292,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={modelRevision(source, copy, batch)}
+        facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
       >
-        {(phase, viewer) => (
+        {(phase, viewer, visibleShape) => (
           <OpenedPartStudio
             key={threadKey}
             threadRef={threadRef}
@@ -293,6 +309,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             hasRow={row !== null}
             localResult={result}
             milestone={isMilestoneShown ? milestone : null}
+            onScreen={visibleShape}
+            onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
             isAskingForLink={isAsking}
@@ -318,7 +336,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
-            showsMilestone={isMilestoneShown}
+            showsMilestone={isMilestoneShown || onScreen?.facts.milestone != null}
             isAsking={isAsking}
             onAsk={() => askForLink(null)}
             onClose={() => stopAsking()}
@@ -516,6 +534,12 @@ function ActionFailure(props: { readonly actions: CadActions; readonly id?: stri
 
 const DismissedBatch = Schema.NullOr(Schema.String);
 
+interface SeenShape {
+  readonly facts: CadShapeFacts;
+  /** It is the one that was asked for last. */
+  readonly isCurrent: boolean;
+}
+
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
   readonly threadRef: ScopedThreadRef;
@@ -534,6 +558,10 @@ function OpenedPartStudio(props: {
   readonly localResult: CadLocalResult | null;
   /** The one on screen, null while that is another shape. */
   readonly milestone: CadMilestone | null;
+  /** What can be seen, which is not `source` yet while that loads. */
+  readonly onScreen: CadShapeFacts | null;
+  /** Null when nothing is on screen. */
+  readonly onSee: (shape: SeenShape | null) => void;
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
@@ -587,6 +615,17 @@ function OpenedPartStudio(props: {
   useEffect(() => {
     if (isMilestoneGone) reportGone();
   }, [isMilestoneGone]);
+  const isCurrent = phase === "live" || phase === "still";
+  const { onScreen } = props;
+  const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
+  useLayoutEffect(() => {
+    see();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
+  }, [isCurrent, JSON.stringify(onScreen?.source), onScreen?.localResult, onScreen?.milestone]);
+  const forget = useEffectEvent(() => props.onSee(null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
+  useLayoutEffect(() => () => forget(), []);
   const [measuring, setMeasuring] = useState(false);
   /** The part that is cut open, so that another one opens whole. */
   const [cutPart, setCutPart] = useState<string | null>(null);
@@ -604,6 +643,12 @@ function OpenedPartStudio(props: {
 
   const draft = draftQuery.data;
   const copy = localCopy.data?.copy;
+  /** Onshape's shape from before a sync is not as last synced any more, and has no name of its own. */
+  const isOlderSync =
+    onScreen?.source._tag === "synced" &&
+    (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
+      onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
+  const labelled = (props.hasRow || !isCurrent) && !isOlderSync ? onScreen : null;
   const from = copy?.onshape?.source;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
@@ -705,12 +750,12 @@ function OpenedPartStudio(props: {
           <T>The model does not show your changes yet.</T>
         </p>
       ) : null}
-      {props.hasRow && copy && (phase === "live" || phase === "still") ? (
+      {copy && labelled !== null ? (
         <CadShapeLabel
-          shown={source}
+          shown={labelled.source}
           copy={copy}
-          result={props.localResult}
-          milestone={props.milestone}
+          result={labelled.localResult}
+          milestone={labelled.milestone}
         />
       ) : null}
       {cutting ? (
@@ -825,7 +870,8 @@ function OpenedPartStudio(props: {
         draft === null ||
         batchQuery.error !== null ||
         // Apply sends the draft, and must not seem to send the milestone on screen.
-        props.milestone !== null ? null : (
+        props.milestone !== null ||
+        onScreen?.milestone ? null : (
           <DraftControls
             draft={draft}
             syncing={syncing}

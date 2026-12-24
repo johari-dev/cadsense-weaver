@@ -72,7 +72,7 @@ const renders: Array<string> = [];
 const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> as CadViewer;
 
 /** Stands where the viewer will be: a plate that says which version it shows. */
-function StandInModel({ source, children }: CadModelSlotProps) {
+function StandInModel({ source, facts, children }: CadModelSlotProps) {
   renders.push(source._tag);
   const { phase } = usePhase();
   const drawn = phase === "live" || phase === "still";
@@ -99,7 +99,11 @@ function StandInModel({ source, children }: CadModelSlotProps) {
           />
         </svg>
       ) : null}
-      {children(phase, phase === "live" ? viewer : null)}
+      {children(
+        phase,
+        phase === "live" ? viewer : null,
+        phase === "live" || phase === "still" ? facts : null,
+      )}
     </>
   );
 }

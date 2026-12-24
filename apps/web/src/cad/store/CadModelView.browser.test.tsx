@@ -167,10 +167,10 @@ function listen(onPhase: (props: CadModelSlotProps, phase: CadModelPhase) => voi
   Object.assign(cadPanelSlots, {
     Model: (props: CadModelSlotProps) => (
       <CadModelView {...props}>
-        {(phase, viewer) => {
+        {(phase, viewer, onScreen) => {
           onPhase(props, phase);
           expect(viewer !== null).toBe(phase === "live");
-          return props.children(phase, viewer);
+          return props.children(phase, viewer, onScreen);
         }}
       </CadModelView>
     ),
@@ -332,6 +332,7 @@ it("shows the panel itself around the model, live or still, also after the theme
       visible
       source={{ _tag: "synced", base: null }}
       revision={SYNCED}
+      facts={{ source: { _tag: "synced", base: null }, localResult: null, milestone: null }}
     >
       {() => null}
     </CadModelView>
