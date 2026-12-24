@@ -56,6 +56,7 @@ import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
   isAskWhy,
+  isAssemblyRead,
   isBarMove,
   isCreateBranch,
   isDeleteBranch,
@@ -63,6 +64,7 @@ import {
   isListRead,
   isMerge,
   isShapeRead,
+  isTabsRead,
   isUpdate,
   makeFakeOnshape,
   updateAnswer,
@@ -6744,6 +6746,110 @@ firstSend("a link to a Part Studio with features is refused, and the old one sta
     assert.deepEqual(refused, new CadTargetNotEmptyError({ featureCount: 1 }));
     assert.deepEqual(world.draft(), linked);
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+// Parts that an assembly loses. The failures (L1 to L10) are in the lane's list for this warning.
+
+/** Assembly 1 has two copies of what the boss makes. */
+const twoSpacers = {
+  name: "Assembly 1",
+  copies: [
+    { name: "Spacer <1>", madeBy: OnshapeFeatureId.make("Boss") },
+    { name: "Spacer <2>", madeBy: OnshapeFeatureId.make("Boss") },
+    { name: "Plate <1>", madeBy: OnshapeFeatureId.make("Extrude/1+0") },
+  ],
+};
+const spacersLost = {
+  lostParts: [{ assembly: "Assembly 1", part: "Spacer", copies: 2 }],
+  isComplete: true,
+};
+
+scenario(
+  "L1 L6 L8 a part that an assembly loses is named, and can be merged all the same",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.addAssembly(twoSpacers);
+      world.change(remove("Boss"));
+      yield* world.apply;
+      const ready = { _tag: "ready-to-merge", problems: [], assemblies: spacersLost };
+      assert.deepEqual((yield* world.settled).state, ready);
+      assert.isNotNull(world.shape());
+
+      yield* world.restart;
+      assert.deepEqual((yield* world.read)!.state, ready);
+      // The merge never arrived, so the same batch is offered again.
+      world.onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      yield* world.checkMerge;
+      assert.deepEqual((yield* world.settled).state, ready);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+scenario("L2 L3 L9 copies that this send does not touch are left out", (world) =>
+  Effect.gen(function* () {
+    const other = { type: "Part", suppressed: false, partId: "", name: "Bolt <1>" };
+    const here = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
+    world.onshape.addAssembly({
+      name: "Assembly 1",
+      copies: [{ name: "Gone before <1>", madeBy: OnshapeFeatureId.make("long-gone") }],
+      others: [
+        { ...other, id: "other tab", ...here, elementId: "7".repeat(24) },
+        { ...other, id: "other document", ...here, documentId: "7".repeat(24) },
+        { ...other, id: "fixed version", ...here, documentVersion: "7".repeat(24) },
+        { id: "inside", type: "Assembly", suppressed: false, ...here, elementId: "6".repeat(24) },
+      ],
+    });
+    world.change(remove("Boss"));
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+  }),
+);
+
+for (const [title, on, isLostNamed] of [
+  ["the tabs cannot be listed", isTabsRead, false],
+  ["one assembly cannot be read", isAssemblyRead, true],
+] as const) {
+  for (const interference of [
+    { fail: new OnshapeBlockedError({ reason: "limited" }) },
+    { answer: { status: 403, body: { message: "no" } } },
+    { answer: { status: 200, body: { rootAssembly: "something else" } } },
+    { lose: "answer" },
+  ] as const) {
+    scenario(
+      `L4 L5 ${title} (${Object.keys(interference)[0]}), which is said, and the rest goes on`,
+      (world) =>
+        Effect.gen(function* () {
+          world.onshape.addAssembly({ name: "Broken", copies: [] });
+          world.onshape.addAssembly(twoSpacers);
+          world.onshape.interfere({ on, ...interference });
+          world.change(remove("Boss"));
+          yield* world.apply;
+          const { lostParts } = spacersLost;
+          const assemblies = { lostParts: isLostNamed ? lostParts : [], isComplete: false };
+          const { state } = yield* world.settled;
+          assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
+          assert.isNotNull(world.shape());
+          yield* world.merge;
+          assert.strictEqual((yield* world.landed).state._tag, "merged");
+        }),
+    );
+  }
+}
+
+scenario("L7 the warning is of the last check, also when main has moved since", (world) =>
+  Effect.gen(function* () {
+    world.onshape.addAssembly(twoSpacers);
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    assert.notProperty((yield* world.settled).state, "assemblies");
+    // Somebody else deletes the part in main. This send does not.
+    world.onshape.edit(world.onshape.main().id, "deletes the boss", remove("Boss"));
+    yield* world.merge;
+    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
   }),
 );
 
