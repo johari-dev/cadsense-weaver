@@ -105,6 +105,39 @@ export const usersOf = (features: Features, target: OnshapeFeature): Features =>
   });
 };
 
+/** What is wrong with the draft's new values in Variable Studios. A row can use only the ones above it. */
+const valueProblems = ({ variableStudios, variableChanges }: CadDraft): ReadonlyArray<CadProblem> =>
+  variableChanges.flatMap(({ elementId, name, expression }) => {
+    const studio = variableStudios.find((one) => one.elementId === elementId);
+    if (studio === undefined) return [];
+    const names = studio.variables.map((one) => one.name);
+    const above = new Set(names.slice(0, names.indexOf(name)));
+    const { problem, variables } = parseExpression(expression);
+    const about = {
+      featureId: elementId,
+      feature: `Variable Studio "${studio.name}"`,
+      input: `#${name}`,
+    };
+    return [
+      ...(problem === null
+        ? []
+        : [
+            {
+              ...about,
+              problem: `The expression "${expression}" is not valid: ${problem}.`,
+              fix: "Write a number and unit, or a formula such as #width / 2 + 3 mm.",
+            },
+          ]),
+      ...[...new Set(variables)]
+        .filter((used) => !above.has(used))
+        .map((used) => ({
+          ...about,
+          problem: `Variable #${used} is not above #${name} in this Variable Studio.`,
+          fix: "Use a plain size, or a variable that is listed before it.",
+        })),
+    ];
+  });
+
 /** Variables that come from somewhere other than a variable feature of this Part Studio. */
 const outsideVariables = (draft: CadDraft): ReadonlySet<string> => {
   const own = new Set(draft.baseFeatures.flatMap(definedBy));
@@ -239,6 +272,7 @@ export const checkDraft = (draft: CadDraft) => {
         ({ featureId }) => featureId,
       ),
       ...backwardsDimensions(draft, edited),
+      ...valueProblems(draft),
     ],
     /** Edited features whose required inputs are unknown: custom features and a few of Onshape's own. */
     withoutRules: draft.workingFeatures.filter(

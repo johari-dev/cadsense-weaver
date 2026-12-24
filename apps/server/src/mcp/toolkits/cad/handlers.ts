@@ -1,4 +1,9 @@
-import { type CadDraft, type CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadOperation,
+  type CadVariableChange,
+  OnshapeFeature,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -8,7 +13,7 @@ import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
-import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
+import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
@@ -29,6 +34,8 @@ const readDraft = Effect.gen(function* () {
   return yield* mirror.readDraft({ threadId: yield* threadId }).pipe(Effect.mapError(toFailure));
 });
 
+/** Names in a refusal, which are only there to help. */
+const MAX_NAMED = 12;
 const MAX_TEXT = 500;
 const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
 const bounded = (lines: ReadonlyArray<string>) =>
@@ -93,6 +100,7 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   });
 
   for (const edit of edits) {
+    if (edit.action === "set_variable") continue;
     if (edit.action === "add") {
       const added = yield* decodeFeature({
         // Onshape needs this, and an agent writing a feature by hand often leaves it out.
@@ -128,6 +136,51 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     }
   }
   return operations;
+});
+
+/** The draft's new values for Variable Studios with the agent's, or undefined when it sets none. */
+const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
+  { variableStudios, variableChanges }: CadDraft,
+  edits: ReadonlyArray<CadEdit>,
+) {
+  const values = new Map(
+    variableChanges.map((change): [string, CadVariableChange] => [
+      `${change.elementId} ${change.name}`,
+      change,
+    ]),
+  );
+  const wanted = edits.flatMap((edit) => (edit.action === "set_variable" ? [edit] : []));
+  for (const { table, name: written, expression } of wanted) {
+    const name = written.replace(/^#/, "");
+    const named = variableStudios.filter((one) => one.elementId === table || one.name === table);
+    const [studio] = named;
+    if (studio === undefined || named.length > 1)
+      return yield* invalid(
+        [
+          named.length > 1
+            ? `${named.length} Variable Studios are called "${table}". Use the id. Nothing was saved.`
+            : `The part uses no Variable Studio "${table}" that can be changed from here. Nothing was saved.`,
+          firstFew(
+            (named.length > 1 ? named : variableStudios).map(
+              (one) => `"${one.name}" (${one.elementId})`,
+            ),
+            MAX_NAMED,
+          ),
+        ].join("\n"),
+      );
+    if (!studio.variables.some((one) => one.name === name))
+      return yield* invalid(
+        `Variable Studio "${studio.name}" has no #${name}. It has ${firstFew(
+          studio.variables.map((one) => `#${one.name}`),
+          MAX_NAMED,
+        )}. Find one with the search of cad_read. New ones can only be made in Onshape. Nothing was saved.`,
+      );
+    if (expression.trim() === "")
+      return yield* invalid(`#${name} needs an expression. Nothing was saved.`);
+    const { elementId } = studio;
+    values.set(`${elementId} ${name}`, { elementId, name, expression });
+  }
+  return wanted.length === 0 ? undefined : [...values.values()];
 });
 
 export const layer = McpToolAccess.toLayer(CadToolkit, {
@@ -183,6 +236,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           ? [featureLine(feature, index, change === undefined ? [] : [change])]
           : [];
       });
+      const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
       const failed = workingFeatures.filter(
         (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
@@ -194,7 +248,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             ? `New part, ${workingFeatures.length} features, only on this computer and not in Onshape yet`
             : `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
         features: lines.slice(cursor, end).map(clip),
-        ...(cursor === 0 && wanted === "" ? { variables: bounded(variableLines(draft)) } : {}),
+        ...(cursor === 0 && (wanted === "" || variables.length > 0)
+          ? { variables: bounded(variables) }
+          : {}),
         failedInOnshape: bounded(failed.map(nameOf)),
         nextCursor: end < lines.length ? end : null,
         ...(workingFilesProblem === null ? {} : { warning: workingFilesProblem }),
@@ -206,8 +262,17 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const mirror = yield* CadMirror.CadMirror;
       const draft = yield* readDraft;
       const operations = yield* operationsFor(draft, edits);
+      const variableChanges = yield* valuesFor(draft, edits);
       const saved = yield* mirror
-        .updateDraft({ threadId: yield* threadId, revision, operations }, "agent")
+        .updateDraft(
+          {
+            threadId: yield* threadId,
+            revision,
+            operations,
+            ...(variableChanges && { variableChanges }),
+          },
+          "agent",
+        )
         .pipe(Effect.mapError(toFailure));
       // The edit is saved, so nothing after this may look like a failed edit.
       const after = yield* readDraft.pipe(Effect.orElseSucceed(() => null));

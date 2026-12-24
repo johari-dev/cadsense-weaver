@@ -58,11 +58,18 @@ export const importParts = Effect.fn("importParts")(function* (
         : [{ variableStudioReference: null, variables: own.whole ?? own.variables }];
     }
     if (path.endsWith("/elements"))
-      return lists.map((_, index) => ({
-        id: hexId(index),
-        name: "Sample part",
-        elementType: "PARTSTUDIO",
-      }));
+      return [
+        ...lists.map((_, index) => ({
+          id: hexId(index),
+          name: "Sample part",
+          elementType: "PARTSTUDIO",
+        })),
+        ...tables.flatMap(({ variableStudioReference: studio }) =>
+          studio === null
+            ? []
+            : [{ id: studio.referenceElementId, name: "Sizes", elementType: "VARIABLESTUDIO" }],
+        ),
+      ];
     if (path.endsWith("/features"))
       return {
         features: lists.find((_, index) => hexId(index) === element),

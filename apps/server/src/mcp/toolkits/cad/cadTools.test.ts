@@ -89,9 +89,13 @@ interface Result {
 }
 
 /** The server with `features` imported into this thread, null for none, and an agent's calls there. */
-const connect = Effect.fn("connect")(function* (features: unknown) {
+const connect = Effect.fn("connect")(function* (
+  features: unknown,
+  variableTables: Parameters<typeof importParts>[1] = [],
+) {
   const copies = yield* importParts(
     new Map([[other, plate], ...(features === null ? [] : [[mine, features] as const])]),
+    variableTables,
   );
   const { mirror } = copies;
   /** Each thread's draft as it was after the last call. */
@@ -452,6 +456,181 @@ live("changes a size held in a variable and keeps every other field", () =>
     expect(JSON.stringify(after).replace("14 mm", "12 mm")).toBe(JSON.stringify(before));
     const again = yield* agent.call("cad_read");
     expect(again.variables).toContain(`#thk: lengthValue=14 mm (feature ${ids.thickness})`);
+  }),
+);
+
+const SIZES = "a".repeat(24);
+const size = (name: string, expression: string) => ({
+  name,
+  type: "LENGTH",
+  expression,
+  value: "0.08 meter",
+  description: "",
+});
+/** The part and another one use this table. The bracket has its own #thk. */
+const sizes = {
+  variableStudioReference: { referenceElementId: SIZES },
+  variables: [size("span", "80 mm"), size("half", "#span / 2"), size("thk", "3 mm")],
+};
+const standards = {
+  variableStudioReference: {
+    referenceElementId: "b".repeat(24),
+    referenceDocumentId: "c".repeat(24),
+  },
+  variables: [size("pitch", "5 mm")],
+};
+const setSpan = (expression: string, more = {}) => ({
+  action: "set_variable",
+  table: "Sizes",
+  name: "span",
+  expression,
+  ...more,
+});
+
+live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes]);
+    const { variables, revision } = yield* agent.call("cad_read");
+    expect(variables?.slice(-4)).toEqual([
+      `Variable Studio "Sizes" (${SIZES}), also used by Sample part. Its sizes, for set_variable:`,
+      '#span: 80 mm (in "Sizes")',
+      '#half: #span / 2 (in "Sizes")',
+      '#thk: 3 mm (in "Sizes", but this part sets its own)',
+    ]);
+    const thicker = update(ids.thickness, { parameterId: "lengthValue", expression: "14 mm" });
+    const edited = yield* agent.call("cad_edit", {
+      revision,
+      edits: [setSpan("90 mm"), thicker, setSpan("100 mm", { table: SIZES, name: "#span" })],
+    });
+    const line = 'Set #span in Variable Studio "Sizes" (also used by Sample part): 80 mm -> 100 mm';
+    expect(edited.changes).toEqual([line, 'Edited "#thk" lengthValue: 12 mm -> 14 mm']);
+    expect(edited.problems).toEqual([]);
+    expect(agent.drafts.get(mine)?.variableChanges).toEqual([
+      { elementId: SIZES, name: "span", expression: "100 mm" },
+    ]);
+    expect((yield* agent.call("cad_check")).changes[0]).toBe(line);
+    expect((yield* agent.call("cad_read", { search: "span" })).variables).toContain(
+      '#span: 100 mm (in "Sizes", 80 mm in Onshape)',
+    );
+    // An edit of features alone leaves the values, and the old value again is no change.
+    yield* agent.call("cad_edit", {
+      revision: edited.revision,
+      edits: [{ action: "delete", featureId: ids.drill }],
+    });
+    expect(agent.drafts.get(mine)?.variableChanges).toHaveLength(1);
+    const back = yield* agent.call("cad_edit", {
+      revision: edited.revision + 1,
+      edits: [setSpan("80 mm")],
+    });
+    expect(back.changes.some((change) => change.startsWith("Set"))).toBe(false);
+  }),
+);
+
+live("G1 G6 refuses a shared size that is not there, and saves nothing of the call", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes, standards]);
+    const { variables } = yield* agent.call("cad_read");
+    expect(variables).toContain("#pitch: 5 mm (from a Variable Studio, not editable here)");
+    const thicker = update(ids.thickness, { parameterId: "lengthValue", expression: "14 mm" });
+    for (const [edit, reason] of [
+      [setSpan("1 mm", { table: "Team" }), `"Sizes" (${SIZES})`],
+      [setSpan("1 mm", { name: "pitch" }), "It has #span, #half, #thk."],
+      [setSpan(" "), "#span needs an expression."],
+    ] as const) {
+      const refusal = yield* agent.refusal("cad_edit", { revision: 1, edits: [thicker, edit] });
+      expect(refusal).toContain(reason);
+      expect(refusal).toContain("Nothing was saved.");
+    }
+    expect(agent.drafts.get(mine)).toMatchObject({ revision: 1, operations: [] });
+  }),
+);
+
+live("G5 says what is wrong with a shared size", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes]);
+    const { problems } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [setSpan("#half * 2"), setSpan("5 mmm", { name: "half" })],
+    });
+    expect(problems.map(({ feature, input, problem }) => [feature, input, problem])).toEqual([
+      [
+        'Variable Studio "Sizes"',
+        "#span",
+        "Variable #half is not above #span in this Variable Studio.",
+      ],
+      ['Variable Studio "Sizes"', "#half", expect.stringContaining('"5 mmm" is not valid')],
+    ]);
+  }),
+);
+
+live("G7 G10 finds one of many shared sizes, with its table", () =>
+  Effect.gen(function* () {
+    const many = Array.from({ length: 1_200 }, (_, index) => size(`hole_${index}`, "4 mm"));
+    const other = { referenceElementId: "d".repeat(24) };
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: [...many, size("hole", "5 mm")] },
+      { variableStudioReference: other, variables: [size("rib", "8 mm")] },
+    ]);
+    const header = (id: string) =>
+      `Variable Studio "Sizes" (${id}), also used by Sample part. Its sizes, for set_variable:`;
+    const all = (yield* agent.call("cad_read")).variables ?? [];
+    expect(all.length).toBeLessThan(70);
+    expect(all).toContain(header(SIZES));
+    expect(all).toContain(header("d".repeat(24)));
+    expect(all).toContain('#rib: 8 mm (in "Sizes")');
+    expect(all.join()).toContain('more in "Sizes", not shown. Use `search`.');
+    // The exact name comes first.
+    const found = yield* agent.call("cad_read", { search: "#hole" });
+    expect(found.variables?.slice(0, 2)).toEqual([header(SIZES), '#hole: 5 mm (in "Sizes")']);
+    expect((yield* agent.call("cad_read", { search: "rib" })).variables).toEqual([
+      header("d".repeat(24)),
+      '#rib: 8 mm (in "Sizes")',
+    ]);
+    // G11 A wrong name does not bring all of them.
+    const wrong = { ...setSpan("1 mm", { name: "hoel" }), table: SIZES };
+    const refusal = yield* agent.refusal("cad_edit", { revision: 1, edits: [wrong] });
+    expect(refusal.length).toBeLessThan(800);
+    expect(refusal).toContain("search");
+  }),
+);
+
+live("G4 G12 says which shared sizes this part does not take", () =>
+  Effect.gen(function* () {
+    const { variables } = sizes;
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: variables.filter(({ name }) => name !== "span"), whole: variables },
+    ]);
+    const suppressed = {
+      action: "update",
+      featureId: ids.thickness,
+      changes: { suppressed: true },
+    };
+    yield* agent.call("cad_edit", { revision: 1, edits: [suppressed] });
+    const lines = (yield* agent.call("cad_read")).variables ?? [];
+    expect(lines).toContain(
+      '#span: 80 mm (in "Sizes", not in this part, so its features cannot use it)',
+    );
+    expect(lines).toContain('#half: #span / 2 (in "Sizes")');
+    expect(lines).toContain('#thk: 3 mm (in "Sizes")');
+  }),
+);
+
+live("G9 checks a sketch with the new shared size", () =>
+  Effect.gen(function* () {
+    const { variables } = sizes;
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: variables.filter(({ name }) => name !== "span"), whole: variables },
+    ]);
+    // Drawn 50 mm to the right and asked for to the left. #half is 50 mm only with the new #span.
+    const mirrored = drawing("bearing", { hole: [50, 30] }, [
+      dimension("across", originPoint, "hole.center", "HORIZONTAL", "ANTI_ALIGNED", "#half"),
+    ]);
+    const { problems: before, revision } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [add(mirrored)],
+    });
+    const { problems } = yield* agent.call("cad_edit", { revision, edits: [setSpan("100 mm")] });
+    return expect([before.length, problems.length]).toEqual([0, 1]);
   }),
 );
 
