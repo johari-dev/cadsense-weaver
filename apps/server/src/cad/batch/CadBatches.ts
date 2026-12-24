@@ -1284,8 +1284,14 @@ const make = Effect.gen(function* () {
       const { lostAt: _, ...settled } = job.saved;
       yield* job.set(settled);
     }
-    const branchId = yield* ensureBranch(job);
     const isResumed = job.saved.start !== null;
+    const isMadeEarlier = !isResumed && job.saved.batch.branchWorkspaceId !== null;
+    const branchId = yield* ensureBranch(job);
+    // Nothing has been sent to it yet, so any other version is someone else's work, in whatever tab.
+    if (isMadeEarlier) {
+      const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+      if (now !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
+    }
     const start = job.saved.start ?? (yield* findStart(job, branchId));
     if (start === null) return;
     // Every time, because a crash may have come between saving the start and these verdicts.

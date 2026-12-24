@@ -3322,6 +3322,37 @@ for (const isTouched of [false, true]) {
   );
 }
 
+for (const isTouched of [false, true]) {
+  scenario(
+    `M12 M4 a limit right after the branch is made${isTouched ? ", and someone works in another tab until the user goes on" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(everyKind);
+        const isLookAfter = ({
+          method,
+          path,
+        }: {
+          readonly method: string;
+          readonly path: string;
+        }) => method === "GET" && path.endsWith("/workspaces") && onshape.branches().length === 1;
+        onshape.interfere({ on: isLookAfter, fail: limited });
+        yield* world.apply;
+        const { state, branchWorkspaceId } = yield* world.settled;
+        assert.strictEqual(state._tag, "failed");
+        assert.isNotNull(branchWorkspaceId);
+        if (isTouched) yield* workInAnotherTab(onshape);
+        yield* world.apply;
+        const next = yield* world.settled;
+        if (!isTouched) return assert.strictEqual(next.state._tag, "ready-to-merge");
+        assert.deepEqual(next.state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "branch-changed" },
+        });
+      }),
+  );
+}
+
 scenario(
   "GO only the answer to a look at the branch gets lost, so nothing is waited for",
   (world) =>
