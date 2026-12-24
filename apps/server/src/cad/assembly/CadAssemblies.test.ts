@@ -81,7 +81,7 @@ const makeOnshape = () => {
     lengths: {} as Record<string, number>,
     /** What the part of a tab is called now. */
     partIds: {} as Record<string, string>,
-    calls: [] as Array<Extract<OnshapeCall, { readonly method: "GET" }>>,
+    calls: [] as Array<OnshapeCall>,
     before: (_path: string): Effect.Effect<void> => Effect.void,
     fails: (_path: string): OnshapeError | null => null,
     status: (_path: string): number => 200,
@@ -127,10 +127,10 @@ const makeOnshape = () => {
     call: (call) =>
       Effect.gen(function* () {
         const { path } = call;
-        if (call.method === "GET") onshape.calls.push(call);
+        onshape.calls.push(call);
         yield* onshape.before(path);
         const error = onshape.fails(path);
-        if (error) return yield* Effect.fail(error);
+        if (error) return yield* error;
         const status = onshape.status(path);
         return { status, headers: {}, ...(status === 200 ? answer(path) : { body: {} }) };
       }),
@@ -271,8 +271,9 @@ robotTest("R2.1 two threads that ask at once wait for one read", (world) =>
   Effect.gen(function* () {
     const assemblies = yield* world.start;
     const other = ThreadId.make("other");
-    yield* Effect.all(
-      [threadId, other].map((one) => assemblies.open({ threadId: one, url: linkTo(ROBOT) })),
+    yield* Effect.forEach(
+      [threadId, other],
+      (one) => assemblies.open({ threadId: one, url: linkTo(ROBOT) }),
       { concurrency: 2 },
     );
     yield* settled(assemblies);
