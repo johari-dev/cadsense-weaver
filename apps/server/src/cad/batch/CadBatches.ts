@@ -19,7 +19,6 @@ import {
   type CadLocalError,
   CadRequestError,
   type CadThreadInput,
-  OnshapeBlockedError,
   type OnshapeError,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -127,15 +126,6 @@ const LATE_REQUEST_MS = 30_000;
 /** How often clients hear how far a batch is. A change of its state reaches them at once. */
 const PROGRESS_EVERY_MS = 500;
 
-/**
- * Onshape allows about 90 moves of the rollback bar. Up to this many are made the way that is known to
- * work there. More would run out, so they are made in one pass, which nobody has seen on real Onshape.
- */
-const PROVEN_BAR_MOVES = 40;
-
-/** What to tell the user when they have run out. When Onshape really allows more again is not known. */
-const BAR_MOVES_RETURN_AFTER_SECONDS = 60 * 60;
-
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
 
@@ -177,7 +167,10 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
-  /** The branch at the first look after our last write. Absent before that, and after another write. */
+  /**
+   * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
+   * before that look, and after another write.
+   */
   firstSeen: Schema.optionalKey(OnshapeMicroversionId),
   /** When contact was lost while applying, or the latest it can have been. Absent once that is settled. */
   lostAt: Schema.optionalKey(Schema.Number),
@@ -325,7 +318,7 @@ const hasStepsLeft = (saved: SavedBatch) =>
 const valuesOf = ({ batch }: SavedBatch) => batch.plan.variableChanges ?? [];
 
 /**
- * Whether the branch has changed since the first look at it, although this Part Studio is as it was sent. So
+ * Whether the branch has changed since we left it, although this Part Studio is as it was sent. So
  * someone has worked in another tab, and a merge would bring that along.
  */
 const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
@@ -530,12 +523,14 @@ const cutOff = (saved: SavedBatch, during: "applying" | "merging", now: number):
 const isOfThisApp = ({ apiVersion }: { readonly apiVersion: string }) =>
   apiVersion === OnshapeApiVersion.literal;
 
+const MAY_BE_OVER: ReadonlySet<StopReason> = new Set(["picks-unreadable", "too-few-bar-moves"]);
+
 /** It stopped partway for a reason that may be over, so applying the same draft again goes on from there. */
 const isCutOff = (state: CadBatchState) =>
   (state._tag === "interrupted" && state.during === "applying") ||
   (state._tag === "failed" &&
     (state.failure._tag === "onshape" ||
-      (state.failure._tag === "stopped" && state.failure.reason === "picks-unreadable")));
+      (state.failure._tag === "stopped" && MAY_BE_OVER.has(state.failure.reason))));
 
 const blocks = ({ status, brokenBefore }: CadFeatureProblem) => isBroken(status) && !brokenBefore;
 
@@ -1064,19 +1059,37 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       return left;
     });
     // An earlier attempt may have left it anywhere.
-    if (job.saved.movedRollbackBar) yield* moveBar(bar).pipe(rejected("check"));
-    // Judged by the whole send, so that going on does not fall back to the way that needs more moves.
-    const before = idsOf(start);
-    const send = { order: before, bar: before.length, working, steps };
-    const proven = countMoves(planBar({ ...send, way: "there-and-back" }));
-    const way = proven <= PROVEN_BAR_MOVES ? "there-and-back" : "one-pass";
-    /** The moves for the steps from `from` on. Null at first, and again when a step was left out. */
-    let plan: { readonly from: number; readonly moves: ReturnType<typeof planBar> } | null = null;
+    // Only the answer to a move tells how many Onshape still allows, and not always.
+    let hasMoved = job.saved.movedRollbackBar;
+    let left = hasMoved ? yield* moveBar(bar).pipe(rejected("check")) : null;
+    let isCounted = false;
+    /** The moves for the steps that are left. Null at first, and again when a step was left out. */
+    let plan: ReadonlyMap<BatchStep, ReturnType<typeof planBar>[number]> | null = null;
     /** New features that are not there. What needs one of them is left out as well. */
     const missing = (job.saved.notApplied ?? []).flatMap(({ index }) => {
       const step = steps[index];
       return step?._tag === "add" ? [step.feature] : [];
     });
+
+    const featureIn = (step: BatchStep) =>
+      step._tag === "add" ? step.feature : step._tag === "update" ? step.to : undefined;
+    const planFrom = (index: number) => {
+      const absent = [...missing];
+      const rest = steps.slice(index).filter((step) => {
+        const feature = featureIn(step);
+        const isLeftOut = feature && findNeeded(feature, absent, working) !== undefined;
+        if (isLeftOut && step._tag === "add") absent.push(step.feature);
+        return !isLeftOut;
+      });
+      const moves = planBar({
+        order,
+        bar,
+        working,
+        steps: rest,
+        movesFirst: !hasMoved && !isCounted,
+      });
+      return new Map(rest.map((step, at) => [step, moves[at]!]));
+    };
 
     /** Onshape's answer, or null once the step is on record as one that is not on the branch. */
     const unlessRefused = <A>(
@@ -1108,8 +1121,7 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
       const { featureIds } = job.saved.batch;
       yield* job.progress(step.operationIndex);
       const sent = rejected("operation", step.operationIndex);
-      const feature =
-        step._tag === "add" ? step.feature : step._tag === "update" ? step.to : undefined;
+      const feature = featureIn(step);
       const needed = feature && findNeeded(feature, missing, working);
       if (needed !== undefined) {
         const reason = `Not sent, because it needs "${needed.name}".`;
@@ -1117,25 +1129,29 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
         continue;
       }
 
-      plan ??= {
-        from: index,
-        moves: planBar({ order, bar, working, steps: steps.slice(index), way }),
-      };
-      const { before: stop, after } = plan.moves[index - plan.from]!;
-      // Nothing has been sent yet, so this is the time to find out that it cannot be finished. Only the
-      // answer to a move tells how many are left, so one is made even to where the bar already is.
-      const isFirstOfMany = index === first && way === "one-pass";
-      const before = stop ?? (isFirstOfMany ? order.length : null);
-      if (before !== null) {
-        const left = yield* moveBar(before).pipe(sent);
-        const movesToCome = countMoves(plan.moves) - (stop === null ? 0 : 1);
-        if (isFirstOfMany && left !== null && left < movesToCome) {
-          return yield* new OnshapeBlockedError({
-            reason: "limited",
-            retryAfterSeconds: BAR_MOVES_RETURN_AFTER_SECONDS,
-          });
+      plan ??= planFrom(index);
+      const { before: stop, after } = plan.get(step)!;
+      let stopsAt = stop;
+      // Before the first write is the time to find out that the moves do not suffice. So the bar is moved
+      // even to where it already is, but only once in a run.
+      const total = countMoves([...plan.values()]);
+      if (!isCounted && total > 0) {
+        let movesToCome = total;
+        if (!hasMoved || (left === null && stop !== null)) {
+          left = yield* moveBar(stop ?? bar).pipe(sent);
+          hasMoved = true;
+          if (stop !== null) movesToCome -= 1;
+          stopsAt = null;
+        }
+        if (left !== null && left < movesToCome) {
+          // As many as trying again takes, which first puts the bar back to the end.
+          const barMoves = { needed: total + 1, left };
+          const failure = { _tag: "stopped", reason: "too-few-bar-moves", barMoves } as const;
+          return yield* new BatchStopped({ failure });
         }
       }
+      isCounted = true;
+      if (stopsAt !== null) yield* moveBar(stopsAt).pipe(sent);
 
       if (step._tag === "add") {
         const placeholder = step.feature.featureId;
@@ -1237,7 +1253,9 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
   ) {
     const microversionId = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     if (job.saved.firstSeen === undefined) {
-      yield* job.set({ ...job.saved, firstSeen: microversionId });
+      // The answer to a write names the version the branch then has. Another one is someone else's work.
+      const { versionAfter: asLeft = job.saved.batch.checkedAgainst } = job.saved;
+      yield* job.set({ ...job.saved, firstSeen: asLeft ?? microversionId });
     }
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     return { microversionId, now };
@@ -1338,13 +1356,9 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
         return [step._tag === "update" ? step.to.featureId : step.featureId];
       }),
     );
-    // Our own moves of the bar would hide that main's was not at the end.
-    const order = idsOf(baseFeatures);
-    const working = job.saved.workingFeatures;
-    const { steps } = planned;
-    const bar = planBar({ order, bar: order.length, working, steps, way: "there-and-back" });
     const isUnsure =
-      (job.saved.isRolledToEnd !== true && countMoves(bar) > 0) ||
+      // Features below main's bar cannot be edited, and our own moves would hide where it was.
+      job.saved.isRolledToEnd !== true ||
       baseFeatures.some((one) => touched.has(one.featureId) && restsOnIds(one)) ||
       planned.unreadable.length > 0 ||
       (planned.hasMissingPick && lacksIds(baseFeatures));
@@ -1419,8 +1433,8 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
   });
 
   /**
-   * Writes the new values. Onshape does not say which version came of it, so until that is known, and also
-   * when an answer is lost, the branch counts as one that nobody knows, and applying starts over.
+   * Writes the new values. Onshape does not say which version came of it, so the branch is asked. Cut off
+   * before that, the branch has a version that nobody expects, and applying starts over.
    */
   const sendTables = Effect.fn("CadBatches.sendTables")(function* (
     job: Job,
@@ -1435,7 +1449,6 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
     );
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
-    yield* job.set({ ...job.saved, versionAfter: null });
     for (const table of changed)
       yield* job.onshape
         .writeTable(branchId, table.elementId, rowsToSend(table))

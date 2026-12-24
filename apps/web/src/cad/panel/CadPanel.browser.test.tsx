@@ -224,7 +224,9 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "picks-unreadable": "This happens now and then.",
   "pick-missing": "pick it again",
   "other-app": "This version cannot continue it.",
+  "too-few-bar-moves": "send fewer new features between others at a time",
 };
+const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves"];
 
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
 const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
@@ -451,8 +453,18 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: `failed-${reason}`,
       show: failed({ _tag: "stopped", reason: reason as keyof typeof STOPPED }),
       says,
-      next: reason === "picks-unreadable" ? "Try again" : "Back to draft",
+      next: MAY_BE_OVER.includes(reason) ? "Try again" : "Back to draft",
     })),
+    {
+      name: "failed-too-few-bar-moves-counted",
+      show: failed({
+        _tag: "stopped",
+        reason: "too-few-bar-moves",
+        barMoves: { needed: 60, left: 59 },
+      }),
+      says: "move Onshape's rollback bar 60 more times, and Onshape allows 59 for now.",
+      next: "Try again",
+    },
     {
       name: "failed-on-newer-main",
       show: during(

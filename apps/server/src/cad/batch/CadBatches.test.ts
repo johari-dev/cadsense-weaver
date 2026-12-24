@@ -3558,7 +3558,7 @@ scenario(
 );
 
 for (const [count, nth, moves] of [
-  [10, 9, 22],
+  [10, 9, 13],
   [40, 31, 43],
 ] as const) {
   scenario(
@@ -3601,7 +3601,7 @@ scenario(
       yield* world.settled;
       onshape.allowBarMoves(5);
       yield* world.apply;
-      assert.include(describeState((yield* world.settled).state), "limited");
+      assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
       onshape.allowBarMoves(90);
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 1);
@@ -3812,17 +3812,48 @@ const mergeAfterMainMoved = Effect.fn("mergeAfterMainMoved")(function* ({
   return { first: branchWorkspaceId!, left: onshape.branches().map(({ id }) => id) };
 });
 
-for (const [title, isTouched, isQuiet] of [
-  ["", false, false],
-  [", and someone had worked in another tab of the branch right before its check", true, false],
-  [", someone had worked there, and Onshape does not name versions", true, true],
+scenario("M4 someone changes a size on the branch right after the last write", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Vheight", "lengthValue", "35 mm"));
+    const other = setValue("Fillet", "radius", "9 mm");
+    const edit = Effect.sync(() =>
+      onshape.branches().forEach(({ id }) => onshape.edit(id, "fillet to 9 mm", other)),
+    );
+    onshape.interfere({ on: isUpdate, after: edit });
+    yield* world.apply;
+    assert.include(describeState((yield* world.settled).state), '"reason":"branch-changed"');
+    assert.strictEqual(onshape.branches().length, 1);
+  }),
+);
+
+scenario("M4 someone works in another tab of the branch right before its check", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({
+      on: (call) => isVersionRead(call) && onshape.calls.some(isDeleteFeature),
+      before: workInAnotherTab(onshape),
+    });
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "branch-changed" },
+    });
+    assert.strictEqual(onshape.branches().length, 1);
+  }),
+);
+
+for (const [title, isTouched] of [
+  ["", false],
+  [", someone had worked in another tab, and Onshape does not name versions", true],
 ] as const) {
   scenario(`M12 main moves before the merge${title}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(everyKind);
-      if (isQuiet) onshape.keepVersionsQuiet();
       if (isTouched) {
+        onshape.keepVersionsQuiet();
         onshape.interfere({
           on: (call) =>
             call.path.endsWith("/currentmicroversion") && onshape.calls.some(isDeleteFeature),
@@ -4139,8 +4170,8 @@ scenario("M10 main's rollback bar is not at the end", (world) =>
 const barMoves = ({ onshape }: World) => onshape.calls.filter(isBarMove).length;
 
 for (const [title, change, moves] of [
-  ["20 places the way that is known to work", addBetween(20), 40],
-  ["21 places in one pass", addBetween(21), 22],
+  ["one place with two moves", addBetween(1), 2],
+  ["20 places in one pass", addBetween(20), 21],
   ["80 places in one pass, the last one at the end", addBetween(80), 80],
   [
     "one block of 60 with two moves",
@@ -4202,21 +4233,120 @@ for (const [left, isSent] of [
         assert.deepEqual(state, {
           _tag: "failed",
           failure: {
-            _tag: "onshape",
-            error: new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 3600 }),
-            during: "applying",
+            _tag: "stopped",
+            reason: "too-few-bar-moves",
+            // Trying again first puts the bar back to the end.
+            barMoves: { needed: 62, left: 59 },
           },
         });
         const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
         assert.deepEqual(changes, [], "sent something for nothing");
         assert.strictEqual(barMoves(world), 1);
-        // Later, when Onshape allows more again.
-        onshape.allowBarMoves(90);
+        // Finding out again costs one more.
+        yield* world.apply;
+        assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
+        assert.strictEqual(barMoves(world), 2);
+        // Later, when Onshape allows as many as the card said.
+        onshape.allowBarMoves(62);
         assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
       }),
     longPart,
   );
 }
+
+/** Someone has moved the fillet below the boss, so the new feature after it goes in further up. */
+const dragFilletDown = ({ onshape }: World) =>
+  onshape.edit(onshape.mainId, "drags the fillet to the end", (features) => [
+    ...features.filter(({ featureId }) => featureId !== "Fillet"),
+    ...features.filter(({ featureId }) => featureId === "Fillet"),
+  ]);
+const editsAroundFillet = all(
+  setValue("Vheight", "lengthValue", "35 mm"),
+  setValue("Fillet", "radius", "4 mm"),
+  addAfter("Fillet", extrude("beside", "Beside", "Sketch", "1 mm")),
+);
+
+scenario("RB two edits before a new feature, one of them below it, take no extra trip", (world) =>
+  Effect.gen(function* () {
+    world.change(editsAroundFillet);
+    dragFilletDown(world);
+    // One to find out, one to the place, one to the end.
+    world.onshape.allowBarMoves(3);
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+    assert.strictEqual(barMoves(world), 3);
+  }),
+);
+
+scenario("RB trying again asks once, also when Onshape does not say how many are left", (world) =>
+  Effect.gen(function* () {
+    world.change(editsAroundFillet);
+    dragFilletDown(world);
+    world.onshape.allowBarMoves(2);
+    yield* world.apply;
+    assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
+    world.onshape.allowBarMoves(Number.POSITIVE_INFINITY);
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.strictEqual(barMoves(world), 1 + 3);
+  }),
+);
+
+scenario(
+  "RB going on, only the second answer says that too few moves are left",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addBetween(30));
+      onshape.allowBarMoves(5);
+      yield* world.apply;
+      assert.include(describeState((yield* world.settled).state), "too-few-bar-moves");
+      onshape.allowBarMoves(Number.POSITIVE_INFINITY);
+      onshape.interfere({ on: isBarMove, after: Effect.sync(() => onshape.allowBarMoves(1)) });
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.include(describeState(state), '"reason":"too-few-bar-moves"');
+      assert.strictEqual(onshape.calls.filter(isAdd).length, 0);
+    }),
+  longPart,
+);
+
+scenario("RB AP what cannot be sent any more needs no moves of the bar", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(
+        addAfter("Sketch", extrude("first", "First", "Sketch", "1 mm")),
+        setValue("Fillet", "radius", "4 mm"),
+        addAfter("Fillet", extrude("second", "Second", "first", "1 mm")),
+      ),
+    );
+    onshape.interfere({ on: isAdd, answer: { status: 400, body: { message: "No." } } });
+    onshape.interfere({ on: isUpdate, fail: limited });
+    yield* world.apply;
+    assert.include(describeState((yield* world.settled).state), "limited");
+    // Enough to put the bar back to the end, and for nothing else.
+    onshape.allowBarMoves(1);
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    const names = problemsOf(state).map(({ name }) => name);
+    assert.sameMembers(names, ["First", "Second"]);
+    assert.strictEqual(onshape.calls.filter(isUpdate).length, 2);
+  }),
+);
+
+scenario("M10 a feature below main's bar is edited, and nothing is sent", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.setRollback(onshape.mainId, 2);
+    world.sync();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    assert.include(describeState((yield* world.settled).state), "rolled-back");
+    assert.strictEqual(onshape.calls.filter(isUpdate).length, 0);
+  }),
+);
 
 for (const [title, id] of [
   ["edited first", "Old0"],
@@ -4263,7 +4393,7 @@ scenario(
       onshape.allowBarMoves(20);
       yield* world.apply;
       const { state } = yield* world.settled;
-      assert.include(describeState(state), "limited");
+      assert.include(describeState(state), "too-few-bar-moves");
       const changes = onshape.calls.filter((call) => isAdd(call) || isUpdate(call));
       assert.deepEqual(changes, [], "sent something for nothing");
       assert.strictEqual(barMoves(world), 1);
@@ -6991,6 +7121,12 @@ tableScenario("V2 the draft stays when main does not have its value after the me
     yield* world.merge;
     const { state } = yield* world.landed;
     assert.strictEqual(state._tag, "merged");
+    // Whatever still happens after the merge has the lock before this question gets it.
+    yield* Effect.sleep("50 millis");
+    const { batchId } = (yield* world.read)!;
+    yield* world
+      .checkSeen({ ...(yield* world.read)!, batchId: CadBatchId.make(`not ${batchId}`) })
+      .pipe(Effect.exit);
     assert.lengthOf(world.draft().variableChanges, 1);
   }),
 );
@@ -7721,21 +7857,24 @@ for (const { title, change, stored, changed } of realDifferences) {
   }
 }
 
-scenario(
-  "R1 the bar is in the wrong place after an agent's hole",
-  (world) =>
-    Effect.gen(function* () {
-      world.change(agentHole);
-      afterTheHole(world.onshape, (branch) => world.onshape.setRollback(branch, 1));
-      yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, {
-        _tag: "failed",
-        failure: { _tag: "stopped", reason: "unexpected-result" },
-      });
-    }),
-  partBefore,
-  everythingRebuilds,
-);
+for (const isNamed of [true, false]) {
+  scenario(
+    `R1 the bar is in the wrong place after an agent's hole${isNamed ? "" : ", and Onshape does not name versions"}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(agentHole);
+        if (!isNamed) world.onshape.keepVersionsQuiet();
+        afterTheHole(world.onshape, (branch) => world.onshape.setRollback(branch, 1));
+        yield* world.apply;
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: isNamed ? "branch-changed" : "unexpected-result" },
+        });
+      }),
+    partBefore,
+    everythingRebuilds,
+  );
+}
 
 scenario(
   "U1 M3 an agent's hole is merged and synced, and its sketch can be edited after main moved",
@@ -8351,6 +8490,8 @@ for (const isUnread of [false, true]) {
         world.change(agentHole);
         yield* applyAndMerge(world);
         world.change(changeFeature("#width", '"80 mm"', '"90 mm"'));
+        // Otherwise the version alone tells, and nothing is merged.
+        onshape.keepVersionsQuiet();
         onshape.interfere({
           on: isUpdate,
           after: Effect.sync(() => {
@@ -8650,6 +8791,8 @@ for (const isNew of [true, false]) {
       Effect.gen(function* () {
         const { onshape } = world;
         yield* prepare(world);
+        // Otherwise the version alone tells, and nobody knows that nothing is different.
+        onshape.keepVersionsQuiet();
         const save = Effect.sync(() =>
           onshape.branches().forEach(({ id }) => onshape.edit(id, "saves it again", saveAgain)),
         );

@@ -51,7 +51,8 @@ interface BatchCardProps {
   readonly rebuiltModel: RebuiltModel;
 }
 
-type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
+type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
+type StopReason = StoppedFailure["reason"];
 type RejectedStep = Extract<CadBatchFailure, { readonly _tag: "rejected" }>["step"];
 
 function useFailureTitle() {
@@ -88,6 +89,8 @@ function useFailureTitle() {
         return gt`A pick no longer points to anything`;
       case "other-app":
         return gt`Another version of Weaver began this`;
+      case "too-few-bar-moves":
+        return gt`Too many new features between others at once`;
     }
   };
   return (failure: CadBatchFailure): string => {
@@ -802,8 +805,9 @@ const CannotContinue = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft"
     </p>
   ) : null;
 
-function StoppedText({ reason }: { readonly reason: StopReason }) {
-  switch (reason) {
+function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
+  const gt = useGT();
+  switch (failure.reason) {
     case "rolled-back":
       return (
         <T>
@@ -838,6 +842,18 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
       );
     case "other-app":
       return <T>This version cannot continue it. Go back to your draft and apply again.</T>;
+    case "too-few-bar-moves":
+      return (
+        <>
+          {failure.barMoves === undefined
+            ? null
+            : gt`To add features between others, this has to move Onshape's rollback bar ${{ needed: failure.barMoves.needed }} more times, and Onshape allows ${{ left: failure.barMoves.left }} for now.`}{" "}
+          <T>
+            Try again later. If it still does not fit, send fewer new features between others at a
+            time.
+          </T>
+        </>
+      );
   }
 }
 
@@ -988,7 +1004,9 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           {props.notices}
         </Card>
       );
-    case "stopped":
+    case "stopped": {
+      const mayBeOver =
+        failure.reason === "picks-unreadable" || failure.reason === "too-few-bar-moves";
       return (
         <Card
           tone="error"
@@ -996,23 +1014,20 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               {/* The others stay as they are however often they are tried. */}
-              {failure.reason === "picks-unreadable" ? (
-                <ResumeButton {...props} label={gt`Try again`} />
-              ) : null}
+              {mayBeOver ? <ResumeButton {...props} label={gt`Try again`} /> : null}
               {back}
             </>
           }
         >
           <p>
-            <StoppedText reason={failure.reason} /> <MainUntouched />
+            <StoppedText failure={failure} /> <MainUntouched />
           </p>
-          {failure.reason === "picks-unreadable" ? (
-            <CannotContinue batch={batch} draft={props.draft} />
-          ) : null}
+          {mayBeOver ? <CannotContinue batch={batch} draft={props.draft} /> : null}
           <OnNewerMain batch={batch} />
           {props.notices}
         </Card>
       );
+    }
   }
 }
 

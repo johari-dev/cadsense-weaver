@@ -2537,6 +2537,7 @@
   "9a8257288a0492f3": "Onshape utelämnade en del av svaret",
   "e9a79dddb8b1c0b2": "Ett val pekar inte längre på något",
   "a92649f460e029d7": "En annan version av Weaver påbörjade detta",
+  "515c1bbe319fb5f3": "För många nya funktioner mellan andra på en gång",
   "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
   "1ff880aa9a0aabc3": [["name"], " fungerar inte i Onshape"],
   "5140c4d22efd080d": [["count"], " funktioner fungerar inte i Onshape"],
@@ -2617,6 +2618,13 @@
   "c48605b120b24f1f": "Slå samman till din huvudarbetsyta?",
   "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
   "351e448945b7d9a3": "Ta bort tillfällig gren",
+  "2991857777d30ac2": [
+    "För att lägga till funktioner mellan andra måste återställningsfältet i Onshape flyttas ",
+    ["needed"],
+    " gånger till, och Onshape tillåter ",
+    ["left"],
+    " just nu."
+  ],
   "01221f0f8bc33c79": "Tillbaka till utkastet",
   "0711163e540a8ace": [
     "De här funktionerna fungerar inte i Onshape efter utkastets ändringar: ",
@@ -4188,6 +4196,7 @@
   "299449490d352e88": "Weaver kunde inte läsa vad vissa val syftar på. Det händer då och då.",
   "9151bed6f7e799cf": "En funktion du ändrade använder en yta eller kant som Onshape inte hittar. Gå tillbaka till ditt utkast och välj den igen.",
   "52c3161d5c9dd7b2": "Den här versionen kan inte fortsätta. Gå tillbaka till ditt utkast och tillämpa ändringarna igen.",
+  "ef73e1929e61a47a": "Försök igen senare. Om det fortfarande inte räcker, skicka färre nya funktioner mellan andra åt gången.",
   "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
