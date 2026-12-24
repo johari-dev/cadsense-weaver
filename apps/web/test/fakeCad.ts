@@ -29,6 +29,8 @@ import {
   CadNotAvailableError,
   type CadOpenAssemblyInput,
   type CadOperation,
+  type CadPlacing,
+  type CadPlacingEdit,
   type CadReadDraftVersionInput,
   CadRequestError,
   type CadSetTargetInput,
@@ -247,6 +249,12 @@ export interface CadWorld {
     /** Null when they cannot be read. */
     readonly pieces: { readonly revision: number; readonly assembly: CadAssembly } | null;
   } | null;
+  /** The parts that were put on the robot here. */
+  readonly placing: CadPlacing | null;
+}
+
+interface PlacingEdits {
+  readonly edits: ReadonlyArray<CadPlacingEdit>;
 }
 
 type OnshapeWork =
@@ -287,6 +295,7 @@ const EMPTY: CadWorld = {
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   assembly: null,
+  placing: null,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -297,6 +306,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusal: CadError | CadLocalError | null = null;
   let losesAnswers = false;
   let refusesSaves = false;
+  let refusesPlacing = false;
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -334,6 +344,34 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ...state,
       milestones: [...(state.milestones ?? []), saved],
     }));
+  /** What undo and redo of placed parts lead to, the next step last. */
+  const placedBefore: Array<CadPlacing["parts"]> = [];
+  const placedAfter: Array<CadPlacing["parts"]> = [];
+  const changePlacing = (
+    on: CadPlacing["on"],
+    revision: number,
+    change: (parts: CadPlacing["parts"]) => CadPlacing["parts"],
+    leaves = placedBefore,
+  ) =>
+    Effect.suspend(() => {
+      const { placing } = SubscriptionRef.getUnsafe(world);
+      const isRefused = refusesPlacing;
+      refusesPlacing = false;
+      if (isRefused || placing?.revision !== revision || placing.on.elementId !== on.elementId)
+        return Effect.fail(new CadRequestError({ reason: "places-changed" }));
+      leaves.push(placing.parts);
+      const parts = change(placing.parts);
+      const next = {
+        ...placing,
+        revision: revision + 1,
+        parts,
+        canUndo: placedBefore.length > 0,
+        canRedo: placedAfter.length > 0,
+      };
+      return SubscriptionRef.update(world, (state) => ({ ...state, placing: next })).pipe(
+        Effect.as(next),
+      );
+    });
   const milestonesBuilding: string[] = [];
   const milestonesLeft: string[] = [];
   const answers = [
@@ -364,6 +402,34 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.subscribePlacing, () => pick(({ placing }) => placing)),
+    answerRpc(
+      CAD_WS_METHODS.updatePlacing,
+      ({ on, revision, edits }: Pick<CadPlacing, "on" | "revision"> & PlacingEdits) =>
+        changePlacing(on, revision, (parts) =>
+          edits.reduce(
+            (now, edit) =>
+              edit._tag === "take-back"
+                ? now.filter(({ placedId }) => placedId !== edit.placedId)
+                : edit._tag === "move"
+                  ? now.map((one) =>
+                      one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
+                    )
+                  : now,
+            parts,
+          ),
+        ),
+    ),
+    answerRpc(
+      CAD_WS_METHODS.stepPlacing,
+      ({ on, revision, step }: Pick<CadPlacing, "on" | "revision"> & { step: "undo" | "redo" }) => {
+        const [from, to] =
+          step === "undo" ? [placedBefore, placedAfter] : [placedAfter, placedBefore];
+        const next = from.pop();
+        if (next === undefined) return Effect.die("Nothing to step to.");
+        return changePlacing(on, revision, () => next, to);
+      },
     ),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
@@ -542,6 +608,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       refusesSaves = on;
     },
     /** Fails every later call to Onshape with this, until null. */
+    /** Somebody else changes the placed parts just before the next edit of them. */
+    refuseNextPlacing: () => {
+      refusesPlacing = true;
+    },
     refuse: (error: CadError | null) => {
       refusal = error;
     },

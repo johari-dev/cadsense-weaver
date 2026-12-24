@@ -38,54 +38,59 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   ).data;
   /** The answer to an edit, which can come before the server tells everybody. */
   const [answered, setAnswered] = useState<CadPlacing | null>(null);
-  const [failure, setFailure] = useState<{ readonly error: unknown; readonly at: number } | null>(
-    null,
-  );
+  const [failure, setFailure] = useState<unknown>(null);
   const update = useAtomCommand(cadEnvironment.updatePlacing, { reportFailure: false });
   const step = useAtomCommand(cadEnvironment.stepPlacing, { reportFailure: false });
-  const known = [heard, answered].filter((one) => isOf(one, assembly));
-  const placing = known.reduce(
-    (newest, one) => (one && one.revision > (newest?.revision ?? -1) ? one : newest),
-    null,
-  );
-  /** One after the other, each on the list that the one before it left. */
-  const last = useRef({ done: Promise.resolve(), placing });
-  const seen = last.current.placing;
-  if (placing !== null && (!isOf(seen, assembly) || placing.revision > (seen?.revision ?? -1)))
-    last.current.placing = placing;
+  const newest = (...lists: ReadonlyArray<CadPlacing | null>) =>
+    lists.reduce(
+      (last, one) =>
+        one !== null && isOf(one, assembly) && one.revision > (last?.revision ?? -1) ? one : last,
+      null,
+    );
+  const placing = newest(heard, answered);
+  /** The list that the last edit left. */
+  const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
 
+  /** One after the other, each on what the one before it left or what the user has seen since. */
   const run = (
-    call: (
-      seen: Pick<CadPlacing, "on" | "revision">,
-    ) => ReturnType<typeof update> | ReturnType<typeof step>,
+    /** Null when there is nothing left to do. */
+    call: (seen: CadPlacing) => ReturnType<typeof update> | ReturnType<typeof step> | null,
   ) => {
-    const next = last.current.done.then(async () => {
-      const { placing } = last.current;
-      if (placing === null) return;
-      const { on, revision } = placing;
-      const result = await call({ on, revision });
+    last.current = last.current.then(async (left) => {
+      const seen = newest(placing, left);
+      if (seen === null) return null;
+      const result = await call(seen);
+      if (result === null) return seen;
       if (result._tag === "Success") {
-        last.current.placing = result.value;
         setAnswered(result.value);
         setFailure(null);
-      } else if (!isAtomCommandOutcomeUnknown(result)) {
-        setFailure({ error: squashAtomCommandFailure(result), at: revision });
+        return result.value;
       }
+      // Without an answer the list says what became of it.
+      setFailure(isAtomCommandOutcomeUnknown(result) ? null : squashAtomCommandFailure(result));
+      return seen;
     });
-    last.current.done = next;
-    return next;
+    return last.current;
   };
   return {
     isKnown: placing !== null,
     parts: placing?.parts ?? NONE,
     canUndo: placing?.canUndo ?? false,
     canRedo: placing?.canRedo ?? false,
-    /** Until the list changes, because that is what the user looks at to try again. */
-    failure: failure !== null && failure.at === placing?.revision ? failure.error : null,
-    edit: (edits: ReadonlyArray<CadPlacingEdit>) =>
-      run((seen) => update({ environmentId, input: { threadId, ...seen, edits } })),
-    step: (step_: "undo" | "redo") =>
-      run((seen) => step({ environmentId, input: { threadId, ...seen, step: step_ } })),
+    /** Of the last thing the user did. */
+    failure,
+    /** Moves or takes back what is still there by then. */
+    edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
+      run(({ on, revision, parts }) => {
+        const known = new Set(parts.map(({ placedId }) => placedId));
+        const left = edits.filter(({ placedId }) => known.has(placedId));
+        const input = { threadId, on, revision, edits: left };
+        return left.length === 0 ? null : update({ environmentId, input });
+      }),
+    step: (which: "undo" | "redo") =>
+      run(({ on, revision }) =>
+        step({ environmentId, input: { threadId, on, revision, step: which } }),
+      ),
   };
 }
 export type NewParts = ReturnType<typeof useNewParts>;
