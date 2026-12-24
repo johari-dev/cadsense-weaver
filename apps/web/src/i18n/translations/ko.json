@@ -2033,6 +2033,7 @@
   "8ff51b08b0915a60": "이 마일스톤 이후 Onshape에서 Part Studio가 변경되어, 변경된 내용은 볼 수 있지만 되돌아갈 수는 없습니다.",
   "461c9ff56144b839": "변경 사항이 Onshape에 병합되었고, 초안은 그 이전 것입니다. 먼저 동기화하세요.",
   "e9787fb7160934a0": "변경 사항이 Onshape로 전달되는 동안에는 되돌아갈 수 없습니다. 병합된 후에도 그 이후 무엇이 바뀌었는지는 볼 수 있습니다.",
+  "ed51fdcbb49c93c1": "Could not open the link.",
   "e0f68c2e11d6a0a1": "다시 시작하는 중…",
   "791034d8f578b489": "업데이트 명령 복사",
   "8df5e79b235d946a": ["다시 생성하는 중… (", ["count"], ")"],
@@ -4140,7 +4141,6 @@
   "9624b043bf798463": ["에이전트가 저장함(", ["time"], ")."],
   "e394b32e945b3c55": ["직접 저장함(", ["time"], ")."],
   "4c96167fec28c69e": [["name"], "에서 계속"],
-  "6e57dc3c1bf5c113": "Part Studio를 열지 못했습니다.",
   "adbf6d8c061079b3": "새 부품을 시작할 수 없습니다.",
   "2028f15e75068ed8": "보낼 수 없습니다.",
   "1649c97966fd5933": "동기화하지 못했습니다.",
@@ -4148,6 +4148,7 @@
   "ce0f9fc4dc271bdf": "병합하지 못했습니다.",
   "a5ead274d8d5e7cd": "병합 결과를 확인하지 못했습니다.",
   "1b943196d2ee29f8": "임시 브랜치를 삭제하지 못했습니다.",
+  "d78d65583d67ebf9": "This link does not open an Onshape Part Studio or assembly.",
   "b2f7eb99ddad8e4d": "CAD 패널을 열지 못했습니다",
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
@@ -4155,10 +4156,12 @@
   "c72fa6fca71a90b2": "Part Studio를 열려면 로그인하세요",
   "389cde33ff35694b": "에이전트가 열 수 없는 별도의 브라우저 프로필에서 Onshape 자체 페이지로 로그인합니다.",
   "dfaaf0c3d11182bb": "새 부품을 시작하는 중",
-  "123244ed4f04afb6": "Part Studio 여는 중",
-  "b0f1adb2d72f219f": "Part Studio 열기",
+  "b82b5f0740ce9a55": "Opening the link",
+  "959d5581d55a3666": "Open a part or a whole robot",
   "eac3fdbd54f6745c": "Weaver가 Onshape에서 읽고 있습니다.",
-  "2b81b2a1e6dbbca4": "Weaver는 로컬 사본을 보관합니다. 변경 사항은 적용할 때까지 여기에 남아 있습니다.",
+  "832d82ca1ef04aae": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.",
+  "4c889dc7c72a6eb9": "Onshape link",
+  "813f70dd17ad8496": "Paste an Onshape link",
   "823ac4923057da19": "Onshape Part Studio 링크",
   "96819f7d630127c1": "Onshape Part Studio 링크 붙여넣기",
   "999f23e3d03f1bde": [
@@ -4197,6 +4200,42 @@
   "2641e96ead74fb75": "동기화됨",
   "92d7e58218ba8458": "임시 브랜치의 내용",
   "d4e5d648a4dd8fae": "마지막 동기화 상태",
+  "6bdd62873b488333": "Its shape could not be loaded. Sync to try again.",
+  "48a9a5c1919b27d3": "Onshape has no shape for it.",
+  "5b222bdaab2b71a7": "Its part is gone from the Part Studio.",
+  "b433f99c466e8844": "Onshape does not say enough to show it.",
+  "5fbfec0c734c31cf": "Hidden in Onshape",
+  "2afe95e18ac58b48": "Switched off in Onshape",
+  "7babc2cceaf32bd5": "Parts",
+  "8e46e326dde961df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Search ", ["count"], " part"],
+        "other": ["Search ", ["count"], " parts"]
+      }
+    ]
+  ],
+  "da160fc1ca06fab5": ["Close ", ["name"]],
+  "b7fc3c8b11777d62": ["Open ", ["name"]],
+  "a30bab612a9993f9": "Parts",
+  "5b9a5d5bab8d0285": "This assembly is empty.",
+  "207fdb9952893c4f": "No part has this name.",
+  "71e76e863097aec0": "From another document",
+  "7d04b60f57cfa3bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part"],
+        "other": [["count"], " parts"]
+      }
+    ]
+  ],
+  "484c26a6d6198f32": ["In ", ["group"], "."],
+  "f4b71fb27c7353cb": "Yours.",
+  "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
   "57c8f213ebfbd653": "단면 방향",
   "2026ae903a221b82": [["name"], "축에 수직으로 자르기"],
   "8b680354c3f74429": "단면 위치",
@@ -4260,8 +4299,35 @@
   "e217dbc4deaaabfe": "형상",
   "367a5ea266971759": "이 컴퓨터에서",
   "6b44e6302dbc5271": "Onshape에서",
+  "09ac823980548f5e": "As before the last sync",
+  "ade87c0b94288d1a": "Mates are not checked",
+  "00468ccfa8a2ee1b": "Load the rest",
   "368eb73a01ecd1b4": "동기화",
   "f2ae40a0adc330c1": [["time"], " 동기화됨. 동기화"],
+  "6c7a041009211754": "Loading parts",
+  "3a0664a2c7e03e17": [
+    [
+      "all",
+      "plural",
+      {
+        "one": [["done"], " of ", ["all"], " kind"],
+        "other": [["done"], " of ", ["all"], " kinds"]
+      }
+    ]
+  ],
+  "bdf00e92ff2bd435": [
+    [
+      "all",
+      "plural",
+      {
+        "one": [["done"], " of ", ["all"], " kind of part is loaded."],
+        "other": [["done"], " of ", ["all"], " kinds of parts are loaded."]
+      }
+    ]
+  ],
+  "8b8d3e8f3faa2477": "The parts could not be put together on this computer. Sync to try again.",
+  "9b724fe5f9568900": "The model could not be shown.",
+  "eabfd405fc468135": "Nothing in this assembly has a shape to show.",
   "4fecf13bd3938bde": "이전 버전을 버리고 동기화할까요?",
   "93907bfdcd618aba": "초안을 Onshape의 내용으로 바꿀까요?",
   "97aa021f60c451e1": "새 변경 사항을 버리고 동기화할까요?",
@@ -4297,6 +4363,7 @@
     },
     " 동기화됨"
   ],
+  "6fda358c2ed072bc": "Loading parts",
   "a309d533bcc3f0ae": "측정",
   "8a3b77f5ea3eb3f7": "보기",
   "8843cf37b4cbf2ad": "중심 사이",
