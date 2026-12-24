@@ -1799,6 +1799,7 @@ it("P6 counts, lists and sends a new value for a shared size like any other chan
   const only = { ...draftOf([], 3), variableStudios, variableChanges };
   using cad = installFakeCad({ draft: only });
   await using _app = await openPanel(WIDE);
+  await expect.element(button("1 change")).toBeVisible();
   await button("1 change").click();
   const list = page.getByRole("list", { name: "Changes" });
   await expect
