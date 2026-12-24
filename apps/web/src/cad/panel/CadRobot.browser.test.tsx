@@ -848,7 +848,7 @@ it("N4 N5 an edit on an old list is refused and says so, and quick ones follow e
     (first.element() as HTMLElement).click();
   });
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
-  expect(page.getByText("changed a moment ago").elements()).toEqual([]);
+  expect(page.getByText(/changed a moment ago/).elements()).toEqual([]);
 
   // An agent was faster, and the panel has not heard of it.
   app.cad.refuseNextPlacing();
@@ -859,7 +859,7 @@ it("N4 N5 an edit on an old list is refused and says so, and quick ones follow e
     .toBeVisible();
   await button("Take back").click();
   await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
-  await expect.element(page.getByText("changed a moment ago")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/changed a moment ago/)).not.toBeInTheDocument();
 });
 
 it("N3 N10 without a shape for any of them the robot does not fade, and the list says why", async () => {
@@ -869,7 +869,7 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   await expect.element(button("Show the robot")).not.toBeInTheDocument();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await shot("robot-new-unbuilt");
-  await expect.element(page.getByText("so it cannot be shown")).toBeVisible();
+  await expect.element(page.getByText(/so it cannot be shown/)).toBeVisible();
 });
 
 it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {
@@ -888,10 +888,10 @@ it("says that a move came too late for its merge, until the user has read it", a
     ...world,
     placing: { ...world.placing, movedTooLate: late },
   });
-  await expect.element(page.getByText(/^Tower brace moved here after you sent it\./)).toBeVisible();
+  await expect.element(page.getByText(/^Tower brace was moved here after you sent it\./)).toBeVisible();
   await shot("robot-new-too-late");
   await button("Got it").click();
-  await expect.element(page.getByText(/moved here after you sent it/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/was moved here after you sent it/)).not.toBeInTheDocument();
   expect(app.asked.focus).toBeNull();
 });
 

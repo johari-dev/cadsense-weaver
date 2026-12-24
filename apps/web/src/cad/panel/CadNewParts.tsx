@@ -115,7 +115,7 @@ export function MovedTooLate(props: {
   return (
     <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
       <p role="alert" className="min-w-0 wrap-anywhere">
-        {gt`${{ names }} moved here after you sent it. In Onshape it is where it was before. Move it there.`}
+        {gt`${{ names }} was moved here after you sent it. In Onshape it is still where you sent it. Move it there.`}
       </p>
       <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRead}>
         <T>Got it</T>
