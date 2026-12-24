@@ -7217,25 +7217,81 @@ tableScenario(
     }),
 );
 
+for (const [title, refusal] of [
+  ["is refused", { answer: { status: 403, body: { message: "no" } } }],
+  ["is limited", { fail: new OnshapeBlockedError({ reason: "limited" }) }],
+  ["is not readable", { fail: new OnshapeUnavailableError({ maybeSent: true }) }],
+] as const)
+  for (const [kind, feature, checked, discarded] of [
+    [
+      "nothing but a value",
+      null,
+      { _tag: "interrupted", during: "merging" },
+      { _tag: "discarded", mayBeInMain: true },
+    ],
+    // Its id in main proves the merge, so only the look at the value is missing.
+    [
+      "a value and a new feature",
+      addLast(fillet("new-fillet", "New fillet", "Boss", "1 mm")),
+      "merged-unverified",
+      "merged-unverified",
+    ],
+  ] as const)
+    tableScenario(
+      `V15 a table that ${title} after a lost merge of ${kind} does not hold the user`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          world.changeVariable();
+          if (feature !== null) world.change(feature);
+          yield* world.apply;
+          yield* world.settled;
+          onshape.interfere({ on: isMerge, lose: "answer" });
+          yield* world.merge;
+          yield* world.settled;
+          for (let read = 0; read < 9; read += 1)
+            onshape.interfere({ on: isTableRead, ...refusal });
+          yield* world.merge;
+          const { state } = yield* world.settled;
+          assert.deepEqual<unknown>(typeof checked === "string" ? state._tag : state, checked);
+          yield* world.discard;
+          const after = (yield* world.read)!.state;
+          assert.deepEqual<unknown>(typeof discarded === "string" ? after._tag : after, discarded);
+          assert.deepEqual(onshape.branches(), []);
+        }),
+    );
+
 tableScenario(
-  "V15 a table that Onshape stops showing after a lost merge does not hold the user",
+  "V12 a feature and a value that main had only one after the other are no merge",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
+      const mainId = onshape.main().id;
+      const before = onshape.main().studio.features;
       world.changeVariable();
+      world.change(withRadius);
       yield* world.apply;
       yield* world.settled;
-      onshape.interfere({ on: isMerge, lose: "answer" });
+      onshape.interfere({ on: isMerge, lose: "request" });
       yield* world.merge;
       yield* world.settled;
-      for (let read = 0; read < 9; read += 1)
-        onshape.interfere({ on: isTableRead, answer: { status: 403, body: { message: "no" } } });
+      onshape.edit(mainId, "makes the same edit", withRadius);
+      onshape.interfere({
+        on: isTableRead,
+        before: Effect.sync(() => {
+          onshape.edit(mainId, "takes it back", () => before);
+          onshape.editTable(mainId, SIZES, ([width, ...rest]) => [
+            { ...width!, expression: "50 mm" },
+            ...rest,
+          ]);
+        }),
+      });
       yield* world.merge;
       const { state } = yield* world.settled;
       assert.deepEqual(state, { _tag: "interrupted", during: "merging" });
-      yield* world.discard;
-      assert.deepEqual((yield* world.read)!.state, { _tag: "discarded", mayBeInMain: true });
-      assert.deepEqual(onshape.branches(), []);
+      // Nobody is at work now, so another look tells.
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
     }),
 );
 
