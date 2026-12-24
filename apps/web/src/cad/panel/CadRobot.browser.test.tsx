@@ -768,6 +768,7 @@ const withNew = (parts: ReadonlyArray<CadPlacedPart>, unbuilt: ReadonlyArray<str
     on: { documentId, workspaceId, elementId },
     revision: 7,
     parts,
+    movedTooLate: [],
     canUndo: false,
     canRedo: false,
   };
@@ -878,6 +879,20 @@ it("N1 leaves nothing pale or moved behind when the part is shown instead", asyn
   await button(/^Back to /).click();
   await vi.waitFor(() => expect(app.asked.focus).toBeNull());
   expect(app.asked.places).toBeNull();
+});
+
+it("says that a move came too late for its merge, until the user has read it", async () => {
+  const world = withNew([]);
+  const late = [newPart(1, "Tower brace", 0.4)];
+  await using app = await openRobot({
+    ...world,
+    placing: { ...world.placing, movedTooLate: late },
+  });
+  await expect.element(page.getByText(/^Tower brace moved here after you sent it\./)).toBeVisible();
+  await shot("robot-new-too-late");
+  await button("Got it").click();
+  await expect.element(page.getByText(/moved here after you sent it/)).not.toBeInTheDocument();
+  expect(app.asked.focus).toBeNull();
 });
 
 it("asks the agent about a new part by the id that it can move", async () => {

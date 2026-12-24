@@ -75,14 +75,15 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   return {
     isKnown: placing !== null,
     parts: placing?.parts ?? NONE,
+    movedTooLate: placing?.movedTooLate ?? NONE,
     canUndo: placing?.canUndo ?? false,
     canRedo: placing?.canRedo ?? false,
     /** Of the last thing the user did. */
     failure,
     /** Moves or takes back what is still there by then. */
     edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
-      run(({ on, revision, parts }) => {
-        const known = new Set(parts.map(({ placedId }) => placedId));
+      run(({ on, revision, parts, movedTooLate }) => {
+        const known = new Set([...parts, ...movedTooLate].map(({ placedId }) => placedId));
         const left = edits.filter(({ placedId }) => known.has(placedId));
         const input = { threadId, on, revision, edits: left };
         return left.length === 0 ? null : update({ environmentId, input });

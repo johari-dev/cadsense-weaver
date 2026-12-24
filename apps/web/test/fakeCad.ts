@@ -363,6 +363,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       const parts = change(placing.parts);
       const next = {
         ...placing,
+        movedTooLate: change(placing.movedTooLate),
         revision: revision + 1,
         parts,
         canUndo: placedBefore.length > 0,

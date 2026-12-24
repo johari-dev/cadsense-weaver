@@ -18,7 +18,7 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
-import { NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
+import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
@@ -256,6 +256,14 @@ function OpenedRobot(props: {
           }
         />
       )}
+      <MovedTooLate
+        parts={newParts.movedTooLate}
+        onRead={() =>
+          void newParts.edit(
+            newParts.movedTooLate.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
+          )
+        }
+      />
       {newParts.failure === null ? null : (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {cadFailureText(newParts.failure, messages)}

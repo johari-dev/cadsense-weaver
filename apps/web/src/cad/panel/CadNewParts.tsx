@@ -103,6 +103,27 @@ export function NewPartCard(props: {
   );
 }
 
+/** Parts that went into Onshape where they were when they were sent, although somebody has moved them here since. */
+export function MovedTooLate(props: {
+  readonly parts: NewParts["parts"];
+  readonly onRead: () => void;
+}) {
+  const { parts } = props;
+  const gt = useGT();
+  if (parts.length === 0) return null;
+  const names = [...new Set(parts.map(({ name }) => name))].join(", ");
+  return (
+    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+      <p role="alert" className="min-w-0 wrap-anywhere">
+        {gt`${{ names }} moved here after you sent it. In Onshape it is where it was before. Move it there.`}
+      </p>
+      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRead}>
+        <T>Got it</T>
+      </Button>
+    </div>
+  );
+}
+
 /** One history for the user and the agent, apart from that of the part. */
 export function NewPartsHistory({ newParts }: { readonly newParts: NewParts }) {
   const gt = useGT();
