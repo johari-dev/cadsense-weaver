@@ -309,8 +309,8 @@ type Named = ReturnType<typeof piecesNamed>;
 
 /** What was asked for and does nothing, and why. */
 const aboutNames = (named: ReadonlyArray<Named>) => {
-  const unknown = named.flatMap((one) => one.unknown);
-  const empty = named.flatMap((one) => one.empty);
+  const unknown = named.flatMap((one) => one.unknown.map(quoted));
+  const empty = named.flatMap((one) => one.empty.map(quoted));
   return [
     ...(unknown.length === 0 ? [] : [`The robot has no part or group ${unknown.join(", ")}.`]),
     ...(empty.length === 0

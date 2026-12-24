@@ -312,10 +312,10 @@ live("R7.2 takes a name for every copy, a group for all in it, and an id for one
       only: ["arm gear motor", "arm p1"],
       hide: [],
     });
-    expect(structuredContent.notes).toContain("The robot has no part or group Wheel.");
+    expect(structuredContent.notes).toContain('The robot has no part or group "Wheel".');
     const nothing = yield* look({ only: ["Wheel"] });
     expect(nothing.isError).toBe(true);
-    expect(nothing.text).toContain("The robot has no part or group Wheel. Nothing was drawn.");
+    expect(nothing.text).toContain('The robot has no part or group "Wheel". Nothing was drawn.');
   }),
 );
 
@@ -361,7 +361,9 @@ live("R7.17 says what neither list nor picture would show of a switched-off grou
     expect(drawn!.request.caption.slice(1)).toEqual([{ text: note, warning: true }]);
     const nothing = yield* look({ only: ["Intake"] });
     expect(nothing.isError).toBe(true);
-    expect(nothing.text).toContain("There is nothing to draw in Intake. cad_read_robot says why.");
+    expect(nothing.text).toContain(
+      'There is nothing to draw in "Intake". cad_read_robot says why.',
+    );
     expect(nothing.text).not.toContain("has no part or group");
   }),
 );
@@ -369,10 +371,13 @@ live("R7.17 says what neither list nor picture would show of a switched-off grou
 live("R7.18 no name can pass for another line or field", () =>
   Effect.gen(function* () {
     const pieces = [piece("p", 'Plate"; id other\n"Cover\u2028x', PLATE)];
-    const { read } = yield* connect({ status, pieces });
+    const { read, look } = yield* connect({ status, pieces });
     expect((yield* read()).structuredContent.parts).toEqual([
       `"Plate\\"; id other\\n\\"Cover\\u2028x"; the user's own, Part Studio ${id("4")}; id p`,
     ]);
+    // Nor when an agent gives it back.
+    const { structuredContent } = yield* look({ hide: ["a\nb"] });
+    expect(structuredContent.notes).toContain('The robot has no part or group "a\\nb".');
   }),
 );
 
