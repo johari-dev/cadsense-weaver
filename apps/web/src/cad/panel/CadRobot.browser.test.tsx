@@ -166,7 +166,12 @@ const makeViewer = () => {
   return { viewer, asked, click, turn };
 };
 
-async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760, at = thread, keepsChoices = false) {
+async function openRobot(
+  world: Parameters<typeof installFakeCad>[0],
+  width = 760,
+  at = thread,
+  keepsChoices = false,
+) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, at.id);
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([at]));
@@ -882,6 +887,4 @@ it("asks the agent about a new part by the id that it can move", async () => {
   const [line] = asked();
   expect(line).toContain("so cad_place can move it or take it back");
   expect(line).toContain("ids: placed-2");
-});
-  expect(formatCadSelection(record!, "it")).toContain("so cad_place can move it or take it back");
 });
