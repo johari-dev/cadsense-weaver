@@ -33,7 +33,12 @@ export function useMilestoneShape(
   latestBase: string | null,
   /** While another shape is chosen, nobody waits for this one, and its rebuild would hold up the draft's. */
   isWanted: boolean,
-): { readonly result: CadLocalResult | null; readonly failure: unknown } {
+): {
+  readonly result: CadLocalResult | null;
+  readonly failure: unknown;
+  /** False for an answer from before the last sync, after which it is built again once it is wanted. */
+  readonly isLatest: boolean;
+} {
   const command = useAtomCommand(cadEnvironment.rebuildMilestone, { reportFailure: false });
   const [answer, setAnswer] = useState<{
     readonly to: symbol;
@@ -76,5 +81,6 @@ export function useMilestoneShape(
 
   // An answer to an earlier choice may be about a shape that is gone.
   const isCurrent = answer !== null && answer.to === id && answer.base === base;
-  return isCurrent ? answer : { result: null, failure: null };
+  const { result, failure } = isCurrent ? answer : { result: null, failure: null };
+  return { result, failure, isLatest: base === latestBase };
 }

@@ -338,7 +338,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;
-        live = { viewer, modelId: file.modelId, request };
+        // Unless it had to make room again before the viewer said so.
+        live = {
+          viewer,
+          modelId: file.modelId,
+          request: models.has(file.modelId) ? request : null,
+        };
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";

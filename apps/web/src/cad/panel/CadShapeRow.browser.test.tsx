@@ -123,8 +123,11 @@ async function openPanel(
     files.set(name, { relativeUrl, byteLength: block.size });
   }
   const asked: Array<CadModelSource> = [];
-  /** While it is set, the server does not answer what Onshape's shape is. */
-  const waiting: { for: Promise<void> | null } = { for: null };
+  /** While it is set, the server does not say what these shapes are, by default Onshape's. */
+  const waiting: { for: Promise<void> | null; of: ReadonlyArray<CadModelSource["_tag"]> } = {
+    for: null,
+    of: ["synced"],
+  };
   /** While it is off, the server has no shape from Onshape, as after an import that failed. */
   const synced = { isThere: true };
   /** Shapes on this computer that another rebuild has replaced. */
@@ -145,21 +148,17 @@ async function openPanel(
         return Effect.fail(new CadRequestError({ reason: "no-model" }));
       }
       const file = files.get(source._tag)!;
-      switch (source._tag) {
-        case "local":
-        case "milestone":
-          return Effect.succeed({ ...file, modelId: `${source._tag} ${source.modelId}`, source });
-        default: {
-          const answer = { ...file, modelId: source._tag, source, microversionId: SYNCED };
-          const { for: until } = waiting;
-          return until === null
-            ? Effect.succeed(answer)
-            : Effect.as(
-                Effect.promise(() => until),
-                answer,
-              );
-        }
-      }
+      const answer =
+        "modelId" in source
+          ? { ...file, modelId: `${source._tag} ${source.modelId}`, source }
+          : { ...file, modelId: source._tag, source, microversionId: SYNCED };
+      const until = waiting.of.includes(source._tag) ? waiting.for : null;
+      return until === null
+        ? Effect.succeed(answer)
+        : Effect.as(
+            Effect.promise(() => until),
+            answer,
+          );
     }),
   );
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
@@ -1209,6 +1208,87 @@ it("P6 offers to apply nothing while a milestone is still on screen", async () =
   await expect.element(shown).not.toBeInTheDocument();
   await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
   await expect.element(button("Apply")).toBeVisible();
+});
+
+it("P8 P12 names a milestone for as long as it is on screen, whatever comes meanwhile", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+  let answer = () => {};
+  app.waiting.of = ["local"];
+  app.waiting.for = new Promise((resolve) => (answer = resolve));
+
+  // A sync has it built again, and the draft's shape is to take its place meanwhile.
+  const manifest = { ...later.manifest!, syncedAt: "2026-03-18T10:00:00.000Z" };
+  await act(() => app.cad.set({ draft: { ...later, manifest }, milestoneShapes: {} }));
+  await expect.element(comparison).toMatchTextContent(/Building its shape\./);
+  await expect.element(comparison).not.toMatchTextContent(/shows another one/);
+
+  for (let revision = 31; revision < 60; revision += 1)
+    await act(() =>
+      app.cad.set({ draft: { ...later, manifest, revision }, ...rebuilt(rebuiltHere(revision)) }),
+    );
+  expect(app.model()).toBe("milestone");
+  await expect.element(shown).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  answer();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(shown).not.toBeInTheDocument();
+  await expect.element(button("Apply")).toBeVisible();
+});
+
+it("P9 keeps an open tool when a milestone has to be built again first", async () => {
+  await using app = await openPanel({
+    draft: draftOf([], 40),
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(40)),
+  });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const synced = draftOf([], 40);
+  const manifest = { ...synced.manifest!, syncedAt: "2026-03-18T11:00:00.000Z" };
+  await act(() => app.cad.set({ draft: { ...synced, manifest }, milestoneShapes: {} }));
+  await expect.element(button("Add hole"), SLOW).toBeEnabled();
+  await button("Add hole").click();
+  await gears.click();
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2) } }));
+  await expect.element(comparison).toMatchTextContent(/Press the milestone to see its own/);
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("P11 does not call an older shape as last synced, whatever is chosen next", async () => {
+  await using app = await openPanel({
+    draft: draftOf([], 50),
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(50)),
+  });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+  await expect.element(label).toHaveTextContent("From OnshapeAs last synced");
+  let answer = () => {};
+  app.waiting.of = ["synced", "milestone"];
+  app.waiting.for = new Promise((resolve) => (answer = resolve));
+  await act(() => app.cad.set({ draft: draftOf([], 51, MOVED) }));
+  await expect.element(label).not.toBeInTheDocument();
+  await gears.click();
+  await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("synced");
+  await expect.element(label).not.toBeInTheDocument();
+  answer();
+  await expect.poll(app.model, SLOW).toBe("milestone");
 });
 
 it("never puts a milestone's shape beside what is known of another rebuild of it", async () => {

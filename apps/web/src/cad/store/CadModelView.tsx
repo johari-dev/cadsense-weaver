@@ -26,7 +26,7 @@ import { CadServerLostError, downloadModel } from "./downloadModel";
 /** Room for about four full robots, and hundreds of single parts. */
 const GPU_LIMIT_BYTES = 1024 ** 3;
 
-/** So many shapes at most can have been asked for while an earlier one was still on screen. */
+/** Of so many shapes that were asked for, one may still come on screen late. */
 const MAX_FACTS = 20;
 
 /** Asking while disconnected fails at once and costs nothing. */
@@ -98,6 +98,8 @@ export function CadModelView(props: CadModelSlotProps) {
   }>();
   /** What was said about each shape that was asked for, by the request. */
   const factsOf = useRef(new Map<string, CadShapeFacts>());
+  /** The request that is on screen, whose facts are kept for as long as that. */
+  const visible = useRef<string>(null);
   // What was reported for another request is about another model, even in the render that asks for
   // this one: children label and measure what they are told is live.
   const state: CadModelState =
@@ -108,15 +110,16 @@ export function CadModelView(props: CadModelSlotProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
   useLayoutEffect(() => {
     if (!host.current) return;
-    const factsAbout = ({ source, revision: asked }: CadModelRequest) =>
-      factsOf.current.get(JSON.stringify([environmentId, threadId, source, asked])) ?? null;
+    const nameOf = ({ source, revision: asked }: CadModelRequest) =>
+      JSON.stringify([environmentId, threadId, source, asked]);
     const model = cadModels.open({ environmentId, threadId }, host.current, (next) => {
-      const onScreen =
+      visible.current =
         next.phase === "live" || next.phase === "still"
-          ? (factsOf.current.get(requested.current) ?? null)
+          ? requested.current
           : next.phase === "loading" && next.onScreen !== null
-            ? factsAbout(next.onScreen)
+            ? nameOf(next.onScreen)
             : null;
+      const onScreen = factsOf.current.get(visible.current ?? "") ?? null;
       setReported({ request: requested.current, state: next, onScreen });
     });
     opened.current = model;
@@ -131,7 +134,8 @@ export function CadModelView(props: CadModelSlotProps) {
     const known = factsOf.current;
     known.delete(request);
     known.set(request, props.facts);
-    for (const oldest of known.keys()) if (known.size > MAX_FACTS) known.delete(oldest);
+    for (const oldest of known.keys())
+      if (known.size > MAX_FACTS && oldest !== visible.current) known.delete(oldest);
   }, [request, props.facts]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs after the effects above, one of which may have opened another thread
   useLayoutEffect(() => {

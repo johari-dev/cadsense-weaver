@@ -199,7 +199,7 @@ export function CompareMilestone(props: {
       return `${gt`The model does not show this milestone.`} ${cadFailureText(failure, messages)}`;
     }
     if (result === null) {
-      return isWanted
+      return isWanted && !isOnScreen
         ? gt`Building its shape. Until then the model shows another one.`
         : gt`Building its shape.`;
     }

@@ -217,7 +217,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
-      if (isSame && milestoneModelId !== null) setHeld(null);
+      if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
     };
     const show = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
@@ -626,9 +626,6 @@ function OpenedPartStudio(props: {
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
-  /** Onshape's shape before a sync is not as last synced any more, and has no name of its own. */
-  const isOlderSync = !isCurrent && onScreen?.source._tag === "synced" && source._tag === "synced";
-  const labelled = (props.hasRow || !isCurrent) && !isOlderSync ? onScreen : null;
   const [measuring, setMeasuring] = useState(false);
   /** The part that is cut open, so that another one opens whole. */
   const [cutPart, setCutPart] = useState<string | null>(null);
@@ -646,6 +643,12 @@ function OpenedPartStudio(props: {
 
   const draft = draftQuery.data;
   const copy = localCopy.data?.copy;
+  /** Onshape's shape from before a sync is not as last synced any more, and has no name of its own. */
+  const isOlderSync =
+    onScreen?.source._tag === "synced" &&
+    (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
+      onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
+  const labelled = (props.hasRow || !isCurrent) && !isOlderSync ? onScreen : null;
   const from = copy?.onshape?.source;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";

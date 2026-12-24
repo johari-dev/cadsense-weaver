@@ -441,6 +441,26 @@ it("P5 says that nothing is on screen once the model has made room or lost its v
   beside.close();
 });
 
+it("P10 says that nothing is on screen when a model was drawn late and has made room already", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a", synced, "red");
+  await app.until("live");
+  const answer = app.fake.holdAnswers();
+  app.show(batch, "green");
+  await app.fake.drew("green");
+  const release = app.holdDownloads();
+  app.models.set("a", "blue");
+  app.show(synced, "blue");
+  while (app.fake.loaded.has("green")) await frame();
+  answer();
+  for (let frames = 0; frames < 4; frames += 1) await frame();
+  expect(app.told.onScreen).toBe(null);
+  release();
+  await app.until("live");
+  expect(app.told.onScreen).toBe("blue");
+});
+
 it("keeps the view when a thread's two models do not fit side by side", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("a:batch", "green");
