@@ -11,15 +11,15 @@ const AREA_SQUARE_METERS = 1e-8;
 
 /** What follows from a few normals or corners is no more than close to how far a curve is from a mesh. */
 const CURVE_MARGIN = 2;
-/** Of an arc's height in its chord. Both meshes have a vertex at least every 20 degrees. */
-const MAX_ARC_SHARE = 0.05;
+/** Of its chord, for an arc that Onshape draws as a single one. It has a vertex every 15 degrees. */
+const MAX_ARC_SHARE = 0.04;
 /**
- * The square of the angle between two faces, in radians, from which on their normals tell how round the
- * edge between them is. An edge that is compared is a little sharper, so that the other mesh, whose
- * normals differ a little, has it too.
+ * Our own meshes are fine, and stay this close to the true shape: twice what the mesher is told. Their
+ * normals are averages over the triangles of a face, so nothing is concluded from those.
  */
-const TELLING_ANGLE_SQUARED = 1e-4;
-const SHARP_ANGLE_SQUARED = 4 * TELLING_ANGLE_SQUARED;
+const OUR_HEIGHT_METERS = 1e-4;
+/** The square of the angle between two faces, in radians, from which on an edge between them is sharp. */
+const SHARP_ANGLE_SQUARED = 4e-4;
 /** So many pieces are looked at one by one. */
 const LEAF_SIZE = 8;
 
@@ -69,12 +69,12 @@ const SIDES = [
   [2, 0],
 ] as const;
 
-/** A straight piece of an edge that may be round. */
+/** A straight piece of one of Onshape's edges, which may be round. */
 interface Chord {
   readonly from: Vector;
   readonly to: Vector;
-  /** By how much its edge turns at its ends, the larger one. Nothing for an edge of one piece. */
-  readonly turn: number;
+  /** By how much its edge turns at its ends, the larger one. Null for an edge of one piece. */
+  readonly turn: number | null;
   /** The faces that meet here: how high each is over the chord, along its normal. */
   readonly beside: Array<{ readonly height: number; readonly normal: Vector }>;
 }
@@ -98,31 +98,26 @@ const keysAround = (at: Vector) => {
 const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
   (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
 /**
- * How high an edge is over its chord, and whether it is one of the shape. Where its faces pass smoothly
- * into each other it is only a line drawn on the surface, which says all there is to say about it. A
- * sharp one lies on both of its faces, so it is where both heights are right.
+ * How high one of Onshape's edges is at most over its chord. A sharp edge lies on both of its faces, so it
+ * is where both heights are right. Where they pass smoothly into each other, or are flat, they do not tell:
+ * then the turns of the edge do, and for an edge of a single chord nothing but how round it can be.
  */
 const readChord = ({ from, to, turn, beside }: Chord) => {
   const length = distance(from, to);
-  const alone = Math.max(0, ...beside.map(({ height }) => Math.abs(height)));
-  if (beside.length < 2) {
-    // The height of an arc over its chord.
-    return { height: Math.max((length / 2) * Math.tan(turn / 4), alone), isSharp: true };
-  }
-  let [sharpest, highest] = [0, 0];
+  let [isSharp, highest] = [false, 0];
   for (const [at, one] of beside.entries())
     for (const other of beside.slice(at + 1)) {
       const together = dot(one.normal, other.normal);
       const apart = 1 - together * together;
-      sharpest = Math.max(sharpest, apart);
-      if (apart < TELLING_ANGLE_SQUARED) continue;
+      if (apart < SHARP_ANGLE_SQUARED) continue;
       const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
+      isSharp = true;
       highest = Math.max(highest, Math.sqrt(Math.max(0, square) / apart));
     }
-  return {
-    height: sharpest < TELLING_ANGLE_SQUARED ? alone : Math.min(highest, MAX_ARC_SHARE * length),
-    isSharp: sharpest >= SHARP_ANGLE_SQUARED,
-  };
+  if (isSharp) return { slack: CURVE_MARGIN * highest, isSharp };
+  if (turn === null) return { slack: MAX_ARC_SHARE * length, isSharp };
+  // The height of an arc over its chord.
+  return { slack: CURVE_MARGIN * (length / 2) * Math.tan(turn / 4), isSharp };
 };
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
@@ -131,8 +126,8 @@ const turnAt = (before: Vector, at: Vector, after: Vector) => {
   return Math.atan2(Math.hypot(...cross(one, other)), dot(one, other));
 };
 
-/** Every face of every part where it stands in the Part Studio, from the bytes of a model file. */
-const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
+/** Every face of every part where it stands in the Part Studio, from the bytes of our file or Onshape's. */
+const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> => {
   const start = 8 + new DataView(file.buffer, file.byteOffset).getUint32(4, true);
   const { meshes, parts, sections } = JSON.parse(
     new TextDecoder().decode(file.subarray(8, start)),
@@ -197,7 +192,12 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
       }
       const middle = sum.map((value) => (area === 0 ? 0 : value / area));
       const size = area === 0 ? 0 : distance(min, max);
-      return { area, middle: middle as unknown as Vector, size, height };
+      return {
+        area,
+        middle: middle as unknown as Vector,
+        size,
+        height: isOurs ? OUR_HEIGHT_METERS : height,
+      };
     }),
   );
   const edgePoints = new Float32Array(buffer, lines.byteOffset, lines.length);
@@ -222,8 +222,10 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
       );
       for (const [at, to] of line.slice(1).entries()) {
         const from = line[at]!;
-        const chord: Chord = { from, to, turn: Math.max(turns[at]!, turns[at + 1]!), beside: [] };
+        const turn = line.length === 2 ? null : Math.max(turns[at]!, turns[at + 1]!);
+        const chord: Chord = { from, to, turn, beside: [] };
         chords.push(chord);
+        if (isOurs) continue;
         for (const key of keysAround(middleOf([from, to]))) {
           const known = byMiddle.get(key);
           if (known === undefined) byMiddle.set(key, [chord]);
@@ -262,7 +264,7 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
         }
       }
       // In the middle of a triangle the surface is at most a third higher than over its sides.
-      const slack = CURVE_MARGIN * (4 / 3) * highest;
+      const slack = isOurs ? OUR_HEIGHT_METERS : CURVE_MARGIN * (4 / 3) * highest;
       surface.pieces.push(...three.flatMap(place), slack);
       surface.places.push(...place(middleOf(three)), slack);
       for (const [corner, vertex] of vertices.entries()) {
@@ -274,15 +276,16 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
 
     const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
     for (const chord of chords) {
-      const { height, isSharp } = readChord(chord);
-      const slack = CURVE_MARGIN * height;
+      const { slack, isSharp } = isOurs
+        ? { slack: OUR_HEIGHT_METERS, isSharp: true }
+        : readChord(chord);
       const [from, to] = [place(chord.from), place(chord.to)];
       const piece = [...from, ...to, ...to, slack];
       edges.pieces.push(...piece);
-      if (!isSharp) continue;
       edges.places.push(...from, 0, ...to, 0, ...middleOf([from, to]), slack);
-      // Beside a round edge, the surface reaches over the straight sides of its triangles like the edge.
-      surface.pieces.push(...piece);
+      // Beside a sharp round edge, the surface reaches over the straight sides of its triangles as the
+      // edge does. Beside any other one it goes on, and is drawn there too.
+      if (isSharp) surface.pieces.push(...piece);
     }
     return { surface, edges };
   };
@@ -463,7 +466,7 @@ const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "piec
 
 /**
  * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
- * But then some place of one surface, or of one's sharp edges, is not on the other's.
+ * But then some place of one surface, or of one's edges, is not on the other's.
  */
 const hasSameSurface = (ours: Part, theirs: Part) => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
@@ -481,9 +484,8 @@ export const shapeDifference = (
   local: Uint8Array | null,
   onshape: Uint8Array | null,
 ): string | null => {
-  const [ours, theirs] = [local, onshape].map((file) =>
-    file === null ? [] : measureModel(file),
-  ) as [ReadonlyArray<Part>, ReadonlyArray<Part>];
+  const ours = local === null ? [] : measureModel(local, true);
+  const theirs = onshape === null ? [] : measureModel(onshape, false);
   if (ours.length !== theirs.length) return `it has ${ours.length} parts, not ${theirs.length}`;
   const hasTwin = makePairing(ours, hasSameFaces);
   const different = theirs.filter((part) => !hasTwin(part));

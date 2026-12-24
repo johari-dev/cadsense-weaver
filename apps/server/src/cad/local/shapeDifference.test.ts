@@ -238,7 +238,7 @@ it.each<readonly [string, Solid, Solid]>([
   (_, one, other) => {
     for (const sides of [96, 40, 24]) {
       assert.isString(shapeDifference(solidOf(one, 96), solidOf(other, sides)));
-      assert.isString(shapeDifference(solidOf(other, sides), solidOf(one, 96)));
+      assert.isString(shapeDifference(solidOf(other, 96), solidOf(one, sides)));
     }
   },
 );
@@ -255,7 +255,6 @@ it.each<readonly [string, Solid]>([
 ])("accepts %s in a coarser mesh, and from another starting point", (_, solid) => {
   for (const sides of [24, 32, 48].filter((count) => count % (solid.corners ?? 1) === 0)) {
     assert.isNull(shapeDifference(solidOf(solid, 96), solidOf(solid, sides)));
-    assert.isNull(shapeDifference(solidOf(solid, sides), solidOf(solid, 96)));
   }
   const { outer, upper = outer } = solid;
   const from =
@@ -265,8 +264,8 @@ it.each<readonly [string, Solid]>([
   if (solid.corners === undefined)
     assert.isNull(
       shapeDifference(
-        solidOf({ ...solid, outer: from(outer), upper: from(upper) }, 40),
         solidOf(solid, 96),
+        solidOf({ ...solid, outer: from(outer), upper: from(upper) }, 40),
       ),
     );
 });
@@ -384,7 +383,6 @@ it.each([0, 5, 10, 15, 20])(
     ] as const) {
       const other = revolved(disk, { sides: angles?.length ?? 24, steps: 6, cuts, angles });
       assert.isNull(shapeDifference(whole, other), `${cuts.length} cuts`);
-      assert.isNull(shapeDifference(other, whole), `${cuts.length} cuts`);
     }
   },
 );
@@ -499,7 +497,6 @@ it.each([
   const fine = roundedPlate(size, { perArc: 5, perRun: 1, steps: 8 });
   const coarse = roundedPlate(size, { perArc: 1, perRun: 1, steps: 6 });
   assert.isNull(shapeDifference(fine, coarse));
-  assert.isNull(shapeDifference(coarse, fine));
 });
 
 it("notices a rounding that reaches further inwards along one straight side", () => {
@@ -509,6 +506,70 @@ it("notices a rounding that reaches further inwards along one straight side", ()
   const pulled = roundedPlate(size, { perArc: 5, perRun: 20, steps: 8 }, pull);
   assert.isString(shapeDifference(pulled, plain));
   assert.isString(shapeDifference(plain, pulled));
+});
+
+it("tells apart faces that are split along other lines, though the solid is the same", () => {
+  /** A block whose top has a rectangle of its own in the middle, for a later feature to work on. */
+  const block = (wide: number, high: number) => {
+    const [half, thickness] = [0.04, 0.01];
+    const corners = (x: number, y: number, z: number) =>
+      [
+        [x, y, z],
+        [-x, y, z],
+        [-x, -y, z],
+        [x, -y, z],
+      ] as const;
+    const facing = (quad: Quad, normal: ReadonlyArray<number>): Quad =>
+      quad.map((corner) => [...corner, ...normal]);
+    const [low, up, own] = [
+      corners(half, half, 0),
+      corners(half, half, thickness),
+      corners(wide / 2, high / 2, thickness),
+    ];
+    const sides = [0, 1, 2, 3].map((side) => [side, (side + 1) % 4] as const);
+    const normals = [
+      [0, 1, 0],
+      [-1, 0, 0],
+      [0, -1, 0],
+      [1, 0, 0],
+    ];
+    return fileOf(
+      [
+        [facing(low, [0, 0, -1])],
+        ...sides.map(([from, to]) => [
+          facing([low[from]!, low[to]!, up[to]!, up[from]!], normals[from]!),
+        ]),
+        sides.map(([from, to]) => facing([own[from]!, up[from]!, up[to]!, own[to]!], [0, 0, 1])),
+        [facing(own, [0, 0, 1])],
+      ],
+      {
+        isSolid: true,
+        edges: [
+          ...[low, up, own].flatMap((ring) => sides.map(([from, to]) => [ring[from]!, ring[to]!])),
+          ...[0, 1, 2, 3].map((corner) => [low[corner]!, up[corner]!]),
+        ],
+      },
+    );
+  };
+  assert.isNull(shapeDifference(block(0.04, 0.01), block(0.04, 0.01)));
+  assert.isString(shapeDifference(block(0.04, 0.01), block(0.01, 0.04)));
+});
+
+it("does not go by the normals of our own mesh, which are only averages", () => {
+  const disk = roundedDisk();
+  const [ours, theirs] = [
+    revolved(disk, { sides: 96, steps: 8 }),
+    revolved(disk, { sides: 24, steps: 6, cuts: Array.from({ length: 24 }, (_, cut) => cut) }),
+  ];
+  const start = 8 + new DataView(ours.buffer, ours.byteOffset).getUint32(4, true);
+  const { sections } = JSON.parse(new TextDecoder().decode(ours.subarray(8, start)));
+  const blurred = ours.slice();
+  const { byteOffset, length } = sections.normals;
+  // Every normal leans to the side by about 10 degrees, as beside a rounding.
+  const normals = new DataView(blurred.buffer, start + byteOffset, length * 2);
+  for (let at = 0; at < length; at += 4) normals.setInt16(at * 2, 5_700, true);
+  assert.isNull(shapeDifference(ours, theirs));
+  assert.isNull(shapeDifference(blurred, theirs));
 });
 
 it("takes little time and memory for thousands of long thin triangles across all axes", () => {
@@ -556,12 +617,11 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
   ] as const) {
     const radii = Array.from({ length: 16 }, (_, wall) => inner + wall * step);
     for (const order of [radii, radii.toReversed(), radii.map((_, at) => radii[(at * 7) % 16]!)]) {
-      assert.isNull(shapeDifference(walls(order, 64), walls(radii, 48)));
-      assert.isNull(shapeDifference(walls(radii, 48), walls(order, 64)));
+      assert.isNull(shapeDifference(walls(order, 160), walls(radii, 48)));
     }
     // One wall too wide, and nobody can stand in for it.
     const wrong = radii.with(15, radii[15]! * 1.03);
-    assert.isString(shapeDifference(walls(wrong, 64), walls(radii, 48)));
+    assert.isString(shapeDifference(walls(wrong, 160), walls(radii, 48)));
   }
 });
 
