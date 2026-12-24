@@ -65,6 +65,7 @@ import {
   isShapeRead,
   isUpdate,
   makeFakeOnshape,
+  updateAnswer,
   valueOf,
   withParameter,
 } from "./FakeOnshape.testkit.ts";
@@ -790,10 +791,7 @@ const scenario = <E>(
   );
 
 /** Onshape says 200, changes nothing, and shows its features as they were. */
-const answersUnchanged = ({ onshape }: World) => ({
-  status: 200,
-  body: { features: onshape.main().studio.features },
-});
+const answersUnchanged = ({ onshape }: World) => updateAnswer(onshape.main().studio.features);
 
 const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.flip(effect).pipe(
@@ -7642,7 +7640,7 @@ scenario(
       world.change(all(redirect, otherSize));
       onshape.interfere({
         on: isSketchUpdate,
-        answer: { status: 200, body: { features: otherSize(before) } },
+        answer: updateAnswer(otherSize(before)),
         before: Effect.sync(() =>
           onshape
             .branches()

@@ -32,6 +32,8 @@ interface Workspace {
   readonly origin: Studio;
 }
 
+type Answer = Partial<OnshapeResponse> & { readonly status: number };
+
 /** Interferes with the next call that matches, once. */
 export interface Interference {
   readonly on: (call: OnshapeCall) => boolean;
@@ -43,7 +45,7 @@ export interface Interference {
    * `fail`, only the first takes effect. */
   readonly twice?: true;
   /** Answers this without doing anything. */
-  readonly answer?: Partial<OnshapeResponse> & { readonly status: number };
+  readonly answer?: Answer | ((call: OnshapeCall) => Answer);
   readonly fail?: OnshapeError;
 }
 
@@ -105,6 +107,14 @@ const isFeature = (call: OnshapeCall) => call.path.includes("/features/featureid
 const isParameterUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
 export const isUpdate = (call: OnshapeCall) =>
   isParameterUpdate(call) || (call.method === "POST" && isFeature(call));
+/** What either call for an update answers when Onshape now has these features. */
+export const updateAnswer =
+  (features: ReadonlyArray<OnshapeFeature>) =>
+  (call: OnshapeCall): Answer => {
+    const id = decodeURIComponent(call.path.split("/featureid/")[1] ?? "");
+    const feature = features.find(({ featureId }) => featureId === id);
+    return { status: 200, body: isParameterUpdate(call) ? { features } : { feature } };
+  };
 export const isDeleteFeature = (call: OnshapeCall) => call.method === "DELETE" && isFeature(call);
 export const isCreateBranch = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/workspaces");
@@ -516,7 +526,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         log("connection lost (it never arrived)");
         return yield* new OnshapeUnavailableError({ maybeSent: true });
       }
-      const answered = interference?.answer;
+      const given = interference?.answer;
+      const answered = typeof given === "function" ? given(request) : given;
       const response = answered ? { headers: {}, ...answered } : perform(request);
       if (interference?.lose === "answer") log("connection lost (it took effect)");
       else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
