@@ -43,6 +43,13 @@ const treeOf = (pieces: CadAssembly["pieces"]) => {
   }
   return top;
 };
+/** Kept for as long as the pieces are: a robot's status changes with every shape, and its tree does not. */
+const trees = new WeakMap<CadAssembly["pieces"], ReadonlyArray<Node>>();
+const treeFor = (pieces: CadAssembly["pieces"]) => {
+  const known = trees.get(pieces) ?? treeOf(pieces);
+  trees.set(pieces, known);
+  return known;
+};
 const partsIn = ({ id, piece, inside }: Node): ReadonlyArray<string> =>
   piece.kind === "part" ? [id] : inside.flatMap(partsIn);
 
@@ -66,11 +73,11 @@ export function robotRows(
     depth: number,
     isAll: boolean,
   ): ReadonlyArray<RobotRow> => {
-    const alike = Map.groupBy(nodes, ({ piece }) => kindOf(piece));
+    const visible = nodes.filter((node) => isAll || isNamed(node) || hasFound(node));
+    const alike = Map.groupBy(visible, ({ piece }) => kindOf(piece));
     const names = Map.groupBy(nodes, ({ piece }) => withoutNumber(piece.name));
-    return nodes.flatMap((node): ReadonlyArray<RobotRow> => {
+    return visible.flatMap((node): ReadonlyArray<RobotRow> => {
       const { id, piece, inside } = node;
-      if (!isAll && !isNamed(node) && !hasFound(node)) return [];
       const same = (kindOf(piece) !== null && alike.get(kindOf(piece))) || [node];
       const isOneRow = same.length >= ALIKE;
       if (isOneRow && same[0] !== node) return [];
@@ -88,7 +95,7 @@ export function robotRows(
       return [row, ...(isOpen ? rowsOf(inside, depth + 1, isAll || isNamed(node)) : [])];
     });
   };
-  return rowsOf(treeOf(pieces), 0, wanted === "");
+  return rowsOf(treeFor(pieces), 0, wanted === "");
 }
 
 /** A piece's name as in the list, which has its number only among others of that name. */

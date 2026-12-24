@@ -11,7 +11,16 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type Dispatch,
+  memo,
+  type SetStateAction,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
@@ -49,12 +58,18 @@ export function CadPartsList(props: {
   const [first] = props.selected;
   const isOne = props.selected.length === 1;
 
-  // A click on the model has to find its row, also in a closed group.
-  const [shown, setShown] = useState(first);
-  if (first !== shown) {
-    setShown(first);
-    const around = first === undefined || !isOne ? [] : groupsAround(first);
-    if (around.some((group) => !opened.has(group))) setOpened(new Set([...opened, ...around]));
+  // The status changes with every shape that arrives, and these only with the list itself.
+  const rows = useMemo(() => robotRows(assembly, opened, search), [assembly, opened, search]);
+  // A click on the model has to find its row, also in a closed group or one that a search hides.
+  const picked = isOne ? first : undefined;
+  const [shown, setShown] = useState(picked);
+  if (picked !== shown) {
+    setShown(picked);
+    const hasRow = rows.some((row) => row.isOpen === null && row.partIds.includes(picked ?? ""));
+    if (picked !== undefined && !hasRow) {
+      setOpened(new Set([...opened, ...groupsAround(picked)]));
+      setSearch("");
+    }
   }
   const showRow = useEffectEvent(() => {
     const row = list.current?.querySelector('[aria-pressed="true"]');
@@ -62,10 +77,9 @@ export function CadPartsList(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser scrolls, and only to a row that is there by now
   useEffect(() => {
-    if (first !== undefined) showRow();
-  }, [first]);
+    if (picked !== undefined) showRow();
+  }, [picked]);
 
-  const rows = robotRows(assembly, opened, search);
   const lit = new Set(props.selected);
   // One of several alike lights up their row, and a group does only when all of it is lit.
   const isLit = ({ partIds, isOpen }: RobotRow) =>
@@ -108,14 +122,9 @@ export function CadPartsList(props: {
               assembly.sources[row.piece.shape.source]?.versionId !== null
             }
             note={status === null ? null : noteOf(row.piece, status)}
-            onSelect={() =>
-              props.onSelect(isLit(row) && lit.size === row.partIds.length ? [] : row.partIds)
-            }
-            onToggle={() => {
-              const next = new Set(opened);
-              if (!next.delete(row.id)) next.add(row.id);
-              setOpened(next);
-            }}
+            isAllLit={lit.size === row.partIds.length && isLit(row)}
+            onSelect={props.onSelect}
+            setOpened={setOpened}
           />
         ))}
         {rows.length === 0 ? (
@@ -128,15 +137,24 @@ export function CadPartsList(props: {
   );
 }
 
-function PartRow(props: {
+/** Everything it gets stays the same for a status that is about other parts, so it is not drawn again. */
+const PartRow = memo(function PartRow(props: {
   readonly row: RobotRow;
   readonly isLit: boolean;
+  /** Nothing else is lit up either, so another click turns it off. */
+  readonly isAllLit: boolean;
   readonly isLinked: boolean;
   readonly note: PieceNote | null;
-  readonly onSelect: () => void;
-  readonly onToggle: () => void;
+  readonly onSelect: (partIds: ReadonlyArray<string>) => void;
+  readonly setOpened: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }) {
   const { row, isLit, note } = props;
+  const toggle = () =>
+    props.setOpened((opened) => {
+      const next = new Set(opened);
+      if (!next.delete(row.id)) next.add(row.id);
+      return next;
+    });
   const gt = useGT();
   const m = useMessages();
   const { name, isOpen, partIds } = row;
@@ -157,7 +175,7 @@ function PartRow(props: {
           type="button"
           aria-expanded={isOpen}
           aria-label={isOpen ? gt`Close ${{ name }}` : gt`Open ${{ name }}`}
-          onClick={props.onToggle}
+          onClick={toggle}
           className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <ChevronRightIcon aria-hidden className={cn("size-3.5", isOpen && "rotate-90")} />
@@ -167,8 +185,8 @@ function PartRow(props: {
         type="button"
         aria-pressed={isLit}
         disabled={partIds.length === 0}
-        onClick={props.onSelect}
-        onDoubleClick={isOpen === null ? undefined : props.onToggle}
+        onClick={() => props.onSelect(props.isAllLit ? [] : row.partIds)}
+        onDoubleClick={isOpen === null ? undefined : toggle}
         className={cn(
           "flex min-h-6.5 min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           note !== null && !isWarning && "text-muted-foreground",
@@ -199,4 +217,4 @@ function PartRow(props: {
       </button>
     </li>
   );
-}
+});

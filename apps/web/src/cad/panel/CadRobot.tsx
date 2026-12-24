@@ -22,6 +22,7 @@ import { CadPartsList, PIECE_NOTES } from "./CadPartsList";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { countParts, nameAmong, noteOf } from "./robotRows";
+import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
@@ -130,17 +131,20 @@ function OpenedRobot(props: {
 
   /** Whether the user has turned or moved it. Until then a robot that grows is framed anew. */
   const isViewTheirs = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer's canvas is no React element
+  const root = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas is no React element, and can be turned while its next file loads, when there is no viewer to ask
   useEffect(() => {
-    const canvas = viewer?.canvas;
-    const take = () => void (isViewTheirs.current = true);
-    canvas?.addEventListener("pointerdown", take);
-    canvas?.addEventListener("wheel", take, { passive: true });
-    return () => {
-      canvas?.removeEventListener("pointerdown", take);
-      canvas?.removeEventListener("wheel", take);
+    const panel = root.current?.closest("section");
+    const take = ({ target }: Event) => {
+      if ((target as Element).tagName === "CANVAS") isViewTheirs.current = true;
     };
-  }, [viewer]);
+    panel?.addEventListener("pointerdown", take);
+    panel?.addEventListener("wheel", take, { passive: true });
+    return () => {
+      panel?.removeEventListener("pointerdown", take);
+      panel?.removeEventListener("wheel", take);
+    };
+  }, []);
   const { robot } = status;
   const last = useRef(robot);
   const frameAnew = useEffectEvent(() => {
@@ -177,14 +181,14 @@ function OpenedRobot(props: {
       {picked === undefined ? null : (
         <PickedPiece piece={picked} assembly={assembly} status={isListCurrent ? status : null} />
       )}
-      {status.isLoading ? null : <RobotLabel status={status} />}
+      {status.isLoading ? null : <RobotLabel status={status} phase={phase} />}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
     </>
   );
   return (
-    <div className="pointer-events-none absolute inset-0">
+    <div ref={root} className="pointer-events-none absolute inset-0">
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
@@ -349,7 +353,20 @@ function LoadingTag({ status }: { readonly status: CadAssemblyStatus }) {
 }
 
 /** Where it comes from, and what Weaver has not looked at. */
-function RobotLabel({ status }: { readonly status: CadAssemblyStatus }) {
+function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase: CadModelPhase }) {
+  const { status, phase } = props;
+  // What is on screen until the browser has the newest file, if anything is, is the one before it.
+  if (phase === "loading" || phase === "still") {
+    return (
+      <p role="status" className={CAD_NOTE_CLASS}>
+        {phase === "still" ? (
+          <T>Loading the model. This is your last view of it.</T>
+        ) : (
+          <T>Loading the newest model</T>
+        )}
+      </p>
+    );
+  }
   const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   return (
     <p
@@ -386,7 +403,8 @@ function Notices(props: {
   const { status, actions, isDone } = props;
   const gt = useGT();
   const messages = useMessages();
-  const { done, all } = progressOf(status);
+  const { all } = progressOf(status);
+  const loaded = status.shapes.filter((state) => state === "ready" || state === "empty").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
   const canGoOn = !status.isLoading && (!isDone || failed > 0);
   const lines = [
@@ -395,8 +413,8 @@ function Notices(props: {
       : gt`${plural(
           { all },
           {
-            one: part`${{ done }} of ${{ all }} kind of part is loaded.`,
-            other: part`${{ done }} of ${{ all }} kinds of parts are loaded.`,
+            one: part`${{ done: loaded }} of ${{ all }} kind of part is loaded.`,
+            other: part`${{ done: loaded }} of ${{ all }} kinds of parts are loaded.`,
           },
         )}`,
     status.stoppedBy === null ? null : messages(cadFailureText(status.stoppedBy, messages)),
@@ -413,7 +431,7 @@ function Notices(props: {
       ? gt`The parts could not be put together on this computer. Sync to try again.`
       : null,
     props.phase === "failed" ? gt`The model could not be shown.` : null,
-    isDone && status.robot === null && !status.isDrawingBroken
+    isDone && status.robot === null && !status.isDrawingBroken && failed === 0
       ? gt`Nothing in this assembly has a shape to show.`
       : null,
   ].filter((line) => line !== null);
@@ -426,6 +444,7 @@ function Notices(props: {
       )}
     >
       {lines.length === 0 ? null : <p role="alert">{lines.join(" ")}</p>}
+      <OpenOnshapeButton error={status.stoppedBy} />
       <ActionFailure actions={actions} />
       {props.children}
       {!canGoOn ? null : (
