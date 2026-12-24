@@ -1141,3 +1141,27 @@ robotTest(
       assert.isNull((yield* settled(yield* world.start)).robot);
     }),
 );
+
+robotTest("D17 lets go of a part's shape once the last source turned out to be empty", (world) =>
+  Effect.gen(function* () {
+    const { onshape, fs, fileOf } = world;
+    onshape.assemblies[ROBOT] = [...robot, { name: "Sketch", tab: SECOND }];
+    onshape.status = (path) => (path.includes(`/e/${SECOND}/`) ? 400 : 200);
+    const held = yield* hold(onshape, `/e/${SECOND}/gltf`);
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    const extra = yield* extraOf(world, ["new-1"]);
+    for (const now of [extra, NOTHING])
+      yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: now });
+    const records = `${fileOf("").replace(/\/[^/]*$/, "")}/threads`;
+    const inUse = Effect.gen(function* () {
+      const [name] = yield* fs.readDirectory(records);
+      return JSON.parse(yield* fs.readFileString(`${records}/${name}`)).assembly.shapes;
+    });
+    assert.include(yield* inUse, extra.shapes[0]);
+    yield* held.release;
+    assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+    assert.notInclude(yield* inUse, extra.shapes[0]);
+  }),
+);
