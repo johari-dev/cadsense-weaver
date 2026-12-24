@@ -822,3 +822,39 @@ robotTest(
       assert.strictEqual(shown?.modelId, (yield* assemblies.readModel({ threadId })).modelId);
     }),
 );
+
+robotTest("R4.19 a robot is whole although its last source has nothing to draw", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const held = yield* hold(onshape, `/e/${MOTOR}/gltf`);
+    onshape.status = (path) => (path.includes(`/e/${MOTOR}/gltf`) ? 400 : 200);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    // Everything else is drawn already.
+    yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.shapes.join() === "waiting,ready,ready"),
+      Stream.runHead,
+    );
+    const isDrawn = world.drawn.pipe(
+      Effect.map(({ length }) => length === 3),
+      Effect.orElseSucceed(() => false),
+    );
+    yield* isDrawn.pipe(
+      Effect.repeat({ until: (isIt) => isIt, schedule: Schedule.spaced("5 millis") }),
+      TestClock.withLive,
+    );
+    yield* held.release;
+    const before = yield* settled(assemblies);
+    assert.deepEqual(before.shapes, ["empty", "ready", "ready"]);
+    assert.isTrue(before.robot?.isWhole);
+
+    const { sources } = (yield* assemblies.read({ threadId })).assembly;
+    yield* loseShape(world, keyOf(sources[1]!));
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    onshape.fails = (path) => (path.includes("/partstudios/") ? limited : null);
+    yield* assemblies.sync({ threadId });
+    assert.deepEqual((yield* settled(assemblies)).robot, before.robot);
+    assert.lengthOf(yield* world.drawn, 3);
+  }),
+);
