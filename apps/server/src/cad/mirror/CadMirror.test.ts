@@ -288,6 +288,7 @@ const makeDisk = () => {
         remove: (target, options) =>
           Effect.andThen(step("remove", target), fs.remove(target, options)),
         rename: (from, to) => Effect.andThen(step("rename", to), fs.rename(from, to)),
+        link: (from, to) => Effect.andThen(step("link", to), fs.link(from, to)),
         open: (target, options) =>
           fs.open(target, options).pipe(
             Effect.map((file): FileSystem.File =>
@@ -1734,7 +1735,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
     it.effect("keeps that stale save when putting the working file right fails at any step", () =>
       Effect.gen(function* () {
-        const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        const steps = Array.from({ length: 14 }, (_, index) => index + 1);
         // The step fails once and the app saves in the same call, or the disk stays full.
         const cases = steps.flatMap((failing) => [
           { failing, thenSaves: true },
@@ -2303,6 +2304,61 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* world.sync((yield* world.draft).revision);
       expect(names((yield* world.draft).baseFeatures)).toContain("Theirs");
       expect(yield* world.history).toHaveLength(1);
+    }),
+  );
+
+  it.effect.each([
+    ["with a new feature", (features: unknown[]) => [...features, added("Late")]],
+    ["as the file was before", (features: unknown[]) => features],
+  ] as const)("keeps a save that lands while the working file is written, %s", ([, change]) =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const old = yield* world.fs.readFileString(target);
+      const { revision, features } = JSON.parse(old);
+      const late = `${JSON.stringify({ revision, features: change(features) }, null, 2)}\n`;
+      // The old file is out of the way and the new one is not there yet, which lasts for an instant.
+      let isSaved = false;
+      world.disk.before = (to) =>
+        Effect.gen(function* () {
+          if (isSaved || to !== target || (yield* world.fs.exists(target))) return;
+          isSaved = true;
+          yield* world.fs.writeFileString(target, late);
+        }).pipe(Effect.orDie);
+      yield* world.update(1, update(renamed(extrude, "Mine")));
+      expect(isSaved).toBe(true);
+      expect(yield* world.keptAside).toEqual([late]);
+      const draft = yield* world.draft;
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
+      expect(yield* world.fs.readFileString(target)).toContain("Mine");
+    }),
+  );
+
+  it.effect("keeps a save of the older text after a crash right behind the last step", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const old = yield* world.fs.readFileString(target);
+      // The new file is in place, and whatever comes after that no longer happens.
+      world.disk.before = () =>
+        Effect.gen(function* () {
+          const now = yield* world.fs.readFileString(target).pipe(Effect.orElseSucceed(() => old));
+          if (now !== old) world.disk.fails = () => true;
+        });
+      yield* Effect.exit(world.update(1, update(renamed(extrude, "Mine"))));
+      world.disk.before = () => Effect.void;
+      world.disk.fails = () => false;
+      // As most editors save: a new file takes the place of the one that is there.
+      yield* world.fs.writeFileString(`${target}.tmp`, old);
+      yield* world.fs.rename(`${target}.tmp`, target);
+      const restarted = yield* world.restart;
+      const draft = yield* restarted.readDraft({ threadId });
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(yield* world.keptAside).toEqual([old]);
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
     }),
   );
 

@@ -147,6 +147,25 @@ const signIn = async () => {
   onshape.sitDown("ada");
   await running.page.getByRole("button", { name: "Sign in to Onshape" }).first().click();
 };
+/**
+ * Signs in again where the machine kept no sign-in over a restart, as without a keyring. Asks the server,
+ * because the panel looks the same while it does not know yet, and the server answers once it does.
+ */
+const signInAgain = async (page: Page) => {
+  const session = await ask(page, (client) =>
+    client["cad.subscribeSession"]({}).pipe(Stream.runHead),
+  );
+  if (Option.getOrThrow(session)._tag !== "signed-out") return;
+  await signIn();
+  const asks = page.getByRole("button", { name: "Sign in to Onshape" });
+  await asks.first().waitFor({ state: "detached" });
+};
+/** Opens the form that sends a new part. */
+const startSending = async (page: Page) => {
+  await button("Send to Onshape").click();
+  await signInAgain(page);
+  await panel().getByLabel("Onshape Part Studio link").waitFor();
+};
 const threadLinks = new Map<string, string>();
 /** By its link: a click on a sidebar row can land on another one while the list still moves. */
 const showThread = async (title: string) => {
@@ -919,12 +938,7 @@ chapter("A restart during Apply", async () => {
     return [check("The draft's width", await draftValue(page, "width"), 85)];
   });
   await step("The change never arrived, so going on finishes the same branch", async (page) => {
-    const signInAgain = page.getByRole("button", { name: "Sign in to Onshape" });
-    // Machines without a keyring keep no sign-in.
-    if (await signInAgain.first().isVisible()) {
-      await signIn();
-      await signInAgain.first().waitFor({ state: "detached" });
-    }
+    await signInAgain(page);
     await button("Check and continue").click();
     await card("Ready to merge").waitFor(LATE);
     const [branch, ...others] = onshape.fake.branches();
@@ -1262,11 +1276,7 @@ chapter("Milestones", async () => {
     await button("Continue from Wider").click();
     await untilWidth(page, 100);
     await seesLocalShape(page);
-    const signInAgain = page.getByRole("button", { name: "Sign in to Onshape" });
-    await button("Send to Onshape").click();
-    // Machines without a keyring keep no sign-in.
-    if (await signInAgain.first().isVisible()) await signIn();
-    await panel().getByLabel("Onshape Part Studio link").waitFor();
+    await startSending(page);
     await sendTo(Onshape.EMPTY_LINKS.first);
     await card("Ready to merge").waitFor({ timeout: 30_000 });
     const { features } = first.branches()[0]!.studio;
@@ -1324,11 +1334,7 @@ chapter("A part from nothing", async () => {
     await bringBackCadPanel();
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(running.page);
-    const signInAgain = running.page.getByRole("button", { name: "Sign in to Onshape" });
-    await button("Send to Onshape").click();
-    // Machines without a keyring keep no sign-in.
-    if (await signInAgain.first().isVisible()) await signIn();
-    await panel().getByLabel("Onshape Part Studio link").waitFor();
+    await startSending(running.page);
   });
   await step("A Part Studio with features is refused", async () => {
     before.writes = writesTo(onshape.fake);
@@ -1447,6 +1453,10 @@ const setUp = async () => {
 };
 
 const began = Date.now();
+const save = () =>
+  report.save(
+    `The built desktop app and its own server against a local Onshape. ${Math.round((Date.now() - began) / 1000)} s.`,
+  );
 const only = (options.only ?? "").toLowerCase().split(",");
 const wanted = chapters.filter(({ title }) =>
   only.some((part) => title.toLowerCase().includes(part)),
@@ -1457,15 +1467,20 @@ try {
   if (wanted[0] !== chapters[0]) await setUp();
   for (const { title, play } of wanted) {
     report.startChapter(title);
-    // The step already recorded what went wrong.
-    await play().catch(() => undefined);
+    const failed = report.failures().length;
+    await play().catch((cause: unknown) => {
+      // Usually a step recorded this already.
+      if (report.failures().length > failed) return;
+      const error = String(cause);
+      const title = "Between two steps";
+      report.add({ title, image: null, notes: [], onshape: [], seconds: 0, error });
+    });
+    // After every chapter, so that a run that is stopped leaves what it has seen.
+    save();
   }
 } finally {
   await running.kill();
   await onshape.site.close();
 }
-const page = report.save(
-  `The built desktop app and its own server against a local Onshape. ${Math.round((Date.now() - began) / 1000)} s.`,
-);
-console.log(page);
+console.log(save());
 process.exit(report.failures().length === 0 ? 0 : 1);
