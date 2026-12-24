@@ -242,8 +242,15 @@ live("S4 S5 S8 a copy of the robot's own part follows its syncs, and needs no dr
     onshape.now = id("2");
     onshape.length = 0.3;
     yield* world.assemblies.sync({ threadId });
-    yield* robotWhen((next) => next.modelId !== robot.modelId && has(copy)(next));
-    expect((yield* world.sizeOf(copy)).at(-1)).toBe(300);
+    // The first file after a sync can still have the copy as it was.
+    const longest = world.assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.isLoading === false),
+      Stream.mapEffect(() => world.sizeOf(copy)),
+      Stream.map((sides) => sides.at(-1)),
+      Stream.filter((side) => side !== 200),
+      Stream.runHead,
+    );
+    expect(Option.getOrThrow(yield* longest)).toBe(300);
   }),
 );
 

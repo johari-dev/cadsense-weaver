@@ -1,7 +1,6 @@
 import { CadModelHeader } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const decodeHeader = Schema.decodeUnknownEffect(Schema.fromJsonString(CadModelHeader));
