@@ -163,7 +163,10 @@ const SavedBatch = Schema.Struct({
    * before the first one.
    */
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
-  /** The branch at the first look after our last write. Absent before that, and after another write. */
+  /**
+   * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
+   * before that look, and after another write.
+   */
   firstSeen: Schema.optionalKey(OnshapeMicroversionId),
   /** When contact was lost while applying, or the latest it can have been. Absent once that is settled. */
   lostAt: Schema.optionalKey(Schema.Number),
@@ -307,7 +310,7 @@ const hasStepsLeft = (saved: SavedBatch) =>
   saved.start !== null && saved.landedSteps < stepsOf(saved, saved.start).steps.length;
 
 /**
- * Whether the branch has changed since the first look at it, although this Part Studio is as it was sent. So
+ * Whether the branch has changed since we left it, although this Part Studio is as it was sent. So
  * someone has worked in another tab, and a merge would bring that along.
  */
 const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
@@ -1210,7 +1213,9 @@ const make = Effect.gen(function* () {
   ) {
     const microversionId = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     if (job.saved.firstSeen === undefined) {
-      yield* job.set({ ...job.saved, firstSeen: microversionId });
+      // The answer to a write names the version the branch then has. Another one is someone else's work.
+      const { versionAfter: asLeft = job.saved.batch.checkedAgainst } = job.saved;
+      yield* job.set({ ...job.saved, firstSeen: asLeft ?? microversionId });
     }
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     return { microversionId, now };
