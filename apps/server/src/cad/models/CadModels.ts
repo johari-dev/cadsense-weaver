@@ -252,7 +252,7 @@ const make = Effect.gen(function* () {
 
   /**
    * What happened to each thread's assembly, and when, so that a slow save undoes nothing that came after
-   * it began. `asked` are the shapes the thread asked for.
+   * it began. `asked` are the shapes the thread asked for since its last save began.
    */
   const assemblies = new Map<
     ThreadId,
@@ -633,7 +633,7 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         yield* publish(output, modelPath(modelId));
         yield* useShape(threadId, modelId);
-      }).pipe(files.withPermit);
+      }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
       return modelId;
     },
@@ -647,6 +647,7 @@ const make = Effect.gen(function* () {
       yield* useShape(threadId, modelId);
       return true;
     },
+    Effect.uninterruptible,
     files.withPermit,
     Effect.catch(localFailed),
   );
@@ -654,6 +655,12 @@ const make = Effect.gen(function* () {
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
     function* ({ threadId, pieces, shapes }) {
       const startedAt = ++lastTurn;
+      const given = [...new Set(shapes.flatMap((shape) => shape ?? []))];
+      // An older save may end during this one, and must leave them here.
+      yield* Effect.forEach(given, (shape) => useShape(threadId, shape), { discard: true }).pipe(
+        Effect.uninterruptible,
+        files.withPermit,
+      );
       const folder = yield* makeBuildFolder;
       const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
       const wanted: RobotRequest = {
@@ -670,15 +677,15 @@ const make = Effect.gen(function* () {
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
-        const askedSince = [...now.asked].filter(([, at]) => at > startedAt);
-        const needed = new Set(shapes.flatMap((shape) => shape ?? []));
-        for (const [shape] of askedSince) needed.add(shape);
+        const needed = new Set(given);
+        for (const [shape, at] of now.asked) if (at > startedAt) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
           assembly: { modelId, shapes: [...needed] },
         }));
         now.savedAt = startedAt;
-      }).pipe(files.withPermit);
+        for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
+      }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
       return answer;
     },
@@ -706,7 +713,7 @@ const make = Effect.gen(function* () {
         yield* update(threadId, (models) =>
           models.assembly ? { ...models, assembly: null } : models,
         );
-      }).pipe(files.withPermit);
+      }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
     },
     Effect.catch(dropFailed),
