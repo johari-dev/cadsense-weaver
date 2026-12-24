@@ -7,7 +7,7 @@ import type {
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
@@ -121,8 +121,9 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   const newParts = useNewParts(props.threadRef, assembly);
-  const drawn = drawnParts(status);
-  const newPieces = asPieces(newParts.parts);
+  // Not made anew for every step of a drag.
+  const drawn = useMemo(() => drawnParts(status), [status]);
+  const newPieces = useMemo(() => asPieces(newParts.parts), [newParts.parts]);
   const drawnNew = newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? placedId : []));
   const { showsRobot, show, forget } = useShowsRobot(props.threadRef, assembly);
   const forgetShown = useEffectEvent(forget);
@@ -144,7 +145,8 @@ function OpenedRobot(props: {
   const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
   const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
   const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
-  const places = placesOf(newParts.parts, drawn);
+  const places = useMemo(() => placesOf(newParts.parts, drawn), [newParts.parts, drawn]);
+  const placesNow = useMemo(() => JSON.stringify([...places]), [places]);
   // Apart from the others, which stay as they are for as long as one is dragged.
   const held = own && move !== null ? combined(move.place, own) : null;
   const placeParts = useEffectEvent(() =>
@@ -160,7 +162,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places]), held?.join()]);
+  }, [viewer, placesNow, move?.id, held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
