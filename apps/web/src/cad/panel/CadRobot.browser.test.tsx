@@ -111,9 +111,19 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
 
 /** All that the panel asks of the viewer, and a way to click on the model. */
 const makeViewer = () => {
-  const asked = { lit: [] as ReadonlyArray<string>, mode: "geometry", models: [] as string[] };
+  const asked = {
+    lit: [] as ReadonlyArray<string>,
+    mode: "geometry",
+    models: [] as string[],
+    /** How often the whole model was framed. */
+    fits: 0,
+  };
   let onSelect: ((pick: CadPick | null) => void) | null = null;
   const viewer = {
+    canvas: document.createElement("canvas"),
+    setView: (view) => {
+      if (view === "fit") asked.fits += 1;
+    },
     select: (ids) => (asked.lit = ids),
     setPickMode: (mode) => (asked.mode = mode),
     onSelect: (listener) => {
@@ -131,14 +141,15 @@ const makeViewer = () => {
           : { kind: "part", id: partId, partId, point: [0, 0, 0], normal: null, featureIds: [] },
       ),
     );
-  return { viewer, asked, click };
+  const turn = () => viewer.canvas.dispatchEvent(new PointerEvent("pointerdown"));
+  return { viewer, asked, click, turn };
 };
 
 async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760) {
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread]));
   const cad = stack.use(installFakeCad(world));
-  const { viewer, asked, click } = makeViewer();
+  const { viewer, asked, click, turn } = makeViewer();
   const shipped = { ...cadPanelSlots };
   stack.defer(() => void Object.assign(cadPanelSlots, shipped));
   Object.assign(cadPanelSlots, {
@@ -162,7 +173,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() => useRightPanelStore.getState().open(ref, "cad"));
-  return Object.assign(stack, { cad, asked, click });
+  return Object.assign(stack, { cad, asked, click, turn });
 }
 
 installFakeSocket();
@@ -359,4 +370,30 @@ it("measures faces and edges, and leaves the viewer as a Part Studio needs it", 
   await shot("robot-narrow");
   await app.disposeAsync();
   expect(app.asked).toMatchObject({ mode: "geometry", lit: [] });
+});
+
+it("R5.12 frames a growing robot anew until the user turns it", async () => {
+  const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  const grown = (modelId: string, isWhole: boolean) => ({
+    assembly: { pieces, status: { ...status, robot: { ...status.robot!, modelId, isWhole } } },
+  });
+  await using app = await openRobot(grown("first", false));
+  await expect.element(list).toBeVisible();
+  expect(app.asked.fits).toBe(0);
+  await act(() => app.cad.set(grown("second", false)));
+  await vi.waitFor(() => expect(app.asked.fits).toBe(1));
+  app.turn();
+  await act(() => app.cad.set(grown("third", true)));
+  await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe("third"));
+  expect(app.asked.fits).toBe(1);
+});
+
+it("R5.12 leaves the view alone when a whole robot is replaced after a sync", async () => {
+  const before = robot();
+  await using app = await openRobot({ assembly: before });
+  await expect.element(list).toBeVisible();
+  const after = robot();
+  await act(() => app.cad.set({ assembly: after }));
+  await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(after.status.robot!.modelId));
+  expect(app.asked.fits).toBe(0);
 });

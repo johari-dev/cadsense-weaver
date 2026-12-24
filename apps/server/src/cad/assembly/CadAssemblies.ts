@@ -122,7 +122,10 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
   error: OnshapeError,
 }) {}
 
-/** The user's own first, because those are what they work on, then what most pieces need. */
+/**
+ * The user's own first, because those are what they work on. Then those with few copies: a robot has one
+ * frame and hundreds of bolts, and the frame is what makes it look like one.
+ */
 const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
   const uses = sources.map(() => 0);
   for (const { shape } of pieces) if (shape) uses[shape.source]! += 1;
@@ -130,7 +133,7 @@ const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
     documentId === ref.documentId && versionId === null;
   return sources
     .map((source, index) => ({ index, rank: isOwn(source) ? 0 : 1, uses: uses[index]! }))
-    .toSorted((a, b) => a.rank - b.rank || b.uses - a.uses)
+    .toSorted((a, b) => a.rank - b.rank || a.uses - b.uses)
     .map(({ index }) => index);
 };
 

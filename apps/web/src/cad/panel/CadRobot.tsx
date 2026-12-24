@@ -7,7 +7,7 @@ import type {
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
@@ -127,6 +127,33 @@ function OpenedRobot(props: {
     viewer?.setPickMode(measuring ? "geometry" : "part");
     return () => viewer?.setPickMode("geometry");
   }, [viewer, measuring]);
+
+  /** Whether the user has turned or moved it. Until then a robot that grows is framed anew. */
+  const isViewTheirs = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer's canvas is no React element
+  useEffect(() => {
+    const canvas = viewer?.canvas;
+    const take = () => void (isViewTheirs.current = true);
+    canvas?.addEventListener("pointerdown", take);
+    canvas?.addEventListener("wheel", take, { passive: true });
+    return () => {
+      canvas?.removeEventListener("pointerdown", take);
+      canvas?.removeEventListener("wheel", take);
+    };
+  }, [viewer]);
+  const { robot } = status;
+  const last = useRef(robot);
+  const frameAnew = useEffectEvent(() => {
+    const before = last.current;
+    last.current = robot;
+    const hasGrown = before?.revision === robot?.revision && before?.isWhole === false;
+    if (hasGrown && !isViewTheirs.current) viewer?.setView("fit");
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer keeps its view for every new file, and draws outside React
+  useEffect(() => {
+    if (viewer !== null) frameAnew();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
+  }, [viewer, robot?.modelId]);
 
   const count = countParts(assembly);
   const [one] = lit;
