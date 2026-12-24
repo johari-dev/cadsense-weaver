@@ -1507,6 +1507,7 @@ it("names what else a new value changes, before the merge and when it breaks som
   await expect
     .element(broken)
     .toMatchTextContent(/It uses the values you changed\..*Slot It is too thin\./);
+  await expect.element(broken).not.toMatchTextContent(/Another change/);
   await expect.element(button("Ask agent")).toBeVisible();
   await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
 
