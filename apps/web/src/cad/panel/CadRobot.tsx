@@ -189,7 +189,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places]), held?.join()]);
+  }, [viewer, JSON.stringify([...places]), move?.id, held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
@@ -261,11 +261,11 @@ function OpenedRobot(props: {
   const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
-  // The robot from before a sync stays for as long as the next one loads, with the new parts it had then.
+  // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
+  // not in it may also just have no shape, unless the whole robot is of an older sync.
+  const isOlder = robot !== null && robot.revision !== status.revision;
   const isBehind =
-    robot !== null &&
-    robot.revision !== status.revision &&
-    (isGoneDrawn || drawnNew.length < newParts.parts.length);
+    newParts.isKnown && (isGoneDrawn || (isOlder && drawnNew.length < newParts.parts.length));
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
