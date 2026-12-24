@@ -2547,6 +2547,7 @@
   "78d84dfb70888176": "Die Anfrage an die Umgebung ist fehlgeschlagen.",
   "78a3c5c5e2ef4710": "Diese Verbindung kann keine Threads oder Projekte ändern.",
   "6e9011b6403c3131": "Onshape hat den temporären Branch nicht erstellt",
+  "da36ce2d114e6e91": "Onshape hat einen neuen Wert abgelehnt",
   "c7d49a59ffcb6d97": "Onshape hat eine Änderung abgelehnt",
   "c03f53e1fd69f1af": "Onshape konnte die Änderungen nicht prüfen",
   "e7f3379a0027ad26": "Onshape hat das Zusammenführen abgelehnt",
@@ -2695,6 +2696,32 @@
   "38a0133bac4562ca": "Eine andere Änderung im Entwurf hat das verursacht.",
   "f9a7a4c0a2158bf3": "Du hast es gelöscht, und in Onshape wurde es bearbeitet.",
   "3dd92d00cc78b273": "Du hast es bearbeitet, und in Onshape wurde es gelöscht.",
+  "7f07d49faf014290": [
+    "Du hast es in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " geändert, und in Onshape wurde es gelöscht."
+  ],
+  "e2471461511439d5": [
+    "in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist hier ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " und in Onshape ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
   "7fd3732c01edb54b": [
     "Beide Seiten haben ",
     {

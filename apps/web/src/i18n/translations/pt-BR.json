@@ -2546,6 +2546,7 @@
   "78d84dfb70888176": "A solicitação ao ambiente falhou.",
   "78a3c5c5e2ef4710": "Esta conexão não pode alterar threads nem projetos.",
   "6e9011b6403c3131": "O Onshape não criou a ramificação temporária",
+  "da36ce2d114e6e91": "O Onshape recusou um valor novo",
   "c7d49a59ffcb6d97": "O Onshape recusou uma alteração",
   "c03f53e1fd69f1af": "O Onshape não conseguiu verificar as alterações",
   "e7f3379a0027ad26": "O Onshape recusou a mesclagem",
@@ -2694,6 +2695,32 @@
   "38a0133bac4562ca": "Outra alteração do rascunho causou isso.",
   "f9a7a4c0a2158bf3": "Você excluiu, e no Onshape foi editado.",
   "3dd92d00cc78b273": "Você editou, e no Onshape foi excluído.",
+  "7f07d49faf014290": [
+    "Você a alterou em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", e ela foi excluída no Onshape."
+  ],
+  "e2471461511439d5": [
+    "em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " é ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " aqui e ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " no Onshape."
+  ],
   "7fd3732c01edb54b": [
     "Os dois lados alteraram ",
     {

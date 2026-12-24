@@ -2525,6 +2525,7 @@
   "78d84dfb70888176": "Falló la solicitud al entorno.",
   "78a3c5c5e2ef4710": "Esta conexión no puede cambiar hilos ni proyectos.",
   "6e9011b6403c3131": "Onshape no creó la rama temporal",
+  "da36ce2d114e6e91": "Onshape rechazó un valor nuevo",
   "c7d49a59ffcb6d97": "Onshape rechazó un cambio",
   "c03f53e1fd69f1af": "Onshape no pudo comprobar los cambios",
   "e7f3379a0027ad26": "Onshape rechazó la fusión",
@@ -2673,6 +2674,32 @@
   "38a0133bac4562ca": "Lo causó otro cambio del borrador.",
   "f9a7a4c0a2158bf3": "Tú lo eliminaste y en Onshape se editó.",
   "3dd92d00cc78b273": "Tú lo editaste y en Onshape se eliminó.",
+  "7f07d49faf014290": [
+    "Lo cambiaste en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y se eliminó en Onshape."
+  ],
+  "e2471461511439d5": [
+    "en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " es ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " aquí y ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " en Onshape."
+  ],
   "7fd3732c01edb54b": [
     "Ambos lados cambiaron ",
     {
