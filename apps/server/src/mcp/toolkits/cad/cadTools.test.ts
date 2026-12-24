@@ -128,6 +128,8 @@ const connect = Effect.fn("connect")(function* (features: unknown) {
               shapesOf: (threadId) =>
                 Effect.map(onshapeShape(threadId), (onshapePath) => ({
                   onshapePath,
+                  synced: "same",
+                  storedAt: null,
                   localRevision,
                   milestoneId: null,
                 })),
@@ -288,6 +290,20 @@ live("starts a new part where there is none, and never in the place of another",
   }),
 );
 
+live("does not let an agent take an import that came right after for the part it started", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(null);
+    agent.copies.afterAgentStarts(agent.copies.importInto(mine, 0).pipe(Effect.orDie));
+    const { revision } = yield* agent.call("cad_start");
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
+    const imported = yield* agent.copies.mirror.readDraft({ threadId: mine });
+    expect(imported.manifest).not.toBeNull();
+    const edits = [{ action: "add", feature: { ...variable, featureId: "own-thickness" } }];
+    expect(yield* agent.refusal("cad_edit", { revision, edits })).toContain("draft changed");
+    expect(yield* agent.copies.mirror.readDraft({ threadId: mine })).toEqual(imported);
+  }),
+);
+
 live("does not start a part in the place of a Part Studio nobody has edited", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
@@ -333,7 +349,7 @@ live("an agent finds the feature its edit broke, and fixes it, without Onshape",
     const check = Effect.map(agent.call("cad_check"), ({ rebuilt }) => rebuilt);
     expect(yield* check).toEqual([
       "The whole draft was rebuilt on this computer.",
-      expect.stringContaining("Onshape has not seen it."),
+      expect.stringContaining("Only Onshape's own rebuild"),
     ]);
 
     // The boss no longer reaches the plate's top, so the fillet around its foot has no edge left.

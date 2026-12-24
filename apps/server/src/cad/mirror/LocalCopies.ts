@@ -241,6 +241,21 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.ignore({ log: true }));
 
   /**
+   * Moves a file to a place that must be free, and answers whether it was. A rename would drop what
+   * someone has just saved there. Where a disk knows no links, a rename has to do, and does drop it.
+   */
+  const moveIfFree = (from: string, to: string) =>
+    fs.link(from, to).pipe(
+      Effect.andThen(fs.remove(from).pipe(Effect.ignore({ log: true }))),
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.reason._tag === "AlreadyExists"
+          ? Effect.succeed(false)
+          : Effect.as(fs.rename(from, to), true),
+      ),
+    );
+
+  /**
    * Writes the working file from the copy. The old one is moved out first, not overwritten, which
    * catches a save that landed after we last looked. A file staged by `commit` means this revision's
    * write never finished, and only then is the old text expected. A repair must not leave one.
@@ -254,13 +269,19 @@ export const make = Effect.gen(function* () {
       Effect.map((staged) => staged === working),
       Effect.orElseSucceed(() => false),
     );
+    /** The working file may still have the text from before `commit`. Once moved out, it is a new save. */
+    let mayBeOld = unfinished;
     return yield* Effect.gen(function* () {
       yield* fs.makeDirectory(paths.working, { recursive: true });
       if (!unfinished) yield* writeAtomically(paths.repair, working);
-      yield* settleDisplaced(paths, copy, unfinished);
-      yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
-      yield* settleDisplaced(paths, copy, unfinished);
-      yield* fs.rename(unfinished ? paths.staged : paths.repair, paths.workingFeatures);
+      do {
+        yield* settleDisplaced(paths, copy, mayBeOld);
+        yield* orNullIfMissing(fs.rename(paths.workingFeatures, paths.displaced));
+        yield* settleDisplaced(paths, copy, mayBeOld);
+        // Before the new file is in place, so that no crash leaves a staged file beside it.
+        if (mayBeOld) yield* fs.rename(paths.staged, paths.repair);
+        mayBeOld = false;
+      } while (!(yield* moveIfFree(paths.repair, paths.workingFeatures)));
       return inDraft(digest(working), yield* rejectedFiles(paths));
     }).pipe(
       // The copy itself is saved. The next open finds the file out of date and writes it again.
@@ -270,7 +291,7 @@ export const make = Effect.gen(function* () {
             problem:
               "The working files could not be written, so they may be out of date. Check for free disk space.",
             // After a failed repair the old text may be a save nobody has seen, so nothing may drop it.
-            absorbed: unfinished ? copy.replacedText : null,
+            absorbed: mayBeOld ? copy.replacedText : null,
             hasRefusedEdits: false,
           }),
         ),
@@ -376,11 +397,11 @@ export const make = Effect.gen(function* () {
       return { ...copy, ...(yield* writeFiles(paths, copy)) };
 
     const { features } = file.success;
+    if (sameJson(features, copy.workingFeatures))
+      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
     const listProblem = workingListProblem(copy.baseFeatures, features);
     if (listProblem !== null)
       return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);
-    if (sameJson(features, copy.workingFeatures))
-      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
 
     // Rewriting the file with its new revision is what catches a second save made from the old one.
     const edited = {

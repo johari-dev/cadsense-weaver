@@ -10,7 +10,7 @@ import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { OnshapeMicroversionId, ThreadId } from "@t3tools/contracts";
+import { OnshapeElementId, OnshapeMicroversionId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,8 +31,11 @@ import { syntheticGlb, syntheticTessellation } from "../syntheticTessellation.ts
 import { writeModelFile } from "../writeModelFile.ts";
 import { addCopies, robotBodies } from "./syntheticRobot.ts";
 
-const synced = { _tag: "synced" } as const;
-const microversionId = OnshapeMicroversionId.make("0123456789abcdef01234567");
+const base = {
+  elementId: OnshapeElementId.make("89abcdef0123456789abcdef"),
+  microversionId: OnshapeMicroversionId.make("0123456789abcdef01234567"),
+};
+const synced = { _tag: "synced", base } as const;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** Saves a small part through the app, and puts a robot-sized file where a save would. */
@@ -57,7 +60,7 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
     const file = yield* models.save({
       threadId: ThreadId.make(id),
       source: synced,
-      microversionId,
+      microversionId: base.microversionId,
       facesGlb,
       edgesJson,
       partColors: new Map(),
@@ -88,7 +91,11 @@ const prepareModels = Effect.fn("measure.prepareModels")(function* (extra: strin
     // A model named on the command line may be private, so it is read where it is and never copied.
     if (linked) NodeFS.symlinkSync(NodePath.resolve(content.path), modelPath);
     else NodeFS.writeFileSync(modelPath, content);
-    const record = { threadId: id, synced: { modelId, microversionId }, batch: null };
+    const record = {
+      threadId: id,
+      synced: { modelId, microversionId: base.microversionId },
+      batch: null,
+    };
     NodeFS.writeFileSync(
       NodePath.join(stateDir, "cad-models/threads", `${hash(id)}.json`),
       yield* encodeJson(record),

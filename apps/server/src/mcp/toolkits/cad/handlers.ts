@@ -4,9 +4,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { BUILT_IN, type CadProblem, checkDraft, usersOf } from "./check.ts";
+import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
@@ -133,7 +134,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   cad_start: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
-      yield* mirror
+      return yield* mirror
         .startPart({ threadId: yield* threadId }, "agent")
         .pipe(
           Effect.mapError((error) =>
@@ -144,8 +145,6 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
               : toFailure(error),
           ),
         );
-      const { revision } = yield* readDraft;
-      return { revision };
     }),
   ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>

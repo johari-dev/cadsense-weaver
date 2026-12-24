@@ -27,7 +27,7 @@ import {
   problemCauses,
   problemName,
 } from "./cadStage";
-import { CadSyncButton } from "./CadSyncButton";
+import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -40,6 +40,7 @@ interface BatchCardProps {
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly onDismiss: () => void;
+  readonly onAskBeforeSync: (question: SyncQuestion) => void;
   /** Discards the batch as the user confirmed it, and then asks where else the part should go if wanted. */
   readonly onDiscard: (asked: CadBatch, asksForLink: boolean) => Promise<void>;
   /** There are edits to the working files that are not in the draft. */
@@ -706,6 +707,7 @@ function AfterMergeButtons(props: BatchCardProps) {
           savedMeanwhile: isSavedMeanwhile(batch),
         }}
         unreadableEdits={props.unreadableEdits}
+        onAsk={props.onAskBeforeSync}
       />
     );
   }
@@ -965,10 +967,11 @@ function OtherPartCard({ batch, actions, onDiscard, notices }: BatchCardProps) {
       }
     >
       <p>
-        <T>
-          They cannot be merged from here. The temporary branch in Onshape has them until you
-          discard it.
-        </T>
+        <T>They cannot be merged from here.</T>{" "}
+        {/* In any other state it may have some of them, or none. */}
+        {batch.state._tag === "ready-to-merge" ? (
+          <T>The temporary branch in Onshape has them until you discard it.</T>
+        ) : null}
       </p>
       {notices}
     </Card>
@@ -1213,6 +1216,7 @@ export function CadBatchCard(props: BatchCardProps) {
                     savedMeanwhile: false,
                   }}
                   unreadableEdits={props.unreadableEdits}
+                  onAsk={props.onAskBeforeSync}
                 />
               )}
               <Button size="xs" variant="outline" onClick={props.onDismiss}>

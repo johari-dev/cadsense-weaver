@@ -73,13 +73,13 @@ export class CadMirror extends Context.Service<
     readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
     /**
      * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
-     * an import. An agent replaces nothing: it is refused in a thread that has a part, whatever its
+     * an import. Answers with its revision. An agent replaces nothing: it is refused in a thread that has a part, whatever its
      * state. Never contacts Onshape.
      */
     readonly startPart: (
       input: CadStartPartInput,
       author: CadDraftAuthor,
-    ) => Effect.Effect<void, CadLocalError>;
+    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
     /**
      * Makes an empty Part Studio the place a part goes to that was never merged. Only
      * `CadBatches.setTarget` may call it, because it knows whether a batch still needs the old place.
@@ -160,6 +160,10 @@ const operationsOf = (copy: CadMilestoneDraft) =>
 /** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
 const hasEdits = (copy: LocalCopies.OpenCopy) =>
   copy.hasRefusedEdits || operationsOf(copy).length > 0;
+
+/** Edits, or versions with another content that undo or redo still leads to. */
+const holdsWork = (copy: LocalCopies.OpenCopy) =>
+  hasEdits(copy) || copy.history.some(({ contentId }) => contentId !== copy.history[0]?.contentId);
 
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
@@ -326,7 +330,7 @@ const make = Effect.gen(function* () {
       } as const;
       if (copy === null) return startOver;
       yield* requireRevision(copy, discardRevision);
-      if (discardRevision !== undefined) return startOver;
+      if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
       // The base stays the one they were made on, apart from ids it was missing.
       if (known !== null && sameFeatureJson(known, features))
@@ -340,7 +344,9 @@ const make = Effect.gen(function* () {
           ]),
           history: "continue",
         } as const;
-      return hasEdits(copy) ? yield* refuse("draft-has-edits") : startOver;
+      return discardRevision === undefined && holdsWork(copy)
+        ? yield* refuse("draft-has-edits")
+        : startOver;
     });
     yield* nextDraft(input.opened);
 
@@ -359,13 +365,13 @@ const make = Effect.gen(function* () {
       if (geometry !== null) {
         yield* models.save({
           threadId,
-          source: { _tag: "synced" },
+          source: { _tag: "synced", base: { elementId: studio.elementId, microversionId } },
           microversionId,
           ...geometry,
           faceFeatureIds: faceFeatureIds ?? new Map(),
         });
       } else if (!keepsShape) {
-        yield* models.dropSynced({ threadId });
+        yield* models.dropSynced({ threadId, base: manifest.source });
       }
       yield* copies.save(
         threadId,
@@ -409,16 +415,16 @@ const make = Effect.gen(function* () {
     { threadId, discardRevision },
     author,
   ) {
-    yield* Effect.gen(function* () {
+    const revision = yield* Effect.gen(function* () {
       const agrees = author === "user" ? discardRevision : undefined;
       const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
         yield* requireRevision(copy, agrees);
-        if (author !== "user" || (agrees === undefined && hasEdits(copy)))
+        if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
-      yield* models.dropSynced({ threadId });
-      yield* copies.save(
+      yield* models.dropSynced({ threadId, base: null });
+      return yield* copies.save(
         threadId,
         copy,
         {
@@ -437,6 +443,7 @@ const make = Effect.gen(function* () {
       // Waits for a running import or sync, which would otherwise replace the new part.
       (start) => whileSyncing(threadId, start),
     );
+    return { revision };
   });
 
   const setTarget: CadMirror["Service"]["setTarget"] = Effect.fn("CadMirror.setTarget")(function* ({
@@ -485,7 +492,9 @@ const make = Effect.gen(function* () {
       yield* requireMain(current, expectedMicroversionId);
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
-      if (current !== microversionId || idsMissing || isOfOlderApp)
+      const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
+      const hasShape = synced === "same";
+      if (current !== microversionId || idsMissing || isOfOlderApp || !hasShape)
         return yield* replaceCopy({
           threadId,
           studio,
@@ -494,7 +503,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
-          shapeKnownAt: microversionId,
+          ...(hasShape && { shapeKnownAt: microversionId }),
         });
 
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
@@ -572,7 +581,14 @@ const make = Effect.gen(function* () {
   });
 
   const readStatus = Effect.fn("CadMirror.readStatus")(function* (threadId: ThreadId) {
-    const copy = yield* copyLock.withLock(threadId, open(threadId));
+    // Together, because an import stores the shape before the copy.
+    const [copy, shapeStoredAt] = yield* Effect.gen(function* () {
+      const opened = yield* open(threadId);
+      const source = opened?.manifest?.source;
+      if (source === undefined) return [opened, null] as const;
+      const { storedAt } = yield* models.shapesOf(threadId, source);
+      return [opened, storedAt] as const;
+    }).pipe((read) => copyLock.withLock(threadId, read));
     return {
       copy: copy && {
         onshape: copy.manifest && {
@@ -584,6 +600,7 @@ const make = Effect.gen(function* () {
         operationCount: operationsOf(copy).length,
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
+        shapeStoredAt,
       },
       syncing: syncing.has(threadId),
     } satisfies CadLocalCopyStatus;

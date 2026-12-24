@@ -125,7 +125,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     }
   }
 
-  const synced = yield* readShape({ _tag: "synced" });
+  const synced = yield* readShape({ _tag: "synced", base: source });
   // A Part Studio without parts has no model.
   if (synced === null) return null;
   return {
@@ -136,9 +136,6 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     outdated: [],
     doubts: [
       ...refused,
-      ...(versionOf(synced) === source.microversionId
-        ? []
-        : ["This shape and the feature list are from different versions of the Part Studio."]),
       ...(checked === null
         ? []
         : [

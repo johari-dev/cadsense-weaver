@@ -82,7 +82,13 @@ export const importParts = Effect.fn("importParts")(function* (
           saveLocal: () => Effect.succeed(true),
           dropLocal: () => Effect.void,
           shapesOf: () =>
-            Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
+            Effect.succeed({
+              onshapePath: null,
+              synced: "same",
+              storedAt: null,
+              localRevision: null,
+              milestoneId: null,
+            }),
         }),
       ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-test-" })),
@@ -107,10 +113,13 @@ export const importParts = Effect.fn("importParts")(function* (
     yield* real.updateDraft({ threadId, revision, operations }, "user");
   });
   let afterAgentSaves: Effect.Effect<void, CadLocalError> = Effect.void;
+  let afterAgentStarts: Effect.Effect<void> = Effect.void;
   const mirror = CadMirror.CadMirror.of({
     ...real,
     updateDraft: (input, author) =>
       real.updateDraft(input, author).pipe(Effect.tap(() => afterAgentSaves.pipe(Effect.orDie))),
+    startPart: (input, author) =>
+      real.startPart(input, author).pipe(Effect.tap(() => afterAgentStarts)),
   });
   return {
     mirror,
@@ -141,6 +150,10 @@ export const importParts = Effect.fn("importParts")(function* (
       const files = LocalCopies.filesDirectory(path, stateDir, threadId);
       yield* fs.writeFileString(path.join(files, "working", "features.json"), text);
     }, Effect.provide(NodeServices.layer)),
+    /** Runs between the start of a part and whatever the tool does next. */
+    afterAgentStarts: (effect: Effect.Effect<void>) => {
+      afterAgentStarts = effect;
+    },
     /** Runs between an agent's save and whatever the tool does next. */
     afterAgentSaves: (effect: Effect.Effect<void, CadLocalError>) => {
       afterAgentSaves = effect;

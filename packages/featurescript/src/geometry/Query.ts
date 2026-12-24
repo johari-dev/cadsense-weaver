@@ -1,5 +1,12 @@
 import { evaluatePick } from "./PickQuery.ts";
-import { coneOf, edgeConvexity, edgeJoint, isReversed, properties } from "../builtins/edges.ts";
+import {
+  coneOf,
+  edgeConvexity,
+  edgeJoint,
+  exactlyMeasured,
+  isReversed,
+  properties,
+} from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
 import {
   equals,
@@ -431,6 +438,63 @@ export function tooMany(pick: string, things: readonly Entity[]): string {
 }
 
 /**
+ * Vertices of `body` where only OpenCascade ends an edge: on a round face's seam, or (on a curve its
+ * merging can't rejoin) where one was, with just the edge's other piece going on from there.
+ */
+function seamCuts(oc: Oc, body: Entity): ShapeSet<true> {
+  const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
+  const real = new ShapeSet<true>(oc);
+  for (const edge of topology(oc, body.shape).edges) real.set(edge, true);
+  for (const edge of subShapes(oc, body.shape, "EDGE")) {
+    if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge))) continue;
+    for (const vertex of subShapes(oc, edge, "VERTEX")) {
+      const at = ends.get(vertex) ?? { real: [], seam: false };
+      ends.set(
+        vertex,
+        real.has(edge) ? { ...at, real: [...at.real, edge] } : { ...at, seam: true },
+      );
+    }
+  }
+  const rejoins = (edge: Shape) =>
+    ["Line", "Circle"].includes(curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))));
+  const cuts = new ShapeSet<true>(oc);
+  for (const vertex of subShapes(oc, body.shape, "VERTEX")) {
+    const at = ends.get(vertex);
+    if (at?.real.length !== 2) continue;
+    if (at.seam || (body.bodyType === "SOLID" && !at.real.some(rejoins))) cuts.set(vertex, true);
+  }
+  return cuts;
+}
+
+/**
+ * Those of an extrude's `profiles` that `body` was made from. Regions that share an edge make one
+ * body (`profilesOf`), which comes from their outer edges only, so they belong to it together.
+ */
+function profileOf(
+  env: QueryEnv,
+  body: Entity,
+  profiles: readonly Entity[],
+  before: GeometryState,
+): Entity[] | null {
+  const from = new Set(
+    (env.state.origins.get(body.id) ?? []).flatMap((o) => (o.type === "BODY" ? o.from : [])),
+  );
+  if (from.size === 0) return null;
+  const edgesOf = (profile: Entity) => {
+    if (profile.type === "EDGE") return [profile.id];
+    const edges = new ShapeSet<true>(env.oc);
+    for (const edge of subShapes(env.oc, profile.shape, "EDGE")) edges.set(edge, true);
+    return [...before.entities.values()]
+      .filter((e) => e.type === "EDGE" && e.body === profile.body && edges.has(e.shape))
+      .map((e) => e.id);
+  };
+  const own = grouped(env.oc, profiles, "EDGE")
+    .filter((group) => group.some((profile) => edgesOf(profile).some((edge) => from.has(edge))))
+    .flat();
+  return own.length ? own : null;
+}
+
+/**
  * Whether the order in which a query finds things is one std promises, or it finds just one. A pick
  * Onshape saved names one thing: with `pieces`, one that's in several pieces here will do. That's
  * for where any of them gives the same, like the axis of a round edge.
@@ -705,18 +769,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
           (capType === "EITHER" || entity.cap === capType),
       );
       // std: "start/end cap vertex, edge, and face entities", all of them when no type is given.
-      const parts = new ShapeSet<true>(env.oc);
+      const parts = new Map(caps.map(({ body }) => [body, new ShapeSet<true>(env.oc)]));
       for (const cap of caps)
         for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
-          for (const part of subShapes(env.oc, cap.shape, kind)) parts.set(part, true);
-      const bodies = new Set(caps.map((cap) => cap.body));
+          for (const part of subShapes(env.oc, cap.shape, kind))
+            parts.get(cap.body)!.set(part, true);
       return ofType(
         all(
           // "Created by featureId", if with others it merged with: not what was cut into a cap since.
           (entity) =>
             entity.type !== "BODY" &&
-            bodies.has(entity.body) &&
-            parts.has(entity.shape) &&
+            parts.get(entity.body)?.has(entity.shape) === true &&
             [entity.createdBy, ...(entity.alsoCreatedBy ?? [])].some(made),
         ),
       );
@@ -727,6 +790,10 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // they are adjacent to other seed entities".
       const kind = type === "EDGE_ADJACENT" ? "EDGE" : "VERTEX";
       const seeds = evaluateQuery(env, map.getField("query"));
+      if (env.pick !== undefined && seeds.some((seed) => seed.type === "BODY"))
+        return env.unsupported(
+          "What Onshape finds next to a whole body in qAdjacent isn't known: std says bodies share no edges or corners with anything. Start from its faces, edges or corners.",
+        );
       const bodies = new Set(seeds.map((seed) => seed.body));
       // OpenCascade has a vertex where a closed edge starts, which isn't one in Onshape.
       const corners = new ShapeSet<true>(env.oc);
@@ -774,18 +841,10 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       return evaluateQuery(env, map.getField("queryToFilter")).filter((entity) => {
         if (entity.type !== "EDGE" || geometryType(env.oc, entity) !== "LINE") return false;
         const curve = new env.oc.BRepAdaptor_Curve(env.oc.TopoDS.Edge(entity.shape));
-        const tangent = curve.EvalD1(curve.FirstParameter()).D1;
-        const t = Math.hypot(tangent.X(), tangent.Y(), tangent.Z());
-        return (
-          Math.abs(
-            Math.abs(
-              (tangent.X() * direction[0] +
-                tangent.Y() * direction[1] +
-                tangent.Z() * direction[2]) /
-                t,
-            ) - 1,
-          ) < 1e-9
-        );
+        const { D1: tangent } = curve.EvalD1(curve.FirstParameter());
+        const along = xyz(tangent);
+        const length = Math.hypot(...along);
+        return parallel([along[0] / length, along[1] / length, along[2] / length], direction);
       });
     }
     case "COINCIDES_WITH_PLANE": {
@@ -865,7 +924,35 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         .map((entity) => ({ entity, size: measure(env.oc, entity.shape, top, env.unsupported) }));
       const sizes = sized.map((candidate) => candidate.size);
       const best = type === "LARGEST" ? Math.max(...sizes) : Math.min(...sizes);
-      const slack = 1e-9 * Math.max(...sizes.map(Math.abs));
+      const slack = 1e-9 * Math.abs(best);
+      if (env.pick !== undefined && top > 0) {
+        const exact = (entity: Entity) => exactlyMeasured(env.oc, entity.shape, top);
+        const near = sized.filter(({ size }) => Math.abs(size - best) < 1e-3 * Math.abs(best));
+        if (
+          near.some(({ size }) => Math.abs(size - best) > slack) &&
+          !near.every(({ entity }) => exact(entity))
+        )
+          return env.unsupported(
+            "Two of these are too close in size to tell which is the largest or smallest. Pick them by the feature that made them, by direction or by shape.",
+          );
+        // A piece only counts for less than its edge: any could be of the largest (its other piece
+        // needn't be among these), and one matters for the smallest when it is that.
+        const cuts = new Map(
+          [...new Set(top === 1 ? sized.map(({ entity }) => entity.body) : [])].flatMap((id) => {
+            const body = env.state.entities.get(id);
+            return body ? [[id, seamCuts(env.oc, body)] as const] : [];
+          }),
+        );
+        const pieces = sized.filter(({ entity }) =>
+          subShapes(env.oc, entity.shape, "VERTEX").some((end) => cuts.get(entity.body)?.has(end)),
+        );
+        if (
+          type === "LARGEST" ? pieces.length > 0 : pieces.some(({ size }) => size <= best + slack)
+        )
+          return env.unsupported(
+            "One of these edges is in two pieces here that are one edge in Onshape, so which is the largest or smallest isn't known. Pick them by the feature that made them, by direction or by shape.",
+          );
+      }
       return sized
         .filter((candidate) => Math.abs(candidate.size - best) <= slack)
         .map((candidate) => candidate.entity);
@@ -921,8 +1008,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       return sub().filter((entity) => {
         const n = planeNormal(env.oc, entity);
         if (!n) return false;
-        const along = dotOf(n, normal);
-        return along >= 1 - PARALLEL || (both && along <= -1 + PARALLEL);
+        return parallel(n, normal) && (both || dotOf(n, normal) > 0);
       });
     }
     case "PLANE_PARALLEL_DIRECTION": {
@@ -947,7 +1033,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
             : kind === "SurfaceOfExtrusion"
               ? xyz(surface.Direction())
               : null;
-        return along !== null && Math.abs(dotOf(along, direction)) >= 1 - PARALLEL;
+        return along !== null && parallel(along, direction);
       });
     }
     case "AXIS": {
@@ -966,9 +1052,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         ];
         const along = dotOf(offset, direction);
         const off = Math.hypot(...offset.map((c, i) => c - along * direction[i]!));
-        return (
-          Math.abs(dotOf(axis.direction, direction)) >= 1 - PARALLEL && off < CONTAINS_TOLERANCE
-        );
+        return parallel(axis.direction, direction) && off < CONTAINS_TOLERANCE;
       });
     }
     case "IN_FRONT_OF_PLANE":
@@ -1169,10 +1253,15 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         // Resolved where the extrude ran, so later geometry its query would also match isn't.
         // What continues the profile now: itself, or the pieces a later split made of it (by
         // lineage); a profile deleted since is no dependency.
-        for (const profile of evaluateQuery(
-          { ...env, state: creator.before },
-          definition.getField("entities"),
-        ))
+        const before = { ...env, state: creator.before };
+        const profiles = evaluateQuery(before, definition.getField("entities"));
+        const own =
+          profiles.length > 1 ? profileOf(env, entity, profiles, creator.before) : profiles;
+        if (!own)
+          return env.unsupported(
+            "Which of an extrude's profiles this body came from isn't known locally.",
+          );
+        for (const profile of own)
           for (const current of continuations(env.state, profile.id, profile.type))
             found.set(current.id, current);
       }
@@ -2293,6 +2382,15 @@ function inPlane(env: QueryEnv, entity: Entity, plane: { origin: Point; normal: 
 
 /** Unit vectors this close to (anti)parallel or perpendicular count as such. */
 const PARALLEL = 1e-9;
+/**
+ * Whether two unit vectors run along one line, either way. By the sine of the angle between them, as
+ * std's `parallelVectors`: the cosine hardly changes for small angles, and took a slope of 0.03 mm
+ * over a meter for none. std allows 1e-11; a sketch solved here may be off by a little more.
+ */
+function parallel(a: readonly number[], b: readonly number[]): boolean {
+  const along = dotOf(a, b);
+  return Math.hypot(...a.map((value, i) => value - along * b[i]!)) < 1e-8;
+}
 const dotOf = (a: readonly number[], b: readonly number[]) =>
   a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 

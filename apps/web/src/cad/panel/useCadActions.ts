@@ -3,7 +3,13 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { CadBatch, CadBatchId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type CadBatch,
+  type CadBatchId,
+  CadRequestError,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -18,6 +24,15 @@ export type CadAction =
   | "merge"
   | "check"
   | "discard";
+
+const isRequestError = Schema.is(CadRequestError);
+
+/** The server refused, because this would drop changes, or versions that undo or redo leads to. */
+export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure") return false;
+  const error = squashAtomCommandFailure(result);
+  return isRequestError(error) && error.reason === "draft-has-edits";
+};
 
 interface ActionState {
   /** One at a time: each may change what the others would do. */
@@ -55,12 +70,14 @@ export function useCadActions(
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,
     call: Promise<Result>,
+    /** The caller turns this refusal into a question, so it is no failure to show. */
+    isQuestion: (result: Result) => boolean = () => false,
   ) => {
     setState({ pending: action, failed: null });
     const result = await call;
     // A lost connection says nothing about the result. The status streams do, once it is back.
     const failed =
-      result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
+      result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result) && !isQuestion(result)
         ? { action, error: squashAtomCommandFailure(result), situation, branches }
         : null;
     setState({ pending: null, failed });
@@ -92,7 +109,10 @@ export function useCadActions(
       };
       return run("send", send());
     },
-    /** `discardRevision` is the draft whose changes the user agreed to lose. */
+    /**
+     * `discardRevision` is the draft whose changes the user agreed to lose. Without it, the answer can be
+     * `wouldDropWork`, and the caller must ask.
+     */
     sync: (discardRevision?: number) =>
       run(
         "sync",
@@ -100,6 +120,7 @@ export function useCadActions(
           environmentId,
           input: { threadId, ...(discardRevision === undefined ? {} : { discardRevision }) },
         }),
+        (result) => discardRevision === undefined && wouldDropWork(result),
       ),
     apply: (revision: number) =>
       run("apply", apply({ environmentId, input: { threadId, revision } })),

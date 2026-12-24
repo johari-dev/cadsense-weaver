@@ -375,6 +375,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
+  const transcriptPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
@@ -446,6 +447,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
           onParkedSubagentPollSleep: (asleep) =>
             Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
+          onSubagentTranscriptPollSleep: (asleep) =>
+            Effect.asVoid(asleep ? transcriptPollerAsleep.open : transcriptPollerAsleep.close),
         },
       })
     : yield* makeAntigravityAdapter(adapterOptions);
@@ -490,6 +493,11 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     inactivityChecks,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
+    /**
+     * Resolves while the poller that follows the running subagent sleeps between reads. Change the
+     * files and advance the clock only then: a read in flight could miss both.
+     */
+    transcriptPollerAsleep: transcriptPollerAsleep.await,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
 });
@@ -2465,6 +2473,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           )
           .pipe(Effect.withSpan("wait"));
         yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.transcriptPollerAsleep.pipe(Effect.withSpan("wait"));
         yield* profile.writeMembers("worker-1", "mentions");
         yield* TestClock.adjust("5 seconds");
         assert.equal(

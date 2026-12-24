@@ -43,6 +43,8 @@ import {
   planeAround,
   removalHistory,
   sameSurface,
+  mergedAlong,
+  openedSeams,
   seatSeams,
   springFaces,
   sweptRegions,
@@ -543,7 +545,7 @@ export const FACE_BUILTINS = {
       splitter.SetTools(toList(oc, vertices));
       splitter.Build(new oc.Message_ProgressRange());
       if (splitter.HasErrors()) return regenError(call, "SPLIT_EDGE_FAILED");
-      replaceSplit(oc, model, body, splitter, id);
+      replaceSplit(call, oc, model, body, splitter, vertices, id);
     }
     return undefined;
   },
@@ -615,10 +617,9 @@ export const FACE_BUILTINS = {
       splitter.Build(new oc.Message_ProgressRange());
       if (splitter.HasErrors()) return regenError(call, "CANNOT_SPLIT_FACE");
       const before = model.geometry;
-      const ids = replaceSplit(oc, model, body, splitter, id);
+      const { ids, history } = replaceSplit(call, oc, model, body, splitter, cuts, id);
       const made = new ShapeSet<true>(oc);
-      for (const cut of cuts)
-        for (const image of imagesOf(historyOf(oc, splitter), cut)) made.set(image, true);
+      for (const cut of cuts) for (const image of imagesOf(history, cut)) made.set(image, true);
       const splittingEdges = [...model.geometry.entities.values()].filter(
         (entity) => entity.type === "EDGE" && ids.includes(entity.body) && made.has(entity.shape),
       );
@@ -1296,22 +1297,38 @@ function sheetFaces(model: ModelContext, entities: readonly Entity[]): Entity[] 
 
 /**
  * Replaces `body` by what a splitter made of it (same body type, ids carried by the splitter's
- * history), returning the result's body ids. A wire split into loose edges is chained again.
+ * history), returning the result's body ids and the history. A wire split into loose edges is
+ * chained again. A cylinder's wall split lengthwise by `cuts` isn't also split at its seam.
  */
 function replaceSplit(
+  call: BuiltinCall,
   oc: Oc,
   model: ModelContext,
   body: Entity,
   splitter: InstanceType<Oc["BRepAlgoAPI_Splitter"]>,
+  cuts: readonly Shape[],
   id: FsValue,
-): string[] {
+): { ids: string[]; history: Parameters<typeof chainHistory>[0] } {
   const result = splitter.Shape();
-  let history = historyOf(oc, splitter);
+  const raw = historyOf(oc, splitter);
+  let history = raw;
+  const opened = openedSeams(oc, body.shape, result, raw, cuts);
+  const seamless = () =>
+    call.unsupported(
+      "Splitting a round face that comes apart at its seam is not supported locally yet.",
+    );
+  if (opened.length && body.bodyType !== "SOLID") seamless();
   const shapes =
     body.bodyType === "SOLID"
       ? subShapes(oc, result, "SOLID").map((solid) => {
-          const seated = seatSeams(oc, solid, [body.shape]);
-          if (!seated) return solid;
+          let shape = solid;
+          if (opened.length) {
+            const merged = mergedAlong(oc, solid, opened) ?? seamless();
+            history = chainHistory(history, merged.history);
+            shape = merged.shape;
+          }
+          const seated = seatSeams(oc, shape, [body.shape]);
+          if (!seated) return shape;
           history = chainHistory(history, seated.history);
           return seated.shape;
         })
@@ -1330,7 +1347,7 @@ function replaceSplit(
     createdBy: idOf(id),
   });
   model.geometry = replaced.state;
-  return replaced.ids;
+  return { ids: replaced.ids, history };
 }
 
 /** Edges joined into one wire per connected chain. */

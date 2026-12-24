@@ -62,9 +62,12 @@ const SETTLE_TIME = "400 millis";
 type Features = ReadonlyArray<OnshapeFeature>;
 
 /** Everything the comparison of the unedited part with Onshape's shape depends on. */
-type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText"> & {
-  readonly onshape: NonNullable<BuildRequest["onshape"]>;
-};
+type BaseRequest = Pick<BuildRequest, "features" | "mayFail" | "sketchText" | "onshape">;
+
+type OnshapeShape = Pick<
+  Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
+  "onshapePath" | "synced"
+>;
 
 /** What a draft was made from. What was found for one request says nothing about any other. */
 interface Base {
@@ -286,7 +289,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     yield* fs.makeDirectory(folder, { recursive: true });
     if (baseFeatures.length === 0) {
       // Nothing is built from no features, here as in Onshape. A part started here begins like this.
-      base.comparison = { result: onshape.path === null ? "same" : "not-compared" };
+      base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
     }
     if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
     const built = yield* build({
@@ -314,8 +317,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (modelId === null) yield* models.dropLocal(threadId, of._tag);
     else {
       const source = { ...of, modelId };
-      const comparedWith = onshape.path;
-      isTrusted = yield* models.saveLocal({ threadId, source, modelPath, comparedWith });
+      isTrusted = yield* models.saveLocal({
+        threadId,
+        source,
+        modelPath,
+        base: draft.manifest?.source ?? null,
+        comparedWith: onshape?.path ?? null,
+      });
       // Two parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isInHistory(threadId, revision))) {
         yield* models.dropLocal(threadId, "local");
@@ -341,7 +349,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
     { baseFeatures: features, manifest }: CadDraft,
-    onshapePath: string | null,
+    { onshapePath, synced }: OnshapeShape,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
     const wordless = wordlessReferences(features);
     const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
@@ -351,7 +359,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         .map(({ featureId }) => featureId)
         .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
       sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
-      onshape: { path: onshapePath },
+      // Without features there is nothing that could come out differently.
+      onshape: synced !== "other" || features.length === 0 ? { path: onshapePath } : null,
     };
   });
 
@@ -360,9 +369,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     threadId: ThreadId,
     { base: known }: Rebuilding,
     draft: CadDraft,
-    onshapePath: string | null,
+    shape: OnshapeShape,
   ) {
-    const request = yield* baseRequest(threadId, draft, onshapePath);
+    const request = yield* baseRequest(threadId, draft, shape);
     return known !== null && sameJson(known.request, request)
       ? known
       : ({ request, comparison: null, endedAt: undefined, isInVain: false } satisfies Base);
@@ -375,8 +384,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
   ) {
     const { revision } = draft;
-    const { onshapePath, localRevision } = yield* models.shapesOf(threadId);
-    const base: Base = yield* baseOf(threadId, entry, draft, onshapePath);
+    const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
+    const { localRevision } = shapes;
+    const base: Base = yield* baseOf(threadId, entry, draft, shapes);
     const isSameBase = base === entry.base;
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
@@ -478,21 +488,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       };
     }
     const entry = yield* entryOf(threadId);
-    const { onshapePath } = yield* models.shapesOf(threadId);
-    const base = yield* baseOf(threadId, entry, draft, onshapePath);
+    const shape = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
+    const base = yield* baseOf(threadId, entry, draft, shape);
     const source = { _tag: "milestone", milestoneId } as const;
     const modelPath = `${entry.modelPath}.milestone`;
     const result = yield* rebuildAs(threadId, source, modelPath, base, draft);
 
     // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
     const now = yield* mirror.milestoneDraft(input);
-    const shapes = yield* models.shapesOf(threadId);
+    const { source: nowOf = null } = now.draft.manifest ?? {};
+    const shapes = yield* models.shapesOf(threadId, nowOf);
     const isStill =
       now.canRestore &&
-      sameJson(yield* baseRequest(threadId, now.draft, shapes.onshapePath), base.request) &&
+      sameJson(yield* baseRequest(threadId, now.draft, shapes), base.request) &&
       sameJson(now.draft.workingFeatures, draft.workingFeatures) &&
       // Last, because any of the above can wait for what drops it.
-      (result.modelId === null || (yield* models.shapesOf(threadId)).milestoneId === milestoneId);
+      (result.modelId === null ||
+        (yield* models.shapesOf(threadId, nowOf)).milestoneId === milestoneId);
     if (isStill) return result;
     // A shape that goes each time, as a deleted thread's does, would keep this going forever.
     if (triesLeft === 1) return yield* new CadRequestError({ reason: "storage-failed" });

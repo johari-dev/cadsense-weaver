@@ -172,7 +172,7 @@ export type CadThreadInput = typeof CadThreadInput.Type;
 const discardFields = {
   /**
    * The draft revision whose edits the user agreed to lose. Without it, replacing a draft that has
-   * edits fails with `draft-has-edits`. An edit made since, even mid-sync, fails with `draft-changed`.
+   * edits, or versions that undo or redo leads to, fails with `draft-has-edits`. An edit made since, even mid-sync, fails with `draft-changed`.
    */
   discardRevision: Schema.optionalKey(NonNegativeInt),
 };
@@ -262,6 +262,12 @@ export const CadLocalCopyStatus = Schema.Struct({
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
       /** False when Onshape did not say which features made this copy's faces. The copy itself is complete. */
       faceMakersKnown: Schema.Boolean,
+      /**
+       * When Onshape's shape of this copy was stored. Another time means that it has to be asked for again,
+       * also at the same version: after an import that failed, a sync brings it back. Null when it is not
+       * here, or from before this was noted.
+       */
+      shapeStoredAt: Schema.NullOr(Schema.String),
     }),
   ),
   /** The copy is being imported, synced or started. */

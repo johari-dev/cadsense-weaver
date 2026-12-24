@@ -2,11 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  type CadModelBase,
   CadRequestError,
   CadTargetNotEmptyError,
   type OnshapeCall,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeElementId,
   OnshapeMicroversionId,
   type OnshapeResponse,
   OnshapeBlockedError,
@@ -70,6 +72,12 @@ const added = (featureId: string): OnshapeFeature => ({
   name: featureId,
   parameters: [],
 });
+
+/** Its first parameter twice, as when an edit is written below the old value. */
+const twice = (feature: OnshapeFeature): OnshapeFeature => {
+  const parameters = feature.parameters as ReadonlyArray<Schema.Json>;
+  return { ...feature, parameters: [...parameters, parameters[0]!] };
+};
 
 const withoutIds = <A>(value: A): A =>
   JSON.parse(JSON.stringify(value, (key, item) => (key === "deterministicIds" ? [] : item)));
@@ -192,13 +200,15 @@ const makeOnshape = () => {
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  /** What the synced model is of, as `CadModels` keeps it. */
+  const stored: { base: CadModelBase | null } = { base: null };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
-    source: { _tag: "synced" } as const,
+    source: { _tag: "synced", base: null } as const,
     microversionId,
     relativeUrl: "/model",
     byteLength: 1,
@@ -206,21 +216,33 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    stored,
     hooks,
     layer: Layer.succeed(CadModels.CadModels)({
       read: () => Effect.succeed(file(version(1))),
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
+          if (input.source._tag === "synced") stored.base = input.source.base;
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId }) =>
-        Effect.sync(() => void drops.push(threadId)).pipe(
-          Effect.andThen(Effect.suspend(() => hooks.afterDrop)),
-        ),
+      dropSynced: ({ threadId, base }) =>
+        Effect.sync(() => {
+          drops.push(threadId);
+          stored.base = base;
+        }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
-      shapesOf: () => Effect.succeed({ onshapePath: null, localRevision: null, milestoneId: null }),
+      shapesOf: (_threadId, base) =>
+        Effect.sync(() => ({
+          onshapePath: null,
+          ...(stored.base?.elementId === base?.elementId &&
+          stored.base?.microversionId === base?.microversionId
+            ? ({ synced: "same", storedAt: `${saves.length + drops.length}` } as const)
+            : ({ synced: "other", storedAt: null } as const)),
+          localRevision: null,
+          milestoneId: null,
+        })),
       dropBatch: () => Effect.void,
     }),
   };
@@ -288,6 +310,7 @@ const makeDisk = () => {
         remove: (target, options) =>
           Effect.andThen(step("remove", target), fs.remove(target, options)),
         rename: (from, to) => Effect.andThen(step("rename", to), fs.rename(from, to)),
+        link: (from, to) => Effect.andThen(step("link", to), fs.link(from, to)),
         open: (target, options) =>
           fs.open(target, options).pipe(
             Effect.map((file): FileSystem.File =>
@@ -704,7 +727,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           {
             threadId,
             microversionId: version(1),
-            source: { _tag: "synced" },
+            source: { _tag: "synced", base: { elementId: ELEMENT, microversionId: version(1) } },
             facesGlb: new TextEncoder().encode(`${pin}/gltf FINE`),
             edgesJson: new TextEncoder().encode(`${pin}/tessellatededges FINE`),
             partColors: new Map([["JHD", [1, 2, 3, 255]]]),
@@ -1734,7 +1757,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
     it.effect("keeps that stale save when putting the working file right fails at any step", () =>
       Effect.gen(function* () {
-        const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        const steps = Array.from({ length: 14 }, (_, index) => index + 1);
         // The step fails once and the app saves in the same call, or the disk stays full.
         const cases = steps.flatMap((failing) => [
           { failing, thenSaves: true },
@@ -1843,6 +1866,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           [file([variable, sketch, extrude, unnamed]), /\["features"\]\[3\]\["name"\]/],
           [file([variable, sketch, extrude, renamed(extrude, "Copy")]), /share the id/],
           [file([sketch, variable, extrude, fillet]), /order/],
+          // The card would show one of the two, and the other would be sent.
+          [file([variable, sketch, twice(extrude), fillet]), /more than once/],
+          // The sketch on Onshape's Top plane would move onto this one.
+          [file([{ ...added("Tooling plane"), featureId: "Top" }, ...base]), /id Top/],
         ] as const) {
           yield* world.fs.writeFileString(world.workingPath, text);
           const draft = yield* world.draft;
@@ -1854,6 +1881,29 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const fixed = yield* world.draft;
         expect(fixed.workingFilesProblem).toBeNull();
         expect(names(fixed.workingFeatures)).toEqual(["#height", "Sketch 1"]);
+      }),
+    );
+
+    it.effect("lets go of a feature with a built-in id that an older version accepted", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.editWorking((features) => [...features, added("Tooling")]);
+        yield* world.draft;
+        const stored = world.path.join(world.directory, "..", "local-copy.json");
+        for (const file of [stored, world.workingPath]) {
+          const text = yield* world.fs.readFileString(file);
+          const older = text.replace(/"featureId":(\s*)"Tooling"/, '"featureId":$1"Top"');
+          expect(older).not.toBe(text);
+          yield* world.fs.writeFileString(file, older);
+        }
+        const draft = yield* world.draft;
+        expect(draft.workingFeatures.at(-1)?.featureId).toBe("Top");
+        expect(draft.workingFilesProblem).toBeNull();
+        yield* world.update(draft.revision, { _tag: "delete-feature", featureId: id("Top") });
+        const fixed = yield* world.draft;
+        expect(fixed.workingFeatures).toHaveLength(base.length);
+        expect(fixed.workingFilesProblem).toBeNull();
       }),
     );
 
@@ -2230,6 +2280,39 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect(
+      "Y3 Y6 a sync brings back the shape of a copy that has another's, and only then",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* world.import();
+          const { source } = (yield* world.draft).manifest!;
+          const storedAt = world.mirror.status({ threadId }).pipe(
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status).copy?.shapeStoredAt),
+          );
+          const before = yield* storedAt;
+          expect(before).not.toBeNull();
+          // As after an import of another tab that ended between its shape and its copy.
+          world.models.stored.base = {
+            ...source,
+            elementId: OnshapeElementId.make("f".repeat(24)),
+          };
+          yield* world.update(1, update(renamed(extrude, "Mine")));
+          yield* world.mirror.sync({ threadId });
+          // Whoever asked in between was told that there is none, and may not have seen why.
+          const after = yield* storedAt;
+          expect(after).not.toBeNull();
+          expect(after).not.toBe(before);
+          expect(world.models.saves).toHaveLength(2);
+          expect(source).toMatchObject(world.models.stored.base!);
+          expect(names((yield* world.draft).workingFeatures)).toContain("Mine");
+          yield* world.mirror.sync({ threadId });
+          expect(world.models.saves).toHaveLength(2);
+          expect(yield* storedAt).toBe(after);
+        }),
+    );
+
     it.effect("a first import that dies leaves no copy", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
@@ -2276,6 +2359,90 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
   });
+
+  it.effect("a sync asks before it drops what was undone, and only when it would", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      yield* world.update(1, update(renamed(extrude, "Mine")));
+      yield* world.update(2, update(extrude));
+      const undone = yield* world.history;
+      expect((yield* world.draft).operations).toEqual([]);
+
+      // Main has the same features, so nothing is dropped, whether the user agreed or not.
+      world.onshape.edit(base);
+      yield* world.sync();
+      const { revision } = yield* world.draft;
+      world.onshape.edit(base);
+      yield* world.sync(revision);
+      const kept = yield* world.history;
+      expect(kept.map(({ contentId }) => contentId)).toEqual(
+        expect.arrayContaining(undone.map(({ contentId }) => contentId)),
+      );
+
+      world.onshape.edit([variable, sketch, renamed(extrude, "Theirs"), fillet]);
+      expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+      expect(yield* world.history).toEqual(kept);
+      yield* world.sync((yield* world.draft).revision);
+      expect(names((yield* world.draft).baseFeatures)).toContain("Theirs");
+      expect(yield* world.history).toHaveLength(1);
+    }),
+  );
+
+  it.effect.each([
+    ["with a new feature", (features: unknown[]) => [...features, added("Late")]],
+    ["as the file was before", (features: unknown[]) => features],
+  ] as const)("keeps a save that lands while the working file is written, %s", ([, change]) =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const old = yield* world.fs.readFileString(target);
+      const { revision, features } = JSON.parse(old);
+      const late = `${JSON.stringify({ revision, features: change(features) }, null, 2)}\n`;
+      // The old file is out of the way and the new one is not there yet, which lasts for an instant.
+      let isSaved = false;
+      world.disk.before = (to) =>
+        Effect.gen(function* () {
+          if (isSaved || to !== target || (yield* world.fs.exists(target))) return;
+          isSaved = true;
+          yield* world.fs.writeFileString(target, late);
+        }).pipe(Effect.orDie);
+      yield* world.update(1, update(renamed(extrude, "Mine")));
+      expect(isSaved).toBe(true);
+      expect(yield* world.keptAside).toEqual([late]);
+      const draft = yield* world.draft;
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
+      expect(yield* world.fs.readFileString(target)).toContain("Mine");
+    }),
+  );
+
+  it.effect("keeps a save of the older text after a crash right behind the last step", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const target = world.path.join(world.directory, "working", "features.json");
+      const old = yield* world.fs.readFileString(target);
+      // The new file is in place, and whatever comes after that no longer happens.
+      world.disk.before = () =>
+        Effect.gen(function* () {
+          const now = yield* world.fs.readFileString(target).pipe(Effect.orElseSucceed(() => old));
+          if (now !== old) world.disk.fails = () => true;
+        });
+      yield* Effect.exit(world.update(1, update(renamed(extrude, "Mine"))));
+      world.disk.before = () => Effect.void;
+      world.disk.fails = () => false;
+      // As most editors save: a new file takes the place of the one that is there.
+      yield* world.fs.writeFileString(`${target}.tmp`, old);
+      yield* world.fs.rename(`${target}.tmp`, target);
+      const restarted = yield* world.restart;
+      const draft = yield* restarted.readDraft({ threadId });
+      expect(names(draft.workingFeatures)).toContain("Mine");
+      expect(yield* world.keptAside).toEqual([old]);
+      expect(draft.workingFilesProblem).toContain("are not in the draft");
+    }),
+  );
 
   const milestonesIn = (mirror: CadMirror.CadMirror["Service"]) =>
     mirror.milestones({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));

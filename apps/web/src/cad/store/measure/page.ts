@@ -11,7 +11,7 @@ const text = document.querySelector<HTMLElement>("#text")!;
 const host = document.querySelector<HTMLElement>("#model")!;
 const environmentId = EnvironmentId.make("measure");
 const refOf = (id: string) => ({ environmentId, threadId: ThreadId.make(id) });
-const synced = { _tag: "synced" } as const;
+const synced = { _tag: "synced", base: null } as const;
 const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
 /** Resolves right after the browser has drawn the next frame. */
 const painted = async () => {

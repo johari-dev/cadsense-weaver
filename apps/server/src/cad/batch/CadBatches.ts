@@ -52,12 +52,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
+  afterSteps,
   type BatchStep,
   countMoves,
   diffFeatures,
@@ -75,6 +77,7 @@ import {
   planSteps,
   restsOnIds,
   sameFeaturesButForIds,
+  showsReferences,
   toSend,
 } from "./featureDiff.ts";
 
@@ -467,10 +470,10 @@ const lostPickProblem = (
  * write and the branch as it is now have to show that about the same pick, because it sometimes leaves
  * out ids for no reason.
  */
-const lostIn = (saved: SavedBatch, start: Features, now: Features) => {
+const lostIn = (saved: SavedBatch, start: Features, now: Features, isAllLostInStart = false) => {
   const { batch, answers = {}, baseFeatures } = saved;
   // Then main's list cannot tell what was lost before.
-  const isStartUnread = lacksIds(start);
+  const isStartUnread = lacksIds(start) && !isAllLostInStart;
   const present = new Map(now.map((feature) => [feature.featureId, feature]));
   return appliedSteps(saved, start).flatMap((step) => {
     if (step._tag === "delete") return [];
@@ -669,29 +672,39 @@ const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
 const mayBeMerged = ({ createdFeatureIds, mergeSentAt }: SavedBatch) =>
   mergeSentAt !== null || createdFeatureIds.length > 0;
 
+const planIn = ({ batch, baseFeatures, checked }: SavedBatch, main: Features) => ({
+  base: baseFeatures,
+  operations: batch.plan.operations,
+  checked: checked?.features ?? [],
+  main,
+  featureIds: batch.featureIds,
+});
+
+const isShownIn = (saved: SavedBatch, main: Features) => {
+  const { start } = saved;
+  const sent = start === null ? [] : afterSteps(start, stepsOf(saved, start).steps);
+  return showsReferences({ ...planIn(saved, main), sent });
+};
+
 /** Whether main holds everything the draft asked for, as it was on the checked branch. */
-const isAllInMain = ({ batch, baseFeatures, checked }: SavedBatch, main: Features) =>
-  checked !== null &&
-  holdsPlan({
-    base: baseFeatures,
-    operations: batch.plan.operations,
-    checked: checked.features,
-    main,
-    featureIds: batch.featureIds,
-  });
+const isAllInMain = (saved: SavedBatch, main: Features) =>
+  saved.checked !== null && holdsPlan(planIn(saved, main));
 
 /**
  * Whether a merge whose answer was lost did land. Ids Onshape made for this batch reach main no other
- * way. Without any, main must hold the whole result; less than that proves nothing.
+ * way. Without any, main must hold the whole result; less than that proves nothing. `unclear` when all
+ * that is missing is a look at the sketch references the draft changed.
  */
-const didLand = (saved: SavedBatch, main: Features) =>
-  saved.createdFeatureIds.length > 0
-    ? holdsCreatedFeature(saved, main)
-    : saved.start !== null &&
-      saved.checked !== null &&
-      // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
-      !sameFeaturesButForIds(saved.start, saved.checked.features) &&
-      isAllInMain(saved, main);
+const didLand = (saved: SavedBatch, main: Features): boolean | "unclear" => {
+  if (saved.createdFeatureIds.length > 0) return holdsCreatedFeature(saved, main);
+  const mayHave =
+    saved.start !== null &&
+    saved.checked !== null &&
+    // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
+    !sameFeaturesButForIds(saved.start, saved.checked.features) &&
+    isAllInMain(saved, main);
+  return mayHave && isShownIn(saved, main);
+};
 
 const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
@@ -1216,10 +1229,10 @@ const make = Effect.gen(function* () {
     const main = Option.getOrNull(yield* Effect.option(job.onshape.features(job.mainId)));
     if (main === null || main.microversionId !== job.saved.batch.checkedAgainst) return lost;
     if (lacksIds(main.features) && lacksIds(now)) {
-      // Not even the answers show one: main has lost every pick there is, and no edit is to blame.
-      // Otherwise these lists only left the ids out.
+      // Not even the answers show one: main has lost every pick there is, and only one that the draft
+      // chose is to blame. Otherwise these lists only left the ids out.
       const isAllLost = lacksIds(Object.values(job.saved.answers ?? {}));
-      return isAllLost ? lost.filter(({ isNew }) => isNew) : lost;
+      return isAllLost ? lostIn(job.saved, main.features, now, true) : lost;
     }
     return lostIn(job.saved, main.features, now);
   });
@@ -1430,7 +1443,10 @@ const make = Effect.gen(function* () {
         : { _tag: "merged", ...merged },
     );
     yield* dropShape(job);
-    return !isBlocked && isAllInMain(job.saved, main.features);
+    // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
+    // changed them back since.
+    const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
+    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
@@ -1555,13 +1571,21 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
-      if (didLand(job.saved, main.features)) {
+      const landed = didLand(job.saved, main.features);
+      if (landed === "unclear") {
+        // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
+        yield* rememberDoubt(job);
+        if (mergeSentAt !== null && state._tag !== "discarded" && state._tag !== "failed")
+          yield* job.setState({ _tag: "interrupted", during: "merging" });
+        return { mayRefresh: false, isUnknown: true };
+      }
+      if (landed) {
         const { microversionId } = main;
         const result = { mergedInto: null, microversionId, unchecked: true };
         return { mayRefresh: yield* finishMerge(job, main, result), isUnknown: false };
       }
     }
-    if (state._tag === "interrupted" && state.during === "merging") {
+    if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
       yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -1809,6 +1833,8 @@ const make = Effect.gen(function* () {
       if (draft.revision !== revision) return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
       if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
+      if (misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null)
+        return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
@@ -1901,19 +1927,54 @@ const make = Effect.gen(function* () {
     return yield* jobOf(input);
   });
 
+  /**
+   * An earlier merge that got lost merges the branch as it is when it arrives, whatever has been checked. So
+   * another one is only sent once that cannot happen any more, and if both sides are still as the user
+   * confirmed them. Returns what `sendMerge` does.
+   */
+  const sendOnlyMerge = Effect.fn("CadBatches.sendOnlyMerge")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    /** Whether the earlier one could still arrive when this click began to look at both sides. */
+    mayBeOvertaken: boolean,
+  ) {
+    if (!mayBeOvertaken) return yield* sendMerge(job, branchId);
+    yield* Effect.sleep(yield* lateFor(job.saved.mergeLostAt));
+    const { batch, checked } = job.saved;
+    // It has landed, or someone has changed main. Either way the user has to look again.
+    const settled = yield* Effect.gen(function* () {
+      if ((yield* job.onshape.microversion(job.mainId)) === batch.checkedAgainst) return null;
+      return yield* settleMerge(job);
+    }).pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* (cause) {
+          yield* Effect.logWarning("Could not look for a lost CAD merge", { cause });
+          // Nobody knows whether it has landed. Nothing was sent, so there is nothing new to wait for.
+          yield* job.setState({ _tag: "interrupted", during: "merging" });
+          return { mayRefresh: false };
+        }),
+      ),
+    );
+    if (settled !== null) return settled.mayRefresh;
+    const branchNow = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
+    if (branchNow !== checked?.microversionId) return yield* stopped("branch-changed");
+    return yield* sendMerge(job, branchId);
+  });
+
   const mergeInBackground = Effect.fn("CadBatches.mergeInBackground")(function* (
     job: Job,
     input: CadBatchInput,
     branchId: OnshapeWorkspaceId,
     /** What it was before this click. An earlier merge that was lost stays open. */
     mergeSentAt: OnshapeMicroversionId | null,
+    mayBeOvertaken: boolean,
   ) {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
     let mayRefresh = false;
     yield* settle(
       job,
-      sendMerge(job, branchId).pipe(
+      sendOnlyMerge(job, branchId, mayBeOvertaken).pipe(
         Effect.map((isAllThere) => {
           mayRefresh = isAllThere;
         }),
@@ -1963,6 +2024,12 @@ const make = Effect.gen(function* () {
       ) {
         return yield* requestError("batch-changed");
       }
+      // An older version of Weaver may have sent it. Discarding it is still possible.
+      if (misleadingProblem(job.saved.baseFeatures, job.saved.workingFeatures) !== null)
+        return yield* requestError("invalid-edit");
+      // Before the first look, because the time may run out while its answer is on the way.
+      const mayBeOvertaken =
+        job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;
       // An earlier merge whose answer was lost may have landed since. Someone may even have removed
       // its branch, so main is asked first.
       if (job.saved.mergeSentAt !== null) {
@@ -2001,7 +2068,7 @@ const make = Effect.gen(function* () {
           ...withState(job.saved, { _tag: "merging" }),
           mergeSentAt: job.saved.mergeSentAt ?? mainNow,
         },
-        mergeInBackground(job, input, branchId, job.saved.mergeSentAt),
+        mergeInBackground(job, input, branchId, job.saved.mergeSentAt, mayBeOvertaken),
       );
     },
     (effect, { threadId }) => actions.withLock(threadId, effect),

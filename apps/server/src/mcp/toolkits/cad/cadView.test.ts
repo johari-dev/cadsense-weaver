@@ -145,7 +145,8 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
                   : noModel;
               if (source._tag === "milestone") return noModel;
               const version = source._tag === "synced" ? world.synced : world.branch;
-              return version === null
+              return version === null ||
+                (source._tag === "synced" && version !== source.base?.microversionId)
                 ? noModel
                 : Effect.succeed({ ...file(`${of} ${source._tag}`, version), source });
             },
@@ -456,13 +457,13 @@ live("falls back to the synced shape, and says so, when the branch's own is miss
   }),
 );
 
-live("doubts a synced shape that is of another version than the feature list", () =>
+live("Y1 shows no synced shape that is of another version than the feature list", () =>
   Effect.gen(function* () {
-    const { look, world } = yield* connect();
+    const { call, world } = yield* connect();
     world.synced = EARLIER;
-    const view = yield* look();
-    expect(view.caption).toContain("different versions");
-    expect(view.caption).not.toContain("Every change");
+    const result = yield* call();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("which a sync does again");
   }),
 );
 
