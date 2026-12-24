@@ -62,6 +62,11 @@ export const CadPlacing = Schema.Struct({
   /** Goes up with every change, also with undo. Writers send the one they read. */
   revision: NonNegativeInt,
   parts: Schema.Array(CadPlacedPart),
+  /**
+   * In Onshape by now, where they were when they were sent. Somebody moved them here after that, to where
+   * these say, and only the user can still do it there. `take-back` removes the note.
+   */
+  movedTooLate: Schema.Array(CadPlacedPart),
   canUndo: Schema.Boolean,
   canRedo: Schema.Boolean,
 });

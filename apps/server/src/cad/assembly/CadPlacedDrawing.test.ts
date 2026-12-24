@@ -403,19 +403,21 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect(sides.map((side) => side.toFixed(4))).toEqual(size.map((side) => side.toFixed(4)));
 
     const { parts } = taken;
-    expect(yield* sends.hold({ threadId, on, parts })).toBe(true);
+    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(true);
+    const moved = [{ ...parts[0]!, place: parts[0]!.place.with(12, 0.7) }];
+    expect(yield* sends.areAsTaken({ threadId, on, parts: moved })).toBe(false);
 
     onshape.now = id("2");
-    const placedIds = new Set([placedId]);
+
     const synced = yield* Effect.forkChild(
       world.assemblies.status({ threadId }).pipe(
         Stream.filter((status) => status?.ref.microversionId === onshape.now),
         Stream.runHead,
       ),
     );
-    yield* sends.settle({ threadId, on, placedIds });
+    yield* sends.settle({ threadId, on, sent: parts });
     expect((yield* placed.read({ threadId })).parts).toEqual([]);
-    expect(yield* sends.hold({ threadId, on, parts })).toBe(false);
+    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
     yield* Fiber.join(synced);
   }),
 );

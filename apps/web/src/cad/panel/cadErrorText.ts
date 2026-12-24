@@ -28,12 +28,6 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
           "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
         ),
       );
-    case "part-is-merging":
-      return resolve(
-        msg(
-          "This part is being merged into Onshape, so it cannot be changed here now. Wait for the merge, or check what happened to it.",
-        ),
-      );
     case "assembly-elsewhere":
       return resolve(
         msg(

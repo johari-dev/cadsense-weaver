@@ -79,7 +79,7 @@ import {
   findPart,
   findTwice,
   type Insert,
-  mayHaveLanded as mayHaveBeenPlaced,
+  mayBeThere,
   unsureInsert,
 } from "./placing.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
@@ -214,14 +214,14 @@ const SavedBatch = Schema.Struct({
       start: Schema.NullOr(Robot),
       /** They may be on this branch, whether Onshape answered or not. They never go on it again. */
       isSending: Schema.Boolean,
-      /** Onshape's id of every copy, on any branch, and which part it is. Found in main, they prove a merge. */
-      inserted: Schema.Record(Schema.String, CadPlacedId),
+      /** By Onshape's id of every copy, on any branch, the part as it was sent. Found in main, they prove a merge. */
+      inserted: Schema.Record(Schema.String, CadPlacedPart),
     }),
   ),
   /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
   unsureInserts: Schema.optionalKey(Schema.Array(UnsureInsert)),
   /** The same of all earlier batches. */
-  earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedId)),
+  earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
   /** The manifest's, when the user clicked Apply. */
   unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
@@ -571,12 +571,6 @@ const isMerged = (state: CadBatchState) =>
 
 const hasLanded = (state: CadBatchState) => isMerged(state) || state._tag === "merged-unverified";
 
-/** A merge that was sent may be in main, or get there. Until that is settled, its parts must not move. */
-const mayStillLand = (state: CadBatchState) =>
-  state._tag === "merging" ||
-  state._tag === "merged-unverified" ||
-  (state._tag === "interrupted" && state.during === "merging");
-
 const isBroken = (status: OnshapeFeatureStatus) => status === "ERROR" || status === "UNKNOWN";
 
 /** Onshape drops a pick whose geometry is gone, builds the rest, and still reports `OK`. */
@@ -827,7 +821,7 @@ const isAllInMain = (saved: SavedBatch, main: Features) =>
   saved.checked !== null && holdsPlan(planIn(saved, main));
 
 /** Which of the copies this batch made are on main's assembly. `unclear` when it could not be read. */
-type PlacedInMain = ReadonlyMap<string, CadPlacedId> | "unclear";
+type PlacedInMain = ReadonlyMap<string, CadPlacedPart> | "unclear";
 
 /**
  * Whether a merge whose answer was lost did land. Ids Onshape made for this batch reach main no other
@@ -940,12 +934,6 @@ const make = Effect.gen(function* () {
       Effect.as(saved),
     );
 
-  /** The user can move the parts again. If this fails, the next merge or settling of one frees them. */
-  const release = (threadId: ThreadId, on: CadPlacedOn) =>
-    placedSends
-      .release({ threadId, on })
-      .pipe(logOnly("Could not free placed parts after a CAD merge"));
-
   /** One thread's saved batch, and the calls it may make. */
   const jobFor = (threadId: ThreadId, ref: Ref, first: SavedBatch) => {
     const onshape = BatchOnshape.make({
@@ -962,14 +950,8 @@ const make = Effect.gen(function* () {
       shownAt = now;
       yield* SubscriptionRef.set(ref, current);
     });
-    const set = Effect.fnUntraced(function* (next: SavedBatch) {
-      const { placed } = next.batch.plan;
-      const isOver = mayStillLand(current.batch.state) && !mayStillLand(next.batch.state);
-      yield* save(threadId, ref, next);
-      current = next;
-      if (placed !== undefined && isOver) yield* release(threadId, placed.on);
-      return next;
-    });
+    const set = (next: SavedBatch) =>
+      save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
     return {
       threadId,
       ref,
@@ -1566,7 +1548,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Of these copies, the ones that an assembly has. */
-  const presentIn = ({ pieces }: Pick<CadAssembly, "pieces">, ids: Record<string, CadPlacedId>) =>
+  const presentIn = ({ pieces }: Pick<CadAssembly, "pieces">, ids: Record<string, CadPlacedPart>) =>
     new Map(
       pieces.flatMap(({ path: [id, ...inside] }) =>
         id !== undefined && inside.length === 0 && ids[id] !== undefined
@@ -1576,8 +1558,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Main's assembly as the branch got it, before anything is written to it. Says false when main has the
-   * placed parts by now, after a merge that nobody heard of.
+   * Main's assembly as the branch got it, before anything is written to it. Says false when the batch ends
+   * here, because main has the placed parts by now or may have them, after a merge that nobody heard of.
    */
   const findRobot = Effect.fn("CadBatches.findRobot")(function* (
     job: Job,
@@ -1594,20 +1576,30 @@ const make = Effect.gen(function* () {
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
     }
-    const placedIds = new Set(presentIn(start, earlierPlaces).values());
-    const earlier = places.parts.find(({ placedId }) => placedIds.has(placedId));
+    const sent = [...presentIn(start, earlierPlaces).values()];
+    const earlier = places.parts.find(({ placedId }) =>
+      sent.some((part) => part.placedId === placedId),
+    );
     if (earlier !== undefined) {
-      yield* placedSends.settle({ threadId: job.threadId, on, placedIds });
+      yield* placedSends.settle({ threadId: job.threadId, on, sent });
       return yield* stopped("already-placed", null, earlier.name);
     }
     // Nobody can tell a part that came by a lost insert from one that a teammate added. So the user looks.
     const { unsureInserts = [] } = job.saved;
-    const doubtful = new Set(unsureInserts.flatMap((one) => mayHaveBeenPlaced(start, one)));
-    const doubt = places.parts.find(({ placedId }) => doubtful.has(placedId));
-    if (doubt !== undefined) {
-      // Asked once. Whoever sends them again after that has looked.
-      yield* job.set({ ...job.saved, unsureInserts: [] });
-      return yield* stopped("maybe-placed", null, doubt.name);
+    const doubtful = new Set(unsureInserts.flatMap((one) => mayBeThere(start, one)));
+    const doubts = places.parts.filter(({ placedId }) => doubtful.has(placedId));
+    if (doubts.length > 0) {
+      const part = doubts.map(({ name }) => name).join(", ");
+      const failure = { _tag: "stopped", reason: "maybe-placed", part } as const;
+      // With the answer, in one save: only what the user is asked about here is settled by going on.
+      yield* job.set({
+        ...withState(job.saved, { _tag: "failed", failure }),
+        unsureInserts: unsureInserts.map((one) => ({
+          ...one,
+          parts: one.parts.filter(({ placedId }) => !doubts.some((it) => it.placedId === placedId)),
+        })),
+      });
+      return false;
     }
     yield* job.set({ ...job.saved, places: { ...places, start } });
     return true;
@@ -1695,7 +1687,7 @@ const make = Effect.gen(function* () {
       .pipe(rejected("place"));
     const inserted = {
       ...places.inserted,
-      ...Object.fromEntries(ids.map((id, at) => [id, placedIds[at]!])),
+      ...Object.fromEntries(ids.map((id, at) => [id, places.parts[at]!])),
     };
     yield* job.set({
       ...job.saved,
@@ -2088,7 +2080,7 @@ const make = Effect.gen(function* () {
         yield* placedSends.settle({
           threadId: job.threadId,
           on: placed.on,
-          placedIds: new Set(inMain.values()),
+          sent: [...inMain.values()],
         });
       if (isMissing) {
         yield* job.setState({ _tag: "merged-unverified", ...merged });
@@ -2754,7 +2746,7 @@ const make = Effect.gen(function* () {
       // What the user sees on the robot is what goes into main.
       if (placed !== undefined && places !== undefined) {
         const sent = { threadId: input.threadId, on: placed.on, parts: places.parts };
-        if (!(yield* placedSends.hold(sent))) return yield* requestError("places-changed");
+        if (!(yield* placedSends.areAsTaken(sent))) return yield* requestError("places-changed");
       }
       // Before the first look, because the time may run out while its answer is on the way.
       const mayBeOvertaken =

@@ -102,24 +102,35 @@ export interface UnsureInsert {
   /** What was to go in, as `whatIs` says it, and for which placed part. */
   readonly parts: ReadonlyArray<{ readonly what: string; readonly placedId: CadPlacedId }>;
 }
+/** Of every part at the top, also one that is switched off. */
+const topIds = ({ pieces }: Robot) =>
+  pieces.flatMap(({ kind, path: [id, ...inside] }) =>
+    id !== undefined && inside.length === 0 && kind === "part" ? id : [],
+  );
 export const unsureInsert = (
   before: Robot,
   inserts: ReadonlyArray<Insert>,
   placedIds: ReadonlyArray<CadPlacedId>,
 ): UnsureInsert => ({
-  before: [...partsOf(before).keys()],
+  before: topIds(before),
   parts: inserts.map(({ source, partId }, at) => ({
     what: whatIs(source, partId),
     placedId: placedIds[at]!,
   })),
 });
-/** The placed parts that the assembly may have got that way, wherever somebody moved them since. */
-export const mayHaveLanded = (robot: Robot, { before, parts }: UnsureInsert) => {
+/**
+ * The placed parts that the assembly may have got that way, wherever somebody moved them since. A new piece
+ * that is switched off or cannot be read may be any of them.
+ */
+export const mayBeThere = (robot: Robot, { before, parts }: UnsureInsert) => {
   const known = new Set(before);
-  const added = [...partsOf(robot)].flatMap(([id, { path, what }]) =>
-    path.length === 1 && !known.has(id) && what !== null ? what : [],
+  const readable = partsOf(robot);
+  const added = topIds(robot)
+    .filter((id) => !known.has(id))
+    .map((id) => readable.get(id)?.what ?? null);
+  return parts.flatMap(({ what, placedId }) =>
+    added.includes(what) || added.includes(null) ? placedId : [],
   );
-  return parts.flatMap(({ what, placedId }) => (added.includes(what) ? placedId : []));
 };
 
 /** Onshape writes a place row by row. */
@@ -153,14 +164,10 @@ export const findBody = (
   const there = madeIn(inOnshape, featureIds[madeBy] ?? madeBy);
   const wanted = here.find(({ part }) => part?._tag === "draft" && part.nth === nth);
   if (wanted === undefined) return unclear;
-  const [only, ...rest] = inOnshape;
   if (there.length === 0) {
     // Onshape did not say what made each of them.
-    const isUnknown = only === undefined || inOnshape.some(({ part }) => part === null);
-    if (!isUnknown) return { reason: "placed-part-gone" };
-    // With one body on both sides, its size has to do.
-    const isOnlyOne = only !== undefined && rest.length === 0 && drafted.length === 1;
-    return isOnlyOne && isSameBox(only.box, wanted.box) ? only : unclear;
+    const isUnknown = inOnshape.length === 0 || inOnshape.some(({ part }) => part === null);
+    return isUnknown ? unclear : { reason: "placed-part-gone" };
   }
   if (there.length !== here.length) return unclear;
   if (there.length === 1) return there[0]!;
