@@ -2142,13 +2142,13 @@ it("P1 P2 saves a shared size to its table, and undo and redo follow", async () 
     .toBeVisible();
 
   await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
-  await screen.getByRole("button", { name: "Undo" }).click();
+  await screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
   await expect.poll(() => server.features).toEqual(bracket);
   expect(server.values).toEqual([span("100 mm")]);
-  await screen.getByRole("button", { name: "Undo" }).click();
+  await screen.getByRole("button", { name: "Undo: #span = 100 mm" }).click();
   await expect.poll(() => server.values).toEqual([]);
   await expect.element(field).toHaveValue("80 mm");
-  await screen.getByRole("button", { name: "Redo" }).click();
+  await screen.getByRole("button", { name: "Redo: #span = 100 mm" }).click();
   await expect.poll(() => server.values).toEqual([span("100 mm")]);
 });
 
