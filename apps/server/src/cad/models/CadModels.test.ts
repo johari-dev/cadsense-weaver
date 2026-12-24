@@ -18,6 +18,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -334,17 +335,20 @@ const layerServices = AssetSigner.layer.pipe(
 );
 const layerTest = CadModels.layer.pipe(Layer.provideMerge(layerServices));
 
-/** The models, where the first `count` saves that write a file called `name` wait there for a `release`. */
-const holdSaves = Effect.fnUntraced(function* (name: string, count = 1) {
+/**
+ * The models, where `count` writes of a file called `name` wait for a `release`, after the first `after` of
+ * them. A thread's record is written as `contents.tmp`, inside the file lock.
+ */
+const holdSaves = Effect.fnUntraced(function* (name: string, count = 1, after = 0) {
   const gates = yield* Effect.all(
     Array.from({ length: count }, () =>
       Effect.all({ reached: Deferred.make<void>(), released: Deferred.make<void>() }),
     ),
   );
-  const coming = gates.values();
+  let writes = 0;
   const holdIt = (filePath: string) =>
     Effect.suspend(() => {
-      const gate = filePath.endsWith(name) ? coming.next().value : undefined;
+      const gate = filePath.endsWith(name) ? gates[writes++ - after] : undefined;
       return gate === undefined
         ? Effect.void
         : Effect.andThen(Deferred.succeed(gate.reached, undefined), Deferred.await(gate.released));
@@ -354,6 +358,7 @@ const holdSaves = Effect.fnUntraced(function* (name: string, count = 1) {
     Effect.map(FileSystem.FileSystem, (fs) =>
       FileSystem.FileSystem.of({
         ...fs,
+        rename: (from, to) => holdIt(from).pipe(Effect.andThen(fs.rename(from, to))),
         writeFile: (filePath, ...rest) =>
           holdIt(filePath).pipe(Effect.andThen(fs.writeFile(filePath, ...rest))),
         writeFileString: (filePath, ...rest) =>
@@ -1123,6 +1128,64 @@ it.layer(layerTest)("CadModels", (it) => {
         expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(whole.modelId);
       }).pipe(Effect.provide(held.layer));
     }),
+  );
+
+  it.effect("S13 S14 what waits for the lock takes effect in the order it was asked for", () =>
+    Effect.gen(function* () {
+      // Each shape is noted for its chat first, and then somebody else holds the lock.
+      const held = yield* holdSaves("contents.tmp", 1, 2);
+      yield* Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const threadId = thread("robot");
+        yield* TestClock.setTime(yield* realNow);
+        const pieces = [pieceOf("Rail", 0, "RAIL", 0), pieceOf("Motor", 1, "MOTOR", 2)];
+        const rail = yield* saveShape("robot", "RAIL");
+        const motor = yield* saveShape("robot", "MOTOR");
+        const other = yield* shapes
+          .keepShape({ threadId: thread("other"), modelId: rail })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* held.reached();
+        const queue = <A, E>(work: Effect.Effect<A, E>) =>
+          work.pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const waiting = [
+          yield* queue(shapes.dropAssembly({ threadId })),
+          yield* queue(shapes.saveAssembly({ threadId, pieces, shapes: [rail, motor] })),
+          yield* queue(shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] })),
+        ];
+        yield* held.release();
+        yield* Fiber.join(other);
+        const [, , last] = yield* Effect.forEach(waiting, Fiber.join);
+        const { modelId } = yield* shapes.readAssembly({ threadId });
+        expect(last).toEqual(Exit.succeed({ modelId, missing: [] }));
+        yield* age;
+        yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+        const left = yield* modelFiles;
+        expect(left).toContain(rail);
+        expect(left).not.toContain(motor);
+      }).pipe(Effect.provide(held.layer));
+    }),
+  );
+
+  it.effect("S15 a save that fails needs nothing afterwards", () =>
+    Effect.gen(function* () {
+      const shapes = yield* CadModels.CadShapes;
+      const threadId = thread("robot");
+      yield* TestClock.setTime(yield* realNow);
+      const pieces = [pieceOf("Rail", 0, "RAIL", 0), pieceOf("Motor", 1, "MOTOR", 2)];
+      const rail = yield* saveShape("robot", "RAIL");
+      const motor = yield* saveShape("someone", "MOTOR");
+      const good = yield* shapes.saveAssembly({ threadId, pieces, shapes: [rail, null] });
+      const gone = "f".repeat(64);
+      const failed = shapes.saveAssembly({ threadId, pieces, shapes: [motor, gone] });
+      expect(yield* reasonOf(failed)).toBe("no-model");
+      expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(good.modelId);
+      yield* shapes.dropAssembly({ threadId: thread("someone") });
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+      const left = yield* modelFiles;
+      expect(left).toContain(rail);
+      expect(left).not.toContain(motor);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("S10 saving a shape makes room when the models take too much", () =>
