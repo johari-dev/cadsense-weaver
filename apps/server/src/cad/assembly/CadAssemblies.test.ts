@@ -571,7 +571,7 @@ robotTest("R4.10 a load that is cut off while it draws draws in the end what is 
     const assemblies = yield* world.start;
     const limited = new OnshapeBlockedError({ reason: "limited" });
     const held = yield* hold(onshape, `/e/${ARM}/gltf`);
-    onshape.fails = (path) => (path.includes(ARM) ? limited : null);
+    onshape.fails = (path) => (path.endsWith(`/e/${ARM}/gltf`) ? limited : null);
     onshape.assemblies[ROBOT] = robot.filter(({ tab }) => tab !== MOTOR);
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* held.reached;
@@ -683,16 +683,16 @@ robotTest("R4.15 a shape whose file is gone is read again with a sync", (world) 
     const { fs, shapes, fileOf, shapeReads } = world;
     const assemblies = yield* world.start;
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
-    const before = yield* settled(assemblies);
-    const names = yield* fs.readDirectory(fileOf("").replace(/\/[^/]*$/, ""));
-    const files = names.flatMap((name) => (name.endsWith(".cadm") ? name.slice(0, -5) : []));
-    const [gone] = files.filter((modelId) => modelId !== before.robot?.modelId);
-    yield* fs.remove(fileOf(gone!));
-    assert.isFalse(yield* shapes.keepShape({ threadId, modelId: gone! }));
+    yield* settled(assemblies);
+    const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/shapes");
+    const [name] = yield* fs.readDirectory(folder);
+    const { modelId } = JSON.parse(yield* fs.readFileString(`${folder}/${name}`));
+    yield* fs.remove(fileOf(modelId));
+    assert.isFalse(yield* shapes.keepShape({ threadId, modelId }));
     yield* assemblies.sync({ threadId });
     const after = yield* settled(assemblies);
     assert.deepInclude(after, { shapes: ["ready", "ready", "ready"], isDrawingBroken: false });
     assert.lengthOf(shapeReads(), 4);
-    assert.isTrue(yield* fs.exists(fileOf(gone!)));
+    assert.isTrue(yield* fs.exists(fileOf(modelId)));
   }),
 );
