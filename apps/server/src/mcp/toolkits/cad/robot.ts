@@ -183,10 +183,12 @@ const partLines = (robot: Robot, search: string) => {
   const { assembly } = robot;
   const groupsAround = groupsOf(assembly);
   const wanted = search.trim().toLowerCase();
-  const isWanted = (piece: CadAssemblyPiece) =>
-    pieceId(piece.path).toLowerCase() === wanted ||
+  const isNamed = (piece: CadAssemblyPiece) =>
     [piece.name, ...groupsAround(piece)].some((name) => name.toLowerCase().includes(wanted));
-  const rows = Map.groupBy(listed(assembly).filter(isWanted), (piece) => {
+  const all = listed(assembly);
+  // An id means that one piece, also when a name happens to have the same text.
+  const one = all.find(({ path }) => pieceId(path) === search.trim());
+  const rows = Map.groupBy(one ? [one] : all.filter(isNamed), (piece) => {
     const { shape, name, kind } = piece;
     const what = [kind, withoutNumber(name), shape?.source, shape?.partId];
     return JSON.stringify([reasonOf(piece, robot), ...what]);
@@ -282,9 +284,10 @@ const piecesNamed = ({ pieces }: CadAssembly, items: ReadonlyArray<string>) => {
   const empty: Array<string> = [];
   const ids = new Set<string>();
   for (const item of items) {
-    const found = pieces.filter(
-      ({ path, name }) => pieceId(path) === item || name === item || withoutNumber(name) === item,
-    );
+    const one = pieces.find(({ path }) => pieceId(path) === item);
+    const found = one
+      ? [one]
+      : pieces.filter(({ name }) => name === item || withoutNumber(name) === item);
     if (found.length === 0) unknown.push(item);
     const inside = pieces.filter(
       (other) =>

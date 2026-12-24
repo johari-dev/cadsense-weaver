@@ -395,12 +395,25 @@ live("R7.19 says that a picture is from before the last parts came", () =>
 live("R7.20 finds one copy by its number", () =>
   Effect.gen(function* () {
     const { read } = yield* connect({ status });
-    const found = [
+    const { parts } = (yield* read({ search: "bolt <400>" })).structuredContent;
+    expect(parts).toEqual([
       `"Bolt <400>"; in "Arm <1>"; the user's own, Part Studio ${id("5")}; id arm b399`,
-    ];
-    expect((yield* read({ search: "bolt <400>" })).structuredContent.parts).toEqual(found);
-    // A chip in a message has the id.
-    expect((yield* read({ search: "arm b399" })).structuredContent.parts).toEqual(found);
+    ]);
+  }),
+);
+
+live("R7.24 an id means that one piece, whatever names there are", () =>
+  Effect.gen(function* () {
+    const pieces = assembly.pieces.map((one) =>
+      one.name === "Arm <1>" ? { ...one, name: "arm b399 <1>" } : one,
+    );
+    const { read, look } = yield* connect({ status, pieces });
+    const { parts } = (yield* read({ search: "arm b399" })).structuredContent;
+    expect(parts).toEqual([
+      `"Bolt <400>"; in "arm b399 <1>"; the user's own, Part Studio ${id("5")}; id arm b399`,
+    ]);
+    const { drawn } = yield* look({ highlight: ["arm b399"] });
+    expect(drawn!.request.highlight.map((one) => one.id)).toEqual(["arm b399"]);
   }),
 );
 
