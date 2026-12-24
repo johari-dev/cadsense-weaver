@@ -17,7 +17,6 @@ import {
   topologyNamesOf,
   type Entity,
   type EntityType,
-  type Frame,
   type GeometryState,
 } from "./Model.ts";
 import {
@@ -264,16 +263,33 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   if (!(map instanceof FsMap)) return env.fail("Expected a Query.");
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
-    const only = untag(map.getField("replayedAs"));
-    const found = evaluateQuery({ ...env, pick }, unlabelled(map));
-    if (
-      only !== undefined &&
-      found.length > 1 &&
-      !inOrder(env, unlabelled(map), true) &&
-      !found.every((one) => alike(env.oc, found[0]!, one, only === "DIRECTION"))
-    )
-      return env.unsupported(tooMany(pick, found));
+    const query = unlabelled(map);
+    const found = evaluateQuery({ ...env, pick }, query);
+    const as = untag(map.getField("replayedAs"));
+    if (as !== undefined) {
+      // A list in one pick has an order, but only helps where std reads several.
+      const fine =
+        query.getField("savedPick") === true ||
+        (untag(map.getField("replayedEach")) === true && inOrder(env, query));
+      const things = wholes(env.state, found);
+      if (!fine && !alike(env.oc, things, as)) return env.unsupported(tooMany(pick, things));
+    }
     env.picked?.(pick, found.length > 0);
+    return found;
+  }
+  const input = map.getField("replayedInput");
+  if (typeof input === "string") {
+    // Each pick speaks for itself first.
+    const found = evaluateQuery(
+      env,
+      map.set("replayedInput", undefined).set("replayedAs", undefined),
+    );
+    const picks = picksIn(map).filter(({ query }) => evaluateQuery(env, query).length);
+    const things = wholes(env.state, found);
+    if (picks.length > 1 && !alike(env.oc, things, untag(map.getField("replayedAs"))))
+      return env.unsupported(
+        `${nameOf(input)}: its ${picks.length} picks find ${counted(things)} where one is needed. Keep one pick.`,
+      );
     return found;
   }
   // Saved picks stop by themselves unless each thing they name is there.
@@ -323,8 +339,8 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
 /** One of a feature's picks, somewhere in a query a builtin gets (see `QueryEnv.pick`). */
 export interface PickIn {
   readonly label: string;
-  /** Only the way things face matters for its input. */
-  readonly direction: boolean;
+  /** What its input does with it, if that takes one thing (see `SinglePick`). */
+  readonly as: FsValue;
   readonly query: FsMap;
 }
 export function picksIn(query: FsValue | undefined): PickIn[] {
@@ -332,57 +348,86 @@ export function picksIn(query: FsValue | undefined): PickIn[] {
   if (Array.isArray(value)) return (value as FsArray).flatMap(picksIn);
   if (!(value instanceof FsMap)) return [];
   const label = value.getField("replayedPick");
-  if (typeof label !== "string") return value.entries().flatMap(([, item]) => picksIn(item));
-  const direction = untag(value.getField("replayedAs")) === "DIRECTION";
-  return [{ label, direction, query: unlabelled(value) }];
+  return typeof label === "string"
+    ? [{ label, as: untag(value.getField("replayedAs")), query: unlabelled(value) }]
+    : value.entries().flatMap(([, item]) => picksIn(item));
 }
 const unlabelled = (pick: FsMap) =>
-  pick.set("replayedPick", undefined).set("replayedAs", undefined);
+  ["replayedPick", "replayedAs", "replayedEach"].reduce(
+    (map, key) => map.set(key, undefined),
+    pick,
+  );
 
 /**
- * Whether two things give the same plane or point: flat faces of one plane that face one way, the
- * parts of a mate connector, or corners at one place. With `onlyDirection`, whether they face the
- * same way, wherever they are.
+ * `found` with a plane, point or mate connector taken as one thing, which `qCreatedBy` its feature
+ * finds as a body, and its face or point, and its edges.
  */
-export function alike(oc: Oc, one: Entity, other: Entity, onlyDirection: boolean): boolean {
+export function wholes(state: GeometryState, found: readonly Entity[]): Entity[] {
+  const simple = new Map<string, Entity>();
+  for (const { id, type, bodyType } of found) {
+    if (type !== "BODY" || (bodyType === "SHEET" && !isPlane(state, id))) continue;
+    if (bodyType === "SOLID" || bodyType === "WIRE") continue;
+    const parts = found.filter((part) => part.body === id && part.type !== "BODY");
+    const main = parts.find(({ type: of }) => of === "FACE") ?? parts[0];
+    if (main) simple.set(id, main);
+  }
+  return found.filter((entity) => {
+    const main = simple.get(entity.body);
+    return main === undefined || main === entity;
+  });
+}
+const isPlane = (state: GeometryState, body: string) => {
+  const faces = [...state.entities.values()].filter((e) => e.body === body && e.type === "FACE");
+  return faces.length === 1 && faces[0]!.construction;
+};
+
+/**
+ * Whether several things come to the same for an input (see `SinglePick`): connectors in one place
+ * and points at one always do, and flat faces that face one way for a direction, or for a plane if
+ * they also lie in one.
+ */
+export function alike(oc: Oc, things: readonly Entity[], as: FsValue): boolean {
   const near = (a: readonly number[], b: readonly number[]) =>
     a.every((value, i) => Math.abs(value - b[i]!) < 1e-9);
-  const point = ({ type, frame, shape }: Entity) =>
-    type === "VERTEX" && !frame ? oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape)) : null;
-  const [p, q] = [point(one), point(other)];
-  if (p && q) return !onlyDirection && near([p.X(), p.Y(), p.Z()], [q.X(), q.Y(), q.Z()]);
-  const placed = ({ type, frame, shape }: Entity): Frame | null => {
-    if (frame) return frame;
-    const zAxis = type === "FACE" ? flatNormal(oc, shape) : null;
-    if (!zAxis) return null;
-    const at = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true).Plane().Position();
-    const [origin, x] = [at.Location(), at.XDirection()];
-    return {
-      origin: [origin.X(), origin.Y(), origin.Z()],
-      xAxis: [x.X(), x.Y(), x.Z()],
-      zAxis,
-    };
+  const placed = ({ type, frame, bodyType, shape }: Entity) => {
+    if (frame) return { at: frame.origin, z: frame.zAxis, x: frame.xAxis };
+    if (type === "VERTEX" || (type === "BODY" && bodyType === "POINT")) {
+      const [vertex] = subShapes(oc, shape, "VERTEX");
+      const at = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex ?? shape));
+      return { at: [at.X(), at.Y(), at.Z()] };
+    }
+    const z = type === "FACE" && as !== "ONE" ? flatNormal(oc, shape) : null;
+    if (!z) return null;
+    const at = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true).Plane().Location();
+    return { at: [at.X(), at.Y(), at.Z()], z, flat: true };
   };
-  const [a, b] = [placed(one), placed(other)];
-  if (!a || !b || !near(a.zAxis, b.zAxis)) return false;
-  if (onlyDirection) return true;
-  if (one.frame || other.frame) return near(a.origin, b.origin) && near(a.xAxis, b.xAxis);
-  const apart = a.zAxis.reduce((sum, v, i) => sum + v * (a.origin[i]! - b.origin[i]!), 0);
-  return near(a.xAxis, b.xAxis) && Math.abs(apart) < 1e-9;
+  if (things.length < 2) return true;
+  const [first, ...others] = things.map(placed);
+  return others.every((other) => {
+    if (!first || !other || !first.z !== !other.z || !first.flat !== !other.flat) return false;
+    if (first.z && !near(first.z, other.z!)) return false;
+    if (first.z && as === "DIRECTION") return true;
+    if (!first.flat) return near(first.at, other.at) && (!first.x || near(first.x, other.x!));
+    const apart = first.z!.reduce((sum, v, i) => sum + v * (first.at[i]! - other.at[i]!), 0);
+    return Math.abs(apart) < 1e-9;
+  });
 }
 
-/** The feature and the input a pick's label names, and which of the input's picks it is. */
-export function pickedFor(pick: string) {
-  const [, feature = "", input = "", index = ""] = /^([^/]*)\/(.*) (\d+)$/.exec(pick) ?? [];
-  return { feature, input, index };
+/** The feature and input of a label like `Hole_1/locations`, for messages. */
+const nameOf = (input: string) => {
+  const at = input.indexOf("/");
+  return `Feature ${input.slice(0, at)}, input "${input.slice(at + 1)}"`;
+};
+function counted(things: readonly Entity[]): string {
+  const kinds = new Set(things.map(({ type }) => type.toLowerCase()));
+  const kind = kinds.size === 1 ? [...kinds][0]! : "thing";
+  const many: Readonly<Record<string, string>> = { body: "bodies", vertex: "vertices" };
+  return `${things.length} ${many[kind] ?? `${kind}s`}`;
 }
 /** What to say where a pick finds several things and the feature uses one. */
-export function tooMany(pick: string, found: readonly Entity[]): string {
-  const { feature, input, index } = pickedFor(pick);
-  const kinds = new Set(found.map(({ type }) => type.toLowerCase()));
-  const kind = kinds.size === 1 ? [...kinds][0]! : "thing";
-  const many = { body: "bodies", vertex: "vertices" }[kind] ?? `${kind}s`;
-  return `Feature ${feature}, input "${input}": pick ${index} finds ${found.length} ${many} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
+export function tooMany(pick: string, things: readonly Entity[]): string {
+  const at = pick.lastIndexOf(" ");
+  return `${nameOf(pick.slice(0, at))}: pick ${pick.slice(at + 1)} finds ${counted(things)} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
 }
 
 /**

@@ -15,7 +15,7 @@ import {
   scaled,
   unit,
 } from "./edges.ts";
-import { resolve, kernel, magnitude, resolveFirst, vector } from "./geometryArgs.ts";
+import { kernel, magnitude, resolveFirst, vector } from "./geometryArgs.ts";
 import { regenError, stdCoordSystem, stdValue, unitVector } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -182,12 +182,7 @@ export const MATE_CONNECTOR_BUILTINS = {
     const flag = (name: string) => untag(field(name)) === true;
     // An optional query std leaves out (decal.fs passes only the origin) resolves to nothing.
     const first = (name: string) =>
-      field(name) === undefined
-        ? undefined
-        : resolveFirst(call, model, oc, field(name), {
-            // A connector's body and point are one place; two coplanar faces aren't.
-            alike: resolve(call, model, oc, field(name)).every(({ frame }) => frame),
-          });
+      field(name) === undefined ? undefined : resolveFirst(call, model, oc, field(name));
 
     const originEntity = first("originQuery");
     if (!originEntity) return regenError(call, "MATECONNECTOR_QUERY_ORIGIN_FAILED");

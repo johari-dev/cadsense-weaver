@@ -12,9 +12,8 @@ import {
   pickText,
   type FeatureListJson,
   type SketchReferences,
-  type Takes,
 } from "./replay/FeatureList.ts";
-import { featureSpecs, type FeatureInput } from "./spec/FeatureSpec.ts";
+import { singlePicksOf, type SinglePick } from "./replay/SinglePicks.ts";
 import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
@@ -359,7 +358,7 @@ export class FeatureScriptRuntime {
 
   /**
    * The module that replays a feature list, and its features (see `featureListModule`). What std's
-   * dialogs say about an input holds here too: `MaxNumberOfPicks`, and which take a direction.
+   * dialogs say about an input holds here too: which take one pick (see `singlePicksOf`).
    */
   readFeatureList(list: FeatureListJson, references?: SketchReferences) {
     const scope = this.load("studio/scope.fs", SCOPE);
@@ -367,32 +366,19 @@ export class FeatureScriptRuntime {
       list,
       {
         isEnum: (name) => this.loader.lookup(scope, name).some((found) => found.kind === "enum"),
-        takes: (featureType, parameterId) => {
-          let inputs = this.takes.get(featureType);
+        singlePicks: (featureType) => {
+          let inputs = this.singlePicks.get(featureType);
           if (!inputs) {
-            inputs = this.takenOnce(scope, featureType);
-            this.takes.set(featureType, inputs);
+            inputs = singlePicksOf(this.loader, scope, featureType);
+            this.singlePicks.set(featureType, inputs);
           }
-          return inputs.get(parameterId);
+          return inputs;
         },
       },
       references,
     );
   }
-  private readonly takes = new Map<string, ReadonlyMap<string, Takes>>();
-  /** The inputs of one of std's features that take one pick. */
-  private takenOnce(scope: ModuleInstance, featureType: string): ReadonlyMap<string, Takes> {
-    const taken = new Map<string, Takes>();
-    const add = ({ id, maxPicks, filter, items }: FeatureInput) => {
-      if (maxPicks === 1) taken.set(id, filter?.includes("ALLOWS_DIRECTION") ? "DIRECTION" : "ONE");
-      items.forEach(add);
-    };
-    for (const { module } of this.loader.lookup(scope, featureType))
-      featureSpecs(this.interpreter, module)
-        .find((spec) => spec.name === featureType)
-        ?.inputs.forEach(add);
-    return taken;
-  }
+  private readonly singlePicks = new Map<string, ReadonlyMap<string, SinglePick>>();
 
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {

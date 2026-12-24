@@ -4,6 +4,7 @@ import {
   inOrder,
   picksIn,
   tooMany,
+  wholes,
   type QueryEnv,
 } from "../geometry/Query.ts";
 import type { Entity } from "../geometry/Model.ts";
@@ -82,8 +83,8 @@ export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: F
 interface Taking {
   /** Which entities it looks at; the rest are passed over. */
   readonly fits?: (entity: Entity) => boolean;
-  /** It only reads their plane, frame or point, so any of several with the same will do. */
-  readonly alike?: boolean;
+  /** It only reads the plane of a flat face, so any of several in one plane will do. */
+  readonly plane?: boolean;
   /** Any piece of one thing will do, like for the axis of a round edge (see `inOrder`). */
   readonly pieces?: boolean;
 }
@@ -98,7 +99,7 @@ export function resolveFirst(
   model: ModelContext,
   oc: Oc,
   query: FsValue,
-  { fits = () => true, alike: planes = false, pieces = false }: Taking = {},
+  { fits = () => true, plane = false, pieces = false }: Taking = {},
 ): Entity | undefined {
   const env = queryEnv(call, model, oc);
   const [first, ...others] = evaluateQuery(env, query).filter(fits);
@@ -106,9 +107,10 @@ export function resolveFirst(
   const ids = new Set([first, ...others].map(({ id }) => id));
   for (const pick of picksIn(query)) {
     const found = evaluateQuery(env, pick.query).filter(({ id }) => ids.has(id));
-    const same = planes && found.every((one) => alike(oc, found[0]!, one, pick.direction));
-    if (found.length > 1 && !same && !inOrder(env, pick.query, pieces))
-      return call.unsupported(tooMany(pick.label, found));
+    const things = wholes(model.geometry, found);
+    const as = pick.as ?? (plane ? "PLANE" : "ONE");
+    if (!alike(oc, things, as) && !inOrder(env, pick.query, pieces))
+      return call.unsupported(tooMany(pick.label, things));
   }
   return first;
 }

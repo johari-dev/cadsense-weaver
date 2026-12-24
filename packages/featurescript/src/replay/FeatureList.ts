@@ -1,3 +1,4 @@
+import type { SinglePick } from "./SinglePicks.ts";
 import type { Expression } from "../syntax/Ast.ts";
 import { parseExpression, parseModule } from "../syntax/Parser.ts";
 import { sourceFile } from "../syntax/Source.ts";
@@ -282,56 +283,62 @@ const query = (json: QueryJson): string => {
  * A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`).
  * `input` tells it from every other pick in the list: the feature, then the input within it.
  */
-const picked = (input: string, text: string, index: number, takes?: Takes) =>
-  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}${takes ? `, "replayedAs" : "${takes}"` : ""}}) as Query)`;
+const picked = (input: string, text: string, index: number, asks?: Asks) =>
+  `(mergeMaps(${text}, {"replayedPick" : ${literal(`${input} ${index + 1}`)}${asks ? `, "replayedAs" : "${asks.as}"${asks.each ? ', "replayedEach" : true' : ""}` : ""}}) as Query)`;
 
 /** A query as a feature's input holds it, for resolving one before it's in a feature. */
 export const pickText = (query: string) => picked("picked", safeQuery(query), 0);
 
-/**
- * How an input takes what a pick finds, if one pick may only find one thing: `ONE`, or `DIRECTION`
- * where only the way it faces matters. Several that come to the same are fine either way.
- */
-export type Takes = "ONE" | "DIRECTION";
-type TakesOf = (parameterId: string) => Takes | undefined;
+/** What an input asks of its picks, if not just any. */
+interface Asks {
+  readonly as: SinglePick;
+  /** std reads several picks one by one, in the order they come, instead of taking just one. */
+  readonly each: boolean;
+}
+type AsksOf = (parameterId: string) => Asks | undefined;
 /** What the replay asks std about its features (see `FeatureScriptRuntime.readFeatureList`). */
 export interface StdFeatures {
   readonly isEnum: (name: string) => boolean;
-  /** An input that std gives to one pick, by the feature's type, or undefined for other inputs. */
-  readonly takes: (featureType: string, parameterId: string) => Takes | undefined;
+  readonly singlePicks: (featureType: string) => ReadonlyMap<string, SinglePick>;
 }
-/** std's sketch isn't a feature with a dialog there, but asks for "a single, planar entity". */
-const sketchTakes: TakesOf = (parameterId) => (parameterId === "sketchPlane" ? "ONE" : undefined);
-/** More inputs where one pick may only find one: std reads them one by one, in the order they come. */
-const ONE_BY_ONE: Readonly<Record<string, readonly string[]>> = {
-  cPlane: ["entities"],
-  fitSpline: ["vertices"],
-  // std hides this one behind a function, so its dialog's limits can't be read.
-  transform: [
-    "transformLine",
-    "transformDirection",
-    "transformAxis",
-    "scalePoint",
-    "baseConnector",
-    "destinationConnector",
-  ],
+/** Inputs of several picks that std reads one by one, so one pick may only find one thing. */
+const ONE_BY_ONE: Readonly<Record<string, Readonly<Record<string, SinglePick>>>> = {
+  cPlane: { entities: "ONE" },
+  fitSpline: { vertices: "ONE" },
+  transform: { transformLine: "ONE", transformDirection: "DIRECTION" },
 };
-const takesOf =
-  (std: StdFeatures, { featureType, parameters }: FeatureJson): TakesOf =>
+const asksOf =
+  (std: StdFeatures, { featureType, parameters }: FeatureJson): AsksOf =>
   (parameterId) => {
-    const takes = std.takes(featureType, parameterId);
-    if (takes || !ONE_BY_ONE[featureType]?.includes(parameterId)) return takes;
-    // An offset plane goes by one plane, which any of several faces in it gives.
+    const single = std.singlePicks(featureType).get(parameterId);
+    if (single) return { as: single, each: false };
+    const each = ONE_BY_ONE[featureType]?.[parameterId];
+    // An offset plane goes by one plane; std raises its own error for more.
     const offset = parameters.some((p) => p.parameterId === "cplaneType" && p.value === "OFFSET");
-    return offset ? undefined : parameterId === "transformDirection" ? "DIRECTION" : "ONE";
+    return each && !offset ? { as: each, each: true } : undefined;
   };
+/**
+ * std's sketch asks for "a single, planar entity". Several faces of one plane won't do: their edges
+ * cut its regions, unless imprinting is off.
+ */
+const sketchAsks =
+  ({ parameters }: FeatureJson): AsksOf =>
+  (parameterId) =>
+    parameterId === "sketchPlane"
+      ? {
+          as: parameters.some((p) => p.parameterId === "disableImprinting" && p.value === true)
+            ? "PLANE"
+            : "ONE",
+          each: false,
+        }
+      : undefined;
 
 /** `owner` says whose input it is: a feature's id, then a constraint or list item in it, by `/`. */
 function parameterValue(
   parameter: ParameterJson,
   owner: string,
   reference: (parameterId: string) => string | undefined = () => undefined,
-  takes: TakesOf = () => undefined,
+  asksFor: AsksOf = () => undefined,
 ): string {
   const input = `${owner}/${parameter.parameterId}`;
   switch (kindOf(parameter)) {
@@ -348,17 +355,22 @@ function parameterValue(
       return parameter.isInteger ? `roundWithinTolerance(${value})` : value;
     }
     case "ParameterQueryList": {
+      const asks = asksFor(parameter.parameterId);
       const given = reference(parameter.parameterId);
-      return given === undefined
-        ? `qUnion([${(parameter.queries ?? [])
-            .map((pick, index) => picked(input, query(pick), index, takes(parameter.parameterId)))
-            .join(", ")}])`
-        : picked(input, safeQuery(given), 0);
+      if (given !== undefined) return picked(input, safeQuery(given), 0, asks);
+      const picks = (parameter.queries ?? []).map((pick, index) =>
+        picked(input, query(pick), index, asks),
+      );
+      const all = `qUnion([${picks.join(", ")}])`;
+      // One pick is all such an input takes, so together they may find only one thing too.
+      return asks && !asks.each && picks.length > 1
+        ? `(mergeMaps(${all}, {"replayedInput" : ${literal(input)}, "replayedAs" : "${asks.as}"}) as Query)`
+        : all;
     }
     case "ParameterArray":
       return `[${(parameter.items ?? [])
         .map((item, index) =>
-          definition(item.parameters, `${input}/${index + 1}`, undefined, [], takes),
+          definition(item.parameters, `${input}/${index + 1}`, undefined, [], asksFor),
         )
         .join(", ")}]`;
     case "ParameterLookupTablePath":
@@ -378,11 +390,11 @@ const definition = (
   owner: string,
   reference?: (parameterId: string) => string | undefined,
   extra: readonly string[] = [],
-  takes?: TakesOf,
+  asksFor?: AsksOf,
 ) =>
   `{${[
     ...parameters.map(
-      (p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference, takes)}`,
+      (p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference, asksFor)}`,
     ),
     ...extra,
   ].join(", ")}}`;
@@ -441,7 +453,7 @@ function sketchEntity(entity: SketchEntityJson): string {
 
 function sketchBody(feature: FeatureJson, references: SketchReferences): string {
   const lines = [
-    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters, feature.featureId, undefined, [], sketchTakes)});`,
+    `const sketch = newSketch(context, id + ${literal(feature.featureId)}, ${definition(feature.parameters, feature.featureId, undefined, [], sketchAsks(feature))});`,
     ...(feature.entities ?? []).map(sketchEntity),
     ...(feature.constraints ?? []).map((constraint) => {
       const reference = (parameterId: string) =>
@@ -507,7 +519,7 @@ export function featureListModule(
           ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
           kindOf(one) === "Sketch"
             ? sketchBody(one, references)
-            : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId, undefined, [], takesOf(std, one))});`,
+            : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId, undefined, [], asksOf(std, one))});`,
         ].join("\n    ");
       body = run(feature);
       // A syntax error stops this feature; in the module it would stop them all.

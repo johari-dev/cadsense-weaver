@@ -11,7 +11,6 @@ import {
   type SketchRef,
   type Vec2,
 } from "../geometry/Sketch.ts";
-import { picksIn, tooMany } from "../geometry/Query.ts";
 import { checkConstraint, solveConstraints } from "../geometry/SketchSolver.ts";
 import type { Entity } from "../geometry/Model.ts";
 import { ShapeSet, subShapes, type Oc, type Shape } from "../geometry/occt.ts";
@@ -217,21 +216,6 @@ function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): Readonly
         outline.set(entity.id, entity.shape);
   }
   return outline;
-}
-
-/** Whether an edge around the faces a sketch is on may cut its regions: it's near what was drawn. */
-function outlineMatters(oc: Oc, model: ModelContext, sketch: Sketch): boolean {
-  const drawn = new oc.Bnd_Box();
-  for (const { type, sketch: from, construction, shape } of model.geometry.entities.values())
-    if (type === "EDGE" && !construction && from?.entityId && from.sketchId === sketch.id)
-      oc.BRepBndLib.Add(shape, drawn, false);
-  if (drawn.IsVoid()) return false;
-  drawn.Enlarge(1e-6);
-  return [...sketch.outline.values()].some((edge) => {
-    const box = new oc.Bnd_Box();
-    oc.BRepBndLib.Add(edge, box, false);
-    return !drawn.IsOut(box);
-  });
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */
@@ -448,14 +432,10 @@ export const SKETCH_BUILTINS = {
     model.noteStart(id);
     const drawnOn = sketchPlane(call, plane);
     const on = definition.getField("planeReference");
-    const imprinted =
+    const outline =
       on !== undefined && untag(definition.getField("disableImprinting")) !== true
-        ? resolve(call, model, oc, on).filter((face) => face.type === "FACE" && !face.construction)
-        : [];
-    const outline = outlineOf(oc, model, imprinted);
-    const [pick] = picksIn(on);
-    const unsure =
-      model.exact && pick && imprinted.length > 1 ? tooMany(pick.label, imprinted) : null;
+        ? outlineOf(oc, model, resolve(call, model, oc, on))
+        : new Map<string, Shape>();
     // A feature pattern draws its repeats on the original's plane, for this to move into place.
     const given = definition.getField("transform");
     const repeated = given !== undefined && model.patternInstances.length > 0;
@@ -466,7 +446,6 @@ export const SKETCH_BUILTINS = {
       );
     const sketch = new Sketch(idOf(id), move ? movedPlane(oc, move, drawnOn) : drawnOn, {
       outline,
-      unsure,
       repeated,
     });
     return new FsBuiltin<SketchHandle>({ sketch, model });
@@ -589,8 +568,6 @@ export const SKETCH_BUILTINS = {
     const oc = model.oc!;
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);
-    if (target.unsure !== null && outlineMatters(oc, model, target))
-      call.unsupported(target.unsure);
     recordOwnerPlane(oc, model, before, target.plane);
     target.solved = true;
     return undefined;

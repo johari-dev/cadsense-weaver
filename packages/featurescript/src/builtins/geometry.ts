@@ -308,7 +308,7 @@ export const GEOMETRY_BUILTINS = {
   evPlane: ([ctx, args], call) => {
     const { model, oc } = kernel(call, ctx);
     const entity = resolveFirst(call, model, oc, map(call, args, "definition").getField("face"), {
-      alike: true,
+      plane: true,
     });
     // A mate connector's body and vertex carry its coordinate system; std's `plane(cSys)`.
     if (entity?.frame)

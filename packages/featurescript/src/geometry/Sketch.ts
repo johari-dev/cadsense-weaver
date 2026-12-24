@@ -336,8 +336,6 @@ export class Sketch {
    * is off, but a region along one isn't the sketch's own (`qSketchRegion` leaves it out).
    */
   readonly outline: ReadonlyMap<string, Shape>;
-  /** Why it stops if the outline matters: it's of several faces, of which Onshape takes one. */
-  readonly unsure: string | null;
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
@@ -347,12 +345,11 @@ export class Sketch {
   constructor(
     id: readonly string[],
     plane: SketchPlane,
-    { outline, unsure, repeated }: Pick<Sketch, "outline" | "unsure" | "repeated">,
+    { outline, repeated }: Pick<Sketch, "outline" | "repeated">,
   ) {
     this.id = id;
     this.plane = plane;
     this.outline = outline;
-    this.unsure = unsure;
     this.repeated = repeated;
   }
 
