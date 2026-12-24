@@ -99,7 +99,7 @@ export function CadShapeRow(props: {
   useEffect(() => {
     latestOpened.current = openedId;
   }, [openedId]);
-  const answered = lookingAt?.result?.hasModel === true ? lookingAt.result : null;
+  const answered = lookingAt?.result?.modelId ? lookingAt.result : null;
   const remember = useEffectEvent((id: string, isPartial: boolean) => {
     if (incompleteIds.includes(id) === isPartial) return;
     setIncompleteIds((ids) => (isPartial ? [...ids, id] : ids.filter((one) => one !== id)));
@@ -201,7 +201,7 @@ export function CadShapeRow(props: {
                 // Pressed again, it closes, unless the user went to another shape and comes back.
                 const isBuilding = lookingAt?.result === null && lookingAt.failure === null;
                 const canCome =
-                  lookingAt?.result?.hasModel === true ||
+                  Boolean(lookingAt?.result?.modelId) ||
                   (isBuilding && lookingAt?.isWanted === false);
                 const closes = isOnScreen || (isOpened && !canCome);
                 const isPartial = incompleteIds.includes(milestoneId);
@@ -228,7 +228,7 @@ export function CadShapeRow(props: {
                       <cadPanelSlots.Picture
                         threadRef={props.threadRef}
                         source={source}
-                        revision={modelRevision(source, copy, batch)}
+                        revision={milestoneId}
                         fallback={
                           <FlagIcon
                             aria-hidden
@@ -437,10 +437,11 @@ function useLocalNews(
 ): LocalNews | null {
   const gt = useGT();
   if (copy.operationCount === 0) return null;
-  if (result === null || (!result.hasModel && result.draftRevision !== copy.draftRevision)) {
+  if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
   }
-  const { stop, hasModel } = result;
+  const { stop } = result;
+  const hasModel = result.modelId !== null;
   if (stop === null) {
     if (hasModel) return null;
     return {

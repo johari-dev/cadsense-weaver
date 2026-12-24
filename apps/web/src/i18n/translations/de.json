@@ -4438,7 +4438,7 @@
   "572fc298e4718ca6": "Eine andere Version von Weaver hat dieses Part Studio gelesen. Es hat sich seitdem in Onshape geändert, oder diese Version liest es anders. Speichere einen Meilenstein, um deine Änderungen weiter ansehen zu können, und synchronisiere dann.",
   "2b2c12650cd96d4d": "Eine andere Version von Weaver hat diese Änderungen gesendet, und Onshape hat sich seitdem geändert. Verwirf sie und wende sie dann erneut an.",
   "5b2a10b3ed33e2fb": "Diese Änderungen wurden bereits zusammengeführt. Synchronisiere, bevor du erneut anwendest.",
-  "c3f79d31f6fd36ea": "Deine früheren Änderungen wurden zusammengeführt, und der Entwurf wurde nach dem Anwenden bearbeitet. Das Synchronisieren verwirft die neueren Änderungen.",
+  "3863c02924dd35fe": "Deine früheren Änderungen wurden bereits zusammengeführt. Das Synchronisieren verwirft alles, was du danach bearbeitet hast.",
   "3169b7dff23bd2fe": [
     "Dieses Part Studio ist nicht leer. Es hat bereits ",
     [

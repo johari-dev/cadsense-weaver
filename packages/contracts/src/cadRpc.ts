@@ -128,7 +128,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
       case "already-merged":
         return "This draft's changes were already merged. Sync before applying again.";
       case "edited-since-merge":
-        return "The draft was edited after its earlier changes were applied, and those were merged. Syncing drops the newer edits.";
+        return "Earlier changes of this draft were already merged. Syncing drops any edits made after them.";
       case "batch-in-progress":
         return "Merge or discard the current batch first.";
       case "batch-changed":
@@ -504,9 +504,9 @@ const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuil
 
 /**
  * Rebuilds a milestone on this computer, as `readMilestone` gives it, and answers when that is done:
- * seconds, or minutes for a large part. Its shape is then at `{ _tag: "milestone", milestoneId }`,
- * until another milestone is rebuilt. There is none for one that cannot be gone back to, because
- * nothing is left to compare it with. Ending the call ends the rebuild.
+ * seconds, or minutes for a large part. Its shape is there until a milestone of the thread is rebuilt
+ * again, which can be this one with another outcome. There is none for one that cannot be gone back
+ * to, because nothing is left to compare it with. Ending the call ends the rebuild.
  */
 const CadRebuildMilestoneRpc = Rpc.make(CAD_WS_METHODS.rebuildMilestone, {
   payload: CadReadMilestoneInput,

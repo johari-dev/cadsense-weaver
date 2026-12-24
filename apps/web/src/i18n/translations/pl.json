@@ -4666,7 +4666,7 @@
   "572fc298e4718ca6": "To Part Studio zostało odczytane przez inną wersję Weavera. Od tego czasu zmieniło się w Onshape albo ta wersja odczytuje je inaczej. Zapisz kamień milowy, aby móc nadal oglądać swoje zmiany, a potem zsynchronizuj.",
   "2b2c12650cd96d4d": "Te zmiany wysłała inna wersja Weavera, a Onshape zmienił się od tego czasu. Odrzuć je, a potem zastosuj ponownie.",
   "5b2a10b3ed33e2fb": "Te zmiany już scalono. Zsynchronizuj przed ponownym zastosowaniem.",
-  "c3f79d31f6fd36ea": "Wcześniejsze zmiany scalono, a wersję roboczą edytowano po ich zastosowaniu. Synchronizacja usunie nowsze zmiany.",
+  "3863c02924dd35fe": "Wcześniejsze zmiany już scalono. Synchronizacja usunie wszystko, co edytowano po nich.",
   "3169b7dff23bd2fe": [
     "To Part Studio nie jest puste. Liczba operacji, które już zawiera: ",
     [

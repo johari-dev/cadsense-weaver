@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt } from "./baseSchemas.ts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { OnshapeFeatureId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
@@ -49,7 +49,7 @@ export const CadLocalResult = Schema.Struct({
   draftRevision: NonNegativeInt,
   /** Every feature of that draft, in build order. */
   features: Schema.Array(CadLocalFeature),
-  /** Null when all of them are in the shape. */
+  /** Null when all of them were built. One that had failed in Onshape too may be an `ERROR` even then. */
   stop: Schema.NullOr(CadLocalStop),
   /**
    * The draft's changes that were not built, so no shape can show them. A deleted feature has no place
@@ -64,20 +64,20 @@ export const CadLocalResult = Schema.Struct({
     }),
   ),
   /**
-   * Whether `readModel` has the shape, as `{ _tag: "local", draftRevision }`. It holds everything up
-   * to the stop. False when nothing solid came out, or when the part without the
-   * draft's edits was not found to be the same as Onshape's.
+   * The shape these features are in, for `readModel`. It holds everything up to the stop. Null when
+   * nothing solid came out, or when the part without the draft's edits was not found to be the same
+   * as Onshape's.
    */
-  hasModel: Schema.Boolean,
+  modelId: Schema.NullOr(TrimmedNonEmptyString),
 }).check(
-  Schema.makeFilter(({ features, stop, leftOut, hasModel }) => {
+  Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
     // What is built is the start of the list, so the first feature that is not ends it.
     const firstNotBuilt = features.findIndex(({ status }) => status === "NOT_BUILT");
     const end = firstNotBuilt === -1 ? features.length : firstNotBuilt;
     if (features.slice(end).some(({ status }) => status !== "NOT_BUILT")) {
       return "A feature is built after one that is not.";
     }
-    if (hasModel && features.slice(0, end).every(({ status }) => status === "ERROR")) {
+    if (modelId !== null && features.slice(0, end).every(({ status }) => status === "ERROR")) {
       return "Nothing was built, so there is no shape.";
     }
     if (stop === null) {
@@ -86,7 +86,10 @@ export const CadLocalResult = Schema.Struct({
         "Something is missing from the shape, so there must be a stop."
       );
     }
-    if ((stop.reason === "differs-from-onshape" || stop.reason === "not-compared") && hasModel)
+    if (
+      (stop.reason === "differs-from-onshape" || stop.reason === "not-compared") &&
+      modelId !== null
+    )
       return "This shape cannot be trusted.";
     if (stop.featureId === null) return true;
     const last = features[end - 1];

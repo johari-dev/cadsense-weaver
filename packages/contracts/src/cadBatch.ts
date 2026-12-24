@@ -191,7 +191,10 @@ export const CadBatchFailure = Schema.Union([
       /** A version of Weaver for another version of Onshape's API began this, and only it could go on. */
       "other-app",
     ]),
-    /** For `unexpected-result` and `branch-changed`, unless only the rollback bar is off. */
+    /**
+     * For `unexpected-result` and `branch-changed`, unless only the rollback bar is off or the change is in
+     * another tab.
+     */
     mismatch: Schema.optionalKey(CadMismatch),
   }),
 ]);

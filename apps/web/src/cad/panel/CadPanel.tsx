@@ -180,17 +180,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       setLookingAt({ ...lookingAt, isWanted: false });
     }
     // Not only while the held shape can stay: any other shape of the draft keeps what is in use.
-    const isMilestoneShown =
+    const milestoneModelId = milestoneShape.result?.modelId ?? null;
+    const milestoneSource: CadModelSource | null =
       !isInUse &&
       milestone !== null &&
-      milestoneShape.result?.hasModel === true &&
+      milestoneModelId !== null &&
       lookingAt?.isWanted === true &&
-      (branch === null || lookingAt.branch === branch);
-    const source: CadModelSource = isHeld
-      ? held.source
-      : isMilestoneShown
-        ? { _tag: "milestone", milestoneId: milestone.milestoneId }
-        : wanted;
+      (branch === null || lookingAt.branch === branch)
+        ? { _tag: "milestone", milestoneId: milestone.milestoneId, modelId: milestoneModelId }
+        : null;
+    const isMilestoneShown = milestoneSource !== null;
+    const source = isHeld ? held.source : (milestoneSource ?? wanted);
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -204,7 +204,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
-      if (isSame && milestoneShape.result?.hasModel) setHeld(null);
+      if (isSame && milestoneModelId !== null) setHeld(null);
     };
     const show = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
@@ -543,7 +543,7 @@ function OpenedPartStudio(props: {
   /** At once, or when this batch is discarded. */
   readonly onAskForLink: (after?: CadBatchId) => void;
   readonly onStopAsking: (after: CadBatchId) => void;
-  /** The server has built another milestone since, as for someone in another window. */
+  /** The server has built one again since, as for someone in another window. */
   readonly onMilestoneGone: () => void;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;

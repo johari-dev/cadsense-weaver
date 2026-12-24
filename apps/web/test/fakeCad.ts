@@ -185,7 +185,7 @@ export const rebuiltHere = (
         ? [{ featureId, name, change: featureId === "hole-4" ? "added" : "edited" } as const]
         : [],
     ),
-    hasModel: true,
+    modelId: `shape-${draftRevision}-${stopsAt ?? "whole"}`,
     ...fields,
   };
 };

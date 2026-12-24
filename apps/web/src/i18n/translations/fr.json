@@ -4425,7 +4425,7 @@
   "572fc298e4718ca6": "Une autre version de Weaver a lu ce Part Studio. Il a changé dans Onshape depuis, ou cette version le lit différemment. Enregistrez un jalon pour pouvoir revoir vos modifications, puis synchronisez.",
   "2b2c12650cd96d4d": "Une autre version de Weaver a envoyé ces modifications, et Onshape a changé depuis. Abandonnez-les, puis appliquez à nouveau.",
   "5b2a10b3ed33e2fb": "Ces modifications ont déjà été fusionnées. Synchronisez avant d'appliquer à nouveau.",
-  "c3f79d31f6fd36ea": "Vos modifications précédentes ont été fusionnées, et le brouillon a été modifié après leur application. La synchronisation supprime les modifications plus récentes.",
+  "3863c02924dd35fe": "Vos modifications précédentes ont déjà été fusionnées. La synchronisation supprime toute modification faite ensuite.",
   "3169b7dff23bd2fe": [
     "Ce Part Studio n'est pas vide. Il contient déjà ",
     [

@@ -207,7 +207,7 @@ export function CompareMilestone(props: {
         .filter((each) => each !== undefined)
         .join(" ");
     }
-    if (result.hasModel)
+    if (result.modelId !== null)
       return gt`The model shows another shape. Press the milestone to see its own.`;
     const why = result.stop?.message ?? gt`It has no solid part.`;
     return `${gt`The model does not show this milestone.`} ${why}`;
