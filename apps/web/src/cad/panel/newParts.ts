@@ -66,7 +66,7 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
       if (seen === null) return null;
       const result = await call(seen);
       if (result === null) return seen;
-      if (result instanceof CadRequestError) {
+      if (result._tag === "CadRequestError") {
         setFailure(result);
         return seen;
       }
