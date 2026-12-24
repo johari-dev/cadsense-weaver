@@ -33,9 +33,7 @@ const isOf = (placing: CadPlacing | null, { ref }: CadAssembly) =>
 /** The parts that were put on the robot here and are not in Onshape, and all that can be done with them. */
 export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const { environmentId, threadId } = threadRef;
-  const heard = useEnvironmentQuery(
-    cadEnvironment.placing({ environmentId, input: { threadId } }),
-  ).data;
+  const query = useEnvironmentQuery(cadEnvironment.placing({ environmentId, input: { threadId } }));
   /** The answer to an edit, which can come before the server tells everybody. */
   const [answered, setAnswered] = useState<CadPlacing | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -47,7 +45,7 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
         one !== null && isOf(one, assembly) && one.revision > (last?.revision ?? -1) ? one : last,
       null,
     );
-  const placing = newest(heard, answered);
+  const placing = newest(query.data, answered);
   /** The list that the last edit left. */
   const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
 
@@ -80,6 +78,8 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     canRedo: placing?.canRedo ?? false,
     /** Of the last thing the user did. */
     failure,
+    /** The list could not be read. What is known of it stays, and may be old. */
+    broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
     /** Moves or takes back what is still there by then. */
     edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
       run(({ on, revision, parts, movedTooLate }) => {
@@ -114,11 +114,14 @@ export const placesOf = (
 
 /** As pieces, for the list of parts. Alike when they are copies of one part. */
 export const asPieces = (parts: ReadonlyArray<CadPlacedPart>): ReadonlyArray<CadAssemblyPiece> => {
-  const kinds = [...new Set(parts.map(({ part }) => JSON.stringify(part)))];
+  const kinds = new Map<string, number>();
   const named = new Map<string, number>();
   return parts.map(({ placedId, name, part }) => {
     const nth = (named.get(name) ?? 0) + 1;
     named.set(name, nth);
+    const kind = JSON.stringify(part);
+    const source = kinds.get(kind) ?? kinds.size;
+    kinds.set(kind, source);
     return {
       path: [placedId],
       name: `${name} <${nth}>`,
@@ -126,7 +129,7 @@ export const asPieces = (parts: ReadonlyArray<CadPlacedPart>): ReadonlyArray<Cad
       state: "shown",
       isHidden: false,
       transform: null,
-      shape: { source: kinds.indexOf(JSON.stringify(part)), partId: "new" },
+      shape: { source, partId: "new" },
     };
   });
 };
@@ -136,21 +139,22 @@ const ShownRobot = Schema.NullOr(Schema.String);
  * Whether the rest of the robot is there to see beside the new parts, instead of faded. Remembered on this
  * device for as long as there are new parts on that robot.
  */
-export function useShowsRobot(threadRef: ScopedThreadRef, assembly: CadAssembly, isIdle: boolean) {
+export function useShowsRobot(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   const [shown, setShown] = useLocalStorage<string | null, string | null>(
     `t3code:cad-shows-robot:${scopedThreadKey(threadRef)}`,
     null,
     ShownRobot,
     { keepRejected: true },
   );
-  const { elementId } = assembly.ref;
-  const isShown = shown === elementId;
+  const { documentId, workspaceId, elementId } = assembly.ref;
+  const robot = `${documentId} ${workspaceId} ${elementId}`;
+  const isShown = shown === robot;
   return {
     showsRobot: isShown,
-    show: (isOn: boolean) => setShown(isOn ? elementId : null),
+    show: (isOn: boolean) => setShown(isOn ? robot : null),
     /** Call it when the last new part is gone. The next ones stand out again. */
     forget: () => {
-      if (isIdle && isShown) setShown(null);
+      if (isShown) setShown(null);
     },
   };
 }

@@ -4406,7 +4406,7 @@
   "b433f99c466e8844": "Onshape no da suficiente información para mostrarlo.",
   "5fbfec0c734c31cf": "Oculto en Onshape",
   "2afe95e18ac58b48": "Desactivado en Onshape",
-  "403b9dad385ad2d0": "Tu pieza no la genera en este momento.",
+  "092c8763f3b0a1a4": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "7babc2cceaf32bd5": "Piezas",
   "8e46e326dde961df": [
     [
@@ -4551,7 +4551,7 @@
   "14698c3ab01e81c9": "Mostrar el robot",
   "81b714281467b343": "Nueva, sin enviar.",
   "5493ac1df23dbf78": "Colocada por el agente.",
-  "0306af52ade3c3f8": "Tu pieza no la genera en este momento, así que no se puede mostrar.",
+  "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
@@ -4589,6 +4589,7 @@
   "8b8d3e8f3faa2477": "No se pudieron juntar las piezas en este ordenador. Sincroniza para volver a intentarlo.",
   "9b724fe5f9568900": "No se pudo mostrar el modelo.",
   "eabfd405fc468135": "Nada en este ensamblaje tiene una forma que mostrar.",
+  "3cbbfd1c64127ac0": "Los últimos cambios en las piezas nuevas se dibujarán cuando el robot se haya cargado.",
   "4fecf13bd3938bde": "¿Descartar tus versiones anteriores y sincronizar?",
   "93907bfdcd618aba": "¿Sustituir tu borrador por lo que hay en Onshape?",
   "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",

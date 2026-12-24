@@ -62,6 +62,7 @@ export const cadEnvironment = {
   placing: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:placing",
     tag: CAD_WS_METHODS.subscribePlacing,
+    idleTtlMs: 5_000,
   }),
   updatePlacing: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:update-placing",

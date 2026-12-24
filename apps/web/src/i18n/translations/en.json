@@ -4369,7 +4369,7 @@
   "b433f99c466e8844": "Onshape does not say enough to show it.",
   "5fbfec0c734c31cf": "Hidden in Onshape",
   "2afe95e18ac58b48": "Switched off in Onshape",
-  "403b9dad385ad2d0": "Your part does not make it at the moment.",
+  "092c8763f3b0a1a4": "Not drawn now. It is still being built, or your part does not make it any more.",
   "7babc2cceaf32bd5": "Parts",
   "8e46e326dde961df": [
     [
@@ -4519,7 +4519,7 @@
   "14698c3ab01e81c9": "Show the robot",
   "81b714281467b343": "New, not sent.",
   "5493ac1df23dbf78": "Placed by the agent.",
-  "0306af52ade3c3f8": "Your part does not make it at the moment, so it cannot be shown.",
+  "3f43171afdb752a5": "Not drawn now. It is still being built, or your part does not make it any more.",
   "a28dff6e4d10f8e1": "Got it",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
@@ -4557,6 +4557,7 @@
   "8b8d3e8f3faa2477": "The parts could not be put together on this computer. Sync to try again.",
   "9b724fe5f9568900": "The model could not be shown.",
   "eabfd405fc468135": "Nothing in this assembly has a shape to show.",
+  "3cbbfd1c64127ac0": "The last changes to the new parts are drawn once the robot has loaded.",
   "4fecf13bd3938bde": "Drop your earlier versions and sync?",
   "93907bfdcd618aba": "Replace your draft with what is in Onshape?",
   "97aa021f60c451e1": "Drop your newer changes and sync?",
