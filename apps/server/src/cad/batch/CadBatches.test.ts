@@ -57,6 +57,9 @@ import {
   isAdd,
   isAskWhy,
   isAssemblyRead,
+  isTableRead,
+  isTableWrite,
+  type FakeRow,
   isBarMove,
   isCreateBranch,
   isDeleteBranch,
@@ -223,6 +226,13 @@ const summary = (features: ReadonlyArray<OnshapeFeature>) =>
   );
 const describeState = (state: CadBatchState) => JSON.stringify(state);
 
+/** The tab of the Variable Studio in the tests that have one. */
+const SIZES = "b".repeat(24);
+const sizes: ReadonlyArray<FakeRow> = [
+  { name: "width", type: "LENGTH", expression: "40 mm", description: "Of the plate" },
+  { name: "height", type: "LENGTH", expression: "20 mm", description: "" },
+  { name: "half", type: "LENGTH", expression: "#width / 2", description: "" },
+];
 const isRequestError = Schema.is(CadRequestError);
 const report: Array<string> = [];
 
@@ -319,7 +329,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       baseFeatures: features,
       workingFeatures: features,
       variableTables: [],
-      variableStudios: [],
+      variableStudios: Object.entries(main.tables).map(([tab, rows]) => ({
+        elementId: OnshapeElementId.make(tab),
+        name: "Sizes",
+        variables: rows.map((row) => ({ ...row, value: "as Onshape worked it out" })),
+      })),
       variableChanges: [],
       revision,
       operations: [],
@@ -339,7 +353,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     draft = { ...draft, workingFeatures, workingFilesProblem };
     return Effect.void;
   });
-  const layerWorld = CadBatches.layer.pipe(
+  // Everything about values is tried with a Variable Studio, and all the rest as it ships.
+  const options = {
+    get sendsVariables() {
+      return draft.variableStudios.length > 0;
+    },
+  };
+  const layerWorld = CadBatches.layerWith(options).pipe(
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
@@ -512,9 +532,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       };
     },
     /** The draft gets a new value for a Variable Studio, and no other change. */
-    changeVariable: () => {
-      const elementId = OnshapeElementId.make("b".repeat(24));
-      const variableChanges = [{ elementId, name: "width", expression: "50 mm" }];
+    changeVariable: (name = "width", expression = "50 mm", tab = SIZES) => {
+      const elementId = OnshapeElementId.make(tab);
+      const variableChanges = [...draft.variableChanges, { elementId, name, expression }];
       draft = { ...draft, variableChanges, revision: draft.revision + 1 };
     },
     /** Someone saves a working file that is no valid edit. The next read sets it aside and says so. */
@@ -742,6 +762,10 @@ const withClockAhead = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const checkInvariants = (world: World) => {
   const { onshape, elsewhere, clicks } = world;
   const calls = [...onshape.calls, ...elsewhere.calls];
+  const intoMain = calls.filter(
+    (call) => isTableWrite(call) && call.path.includes(onshape.main().id),
+  );
+  assert.deepEqual(intoMain, [], "V6: a table was written in main");
   const merges = calls.filter(isMerge).length;
   assert.isAtMost(merges, clicks().merge, "M7: merged without a click");
   if (clicks().merge + clicks().discard === 0) {
@@ -4306,8 +4330,22 @@ const finish = Effect.fn("finish")(function* (world: World) {
   return assert.fail("never finished");
 });
 
-/** Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. */
+const withSizes = (onshape: World["onshape"]) =>
+  onshape.editTable(onshape.main().id, SIZES, () => sizes);
+const sizesIn = (world: World) =>
+  world.onshape.main().tables[SIZES]?.map(({ name, expression }) => `${name} ${expression}`);
+const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
+
+/**
+ * Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. The
+ * other two are with a value for a Variable Studio as well, and with nothing but that.
+ */
 const CALLS = 19;
+const plans = [
+  { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
+  { what: "values and features, ", calls: 25, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 19, prepare: withSizes, edits: false, value: true },
+] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],
   ["it never arrives", "request", false],
@@ -4315,65 +4353,81 @@ const cutOffs = [
   ["Weaver crashes before it lands", "request", true],
 ] as const;
 
-for (const [title, lose, crash] of cutOffs) {
-  for (let nth = 1; nth <= CALLS; nth += 1) {
-    scenario(`M6 R4 R9 R10 R14 call ${nth} of ${CALLS} is cut off: ${title}`, (world) =>
-      Effect.gen(function* () {
-        const { onshape } = world;
-        world.change(everyKind);
-        let count = 0;
-        const reached = yield* Deferred.make<void>();
-        const hang = Deferred.succeed(reached, undefined).pipe(Effect.andThen(never));
-        onshape.interfere({
-          on: () => ++count === nth,
-          ...(crash ? (lose === "answer" ? { after: hang } : { before: hang }) : { lose }),
-        });
-        yield* world.apply;
-        if (crash) {
-          const drive = Effect.gen(function* () {
-            yield* world.settled;
-            // The checks before a merge run inside the click itself.
-            yield* world.merge;
-            return yield* Effect.never;
-          });
-          yield* Effect.raceFirst(Deferred.await(reached), drive);
-          yield* world.restart;
-          const { state } = yield* world.settled;
-          if (state._tag === "interrupted") {
-            assert.strictEqual(state.during, onshape.calls.some(isMerge) ? "merging" : "applying");
-          }
-        } else {
-          yield* world.settled;
-        }
-        // A read inside the click may fail the click itself; the batch then stays ready.
-        const state = yield* finish(world).pipe(
-          Effect.catchTags({ OnshapeUnavailableError: () => finish(world) }),
-        );
-        yield* world.refreshed;
-        assert.isAtLeast(count, nth, "the plain path makes fewer calls now, lower CALLS");
-        assert.strictEqual(state._tag, "merged");
-        assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
-        const landed = onshape.calls.filter(isMerge).length;
-        assert.isAtMost(landed, lose === "request" ? 2 : 1, "M6: merged again");
-        assert.isAtMost(onshape.branches().length, 1);
-        if (onshape.branches().length > 0) {
-          yield* world.discard;
-          assert.strictEqual(onshape.branches().length, 0, "R10: a branch was forgotten");
-          assert.strictEqual((yield* world.read)!.state._tag, "merged");
-        }
-      }),
-    );
+for (const { what, calls, prepare, edits, value } of plans)
+  for (const [title, lose, crash] of cutOffs) {
+    for (let nth = 1; nth <= calls; nth += 1) {
+      scenario(
+        `M6 R4 R9 R10 R14 V3 V14 ${what}call ${nth} of ${calls} is cut off: ${title}`,
+        (world) =>
+          Effect.gen(function* () {
+            const { onshape } = world;
+            if (edits) world.change(everyKind);
+            if (value) world.changeVariable();
+            let count = 0;
+            const reached = yield* Deferred.make<void>();
+            const hang = Deferred.succeed(reached, undefined).pipe(Effect.andThen(never));
+            onshape.interfere({
+              on: () => ++count === nth,
+              ...(crash ? (lose === "answer" ? { after: hang } : { before: hang }) : { lose }),
+            });
+            yield* world.apply;
+            if (crash) {
+              const drive = Effect.gen(function* () {
+                yield* world.settled;
+                // The checks before a merge run inside the click itself.
+                yield* world.merge;
+                return yield* Effect.never;
+              });
+              yield* Effect.raceFirst(Deferred.await(reached), drive);
+              yield* world.restart;
+              const { state } = yield* world.settled;
+              if (state._tag === "interrupted") {
+                assert.strictEqual(
+                  state.during,
+                  onshape.calls.some(isMerge) ? "merging" : "applying",
+                );
+              }
+            } else {
+              yield* world.settled;
+            }
+            // A read inside the click may fail the click itself; the batch then stays ready.
+            const state = yield* finish(world).pipe(
+              Effect.catchTags({ OnshapeUnavailableError: () => finish(world) }),
+            );
+            yield* world.refreshed;
+            assert.isAtLeast(count, nth, "the plain path makes fewer calls now, lower CALLS");
+            assert.strictEqual(state._tag, "merged");
+            if (edits) assert.deepEqual(summary(onshape.main().studio.features), everyKindInMain);
+            if (value) assert.deepEqual(sizesIn(world), newSizes);
+            const landed = onshape.calls.filter(isMerge).length;
+            assert.isAtMost(landed, lose === "request" ? 2 : 1, "M6: merged again");
+            assert.isAtMost(onshape.branches().length, 1);
+            if (onshape.branches().length > 0) {
+              yield* world.discard;
+              assert.strictEqual(onshape.branches().length, 0, "R10: a branch was forgotten");
+              assert.strictEqual((yield* world.read)!.state._tag, "merged");
+            }
+          }),
+        undefined,
+        prepare,
+      );
+    }
   }
-}
 
-scenario("the plain path makes the number of calls the scenarios above cut off", (world) =>
-  Effect.gen(function* () {
-    world.change(everyKind);
-    yield* applyAndMerge(world);
-    const deletes = world.onshape.calls.filter(isDeleteBranch).length;
-    assert.strictEqual(world.onshape.calls.length - deletes, CALLS);
-  }),
-);
+for (const { what, calls, prepare, edits, value } of plans)
+  scenario(
+    `the plain path, ${what}makes the number of calls the scenarios above cut off`,
+    (world) =>
+      Effect.gen(function* () {
+        if (edits) world.change(everyKind);
+        if (value) world.changeVariable();
+        yield* applyAndMerge(world);
+        const deletes = world.onshape.calls.filter(isDeleteBranch).length;
+        assert.strictEqual(world.onshape.calls.length - deletes, calls);
+      }),
+    undefined,
+    prepare,
+  );
 
 // Cut off between two saves
 
@@ -6765,6 +6819,216 @@ firstSend("a link to a Part Studio with features is refused, and the old one sta
     assert.deepEqual(world.draft(), linked);
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
   }),
+);
+
+// New values for a Variable Studio. The failures (V1 to V16) are in the lane's list for sending them.
+
+const tableScenario = <E>(
+  title: string,
+  run: (world: World) => Effect.Effect<void, E, Scope.Scope>,
+) => scenario(title, run, undefined, withSizes);
+const conflict = (local: string, main: string | null) =>
+  ({ _tag: "variable-value", table: "Sizes", name: "width", local, main }) as const;
+
+tableScenario("V10 V2 a draft with nothing but a value is sent, merged and replaced", (world) =>
+  Effect.gen(function* () {
+    world.changeVariable();
+    const merged = yield* applyAndMerge(world);
+    assert.strictEqual(merged.state._tag, "merged");
+    assert.deepEqual(sizesIn(world), newSizes);
+    assert.deepEqual(world.draft().variableChanges, []);
+    assert.deepEqual(
+      world.onshape.calls.filter(isTableWrite).map((call) => "body" in call && call.body),
+      [[{ ...sizes[0], expression: "50 mm" }, ...sizes.slice(1)]],
+    );
+  }),
+);
+
+tableScenario(
+  "V1 V8 what others did to the table stays, before the send and after its check",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const mainId = onshape.main().id;
+      world.changeVariable();
+      const gap = { name: "gap", type: "LENGTH", expression: "2 mm", description: "Theirs" };
+      onshape.editTable(mainId, SIZES, ([width, height, half]) => [
+        gap,
+        { ...height!, expression: "22 mm" },
+        { ...width!, description: "Wider soon" },
+        half!,
+      ]);
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.editTable(mainId, SIZES, (rows) =>
+        rows.map((row) => (row.name === "gap" ? { ...row, expression: "3 mm" } : row)),
+      );
+      // Main has moved, so the first click makes a new branch, and only the second merges it.
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(onshape.main().tables[SIZES], [
+        { ...gap, expression: "3 mm" },
+        { ...sizes[1]!, expression: "22 mm" },
+        { ...sizes[0]!, expression: "50 mm", description: "Wider soon" },
+        sizes[2]!,
+      ]);
+    }),
+);
+
+for (const [title, change, wanted] of [
+  ["another value", { expression: "44 mm" }, conflict("50 mm", "44 mm")],
+  ["another type", { type: "ANY" }, conflict("50 mm", "40 mm")],
+  ["another name", { name: "breadth" }, conflict("50 mm", null)],
+] as const)
+  tableScenario(
+    `V4 a variable that got ${title} in main is a conflict, and nothing is written`,
+    (world) =>
+      Effect.gen(function* () {
+        world.changeVariable();
+        world.onshape.editTable(world.onshape.main().id, SIZES, ([width]) => [
+          { ...width!, ...change },
+        ]);
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.deepEqual(state, { _tag: "conflicted", conflicts: [wanted] });
+        assert.isFalse(world.onshape.calls.some(isTableWrite));
+      }),
+  );
+
+tableScenario("V4 V15 a table that is gone is a conflict, and so is a feature beside it", (world) =>
+  Effect.gen(function* () {
+    world.changeVariable();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    const mainId = world.onshape.main().id;
+    world.onshape.edit(mainId, "changes the fillet", setValue("Fillet", "radius", "5 mm"));
+    world.onshape.editTable(mainId, SIZES, () => null);
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(state._tag, "conflicted");
+    if (state._tag !== "conflicted") return;
+    assert.deepEqual(state.conflicts[0], conflict("50 mm", null));
+    assert.strictEqual(state.conflicts[1]?._tag, "same-field");
+    yield* world.discard;
+    assert.deepEqual(world.onshape.branches(), []);
+  }),
+);
+
+tableScenario("V13 a value main already has is no conflict and is not written again", (world) =>
+  Effect.gen(function* () {
+    world.changeVariable("width", " 50 mm");
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.editTable(world.onshape.main().id, SIZES, ([width, ...rest]) => [
+      { ...width!, expression: "50 mm" },
+      ...rest,
+    ]);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.isFalse(world.onshape.calls.some(isTableWrite));
+    assert.deepEqual(world.draft().variableChanges, []);
+  }),
+);
+
+tableScenario(
+  "V11 a value Onshape refuses says so in Onshape's words, and main is untouched",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable("width", "#nothing / 2");
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      const message = "Bad variable expression: #nothing / 2";
+      const failure = {
+        _tag: "rejected",
+        step: "variables",
+        operationIndex: null,
+        status: 400,
+        message,
+      };
+      assert.deepEqual(state, { _tag: "failed", failure } as CadBatchState);
+      assert.deepEqual(world.onshape.main().tables[SIZES], sizes);
+      yield* world.discard;
+      assert.deepEqual(world.onshape.branches(), []);
+    }),
+);
+
+for (const [title, change] of [
+  ["another value", { expression: "51 mm" }],
+  ["another description", { description: "Changed on the branch" }],
+] as const)
+  tableScenario(
+    `V9 a branch whose table has ${title} by the time of the check is never merged`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        // It comes in with Weaver's own write, so no version tells.
+        onshape.interfere({
+          on: isTableWrite,
+          after: Effect.sync(() =>
+            onshape.editTable(onshape.branches()[0]!.id, SIZES, ([width, ...rest]) => [
+              { ...width!, ...change },
+              ...rest,
+            ]),
+          ),
+        });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        const failure = { _tag: "stopped", reason: "unexpected-result" };
+        assert.deepEqual(state, { _tag: "failed", failure } as CadBatchState);
+      }),
+  );
+
+tableScenario("V2 the draft stays when main does not have its value after the merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.changeVariable();
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() => onshape.editTable(onshape.main().id, SIZES, () => sizes)),
+    });
+    yield* world.merge;
+    const { state } = yield* world.landed;
+    assert.strictEqual(state._tag, "merged");
+    assert.lengthOf(world.draft().variableChanges, 1);
+  }),
+);
+
+for (const [title, lose, wanted] of [
+  ["landed", "answer", "merged"],
+  ["never arrived", "request", "ready-to-merge"],
+] as const)
+  tableScenario(`V12 a lost merge of nothing but a value that ${title} is told apart`, (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.apply;
+      yield* world.settled;
+      world.onshape.interfere({ on: isMerge, lose });
+      yield* world.merge;
+      yield* world.settled;
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, wanted);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+  );
+
+scenario(
+  "V1 only the tables with new values are read and written",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable("width", "50 mm", "c".repeat(24));
+      yield* applyAndMerge(world);
+      const touched = world.onshape.calls.filter((call) => isTableRead(call) || isTableWrite(call));
+      assert.isNotEmpty(touched);
+      assert.isTrue(touched.every(({ path }) => path.includes("c".repeat(24))));
+      assert.deepEqual(world.onshape.main().tables[SIZES], sizes);
+    }),
+  undefined,
+  (onshape) => {
+    withSizes(onshape);
+    onshape.editTable(onshape.main().id, "c".repeat(24), () => sizes);
+  },
 );
 
 // Parts that an assembly loses. The failures (L1 to L10) are in the lane's list for this warning.
