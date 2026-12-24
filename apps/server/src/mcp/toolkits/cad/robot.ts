@@ -3,6 +3,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadPlacing,
   CadPictureCamera,
   CadPictureView,
   NonNegativeInt,
@@ -17,10 +18,15 @@ import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import { combined } from "../../../cad/assembly/writeRobotFile.ts";
+import { CAD_PLACING_ENABLED } from "../../../cad/enabled.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -34,17 +40,31 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
         description: "List only parts whose name or group has this, or the one with this id.",
       }),
     ),
+    ids: Schema.optional(
+      Schema.Array(Schema.String)
+        .check(Schema.isMaxLength(20))
+        .annotate({ description: "Also say in numbers where these are, in `where`." }),
+    ),
     cursor: Schema.optional(NonNegativeInt),
   }),
   success: Schema.Struct({
     robot: Schema.String,
     parts: Lines,
     nextCursor: Schema.NullOr(NonNegativeInt),
+    where: Schema.optional(Lines),
+    /** What was put on it here and is not in Onshape. */
+    placed: Schema.optional(Schema.Struct({ revision: NonNegativeInt, parts: Lines })),
+    canPlace: Schema.optional(Lines),
     notes: Lines,
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [McpInvocationContext.McpInvocationContext, CadAssemblies.CadAssemblies],
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    CadAssemblies.CadAssemblies,
+    CadPlacedDrawing.CadPlacedDrawing,
+    CadPlacedParts.CadPlacedParts,
+  ],
 })
   .annotate(Tool.Title, "Read the robot")
   .annotate(Tool.Readonly, true)
@@ -84,6 +104,8 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     CadAssemblies.CadAssemblies,
+    CadPlacedDrawing.CadPlacedDrawing,
+    CadPlacedParts.CadPlacedParts,
     CadPictures.CadPictures,
   ],
 })
@@ -100,6 +122,8 @@ const LINES_PER_PAGE = 60;
 /** Of one line. The names of a part and of its groups are enough to find the others. */
 const MAX_IDS = 3;
 const MAX_PLACES = 3;
+const MAX_NAMED = 5;
+const MAX_PLACED_LINES = 60;
 /** Agents' tool calls end at about 60 seconds. */
 const CALL_TIMEOUT_MS = 55_000;
 const DEFAULT_VIEWS: ReadonlyArray<CadPictureView> = ["isometric", "front"];
@@ -112,6 +136,7 @@ const count = (many: number, what: string) => `${many} ${what}${many === 1 ? "" 
 interface Robot {
   readonly assembly: CadAssembly;
   readonly status: CadAssemblyStatus;
+  readonly placing: CadPlacing;
 }
 
 /** The thread's robot as of one moment. Reads nothing from Onshape. */
@@ -119,6 +144,11 @@ const readRobot = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const { threadId } = thread;
+  const placed = yield* CadPlacedParts.CadPlacedParts;
+  const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+  const placing = yield* placed.read({ threadId });
+  // In their newest shape, also when nobody looks at the robot.
+  if (placing.parts.length > 0) yield* drawing.draw({ threadId });
   const status = Option.flatMap(
     yield* assemblies.status({ threadId }).pipe(Stream.runHead),
     Option.fromNullishOr,
@@ -127,7 +157,7 @@ const readRobot = Effect.gen(function* () {
   // A sync can come in between, and states are for the pieces of their own revision.
   if (Option.isNone(status) || status.value.revision !== revision)
     return yield* invalid("The robot was synced just now. Try again.");
-  return { assembly, status: status.value } satisfies Robot;
+  return { assembly, status: status.value, placing } satisfies Robot;
 }).pipe(
   Effect.catchTags({
     CadRequestError: (error) =>
@@ -246,7 +276,9 @@ const titleOf = ({ assembly, status }: Robot) =>
 
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
-  const { status } = robot;
+  const { status, placing } = robot;
+  const drawn = new Set(status.robot?.placed.map(({ placedId }) => placedId));
+  const shapeless = placing.parts.filter(({ placedId }) => !drawn.has(placedId));
   const missing = leftOut(robot).join(", ");
   const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   const waiting = status.shapes.filter((state) => state === "waiting").length;
@@ -273,12 +305,29 @@ const warningsOf = (robot: Robot) => {
             ? `Not on screen since the last sync, though the picture can still have it: ${missing}.`
             : `Not in the picture: ${missing}.`,
         ]),
+    ...(shapeless.length === 0
+      ? []
+      : [
+          `Not in the picture, because ${shapeless.length === 1 ? "it has" : "they have"} no shape now: ${firstOf(
+            shapeless.map(({ name, placedId }) => `${quotedName(name)} (${placedId})`),
+            MAX_NAMED,
+            ", ",
+          )}. It may be that the draft no longer makes ${shapeless.length === 1 ? "it" : "them"}.`,
+        ]),
     ...(status.isDrawingBroken ? ["The newest parts could not be put together here."] : []),
   ];
 };
 
 /** The parts meant by ids and names. A name without its number means every copy, and a group all in it. */
-const piecesNamed = ({ pieces }: CadAssembly, items: ReadonlyArray<string>) => {
+const piecesNamed = ({ assembly, placing }: Robot, items: ReadonlyArray<string>) => {
+  const pieces = [
+    ...assembly.pieces,
+    ...placing.parts.map(({ placedId, name }) => ({
+      path: [placedId],
+      name,
+      kind: "part" as const,
+    })),
+  ];
   const unknown: Array<string> = [];
   /** Groups that are there and have nothing in them, such as one that is switched off. */
   const empty: Array<string> = [];
@@ -314,21 +363,74 @@ const aboutNames = (named: ReadonlyArray<Named>) => {
   ];
 };
 
-export const layer = McpToolAccess.toLayer(CadRobotToolkit, {
-  cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0 }) =>
-    Effect.gen(function* () {
-      const robot = yield* readRobot;
-      const lines = partLines(robot, search);
-      const end = cursor + LINES_PER_PAGE;
-      return {
-        robot: titleOf(robot),
-        parts: lines.slice(cursor, end),
-        nextCursor: end < lines.length ? end : null,
-        notes: warningsOf(robot),
-      };
-    }),
-  ),
-});
+/** Where the placed parts are now, because a move makes no new file. */
+const placesNow = ({ status, placing }: Robot) => {
+  const own = new Map(status.robot?.placed.map((one) => [one.placedId, one.own]));
+  return Object.fromEntries(
+    placing.parts.flatMap(({ placedId, place }) =>
+      own.has(placedId) ? [[placedId, combined(place, own.get(placedId)!)]] : [],
+    ),
+  );
+};
+
+const mm = (meters: number) => Math.round(meters * 10_000) / 10;
+const whereLine = ({ id, name, place, min, max }: CadPlacedDrawing.Whereabouts) => {
+  const box = ["X", "Y", "Z"].map((axis, at) => `${axis} ${mm(min[at]!)}..${mm(max[at]!)}`);
+  return `${quotedName(name)}; id ${id}; ${wordsOfPlace(place)}; box ${box.join(", ")} mm`;
+};
+
+/** With `canPlace`, agents hear what `cad_place` could put on it. */
+export const layerWith = (options: { readonly canPlace: boolean }) =>
+  McpToolAccess.toLayer(CadRobotToolkit, {
+    cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0, ids = [] }) =>
+      Effect.gen(function* () {
+        const robot = yield* readRobot;
+        const { placing } = robot;
+        const { thread } = yield* McpInvocationContext.McpInvocationContext;
+        const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+        const { threadId } = thread;
+        const bodies = options.canPlace
+          ? yield* drawing.placeable({ threadId }).pipe(Effect.mapError(toFailure))
+          : [];
+        const found =
+          ids.length === 0 || robot.status.robot === null
+            ? []
+            : yield* drawing.whereabouts({ threadId, ids }).pipe(Effect.mapError(toFailure));
+        const isFound = new Set(found.map(({ id }) => id));
+        const lost = ids.filter((id) => !isFound.has(id));
+        const lines = partLines(robot, search);
+        const end = cursor + LINES_PER_PAGE;
+        return {
+          robot: titleOf(robot),
+          parts: lines.slice(cursor, end),
+          nextCursor: end < lines.length ? end : null,
+          ...(ids.length > 0 && { where: found.map(whereLine) }),
+          ...((options.canPlace || placing.parts.length > 0) && {
+            placed: {
+              revision: placing.revision,
+              parts: placing.parts
+                .slice(0, MAX_PLACED_LINES)
+                .map(
+                  ({ placedId, name, place, placedBy }) =>
+                    `${quotedName(name)}; id ${placedId}; ${wordsOfPlace(place)}; placed by the ${placedBy}`,
+                ),
+            },
+          }),
+          ...(options.canPlace && { canPlace: bodies.map(({ name }) => quotedName(name)) }),
+          notes: [
+            ...warningsOf(robot),
+            ...(lost.length === 0
+              ? []
+              : [`Not drawn, so nobody knows where: ${lost.map(quotedName).join(", ")}.`]),
+            ...(placing.parts.length > MAX_PLACED_LINES
+              ? [`${placing.parts.length - MAX_PLACED_LINES} more placed parts are not listed.`]
+              : []),
+          ],
+        };
+      }),
+    ),
+  });
+export const layer = layerWith({ canPlace: CAD_PLACING_ENABLED });
 
 export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
   cad_view_robot: McpToolAccess.reads(
@@ -337,17 +439,19 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const robot = yield* readRobot;
-        const { assembly, status } = robot;
+        const { status, placing } = robot;
         const warnings = warningsOf(robot);
         if (status.robot === null)
           return yield* invalid(["There is nothing to show yet.", ...warnings].join("\n"));
         const [toFit, toShow, toHide, toMark] = [fit, only, hide, highlight].map((items) =>
-          piecesNamed(assembly, items),
+          piecesNamed(robot, items),
         ) as [Named, Named, Named, Named];
         // Without any, everything would be drawn, as if nothing had been asked for.
         if (only.length > 0 && toShow.ids.length === 0)
           return yield* invalid([...aboutNames([toShow]), "Nothing was drawn."].join(" "));
-        const title = `The robot ${titleOf(robot)}`;
+        const added = placing.parts.length;
+        const more = added === 0 ? "" : `, with ${count(added, "new part")} not in Onshape`;
+        const title = `The robot ${titleOf(robot)}${more}`;
         const picture = yield* pictures
           .draw(
             status.robot.modelId,
@@ -356,6 +460,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
               fit: toFit.ids,
               only: toShow.ids,
               hide: toHide.ids,
+              places: placesNow(robot),
               highlight: toMark.ids.map((id) => ({ id, name: id })),
               highlightCaption: "Blue: highlighted.",
               names,
@@ -374,7 +479,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
           );
         const notDrawn = picture.unknown.length + picture.leftOut.length;
         return {
-          robot: titleOf(robot),
+          robot: `${titleOf(robot)}${more}`,
           notes: [
             ...warnings,
             ...(picture.parts.length < picture.partsInShape

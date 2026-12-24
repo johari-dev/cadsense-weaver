@@ -1,0 +1,231 @@
+import {
+  type CadAssembly,
+  type CadPlace,
+  type CadPlaceablePart,
+  type CadPlacingEdit,
+  NonNegativeInt,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import { pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Tool, Toolkit } from "effect/ai";
+
+import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { invalid, toFailure } from "./failures.ts";
+
+const Millimeters = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
+const Where = {
+  at: Millimeters.annotate({
+    description: "X, Y, Z on the robot in mm, where the origin of the part's own Part Studio goes.",
+  }),
+  turn: Schema.optional(
+    Schema.Array(Schema.Struct({ axis: Schema.Literals(["X", "Y", "Z"]), degrees: Schema.Finite }))
+      .check(Schema.isMaxLength(6))
+      .annotate({
+        description:
+          "Turns about the robot's own axes through that point, one after the other, counterclockwise when the axis points at you. Default: as it is drawn.",
+      }),
+  ),
+};
+export const CadPlaceEdit = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("place"),
+    part: Schema.String.annotate({
+      description:
+        "A name from `canPlace` in cad_read_robot, or the id or name of a part on the robot for another copy of it.",
+    }),
+    name: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    ...Where,
+  }),
+  Schema.Struct({ action: Schema.Literal("move"), id: Schema.String, ...Where }),
+  Schema.Struct({ action: Schema.Literal("take_back"), id: Schema.String }),
+]);
+export type CadPlaceEdit = typeof CadPlaceEdit.Type;
+
+const Lines = Schema.Array(Schema.String);
+const CadPlaceTool = Tool.make("cad_place", {
+  description:
+    "Place parts on the robot, move them, or take them back, all or none. Only new parts that are not in Onshape yet: what is there already is moved in Onshape, by the user. Work out places from numbers: cad_read_robot with `ids` says where parts are, and cad_read what the sizes of your own part are. Then look with cad_view_robot. The user works on the same list, so an old `revision` is refused: read again. Nothing is sent to Onshape: only the user can do that, in the CAD panel. Nothing holds a new part there, and neither fit, collisions nor mates are checked, so never say that it fits or is fixed.",
+  parameters: Schema.Struct({
+    revision: NonNegativeInt.annotate({ description: "Of `placed` in your last cad_read_robot." }),
+    edits: Schema.Array(CadPlaceEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  }),
+  success: Schema.Struct({ revision: NonNegativeInt, placed: Lines, notes: Lines }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    CadAssemblies.CadAssemblies,
+    CadPlacedDrawing.CadPlacedDrawing,
+    CadPlacedParts.CadPlacedParts,
+  ],
+})
+  .annotate(Tool.Title, "Place parts on the robot")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+export const CadPlaceToolkit = Toolkit.make(CadPlaceTool);
+
+type Matrix = readonly [x: Vector, y: Vector, z: Vector];
+type Vector = readonly [number, number, number];
+const AXES = { X: [1, 2], Y: [2, 0], Z: [0, 1] } as const;
+
+/** Where the part's axes point, and its origin in meters, column by column. */
+export function placeOfWords({
+  at,
+  turn = [],
+}: Pick<CadPlaceEdit & { action: "move" }, "at" | "turn">) {
+  let columns: Matrix = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  for (const { axis, degrees } of turn) {
+    // Right angles stay exact.
+    const quarter = Number.isInteger(degrees / 90) ? (((degrees / 90) % 4) + 4) % 4 : null;
+    const radians = (degrees * Math.PI) / 180;
+    const cos = quarter === null ? Math.cos(radians) : [1, 0, -1, 0][quarter]!;
+    const sin = quarter === null ? Math.sin(radians) : [0, 1, 0, -1][quarter]!;
+    const [a, b] = AXES[axis];
+    const turned = (vector: Vector): Vector => {
+      const next: [number, number, number] = [...vector];
+      next[a] = cos * vector[a] - sin * vector[b];
+      next[b] = sin * vector[a] + cos * vector[b];
+      return next;
+    };
+    columns = [turned(columns[0]), turned(columns[1]), turned(columns[2])];
+  }
+  const [x, y, z] = columns;
+  const moved = at.map((side) => side / 1_000);
+  return [...x, 0, ...y, 0, ...z, 0, ...moved, 1] satisfies CadPlace;
+}
+
+const round = (value: number, digits = 100) => Math.round(value * digits) / digits + 0;
+/** For an agent: the origin in mm, and the part's own axes unless they are the robot's. */
+export const wordsOfPlace = (place: ReadonlyArray<number>) => {
+  const at = place.slice(12, 15).map((side) => round(side * 1_000));
+  const axes = [0, 4, 8].map((from) => place.slice(from, from + 3).map((one) => round(one, 1e4)));
+  const isTurned = axes.some((axis, index) => axis[index] !== 1);
+  const [x, y, z] = axes.map((axis) => `(${axis.join(", ")})`);
+  return `origin at ${at.join(", ")} mm${isTurned ? `, its X points to ${x}, its Y to ${y}, its Z to ${z}` : ""}`;
+};
+
+const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
+
+/** What an agent may call a part. Two with one name are never told apart by a guess. */
+export const findPlaceable = (
+  wanted: string,
+  { pieces, sources }: CadAssembly,
+  bodies: Effect.Success<ReturnType<CadPlacedDrawing.CadPlacedDrawing["Service"]["placeable"]>>,
+) => {
+  const isSame = (name: string) => name === wanted || withoutNumber(name) === wanted;
+  const byId = pieces.find(({ path }) => pieceId(path) === wanted);
+  const found = new Map<string, { readonly name: string; readonly part: CadPlaceablePart }>();
+  for (const { shape, name } of byId ? [byId] : pieces.filter((piece) => isSame(piece.name)))
+    if (shape) {
+      const part = {
+        _tag: "known",
+        source: sources[shape.source]!,
+        partId: shape.partId,
+      } as const;
+      found.set(JSON.stringify(part), { name: withoutNumber(name), part });
+    }
+  if (!byId)
+    for (const { name, part } of bodies)
+      if (isSame(name)) found.set(JSON.stringify(part), { name, part });
+  return [...found.values()];
+};
+
+export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
+  cad_place: McpToolAccess.actsAsCaller(({ revision, edits }) =>
+    Effect.gen(function* () {
+      const { thread } = yield* McpInvocationContext.McpInvocationContext;
+      const assemblies = yield* CadAssemblies.CadAssemblies;
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      const placed = yield* CadPlacedParts.CadPlacedParts;
+      const { threadId } = thread;
+      const { assembly } = yield* assemblies.read({ threadId });
+      const before = yield* placed.read({ threadId });
+      const bodies = edits.some(({ action }) => action === "place")
+        ? yield* drawing.placeable({ threadId })
+        : [];
+      const idOf = Effect.fnUntraced(function* (id: string) {
+        const known = before.parts.find(({ placedId }) => placedId === id);
+        if (known) return known.placedId;
+        const isThere = assembly.pieces.some(({ path }) => pieceId(path) === id);
+        return yield* invalid(
+          isThere
+            ? `${quotedName(id)} is in Onshape already, so only the user can move or remove it there. Nothing was changed.`
+            : `No placed part has the id ${quotedName(id)}. Read the robot again. Nothing was changed.`,
+        );
+      });
+      const wanted = yield* Effect.forEach(
+        edits,
+        Effect.fnUntraced(function* (edit): Effect.fn.Return<
+          CadPlacingEdit,
+          OrchestratorMcpFailure
+        > {
+          switch (edit.action) {
+            case "take_back":
+              return { _tag: "take-back", placedId: yield* idOf(edit.id) };
+            case "move":
+              return { _tag: "move", placedId: yield* idOf(edit.id), place: placeOfWords(edit) };
+            case "place": {
+              const [one, ...others] = findPlaceable(edit.part, assembly, bodies);
+              if (one === undefined)
+                return yield* invalid(
+                  `There is no part ${quotedName(edit.part)} to place. cad_read_robot lists what there is in \`canPlace\` and \`parts\`. Nothing was changed.`,
+                );
+              if (others.length > 0)
+                return yield* invalid(
+                  `${others.length + 1} different parts are called ${quotedName(edit.part)}. Give one of them another name, or use the id of a piece on the robot. Nothing was changed.`,
+                );
+              const name = edit.name?.trim() || one.name;
+              return { _tag: "place", part: one.part, name, place: placeOfWords(edit) };
+            }
+          }
+        }),
+      );
+      const { on } = before;
+      const after = yield* placed.edit({ threadId, on, revision, edits: wanted }, "agent");
+      const old = new Map(before.parts.map((part) => [part.placedId, part]));
+      const touched = after.parts.filter((part) => old.get(part.placedId) !== part);
+      const isChanged = ({ placedId, place }: (typeof touched)[number]) =>
+        JSON.stringify(old.get(placedId)?.place) !== JSON.stringify(place);
+      return {
+        revision: after.revision,
+        placed: touched
+          .filter(isChanged)
+          .map(
+            (part) => `${quotedName(part.name)}; id ${part.placedId}; ${wordsOfPlace(part.place)}`,
+          ),
+        notes: [
+          `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} on the robot now, not in Onshape. Look with cad_view_robot.`,
+        ],
+      };
+    }).pipe(
+      Effect.catchTags({
+        CadRequestError: (error) =>
+          Effect.fail(
+            error.reason === "no-assembly"
+              ? invalid(
+                  "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
+                )
+              : error.reason === "not-placeable"
+                ? invalid(
+                    "Nothing was changed. A part has to be from the robot's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts.",
+                  )
+                : toFailure(error),
+          ),
+        CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
+      }),
+    ),
+  ),
+});

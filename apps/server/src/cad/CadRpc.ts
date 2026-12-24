@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as CadAssemblies from "./assembly/CadAssemblies.ts";
+import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadBatches from "./batch/CadBatches.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
@@ -83,11 +85,9 @@ export const layer = Layer.mergeAll(
 );
 
 /** The CAD services behind the RPCs and the agent tools, one instance each for the whole server. */
-export const layerServices = Layer.mergeAll(
-  CadAssemblies.layer,
-  CadBatches.layer,
-  CadLocalRebuilds.layer,
-).pipe(
+export const layerServices = CadPlacedDrawing.layer.pipe(
+  Layer.provideMerge(CadPlacedParts.layer),
+  Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadBatches.layer, CadLocalRebuilds.layer)),
   Layer.provideMerge(CadMirror.layer),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),

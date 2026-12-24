@@ -58,7 +58,7 @@ it("T6 draws and frames a part where it is now, whether its file has room for th
     const places = { [partId]: transform.with(12, x) };
     const result = await drawCadPicture({ ...request, places });
     if (result._tag === "failed") throw new Error(result.detail);
-    return result.cameras[0]!.target[0];
+    return result.cameras[0]!.target![0];
   };
   const before = await targetOf(0);
   // The second number is far longer than what the file has.
