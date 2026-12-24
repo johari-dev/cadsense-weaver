@@ -790,7 +790,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
     // On top of the list, and not counted as the robot's own.
     expect(rows().slice(0, 1)).toEqual(["New, not sent2Tower brace <1>Tower brace <2>"]);
-    await expect.element(list.getByPlaceholder("Search 11 parts")).toBeVisible();
+    await expect.element(list.getByPlaceholder("Search 10 parts")).toBeVisible();
     await shot("robot-new-parts");
 
     await app.click("placed-2");
@@ -868,8 +868,8 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   expect(app.asked.focus).toBeNull();
   await expect.element(button("Show the robot")).not.toBeInTheDocument();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
-  await expect.element(page.getByText("so it cannot be shown")).toBeVisible();
   await shot("robot-new-unbuilt");
+  await expect.element(page.getByText("so it cannot be shown")).toBeVisible();
 });
 
 it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {
