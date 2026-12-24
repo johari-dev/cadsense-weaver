@@ -1,6 +1,6 @@
+import { singlePicksOf } from "../src/replay/SinglePicks.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  featureListModule,
   functionName,
   sketchReferences,
   type FeatureJson,
@@ -126,16 +126,11 @@ const plateTop = made("CAP_FACE", "FACE", "Plate_2/opExtrude", {
 const PLATE = (60 * 40 + (Math.PI * 100) / 2) * 10;
 
 const runtime = await FeatureScriptRuntime.withGeometry();
-const std = runtime.load(
-  "test/replayScope.fs",
-  'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
-);
 let modules = 0;
 function replay(features: readonly FeatureJson[], representation?: unknown) {
   const list: FeatureListJson = { features };
-  const { source, features: steps } = featureListModule(
+  const { source, features: steps } = runtime.readFeatureList(
     list,
-    (name) => runtime.loader.lookup(std, name).some((found) => found.kind === "enum"),
     representation === undefined ? undefined : sketchReferences(representation),
   );
   const module = runtime.load(`test/replay${modules++}.fs`, source);
@@ -2552,6 +2547,279 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     };
     expect(bottoms(tip(0.01))).toBe(1);
     expect(bottoms(tip(-1))).toBe(0);
+  });
+
+  it("stops where a pick finds several things and the feature takes the first", () => {
+    // Ways this goes wrong: a sketch lands on another face, or a plane or pattern points the other
+    // way; it stops for nothing where a pick finds just one, picks come in a list, or all that's
+    // found gives the same; the message doesn't say which feature, input and pick to change.
+    const facesOf = 'qCreatedBy(makeId("Block_2"), EntityType.FACE)';
+    const across = (sense: string) => `qParallelPlanes(${facesOf}, vector(1, 0, 0), ${sense})`;
+    const right = across("false");
+    const left = right.replace("vector(1", "vector(-1");
+    const top = made("CAP_FACE", "FACE", "Block_2/opExtrude", {
+      ...sides("Block_1"),
+      isStart: false,
+    });
+    const last = (...features: readonly FeatureJson[]) => {
+      const result = replay([...block, ...features]);
+      return result.last.status === "OK" ? "OK" : why(result);
+    };
+    const sketchOn = (...planes: string[]) => ({
+      ...sketch("On_1", TOP, [circle("dot", [5, 5], 1)]),
+      parameters: [written("sketchPlane", ...planes)],
+    });
+    expect(last(sketchOn(facesOf))).toMatch(
+      /^Feature On_1, input "sketchPlane": pick 1 finds 6 faces where one is needed/,
+    );
+    expect(last(sketchOn(right))).toBe("OK");
+    // It says which of two picks to change.
+    expect(last(sketchOn(right, across("true")))).toMatch(/pick 2 finds 2 faces/);
+    expect(last(sketchOn(right, left))).toMatch(
+      /^Feature On_1, input "sketchPlane": its 2 picks find 2 faces where one is needed/,
+    );
+    // Two halves of a top lie in one plane, but their edges cut a sketch's regions.
+    const groove = [
+      rectangle("Groove_1", top, [10, -1], [15, 21]),
+      set(
+        extrude("Groove_2", regionsOf("Groove_1"), "4 mm", "REMOVE", [
+          made("SWEPT_BODY", "BODY", "Block_2/opExtrude", sides("Block_1")),
+        ]),
+        flag("oppositeDirection", true),
+      ),
+    ];
+    const upward = `qParallelPlanes(qOwnedByBody(qAllSolidBodies(), EntityType.FACE), vector(0, 0, 1), false)`;
+    const tops = `qFarthestAlong(${upward}, vector(0, 0, 1))`;
+    expect(last(...groove, sketchOn(tops))).toMatch(/pick 1 finds 2 faces/);
+    const plain = {
+      ...sketchOn(tops),
+      parameters: [written("sketchPlane", tops), flag("disableImprinting", true)],
+    };
+    expect(last(...groove, plain)).toBe("OK");
+    expect(last(...groove, sketchOn(upward))).toMatch(/pick 1 finds 3 faces/);
+
+    const row = (direction: string) =>
+      feature("Row_1", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("directionOne", direction),
+        amount("distance", "50 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+      ]);
+    expect(last(row(across("true")))).toMatch(
+      /^Feature Row_1, input "directionOne": pick 1 finds 2 faces/,
+    );
+    expect(last(row(right))).toBe("OK");
+    // For a direction only the way they face matters: the groove's floor is lower than the tops.
+    expect(last(...groove, row(upward))).toBe("OK");
+
+    // Moves that std reads one by one: along two corners, the way a face faces, about a point.
+    const move = (type: string, ...inputs: ParameterJson[]) =>
+      feature("Shift_1", "transform", [
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        choice("transformType", "TransformType", type),
+        amount("distance", "100 mm"),
+        flag("oppositeDirectionEntity", false),
+        flag("oppositeDirection", false),
+        flag("makeCopy", false),
+        ...inputs,
+      ]);
+    const vertices = `qAdjacent(${right}, AdjacencyType.VERTEX, EntityType.VERTEX)`;
+    expect(last(move("TRANSLATION_ENTITY", written("transformLine", vertices)))).toMatch(
+      /input "transformLine": pick 1 finds 4 vertices/,
+    );
+    expect(
+      last(move("TRANSLATION_DISTANCE", written("transformDirection", across("true")))),
+    ).toMatch(/input "transformDirection": pick 1 finds 2 faces/);
+    expect(last(move("TRANSLATION_DISTANCE", written("transformDirection", right)))).toBe("OK");
+    // std would go along two corners of a plane, if it found those as well.
+    const bare = 'qCreatedBy(makeId("Right"))';
+    expect(last(move("TRANSLATION_DISTANCE", written("transformDirection", bare)))).toMatch(
+      /input "transformDirection": pick 1 finds 10 things/,
+    );
+    expect(last(move("TRANSLATION_ENTITY", written("transformLine", bare)))).toMatch(
+      /input "transformLine": pick 1 finds 10 things/,
+    );
+    expect(
+      last(
+        move(
+          "SCALE_UNIFORMLY",
+          flag("uniform", true),
+          amount("scale", "2"),
+          written("scalePoint", vertices),
+        ),
+      ),
+    ).toMatch(/input "scalePoint": pick 1 finds 4 vertices/);
+
+    // A mate connector has a body and a point, which are one place.
+    const connector = feature("Mate_1", "mateConnector", [
+      choice("originType", "OriginCreationType", "ON_ENTITY"),
+      written("originQuery", right),
+      choice("entityInferenceType", "EntityInferenceType", "CENTROID"),
+      flag("flipPrimary", false),
+      choice("secondaryAxisType", "MateConnectorAxisType", "PLUS_X"),
+      flag("realign", false),
+      flag("transform", false),
+      flag("requireOwnerPart", false),
+      flag("specifyNormal", false),
+      written("ownerPart", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+    ]);
+    const mate = 'qCreatedBy(makeId("Mate_1"))';
+    expect(last(connector, sketchOn(mate))).toBe("OK");
+    expect(last(connector, row(mate))).toBe("OK");
+
+    // By its feature's id alone, a plane is a body, a face and edges, and a point a body and a corner.
+    const mirrorAcross = (plane: string) =>
+      feature("Mirror_1", "mirror", [
+        choice("patternType", "MirrorType", "PART"),
+        written("entities", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("mirrorPlane", plane),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+      ]);
+    expect(last(mirrorAcross('qCreatedBy(makeId("Right"))'))).toBe("OK");
+    expect(last(...groove, mirrorAcross(tops))).toBe("OK");
+    expect(last(mirrorAcross(across("true")))).toMatch(/input "mirrorPlane": pick 1 finds 2 faces/);
+    const scaled = (query: string) =>
+      last(
+        move(
+          "SCALE_UNIFORMLY",
+          flag("uniform", true),
+          amount("scale", "2"),
+          written("scalePoint", query),
+        ),
+      );
+    expect(scaled('qCreatedBy(makeId("Origin"))')).toBe("OK");
+
+    // Extrude's inputs are in predicates. For a direction any height will do; to start from, it won't.
+    const raised = (...inputs: ParameterJson[]) =>
+      set(extrude("Up_1", regionsOf("Dot_1"), "3 mm", "NEW"), ...inputs);
+    const dot = sketch("Dot_1", TOP, [circle("dot", [60, 10], 2)]);
+    expect(
+      last(
+        ...groove,
+        dot,
+        raised(flag("hasExtrudeDirection", true), written("extrudeDirection", upward)),
+      ),
+    ).toBe("OK");
+    expect(
+      last(
+        ...groove,
+        dot,
+        raised(
+          flag("startOffset", true),
+          choice("startOffsetBound", "StartOffsetType", "ENTITY"),
+          written(
+            "startOffsetEntity",
+            `qAdjacent(${right}, AdjacencyType.VERTEX, EntityType.VERTEX)`,
+          ),
+        ),
+      ),
+    ).toMatch(/input "startOffsetEntity": pick 1 finds 4 vertices/);
+
+    // A split cuts with faces, not with the plane they lie in.
+    const posts = [
+      rectangle("Post_1", TOP, [10, -10], [20, -5]),
+      extrude("Post_2", regionsOf("Post_1"), "20 mm", "NEW"),
+      rectangle("Pole_1", TOP, [10, 25], [20, 30]),
+      extrude("Pole_2", regionsOf("Pole_1"), "20 mm", "NEW"),
+    ];
+    const ends = `qParallelPlanes(qUnion([qCreatedBy(makeId("Post_2"), EntityType.FACE), qCreatedBy(makeId("Pole_2"), EntityType.FACE)]), vector(1, 0, 0), false)`;
+    const split = (...tools: string[]) =>
+      feature("Split_1", "splitPart", [
+        choice("splitType", "SplitType", "PART"),
+        written("targets", 'qCreatedBy(makeId("Block_2"), EntityType.BODY)'),
+        written("tool", ...tools),
+        flag("keepTools", true),
+        flag("keepBothSides", true),
+      ]);
+    expect(last(...posts, split(ends))).toMatch(/input "tool": pick 1 finds 2 faces/);
+    expect(last(...posts, split('qCreatedBy(makeId("Right"), EntityType.FACE)'))).toBe("OK");
+
+    // An axis takes one line, however the two are put.
+    const lines = sketch("Lines_1", TOP, [
+      line("x", [0, 30], [10, 30]),
+      line("y", [0, 40], [0, 50]),
+    ]);
+    const drawnLine = (id: string) =>
+      `sketchEntityQuery(makeId("Lines_1"), EntityType.EDGE, "${id}")`;
+    expect(last(lines, row(drawnLine("x")))).toBe("OK");
+    expect(last(lines, row(`qUnion([${drawnLine("x")}, ${drawnLine("y")}])`))).toMatch(
+      /pick 1 finds 2 edges/,
+    );
+
+    const plane = (type: string, ...picked: string[]) =>
+      feature("Mid_1", "cPlane", [
+        choice("cplaneType", "CPlaneType", type),
+        written("entities", ...picked),
+        flag("flipAlignment", false),
+        flag("flipNormal", false),
+      ]);
+    const middle = (...picked: string[]) => plane("MID_PLANE", ...picked);
+    expect(last(middle(across("true")))).toMatch(
+      /^Feature Mid_1, input "entities": pick 1 finds 2 faces/,
+    );
+    // Three corners give a plane that faces up or down by their order.
+    const wedge = [
+      sketch("Wedge_1", TOP, [
+        line("a", [60, 0], [70, 0]),
+        line("b", [70, 0], [60, 10]),
+        line("c", [60, 10], [60, 0]),
+      ]),
+      extrude("Wedge_2", regionsOf("Wedge_1"), "5 mm", "NEW"),
+    ];
+    const corners =
+      'qAdjacent(qCapEntity(makeId("Wedge_2"), CapType.END, EntityType.FACE), AdjacencyType.VERTEX, EntityType.VERTEX)';
+    expect(last(...wedge, plane("THREE_POINT", corners))).toMatch(/pick 1 finds 3 vertices/);
+    // One pick for each side says which way it faces: from it, the disc goes one way or the other.
+    const discFrom = (...picked: string[]) => {
+      const result = replay([
+        ...block,
+        middle(...picked),
+        sketch("Disc_1", made("DUMMY", "FACE", "Mid_1/planeOp"), [circle("disc", [0, 0], 2)]),
+        extrude("Disc_2", regionsOf("Disc_1"), "30 mm", "NEW"),
+      ]);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes;
+    };
+    expect(discFrom(right, left)).toHaveLength(2);
+    expect(discFrom(left, right)).toHaveLength(2);
+  });
+
+  it("knows which inputs std's dialogs give to one pick", () => {
+    const std = runtime.load(
+      "test/dialogs.fs",
+      'FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\n',
+    );
+    const inputs = (featureType: string) =>
+      Object.fromEntries(singlePicksOf(runtime.loader, std, featureType));
+    expect(inputs("extrude")).toMatchObject({
+      extrudeDirection: "DIRECTION",
+      endBoundEntityFace: "PLANE",
+      startOffsetEntity: "PLANE",
+    });
+    expect(inputs("extrude")).not.toHaveProperty("entities");
+    expect(inputs("hole")).toMatchObject({ endBoundEntity: "PLANE" });
+    expect(inputs("hole")).not.toHaveProperty("locations");
+    expect(inputs("revolve")).toMatchObject({ axis: "ONE" });
+    expect(inputs("linearPattern")).toMatchObject({
+      directionOne: "DIRECTION",
+      directionTwo: "DIRECTION",
+    });
+    expect(inputs("circularPattern")).toMatchObject({ axis: "ONE" });
+    expect(inputs("mirror")).toEqual({ mirrorPlane: "PLANE" });
+    expect(inputs("transform")).toMatchObject({ transformAxis: "ONE", scalePoint: "ONE" });
+    expect(inputs("splitPart")).toMatchObject({ tool: "ONE", directionQuery: "DIRECTION" });
+    expect(inputs("draft")).toMatchObject({
+      neutralPlane: "PLANE",
+      pullDirectionEntity: "DIRECTION",
+    });
+    expect(inputs("fillet")).not.toHaveProperty("entities");
+    expect(inputs("shell")).toEqual({});
+    expect(inputs("assignVariable")).toHaveProperty("diameterEntity");
   });
 
   it("keeps a face's maker through a turn, an intersection and a join as large as what it covers", () => {

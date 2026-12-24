@@ -596,16 +596,24 @@ it("leaves no panel's cut to another, and keeps it while one panel changes model
   app.models.set("a", "red").set("a:batch", "green").set("b", "red");
   app.open("a");
   await app.until("live");
-  const { setSection } = app.fake.viewer;
+  /** After how many models each cut was cleared. */
+  const cleared: Array<number> = [];
+  vi.mocked(app.fake.viewer.setSection).mockImplementation((section) => {
+    expect(section).toBeNull();
+    cleared.push(app.fake.shows.length);
+  });
   app.show(batch);
   await app.until("live");
-  expect(setSection).not.toHaveBeenCalled();
+  expect(cleared).toEqual([]);
   // The same model, which the viewer would go on showing as it is.
   const popout = app.openBeside("b");
-  expect(setSection).toHaveBeenLastCalledWith(null);
+  // The page may still show the canvas, where the model must not become whole.
+  expect(cleared).toEqual([]);
   await popout.until("live");
+  expect(cleared).toEqual([2]);
   popout.close();
-  expect(setSection).toHaveBeenCalledTimes(2);
+  await app.until("live");
+  expect(cleared).toEqual([2, 3]);
 });
 
 it("keeps saying a thread has no model while another panel has the viewer", async () => {

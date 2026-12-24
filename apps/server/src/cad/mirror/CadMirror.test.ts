@@ -576,6 +576,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const back = yield* world.draft;
         expect(names(back.workingFeatures)).toEqual(["first"]);
         expect(back.manifest?.source.elementId).toBe(ELEMENT);
+        // The place can still change until the first merge, so a milestone does not name it.
+        const later = { threadId, revision: back.revision, name: "Linked, not merged" };
+        expect(yield* world.mirror.saveMilestone(later, "user")).toMatchObject({
+          source: null,
+          partStudio: null,
+          canRestore: true,
+        });
       }),
     );
 
@@ -685,6 +692,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           name: "Part Studio 1",
           accountId: ACCOUNT,
           apiVersion: "v17",
+          isRolledToEnd: true,
           serializationVersion: recordedFeatures.serializationVersion,
           libraryVersion: recordedFeatures.libraryVersion,
           source: { workspaceId: WORKSPACE, microversionId: version(1) },

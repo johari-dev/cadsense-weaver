@@ -22,7 +22,6 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 import {
-  featureListModule,
   functionName,
   sketchReferences,
   type FeatureListJson,
@@ -334,9 +333,8 @@ for (const part of parts) {
     readonly featureStates: Readonly<Record<string, { readonly featureStatus: string }>>;
   };
   const representation = read(at(`${part}-featurescriptrepresentation.json`));
-  const replay = featureListModule(
+  const replay = runtime.readFeatureList(
     list,
-    (name) => runtime.loader.lookup(tools, name).some((found) => found.kind === "enum"),
     representation ? sketchReferences(representation) : undefined,
   );
   const module = runtime.load(`replay/${part}.fs`, replay.source);
