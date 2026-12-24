@@ -312,7 +312,7 @@ function checkEnums(std: StdFeatures, { featureType, parameters }: FeatureJson):
     if (kindOf(parameter) !== "ParameterEnum") return;
     const wanted = [...(types.get(parameter.parameterId) ?? [])].filter(std.isEnum);
     if (wanted.length === 0 || wanted.includes(parameter.enumName ?? "")) return;
-    const right = literal(wanted.join('" or "'));
+    const right = wanted.map(literal).join(" or ");
     throw new UnreplayableError(
       parameter.enumName
         ? `Input "${parameter.parameterId}" says its enumName is ${literal(parameter.enumName)}, but it's ${right}. Onshape refuses the feature like this.`

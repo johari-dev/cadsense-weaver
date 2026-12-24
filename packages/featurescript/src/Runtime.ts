@@ -358,7 +358,8 @@ export class FeatureScriptRuntime {
 
   /**
    * The module that replays a feature list, and its features (see `featureListModule`). What std's
-   * dialogs say about an input holds here too: which take one pick, and of what type they are (see `dialogOf`).
+   * dialogs say about an input holds here too: which take one pick, and what type each is (see
+   * `dialogOf`).
    */
   readFeatureList(list: FeatureListJson, references?: SketchReferences) {
     const scope = this.load("studio/scope.fs", SCOPE);
