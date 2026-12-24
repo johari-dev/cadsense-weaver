@@ -178,6 +178,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.map((onshapePath) => ({
                 onshapePath,
                 synced,
+                storedAt: null,
                 localRevision: saved.get(threadId)?.revision ?? null,
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),

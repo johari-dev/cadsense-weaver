@@ -262,8 +262,12 @@ export const CadLocalCopyStatus = Schema.Struct({
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
       /** False when Onshape did not say which features made this copy's faces. The copy itself is complete. */
       faceMakersKnown: Schema.Boolean,
-      /** False when Onshape's shape of this copy is not here, as after an import that failed. A sync gets it. */
-      shapeKnown: Schema.Boolean,
+      /**
+       * When Onshape's shape of this copy was stored. Another time means that it has to be asked for again,
+       * also at the same version: after an import that failed, a sync brings it back. Null when it is not
+       * here, or from before this was noted.
+       */
+      shapeStoredAt: Schema.NullOr(Schema.String),
     }),
   ),
   /** The copy is being imported, synced or started. */

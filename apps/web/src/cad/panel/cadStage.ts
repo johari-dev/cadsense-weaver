@@ -174,7 +174,7 @@ export const modelRevision = (
     case "synced":
       return copy.onshape === null
         ? "none"
-        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}${copy.shapeKnown ? "" : " is missing"}`;
+        : `${copy.onshape.source.elementId}/${copy.onshape.source.microversionId}/${copy.shapeStoredAt}`;
     case "local":
     case "milestone":
       return source.modelId;

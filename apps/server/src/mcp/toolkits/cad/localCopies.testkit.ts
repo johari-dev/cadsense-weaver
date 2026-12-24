@@ -85,6 +85,7 @@ export const importParts = Effect.fn("importParts")(function* (
             Effect.succeed({
               onshapePath: null,
               synced: "same",
+              storedAt: null,
               localRevision: null,
               milestoneId: null,
             }),

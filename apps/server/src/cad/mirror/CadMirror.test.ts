@@ -230,11 +230,10 @@ const makeModels = () => {
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
           onshapePath: null,
-          synced:
-            stored.base?.elementId === base?.elementId &&
-            stored.base?.microversionId === base?.microversionId
-              ? ("same" as const)
-              : ("other" as const),
+          ...(stored.base?.elementId === base?.elementId &&
+          stored.base?.microversionId === base?.microversionId
+            ? ({ synced: "same", storedAt: `${saves.length + drops.length}` } as const)
+            : ({ synced: "other", storedAt: null } as const)),
           localRevision: null,
           milestoneId: null,
         })),
@@ -2255,25 +2254,29 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           const world = yield* makeWorld;
           yield* world.import();
           const { source } = (yield* world.draft).manifest!;
+          const storedAt = world.mirror.status({ threadId }).pipe(
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status).copy?.shapeStoredAt),
+          );
+          const before = yield* storedAt;
+          expect(before).not.toBeNull();
           // As after an import of another tab that ended between its shape and its copy.
           world.models.stored.base = {
             ...source,
             elementId: OnshapeElementId.make("f".repeat(24)),
           };
           yield* world.update(1, update(renamed(extrude, "Mine")));
-          const isShapeKnown = world.mirror.status({ threadId }).pipe(
-            Stream.runHead,
-            Effect.map((status) => Option.getOrThrow(status).copy?.shapeKnown),
-          );
-          expect(yield* isShapeKnown).toBe(false);
           yield* world.mirror.sync({ threadId });
-          // The panel asks again only because this changes.
-          expect(yield* isShapeKnown).toBe(true);
+          // Whoever asked in between was told that there is none, and may not have seen why.
+          const after = yield* storedAt;
+          expect(after).not.toBeNull();
+          expect(after).not.toBe(before);
           expect(world.models.saves).toHaveLength(2);
           expect(source).toMatchObject(world.models.stored.base!);
           expect(names((yield* world.draft).workingFeatures)).toContain("Mine");
           yield* world.mirror.sync({ threadId });
           expect(world.models.saves).toHaveLength(2);
+          expect(yield* storedAt).toBe(after);
         }),
     );
 

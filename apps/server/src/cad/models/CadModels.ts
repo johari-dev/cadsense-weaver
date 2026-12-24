@@ -21,6 +21,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -110,6 +111,8 @@ export class CadModels extends Context.Service<
       {
         readonly onshapePath: string | null;
         readonly synced: SyncedMatch;
+        /** When the shape of `base` was stored, null when that is not noted or it is not here. */
+        readonly storedAt: string | null;
         readonly localRevision: number | null;
         readonly milestoneId: CadMilestoneId | null;
       },
@@ -136,6 +139,8 @@ const ThreadModels = Schema.Struct({
   synced: Schema.NullOr(Schema.Struct(savedModel)),
   /** What `synced` is of, also when that has nothing to draw. Absent in records from before it was kept. */
   syncedBase: Schema.optionalKey(Schema.NullOr(CadModelBase)),
+  /** When that was. */
+  syncedStoredAt: Schema.optionalKey(Schema.String),
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
@@ -362,6 +367,7 @@ const make = Effect.gen(function* () {
           return yield* new CadRequestError({ reason: "no-model" });
         const saved = modelId === null ? null : { modelId, microversionId };
         if (saved) yield* publish(output, modelPath(saved.modelId));
+        const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
         // Last, because once it is recorded the save has happened.
         const described = saved && (yield* describe({ ...saved, source }));
         yield* update(threadId, (models) =>
@@ -370,6 +376,7 @@ const make = Effect.gen(function* () {
                 ...models,
                 synced: saved,
                 syncedBase: source.base,
+                syncedStoredAt,
                 ...NOTHING_LOCAL,
               }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
@@ -400,13 +407,14 @@ const make = Effect.gen(function* () {
         elementId: base.elementId,
         microversionId: base.microversionId,
       };
+      const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
       yield* update(threadId, (models) =>
         models.synced === null &&
         !models.local &&
         !models.milestone &&
         matchOf(models, base) === "same"
           ? models
-          : { ...models, synced: null, syncedBase, ...NOTHING_LOCAL },
+          : { ...models, synced: null, syncedBase, syncedStoredAt, ...NOTHING_LOCAL },
       ).pipe(files.withPermit);
       yield* cleanUp;
     },
@@ -437,6 +445,7 @@ const make = Effect.gen(function* () {
       return {
         onshapePath: null,
         synced: "not-noted" as const,
+        storedAt: null,
         localRevision: null,
         milestoneId: null,
       };
@@ -446,6 +455,7 @@ const make = Effect.gen(function* () {
     return {
       onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
       synced,
+      storedAt: (synced === "same" && models.syncedStoredAt) || null,
       localRevision: local?.draftRevision ?? null,
       milestoneId: milestone?.milestoneId ?? null,
     };

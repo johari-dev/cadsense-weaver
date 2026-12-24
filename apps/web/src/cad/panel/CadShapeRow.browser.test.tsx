@@ -1104,11 +1104,11 @@ it("Y3 asks for Onshape's shape again once a sync has brought it back", async ()
   await using app = await openPanel({ draft: draftOf([], 2) });
   await expect.poll(app.model, SLOW).toBe("synced");
   app.synced.isThere = false;
-  await act(() => app.cad.set({ shapeKnown: false }));
+  await act(() => app.cad.set({ shapeStoredAt: null }));
   await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
   // The version is the same, so nothing else tells the panel.
   app.synced.isThere = true;
-  await act(() => app.cad.set({ shapeKnown: true }));
+  await act(() => app.cad.set({ shapeStoredAt: "2026-03-18T08:00:00.000Z" }));
   await expect.poll(app.model, SLOW).toBe("synced");
 });
 

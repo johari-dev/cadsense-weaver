@@ -645,9 +645,9 @@ it.layer(layerTest)("CadModels", (it) => {
       yield* fs.writeFileString(file, JSON.stringify(older));
       expect((yield* read("before")).modelId).toBe(modelId);
       // Nothing speaks against it, but a sync has to replace it.
-      expect((yield* (yield* CadModels.CadModels).shapesOf(thread("before"), base)).synced).toBe(
-        "not-noted",
-      );
+      const models = yield* CadModels.CadModels;
+      const noted = yield* models.shapesOf(thread("before"), base);
+      expect(noted).toMatchObject({ synced: "not-noted", storedAt: null });
       const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
       expect(yield* reasonOf(read("before", syncedOf(later)))).toBe("no-model");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
@@ -708,6 +708,7 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* models.shapesOf(threadId, base)).toEqual({
         onshapePath: null,
         synced: "same",
+        storedAt: expect.any(String),
         localRevision: null,
         milestoneId: null,
       });

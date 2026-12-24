@@ -582,12 +582,12 @@ const make = Effect.gen(function* () {
 
   const readStatus = Effect.fn("CadMirror.readStatus")(function* (threadId: ThreadId) {
     // Together, because an import stores the shape before the copy.
-    const [copy, shapeKnown] = yield* Effect.gen(function* () {
+    const [copy, shapeStoredAt] = yield* Effect.gen(function* () {
       const opened = yield* open(threadId);
       const source = opened?.manifest?.source;
-      if (source === undefined) return [opened, true] as const;
-      const { synced } = yield* models.shapesOf(threadId, source);
-      return [opened, synced !== "other"] as const;
+      if (source === undefined) return [opened, null] as const;
+      const { storedAt } = yield* models.shapesOf(threadId, source);
+      return [opened, storedAt] as const;
     }).pipe((read) => copyLock.withLock(threadId, read));
     return {
       copy: copy && {
@@ -600,7 +600,7 @@ const make = Effect.gen(function* () {
         operationCount: operationsOf(copy).length,
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
-        shapeKnown,
+        shapeStoredAt,
       },
       syncing: syncing.has(threadId),
     } satisfies CadLocalCopyStatus;
