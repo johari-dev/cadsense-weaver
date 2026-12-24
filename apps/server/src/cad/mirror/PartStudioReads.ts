@@ -57,7 +57,7 @@ const OwnTable = Schema.Tuple([
     variables: CadVariableStudio.fields.variables,
   }),
 ]);
-const decodeOwnTable = Schema.decodeUnknownOption(OwnTable);
+export const decodeOwnTable = Schema.decodeUnknownOption(OwnTable);
 const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
 /** `isComplete` is false when Onshape left features out, which must never become a base. */
 const FeatureList = Schema.Struct({
@@ -380,6 +380,6 @@ export const make = (
   const sketchText = (microversionId: OnshapeMicroversionId) =>
     bytes(`${pinned(microversionId)}/featurescriptrepresentation`, "application/json");
 
-  return { microversion, ownTable, variables, features, names, geometry, faceMakers, sketchText };
+  return { microversion, variables, features, names, geometry, faceMakers, sketchText };
 };
 export type Reads = ReturnType<typeof make>;
