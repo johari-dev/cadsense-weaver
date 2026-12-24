@@ -296,6 +296,8 @@ const revolved = (
     readonly angles?: ReadonlyArray<number> | undefined;
   },
   swell = (_angle: number, _height: number) => 0,
+  /** Whether its line ends where it began, which is an edge then, and not at the axis. */
+  isRing = false,
 ) => {
   const at = (line: (along: number) => readonly [number, number], along: number, side: number) => {
     const [before, share] = [Math.floor(side), side - Math.floor(side)];
@@ -333,7 +335,7 @@ const revolved = (
       ];
     }),
   );
-  const edges = lines.slice(1).flatMap((line) =>
+  const edges = lines.slice(isRing ? 0 : 1).flatMap((line) =>
     cuts.map((from, cut) => {
       const to = cuts[cut + 1] ?? cuts[0]! + sides;
       return Array.from({ length: to - from + 1 }, (_, side) => at(line, 0, from + side));
@@ -577,7 +579,7 @@ it("accepts a round sheet, which has only one face beside its edge", () => {
   // Where and by how much, which shows whether the tolerances fit what Onshape really gives.
   assert.match(
     shapeDifference(sheet(160, 0.1003), sheet(24))!,
-    /^Onshape's edge .* 0\.3 mm off, where 0\.2/,
+    /^Onshape's edge .* 0\.3 mm off, where 0\.1/,
   );
 });
 
@@ -775,6 +777,51 @@ it("accepts a side that bends so little that it is one chord, and an S that hard
   };
   assert.isNull(shapeDifference(wave(0.000075, 48), wave(0.000075, 1)));
   assert.isString(shapeDifference(wave(0, 1), wave(0.002, 1)));
+});
+
+it.each([
+  [{ wide: 0.6, deep: 0.07, height: 0.003 }, 0.0018, 0.0025],
+  [{ wide: 0.5, deep: 0.06, height: 0.003 }, 0.0015, 0.0021],
+  [{ wide: 0.25, deep: 0.03, height: 0.002 }, 0.0008, 0.0011],
+])(
+  "tells how far a side bends, though it is one chord either way: %o, by %d or %d m",
+  (size, rise, other) => {
+    const [low, high] = [rise, other].map((by) => ({ ...size, rise: by }));
+    assert.isNull(shapeDifference(archedFile(low!, 24), archedFile(low!, 1)));
+    assert.isString(shapeDifference(archedFile(high!, 24), archedFile(low!, 1)));
+    assert.isString(shapeDifference(archedFile(low!, 24), archedFile(high!, 1)));
+  },
+);
+
+it("accepts a narrow ring whose rims are rounded, and notices one that is wider by 0.25 mm", () => {
+  const quarterTurn = Math.PI / 2;
+  /** Around the axis: a wall outside, a bore of `bore` whose two rims are rounded with 1 mm. */
+  const ring = (bore: number) => {
+    const [wide, high, round] = [bore + 0.004, 0.01, 0.001];
+    return [
+      (along: number) => [bore, round + (high - 2 * round) * (1 - along)] as const,
+      (along: number) =>
+        [
+          bore + round * (1 - Math.cos(along * quarterTurn)),
+          round * (1 - Math.sin(along * quarterTurn)),
+        ] as const,
+      (along: number) => [bore + round + (wide - bore - round) * along, 0] as const,
+      (along: number) => [wide, high * along] as const,
+      (along: number) => [wide - (wide - bore - round) * along, high] as const,
+      (along: number) =>
+        [
+          bore + round * (1 - Math.sin(along * quarterTurn)),
+          high - round * (1 - Math.cos(along * quarterTurn)),
+        ] as const,
+    ];
+  };
+  const drawn = (bore: number, sides: number) =>
+    revolved(ring(bore), { sides, steps: 6 }, undefined, true);
+  assert.isNull(shapeDifference(drawn(0.046, 96), drawn(0.046, 24)));
+  assert.isString(shapeDifference(drawn(0.046125, 96), drawn(0.046, 24)));
+  const disk = (radius: number, sides: number) =>
+    solidOf({ height: 0.01, outer: oval(radius, radius) }, sides);
+  assert.isString(shapeDifference(disk(0.02, 96), disk(0.019875, 24)));
 });
 
 it("notices a thin disk that is twice as thick, whatever its round edges cut off", () => {

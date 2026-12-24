@@ -17,9 +17,13 @@ const MAX_ARC_SHARE = 0.04;
 const ARC_PARTS = 8;
 /** and by this share of its height a curve that is no circle, such as an oval, can differ from one. */
 const ARC_TOLERANCE_SHARE = 0.25;
+/** The normals at both ends of a chord tell the height of an arc much better, by this share of it. */
+const HEIGHT_TOLERANCE_SHARE = 0.05;
+/** The normals of a flat face are as good as the same. */
+const FLAT_METERS = 1e-7;
 /**
- * Our own meshes are fine, and stay this close to the true shape: twice what the mesher is told. Their
- * normals are averages over the triangles of a face, so nothing is concluded from those.
+ * Our own meshes are fine. Their edges stay within half of `LENGTH_METERS`, but the triangles on a narrow
+ * round face stray by this much more. Their normals are averages, so nothing is concluded from those.
  */
 const OUR_HEIGHT_METERS = 1e-4;
 /** So many pieces are looked at one by one. */
@@ -94,6 +98,8 @@ interface Border extends Chord {
     /** Which way the face lies: the cross product of the chord and the normal, times this, points out of it. */
     readonly out: number;
   }>;
+  /** How far the arc over it goes from it, by the chords next to it in the same edge. Null without any. */
+  readonly over: Vector | null;
 }
 /** The same for both lists of points, though each was rounded on its own. */
 const keyOf = (from: Vector, to: Vector) =>
@@ -110,8 +116,11 @@ const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vect
  */
 const heightsBy = (along: Vector, [atFrom, atTo]: readonly [Vector, Vector]) =>
   [-dot(atFrom, along) / 4, dot(atTo, along) / 4] as const;
-/** How far the arc over a chord goes from it, by the normals of the two faces beside it, if those tell. */
-const arcOver = ({ from, to, beside }: Border): Vector | null => {
+/**
+ * How far the arc over a chord goes from it, by the normals of the two faces beside it. Faces that pass
+ * into each other say the same, and nothing about the direction between them. Then its neighbors tell.
+ */
+const arcOver = ({ from, to, beside, over: byNeighbors }: Border): Vector | null => {
   const [one, other] = beside;
   if (one === undefined || other === undefined || beside.length > 2) return null;
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
@@ -123,14 +132,21 @@ const arcOver = ({ from, to, beside }: Border): Vector | null => {
   }) as [number, number];
   const both = dot(a, b);
   const apart = dot(a, a) * dot(b, b) - both * both;
-  // Faces that pass into each other say the same, and nothing about the direction between them.
-  if (apart < 0.05) return null;
+  if (apart < 0.05) return byNeighbors;
   const [byA, byB] = [
     (highA * dot(b, b) - highB * both) / apart,
     (highB * dot(a, a) - highA * both) / apart,
   ];
   const over: Vector = [byA * a[0] + byB * b[0], byA * a[1] + byB * b[1], byA * a[2] + byB * b[2]];
   return Math.hypot(...over) <= MAX_ARC_SHARE * Math.hypot(...along) ? over : null;
+};
+/** How much a line bends at `at`, by one over the radius, towards the middle of that circle. */
+const bendAt = (before: Vector, at: Vector, after: Vector): Vector => {
+  const [one, other] = [distance(before, at), distance(at, after)];
+  return ([0, 1, 2] as const).map(
+    (axis) =>
+      (2 * ((after[axis] - at[axis]) / other - (at[axis] - before[axis]) / one)) / (one + other),
+  ) as unknown as Vector;
 };
 /** By how much a line changes its direction at `at`, in radians. */
 const turnAt = (before: Vector, at: Vector, after: Vector) => {
@@ -213,7 +229,17 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
         const from = line[at]!;
         const turn = Math.max(turns[at]!, turns[at + 1]!);
         const share = line.length === 2 ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
-        chords.push({ from, to, maxHeight: share * distance(from, to), normals: [], beside: [] });
+        const length = distance(from, to);
+        const bends = [
+          ...(at > 0 ? [bendAt(line[at - 1]!, from, to)] : []),
+          ...(at + 2 < line.length ? [bendAt(from, to, line[at + 2]!)] : []),
+        ];
+        const bend = middleOf(bends);
+        const over =
+          bends.length === 0
+            ? null
+            : (bend.map((value) => (-value * length ** 2) / 8) as unknown as Vector);
+        chords.push({ from, to, maxHeight: share * length, normals: [], beside: [], over });
       }
     }
     return chords;
@@ -385,7 +411,7 @@ const isSameFace = (ours: Face, theirs: Face) => {
   if (theirs.area <= tiny) return ours.area <= sliver;
   if (ours.area === 0) return theirs.area <= sliver;
   // On a round face, triangles can make up for what its edges cut off, so it can be either of the two.
-  const drawn = [theirs, theirs.whole];
+  const drawn = theirs.height <= FLAT_METERS ? [theirs.whole] : [theirs, theirs.whole];
   const [least, most] = [Math.min(...drawn.map(areaOf)), Math.max(...drawn.map(areaOf))];
   return (
     ours.area >= least * (1 - AREA_SHARE) - AREA_SQUARE_METERS &&
@@ -556,18 +582,23 @@ const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * heig
 
 /**
  * Whether an edge that goes this far over the middle of its chord can lie in Onshape's faces beside it. It
- * has to leave each end at a right angle to their normals. The better one of the two ends counts, and one
- * that is off to the other side is an S, which stays closer to the chord than its ends make it seem.
+ * has to leave each end at a right angle to their normals. The two ends together tell the height, unless
+ * they say something else each: where a face comes to a point, one of them says nothing.
  */
 const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-  const allowed = LENGTH_METERS + ARC_TOLERANCE_SHARE * Math.hypot(...over);
+  const height = Math.hypot(...over);
+  const allowed = LENGTH_METERS + HEIGHT_TOLERANCE_SHARE * height;
   return normals.every((pair) => {
     const [first, second] = heightsBy(along, pair).map(
-      (height, end) => height - dot(pair[end]!, over),
+      (one, end) => one - dot(pair[end]!, over),
     ) as [number, number];
-    const off = Math.min(Math.abs(first), Math.abs(second));
-    return (first * second < 0 ? off / 2 : off) <= allowed;
+    const isAlike =
+      Math.abs(first - second) / 2 <= 2 * LENGTH_METERS + ARC_TOLERANCE_SHARE * height;
+    const off = isAlike
+      ? Math.abs(first + second) / 2
+      : Math.min(Math.abs(first), Math.abs(second));
+    return off <= allowed;
   });
 };
 
@@ -621,9 +652,7 @@ const describe = (what: string, off: NonNullable<ReturnType<Tree["farthest"]>>) 
  */
 const surfaceDifference = (ours: Part, theirs: Part): string | null => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
-  const ourEdges = treeOf(
-    one.chords.flatMap(({ from, to }) => lineOf(from, to, OUR_HEIGHT_METERS)),
-  );
+  const ourEdges = treeOf(one.chords.flatMap(({ from, to }) => lineOf(from, to, 0)));
   const edges: Array<number> = [];
   /** Between an arc and its chord, where one mesh has surface and the other may have none. */
   const gaps: Array<number> = [];
