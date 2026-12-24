@@ -61,7 +61,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
-import type { DraftBody } from "../assembly/draftBodies.ts";
+import { type DraftBody, NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
@@ -232,6 +232,8 @@ const SavedBatch = Schema.Struct({
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
   /** The revision that the draft's history had begun with when the user clicked Apply. */
   historySince: Schema.optionalKey(Schema.Int),
+  /** What earlier batches had to note for placed parts. Kept, because they may not have been able to. */
+  earlierNewIds: Schema.optionalKey(Schema.Array(NewId)),
   /** The manifest's, when the user clicked Apply. */
   unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
@@ -809,6 +811,20 @@ const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
 const mayBeMerged = ({ createdFeatureIds, mergeSentAt, places }: SavedBatch) =>
   mergeSentAt !== null || createdFeatureIds.length > 0 || insertedIn(places).length > 0;
 
+/** What this batch and those before it made of the draft's own features. */
+const newIdsOf = ({
+  createdFeatureIds,
+  madeFor = {},
+  historySince: since,
+  earlierNewIds = [],
+}: SavedBatch): ReadonlyArray<NewId> => [
+  ...earlierNewIds,
+  ...createdFeatureIds.flatMap((to) => {
+    const from = madeFor[to];
+    return from === undefined || since === undefined ? [] : [{ since, from, to }];
+  }),
+];
+
 /** The ids of the copies that this batch put on any branch. */
 const insertedIn = (places: SavedBatch["places"]) => Object.keys(places?.inserted ?? {});
 
@@ -920,14 +936,8 @@ const make = Effect.gen(function* () {
    * Parts that were placed on an assembly are of features by the draft's own ids, also those that this does not
    * send. Whenever it comes, it is in time, so it is only tried again, and never in the way of a send.
    */
-  const noteNewIds = (
-    threadId: ThreadId,
-    { createdFeatureIds, madeFor = {}, historySince: since }: SavedBatch,
-  ) => {
-    const newIds = createdFeatureIds.flatMap((to) => {
-      const from = madeFor[to];
-      return from === undefined || since === undefined ? [] : [{ since, from, to }];
-    });
+  const noteNewIds = (threadId: ThreadId, saved: SavedBatch) => {
+    const newIds = newIdsOf(saved);
     return newIds.length === 0
       ? Effect.void
       : placedSends
@@ -2608,7 +2618,7 @@ const make = Effect.gen(function* () {
       const { variableChanges, variableStudios } = now;
       if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken = placing && (yield* placedSends.take({ threadId, ...placing }));
-      const historySince = (yield* mirror.readHistory({ threadId })).at(-1)?.revision;
+
       const count = taken?.parts.length ?? 0;
       if (operations.length === 0 && variableChanges.length === 0 && count === 0)
         return yield* requestError("nothing-to-apply");
@@ -2637,7 +2647,7 @@ const make = Effect.gen(function* () {
         baseFeatures: now.baseFeatures,
         workingFeatures: now.workingFeatures,
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
-        ...(historySince !== undefined && { historySince }),
+        historySince: now.historySince,
         start: null,
         ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
         ...(taken &&
@@ -2662,6 +2672,7 @@ const make = Effect.gen(function* () {
         ...earlier,
         ...(previous && {
           earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
+          earlierNewIds: newIdsOf(previous),
           unsureInserts: previous.unsureInserts ?? [],
           ...(previous.askedAbout && { askedAbout: previous.askedAbout }),
         }),

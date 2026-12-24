@@ -218,7 +218,7 @@ const makeWorld = Effect.gen(function* () {
     place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
       const { on, revision } = yield* placed.read({ threadId });
       const at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 1];
-      const since = (yield* mirror.readHistory({ threadId })).at(-1)!.revision;
+      const { historySince: since } = yield* mirror.readDraft({ threadId });
       const now = part._tag === "draft" ? { ...part, since } : part;
       const edits = [{ _tag: "place", name, part: now, place: at }] as const;
       const { parts } = yield* placed.edit({ threadId, on, revision, edits }, "agent");
@@ -421,6 +421,25 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
     expect(undone.parts.map((part) => part.placedId)).toEqual([placedId]);
   }),
 );
+
+it("S3 numbers the bodies of one feature by where they are, whoever lists them", () => {
+  const feature = OnshapeFeatureId.make("spacers");
+  const spots = { left: [0, 0, 0], right: [0.1, 0, 0], above: [0.1, 0, 0.2] } as const;
+  const numbersIn = (order: ReadonlyArray<keyof typeof spots>, error = 0) => {
+    const parts = order.map((partId, mesh) => {
+      const transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...spots[partId], 1];
+      return { partId, name: partId, mesh, transform, faceFeatureIds: [[feature]] } as never;
+    });
+    // Round sides come out a little smaller where they are drawn in fewer steps.
+    const bounds = { min: [error, 0, 0], max: [0.01 - error, 0.01, 0.01] };
+    const meshes = order.map(() => ({ bounds }) as never);
+    const bodies = draftBodies({ parts, meshes }, [feature], 1);
+    return Object.fromEntries(bodies.map(({ name, part }) => [name, part?.nth]));
+  };
+  const here = numbersIn(["above", "left", "right"]);
+  expect(here).toEqual({ left: 0, right: 1, above: 2 });
+  expect(numbersIn(["right", "above", "left"], 0.0004)).toEqual(here);
+});
 
 it("B8 an id means the feature that had it when the part was placed, or none", () => {
   const [brace_, first, second] = ["brace", "F1", "F2"].map((name) =>
