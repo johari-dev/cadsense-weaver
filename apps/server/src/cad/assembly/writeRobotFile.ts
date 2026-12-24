@@ -51,9 +51,9 @@ const combined = (outer: ReadonlyArray<number>, inner: ReadonlyArray<number>) =>
   });
 
 /**
- * One model file of all shown pieces: every mesh once, and a copy for each piece, named by its path. The
- * same robot gives the same bytes. `shapeOf` is null while a source's own file is not there. `missing` are
- * pieces whose file has no such part. Without anything to draw there is no file.
+ * One model file of all shown pieces, or null without any: every mesh once, and a copy for each piece,
+ * named by its path. Faces and edges have the same ids in all copies, so only whole parts can be picked.
+ * `shapeOf` is null while a source's file is not there. `missing` are pieces their file has no part for.
  */
 export function writeRobotFile(
   { pieces }: Pick<CadAssembly, "pieces">,
@@ -166,9 +166,9 @@ function boundsOf(
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   const points = meshes.map(({ from, mesh }) => {
-    const bytes = from.bytesOf("positions", mesh);
-    // Copied, because the file need not start where a number may.
-    return new Float32Array(bytes.slice().buffer);
+    // Copied, because the file need not start where a number may. `slice` of a Buffer copies nothing.
+    const bytes = new Uint8Array(from.bytesOf("positions", mesh));
+    return new Float32Array(bytes.buffer);
   });
   for (const { mesh, transform: t } of parts) {
     const all = points[mesh]!;
