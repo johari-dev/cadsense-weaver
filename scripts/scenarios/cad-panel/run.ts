@@ -1759,6 +1759,8 @@ chapter("New parts on the robot", async () => {
     await dialog().getByText("2 new parts go on Practice robot.").waitFor();
     await confirm("Merge all");
     await card("Merged").waitFor();
+    await button("Done").click();
+    await parts().waitFor();
     await until("the new list", async () => (await row(/^Tower brace/).count()) === 0);
     await seesLiveModel(page);
     return [
@@ -1772,7 +1774,6 @@ chapter("New parts on the robot", async () => {
   await step(
     "The agent places a motor, and a teammate moves the battery meanwhile",
     async (page) => {
-      await button("Done").click();
       await sendMessage("Place Drive motor on the robot at 0, 60, 500");
       await page.getByText("I placed them.").nth(1).waitFor({ timeout: 60_000 });
       await sees("1 new part, not in Onshape.");
