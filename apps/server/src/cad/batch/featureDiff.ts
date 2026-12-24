@@ -142,10 +142,13 @@ const isEmptyReference = (value: JsonObject) =>
   !hasQuery(value) &&
   (value.queryStatement === undefined || value.queryStatement === null);
 
-/** The same, written without the field for its ids, as someone who edits the file by hand may do. */
-const lacksIdField = (value: JsonObject) =>
+/**
+ * A pick that says nothing at all: no query, no sketch, and not even an empty list of ids. Onshape never
+ * writes one, so an edit of the file has left them out.
+ */
+const isWithoutIds = (value: JsonObject) =>
   value.deterministicIds === undefined &&
-  typeof value.queryString === "string" &&
+  value.featureId === undefined &&
   isEmptyReference({ ...value, deterministicIds: [] });
 
 /** A reference that is nothing but its ids, and still has them. */
@@ -215,30 +218,25 @@ const withReferences = (
   let result: FilledIn = "all";
   const inMain = nodesOf(main);
   const inBase = nodesOf(base);
-  const visit = (value: Json, path: ReadonlyArray<string>): Json => {
-    if (Array.isArray(value)) {
-      return value.map((item: Json, index) => visit(item, [...path, keyOf(item, index)]));
-    }
+  const visit = (value: Json, key: string): Json => {
+    if (Array.isArray(value)) return value.map((item: Json) => visit(item, key));
     if (!isJsonObject(value)) return value;
-    const isWithoutField = lacksIdField(value);
-    if (!isEmptyReference(value) && !isWithoutField) {
+    if (!isEmptyReference(value) && !(key === "queries" && isWithoutIds(value))) {
       return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [key, visit(item, [...path, key])]),
+        Object.entries(value).map(([name, item]) => [name, visit(item, name)]),
       );
     }
     const nodeId = typeof value.nodeId === "string" ? value.nodeId : "";
-    const synced = inBase.get(nodeId) ?? (isWithoutField ? { path } : undefined);
+    const synced = inBase.get(nodeId);
     const current = inMain.get(nodeId)?.node ?? (synced && nodeAt(main, synced.path));
     if (current?.deterministicIds !== undefined && hasIds(current)) {
       return { ...value, deterministicIds: current.deterministicIds };
     }
-    // Onshape has such objects of its own, which never had ids.
-    if (isWithoutField && !hasIds(nodeAt(base, path))) return value;
     if (isMainUnread) result = "unreadable";
     else if (current === undefined) result = "missing";
     return { ...value, deterministicIds: [] };
   };
-  return { feature: visit(feature, []) as OnshapeFeature, result: result as FilledIn };
+  return { feature: visit(feature, "") as OnshapeFeature, result: result as FilledIn };
 };
 
 /**
@@ -642,26 +640,6 @@ export const holdsPlan = (input: {
   });
 };
 
-/**
- * Whether main shows every update as something else than the branch started from. A list that came without
- * ids does not show one that only points a sketch elsewhere, so there nobody knows.
- */
-export const showsUpdates = (
-  steps: ReadonlyArray<BatchStep>,
-  main: ReadonlyArray<OnshapeFeature>,
-) => {
-  const mainById = byId(main);
-  return steps.every((step) => {
-    if (step._tag !== "update") return true;
-    const { from, to } = step;
-    const now = mainById.get(to.featureId);
-    return (
-      now !== undefined &&
-      editedFields(from, to).every((field) => !sameFeatureJson(read(from, field), read(now, field)))
-    );
-  });
-};
-
 interface Pick {
   readonly node: JsonObject;
   readonly path: ReadonlyArray<string>;
@@ -689,6 +667,38 @@ const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
     ];
   };
   return visit(feature, [], null);
+};
+
+/**
+ * Whether main shows the sketch references that the draft changed, where it holds the plan otherwise. They
+ * are nothing but ids, and a list can come without those, so main may as well never have got them.
+ */
+export const showsReferences = (input: Parameters<typeof holdsPlan>[0]) => {
+  const [base, checked, main] = [byId(input.base), byId(input.checked), byId(input.main)];
+  return input.operations.every((operation) => {
+    if (operation._tag !== "update-feature") return true;
+    const { feature } = operation;
+    const [before, onBranch] = [base.get(feature.featureId), checked.get(feature.featureId)];
+    const inMain = main.get(feature.featureId);
+    if (before === undefined || onBranch === undefined || inMain === undefined) return false;
+    const edited = editedFields(before, feature).map((field) =>
+      field.in === "parameters" ? `parameters,${field.name}` : field.name,
+    );
+    return picksOf(onBranch).every(({ node, path }) => {
+      const at = path.join();
+      if (hasQuery(node) || !edited.some((field) => `${at},`.startsWith(`${field},`))) return true;
+      const [old, drafted] = [nodeAt(before, path), nodeAt(feature, path)];
+      if (old !== undefined && drafted !== undefined && !isEdited(old, drafted)) return true;
+      // The branch may have been read without ids as well. Then the draft says what it was sent.
+      const wanted = hasIds(node) ? node : drafted;
+      const found = nodeAt(inMain, path);
+      return (
+        hasIds(wanted) &&
+        hasIds(found) &&
+        sameFeatureJson(wanted?.deterministicIds, found?.deterministicIds)
+      );
+    });
+  });
 };
 
 /** The input a pick belongs to, wherever it stands in its lists. */
@@ -742,18 +752,6 @@ export const lostPicks = (feature: OnshapeFeature, edit: FeatureEdit | null) => 
     lostBefore.splice(at, 1);
     return false;
   });
-};
-
-/** Whether the draft itself chose what it sent here, instead of leaving a pick of that input as it was. */
-export const isOwnPick = ({ from, base, to }: FeatureEdit, pick: Pick) => {
-  const sent = valueAt(to, pick.path);
-  const input = inputOf(pick);
-  return (
-    isJsonObject(sent) &&
-    ![...picksOf(base), ...picksOf(from)].some(
-      (one) => inputOf(one) === input && !isEdited(one.node, sent),
-    )
-  );
 };
 
 /**

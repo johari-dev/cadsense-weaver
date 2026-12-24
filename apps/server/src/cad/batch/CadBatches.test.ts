@@ -1913,75 +1913,152 @@ const drawnWith = (id: string) => (features: ReadonlyArray<OnshapeFeature>) =>
 const renameDrawn = (features: ReadonlyArray<OnshapeFeature>) =>
   features.map((one) => (one.featureId === "Drawn" ? { ...one, name: "Renamed" } : one));
 
-scenario(
-  "L10 R15 a lost merge is not found in a list without ids that only shows the other edit",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape } = world;
-      const radius = setValue("Fillet", "radius", "4 mm");
-      world.change(all(radius, drawnWith("JB")));
-      yield* world.apply;
-      yield* world.settled;
-      onshape.interfere({ on: isMerge, lose: "request" });
-      yield* world.merge;
-      yield* world.settled;
-      onshape.edit(onshape.mainId, "makes the same edit of the radius", radius);
-      onshape.answerNextListUnread();
-      const { state, mayBeInMain } = yield* world.merge;
-      assert.deepEqual([state._tag, mayBeInMain], ["ready-to-merge", true]);
-      assert.include(JSON.stringify(world.draft().workingFeatures), "JB");
-      yield* world.merge;
-      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-      yield* world.merge;
-      assert.strictEqual((yield* world.landed).state._tag, "merged");
-      assert.include(JSON.stringify(onshape.readMain()), "JB");
-    }),
-  [...plate, drawnSketch],
-);
+const radius = setValue("Fillet", "radius", "4 mm");
+/** The merge of a new radius and a sketch reference to JB gets lost. */
+const loseMergeOfSketch = Effect.fn("loseMergeOfSketch")(function* (
+  world: World,
+  lose: "request" | "answer",
+) {
+  world.change(all(radius, drawnWith("JB")));
+  yield* world.apply;
+  yield* world.settled;
+  world.onshape.interfere({ on: isMerge, lose });
+  yield* world.merge;
+  yield* world.settled;
+});
+const unclear = { _tag: "interrupted", during: "merging" } as const;
+
+for (const hadItBefore of [false, true]) {
+  scenario(
+    `L10 R15 a lost merge is not guessed from a list without ids that shows the other edit${hadItBefore ? ", and main once had the reference" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        if (hadItBefore) onshape.edit(onshape.mainId, "picks JB as well", drawnWith("JB"));
+        yield* loseMergeOfSketch(world, "request");
+        onshape.edit(
+          onshape.mainId,
+          "makes only the edit of the radius",
+          all(radius, drawnWith("JDC")),
+        );
+        onshape.answerNextListUnread();
+        const { state, mayBeInMain } = yield* world.merge;
+        assert.deepEqual([state, mayBeInMain], [unclear, true]);
+        assert.include(JSON.stringify(world.draft().workingFeatures), "JB");
+        assert.strictEqual((yield* world.merge).state._tag, "ready-to-merge");
+        assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+      }),
+    [...plate, drawnSketch],
+  );
+}
 
 scenario(
-  "R15 a pick the draft chose finds nothing, and no list of this batch has ids",
+  "L10 R15 a merge landed, and only the third list of main has the ids to show it",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.forgetIds();
-      world.change(pickInstead("query=qNothing();"));
-      onshape.removeGeometry("qNothing", { inMain: true });
-      onshape.answerNextListUnread();
-      onshape.answerNextListUnread();
-      yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, {
-        _tag: "failed",
-        failure: { _tag: "stopped", reason: "picks-unreadable" },
-      });
-    }),
-  [...plate, twoPicks("Two", "Two edges")],
-);
-
-scenario(
-  "L7 a constraint is written without the field for its ids",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape } = world;
-      const withoutField = JSON.stringify(constrained(["JA", "JC"])).replace(
-        ',"deterministicIds":["JA"]',
-        "",
-      );
-      assert.notInclude(withoutField, '["JA"]');
-      world.change((features) =>
-        features.map((one) =>
-          one.featureId === "Drawn" ? decodeFeature(JSON.parse(withoutField)) : one,
-        ),
-      );
-      yield* world.apply;
-      yield* world.settled;
+      yield* loseMergeOfSketch(world, "answer");
+      const writes = onshape.calls.filter(isUpdate).length;
+      for (let look = 0; look < 2; look += 1) {
+        onshape.answerNextListUnread();
+        assert.deepEqual((yield* world.merge).state, unclear);
+      }
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
-      const main = JSON.stringify(onshape.readMain());
-      for (const id of ["JA", "JC"]) assert.include(main, `"${id}"`);
+      assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
+      assert.strictEqual(onshape.calls.filter(isUpdate).length, writes);
     }),
-  [...plate, constrained(["JA", "JB"])],
+  [...plate, drawnSketch],
 );
+
+const boss = 'query=qCreatedBy(makeId("Boss"), EntityType.EDGE);';
+const nth = "query=qNthElement(qEverything(EntityType.EDGE), 7);";
+for (const [title, queries, isHonest] of [
+  ["chose a pick that finds nothing", ["query=qNothing();"], false],
+  ["copied a pick that found nothing before", [nth, nth], false],
+  ["only swapped two picks that found nothing before", [nth, boss], true],
+] as const) {
+  scenario(
+    `R15 no list of this batch has ids, and the draft ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.forgetIds();
+        world.change(
+          all(radius, (features) =>
+            features.map((one) =>
+              one.featureId === "Two"
+                ? withParameter(one, "entities", {
+                    queries: queries.map((queryString) => ({ queryString })),
+                  })
+                : one,
+            ),
+          ),
+        );
+        for (const gone of ["qNothing", "qCreatedBy", "qNthElement"])
+          onshape.removeGeometry(gone, { inMain: true });
+        onshape.answerNextListUnread();
+        onshape.answerNextListUnread();
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (isHonest) return assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+        assert.deepEqual(state, {
+          _tag: "failed",
+          failure: { _tag: "stopped", reason: "picks-unreadable" },
+        });
+      }),
+    [...plate, twoPicks("Two", "Two edges")],
+  );
+}
+
+/** Edits the working file as text, below what Weaver knows about picks. */
+const editText =
+  (from: RegExp, to: string): Change =>
+  (features) => {
+    const text = JSON.stringify(features);
+    assert.match(text, from);
+    return JSON.parse(text.replace(from, to)).map((one: unknown) => decodeFeature(one));
+  };
+for (const [title, change, isKept] of [
+  ["one that main has", editText(/,"deterministicIds":\["JA"\]/, ""), true],
+  [
+    "one that main has, without its empty query",
+    editText(/"queryString":"","deterministicIds":\["JA"\]/, '"btType":"BTMIndividualQuery-138"'),
+    true,
+  ],
+  [
+    "a new one",
+    editText(
+      /\{"nodeId":"[^"]*","queryString":"","deterministicIds":\["JA"\]\}/,
+      '{"queryString":""}',
+    ),
+    false,
+  ],
+] as const) {
+  scenario(
+    `L7 the file has a sketch reference without the field for its ids: ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(all(editText(/"JB"/, '"JC"'), change));
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        if (!isKept) {
+          return assert.deepEqual(state, {
+            _tag: "failed",
+            failure: { _tag: "stopped", reason: "pick-missing" },
+          });
+        }
+        assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+        yield* world.merge;
+        yield* world.landed;
+        const main = JSON.stringify(onshape.readMain());
+        for (const id of ["JA", "JC"]) assert.include(main, `"${id}"`);
+      }),
+    [...plate, constrained(["JA", "JB"])],
+  );
+}
 
 scenario(
   "L7 a sketch keeps its references when main's list came back without ids, on the second try",
