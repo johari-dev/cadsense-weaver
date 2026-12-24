@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -318,7 +319,7 @@ live("S9 a draft without a body has none, whatever Onshape had at the last sync"
     const built = { draftRevision: 3, features: [], stop: null, leftOut: [], modelId: null };
     const at = { featureId: BASE, message: "Not here." };
     // This computer cannot build it, so Onshape's last shape is the best there is.
-    world.gate.rebuilt = Effect.succeed({ ...built, stop: { reason: "unsupported", ...at } });
+    world.gate.rebuilt = Effect.succeed({ ...built, stop: { reason: "not-supported", ...at } });
     yield* drawing.draw({ threadId });
     expect(has(placedId)(yield* world.robotWhen(() => true))).toBe(true);
     // It can, and with everything suppressed there is no body.
@@ -346,6 +347,18 @@ live("S10 an older drawing never ends after a newer one", (world) =>
     yield* Fiber.join(newer);
     expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
   }),
+);
+
+it.effect("S11 a model file that is cut off is an error, wherever it ends", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const file = `${yield* fs.makeTempDirectoryScoped()}/cut.cadm`;
+    const whole = Buffer.from("CADM\u0040\0\0\0{");
+    for (const length of [0, 4, whole.length]) {
+      yield* fs.writeFile(file, whole.subarray(0, length));
+      expect(yield* Effect.isFailure(readModelHeader(file))).toBe(true);
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it("S3 names a body by the earliest feature that made a face of it", () => {
