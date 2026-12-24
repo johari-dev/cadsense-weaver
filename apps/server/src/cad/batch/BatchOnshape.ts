@@ -239,8 +239,10 @@ export const make = (input: {
         .pipe(
           Effect.flatMap(({ status, body }) => {
             const history = status === 200 ? decodeHistory(body) : Option.none();
-            if (Option.isNone(history))
-              return Effect.fail(new OnshapeRejected({ status, message: null }));
+            if (Option.isNone(history)) {
+              const message = "Weaver cannot read the history of the temporary branch.";
+              return Effect.fail(new OnshapeRejected({ status, message }));
+            }
             const [{ microversionId, nextMicroversionId: before }] = history.value;
             return Effect.succeed({ microversionId, before });
           }),

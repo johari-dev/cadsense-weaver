@@ -7152,7 +7152,7 @@ for (const body of [[], { items: [] }])
         const { state } = yield* world.settled;
         assert.notStrictEqual(state._tag, "ready-to-merge");
         assert.isFalse(onshape.calls.some(isMerge));
-        // Another try is a new branch.
+        yield* world.discard;
         yield* world.apply;
         assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
       }),
@@ -7168,15 +7168,12 @@ for (const [title, change] of [
       Effect.gen(function* () {
         const { onshape } = world;
         world.changeVariable();
-        // It comes in with Weaver's own write, so no version tells.
+        // Onshape itself made something else of Weaver's write, so no version tells.
+        const [width, ...rest] = sizes;
+        const variables = [{ ...width!, expression: "50 mm", ...change }, ...rest];
         onshape.interfere({
-          on: isTableWrite,
-          after: Effect.sync(() =>
-            onshape.editTable(onshape.branches()[0]!.id, SIZES, ([width, ...rest]) => [
-              { ...width!, ...change },
-              ...rest,
-            ]),
-          ),
+          on: (call) => isTableRead(call) && onshape.calls.some(isTableWrite),
+          answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
         });
         yield* world.apply;
         const { state } = yield* world.settled;
