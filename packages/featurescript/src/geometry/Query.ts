@@ -1,5 +1,12 @@
 import { evaluatePick } from "./PickQuery.ts";
-import { coneOf, edgeConvexity, edgeJoint, isReversed, properties } from "../builtins/edges.ts";
+import {
+  coneOf,
+  edgeConvexity,
+  edgeJoint,
+  exactlyMeasured,
+  isReversed,
+  properties,
+} from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
 import {
   equals,
@@ -459,22 +466,9 @@ function seamCuts(oc: Oc, body: Entity): ShapeSet<true> {
   return cuts;
 }
 
-/** True when one of `edges` is a piece of an edge that {@link seamCuts} says is one in Onshape. */
-function cutBySeam(env: QueryEnv, edges: readonly Entity[]): boolean {
-  return [...new Set(edges.map((edge) => edge.body))].some((id) => {
-    const body = env.state.entities.get(id);
-    if (!body) return false;
-    const cuts = seamCuts(env.oc, body);
-    return edges.some(
-      (edge) =>
-        edge.body === id && subShapes(env.oc, edge.shape, "VERTEX").some((end) => cuts.has(end)),
-    );
-  });
-}
-
 /**
- * Those of an extrude's `profiles` that `body` was made from: they share an edge with what it came
- * from. Regions that touch make one body, which no longer comes from the edges between them.
+ * Those of an extrude's `profiles` that `body` was made from. Regions that share an edge make one
+ * body (`profilesOf`), which comes from their outer edges only, so they belong to it together.
  */
 function profileOf(
   env: QueryEnv,
@@ -494,10 +488,9 @@ function profileOf(
       .filter((e) => e.type === "EDGE" && e.body === profile.body && edges.has(e.shape))
       .map((e) => e.id);
   };
-  const own = profiles.filter((profile) => {
-    const edges = edgesOf(profile);
-    return edges.some((edge) => from.has(edge));
-  });
+  const own = grouped(env.oc, profiles, "EDGE")
+    .filter((group) => group.some((profile) => edgesOf(profile).some((edge) => from.has(edge))))
+    .flat();
   return own.length ? own : null;
 }
 
@@ -931,29 +924,38 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         .map((entity) => ({ entity, size: measure(env.oc, entity.shape, top, env.unsupported) }));
       const sizes = sized.map((candidate) => candidate.size);
       const best = type === "LARGEST" ? Math.max(...sizes) : Math.min(...sizes);
-      const largest = Math.max(...sizes.map(Math.abs));
-      const slack = 1e-9 * largest;
-      // Curved shapes are measured to about a millionth, so nearly equal ones may well be equal.
-      if (
-        env.pick !== undefined &&
-        sizes.some(
-          (size) => Math.abs(size - best) > slack && Math.abs(size - best) < 1e-5 * largest,
+      const slack = 1e-9 * Math.abs(best);
+      if (env.pick !== undefined && top > 0) {
+        const exact = (entity: Entity) => exactlyMeasured(env.oc, entity.shape, top);
+        const near = sized.filter(({ size }) => Math.abs(size - best) < 1e-3 * Math.abs(best));
+        if (
+          near.some(({ size }) => Math.abs(size - best) > slack) &&
+          !near.every(({ entity }) => exact(entity))
         )
-      )
-        return env.unsupported(
-          "Two of these are too close in size to tell which is the largest or smallest. Pick them by the feature that made them, by direction or by shape.",
+          return env.unsupported(
+            "Two of these are too close in size to tell which is the largest or smallest. Pick them by the feature that made them, by direction or by shape.",
+          );
+        // A piece only counts for less than its edge: it matters when it's the smallest, or when
+        // all pieces together could be the largest.
+        const cuts = new Map(
+          [...new Set(top === 1 ? sized.map(({ entity }) => entity.body) : [])].flatMap((id) => {
+            const body = env.state.entities.get(id);
+            return body ? [[id, seamCuts(env.oc, body)] as const] : [];
+          }),
         );
-      if (
-        env.pick !== undefined &&
-        top === 1 &&
-        cutBySeam(
-          env,
-          sized.map(({ entity }) => entity),
+        const pieces = sized.filter(({ entity }) =>
+          subShapes(env.oc, entity.shape, "VERTEX").some((end) => cuts.get(entity.body)?.has(end)),
+        );
+        const together = pieces.reduce((sum, { size }) => sum + size, 0);
+        if (
+          type === "LARGEST"
+            ? pieces.length > 0 && together >= best - slack
+            : pieces.some(({ size }) => size <= best + slack)
         )
-      )
-        return env.unsupported(
-          "One of these edges is in two pieces here that are one edge in Onshape, so which is the largest or smallest isn't known. Pick them by the feature that made them, by direction or by shape.",
-        );
+          return env.unsupported(
+            "One of these edges is in two pieces here that are one edge in Onshape, so which is the largest or smallest isn't known. Pick them by the feature that made them, by direction or by shape.",
+          );
+      }
       return sized
         .filter((candidate) => Math.abs(candidate.size - best) <= slack)
         .map((candidate) => candidate.entity);

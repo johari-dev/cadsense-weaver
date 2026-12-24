@@ -1997,7 +1997,11 @@ export const OPERATION_BUILTINS = {
             "Splitting a sheet or wire body with a tool that isn't planar is not supported locally yet.",
           );
         const plane = side;
-        if (openedSeams(oc, target.shape, splitter.Shape(), history, [tool]).length)
+        const inPlane = (point: Vec3) =>
+          Math.abs(dot(point, plane.normal) - dot(plane.origin, plane.normal)) < 1e-7;
+        // A seam in the plane parts the pieces anyway.
+        const opened = openedSeams(oc, target.shape, splitter.Shape(), history, []);
+        if (opened.some((seam) => !edgePoints(oc, seam, 3).every(inPlane)))
           return call.unsupported(
             "Splitting a round surface that comes apart at its seam is not supported locally yet.",
           );

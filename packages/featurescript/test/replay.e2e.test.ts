@@ -2866,6 +2866,19 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       together(sketch("Low_1", TOP, [circle("in", [0, 0], 5), circle("out", [0, 0], 10)])),
     ).toEqual([expect.closeTo(((Math.PI * 10) / 3) * (100 + 10 * top + top ** 2), 5)]);
 
+    // Extruded again from what they were made from, a disc in its ring is still whole.
+    const again = set(
+      extrude("Again_1", regionsOf("Low_1"), "2 mm", "NEW"),
+      written("entities", 'qDependency(qCreatedBy(makeId("Draft_1"), EntityType.BODY))'),
+    );
+    expect(
+      volumes([
+        sketch("Low_1", TOP, [circle("in", [0, 0], 4), circle("out", [0, 0], 10)]),
+        extrude("Draft_1", regionsOf("Low_1"), "10 mm", "NEW"),
+        again,
+      ]),
+    ).toEqual([expect.closeTo(200 * Math.PI, 5), expect.closeTo(1000 * Math.PI, 5)]);
+
     // Two halves share the edges between them. The left one's top and the right one's bottom.
     const halved = (tool: string, features: readonly FeatureJson[], part: string) => [
       ...features,
@@ -2948,6 +2961,16 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(why(replay([...slanted(15, "axis", [0, -20], [0, 20]), drop(largestPart)]))).toMatch(
       /too close in size/,
     );
+    const diagonal = [Math.SQRT1_2, Math.SQRT1_2].map((part) => 20 * part) as [number, number];
+    for (const size of ["qLargest", "qSmallest"])
+      expect(
+        why(
+          replay([
+            ...slanted(15, "axis", [-diagonal[0], -diagonal[1]], diagonal),
+            drop(`${size}(qCreatedBy(makeId("Disc_2"), EntityType.BODY))`),
+          ]),
+        ),
+      ).toMatch(/too close in size/);
     const largestSlant =
       "qLargest(qGeometry(qOwnedByBody(qAllSolidBodies(), EntityType.EDGE), GeometryType.OTHER_CURVE))";
     expect(
@@ -2958,6 +2981,21 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         ]),
       ),
     ).toMatch(/in two pieces here/);
+
+    // Flat parts are measured exactly, whatever else is in the studio.
+    const blocks = (...sides: number[]) =>
+      sides.flatMap((side, i) => [
+        rectangle(`Side_${i}`, TOP, [2000 * i, 0], [2000 * i + side, 1]),
+        extrude(`Block_${i}`, regionsOf(`Side_${i}`), "1 mm", "NEW"),
+      ]);
+    const smallest = "qSmallest(qAllSolidBodies())";
+    expect(volumes([...blocks(1, 1.5), ...disc, drop(smallest)])).toEqual([
+      expect.closeTo(1.5, 6),
+      expect.closeTo(1000 * Math.PI, 5),
+    ]);
+    expect(volumes([...blocks(1000, 1000.005), drop("qLargest(qAllSolidBodies())")])).toEqual([
+      expect.closeTo(1000, 6),
+    ]);
 
     // Its wall split in two first, a cylinder cut in half has two walls and four half rims a part.
     const corner = 1 - Math.PI / 4;
