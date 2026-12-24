@@ -259,6 +259,8 @@ const make = Effect.gen(function* () {
     { droppedAt: number; savedAt: number; readonly asked: Map<string, number> }
   >();
   let lastTurn = 0;
+  /** The shapes of each assembly that is being put together, which no cleanup may take meanwhile. */
+  const building = new Set<ReadonlyArray<string | null>>();
   const assemblyOf = (threadId: ThreadId) => {
     const known = assemblies.get(threadId);
     if (known) return known;
@@ -368,6 +370,9 @@ const make = Effect.gen(function* () {
     }
     for (const { filePath, bytes, since } of unused.toSorted((a, b) => a.since - b.since)) {
       if (total <= SIZE_LIMIT_BYTES && now - since < UNUSED_KEEP_MS) break;
+      // Asked right before, because a build can begin at any time.
+      if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
+        continue;
       yield* fs.remove(filePath);
       total -= bytes;
     }
@@ -655,11 +660,10 @@ const make = Effect.gen(function* () {
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
     function* ({ threadId, pieces, shapes }) {
       const startedAt = ++lastTurn;
-      const given = [...new Set(shapes.flatMap((shape) => shape ?? []))];
-      // An older save may end during this one, and must leave them here.
-      yield* Effect.forEach(given, (shape) => useShape(threadId, shape), { discard: true }).pipe(
-        Effect.uninterruptible,
-        files.withPermit,
+      // An older save may end during this one, and drop them. They become this thread's only with the result.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => building.add(shapes)),
+        () => Effect.sync(() => building.delete(shapes)),
       );
       const folder = yield* makeBuildFolder;
       const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
@@ -677,7 +681,7 @@ const make = Effect.gen(function* () {
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
-        const needed = new Set(given);
+        const needed = new Set(shapes.flatMap((shape) => shape ?? []));
         for (const [shape, at] of now.asked) if (at > startedAt) needed.add(shape);
         yield* update(threadId, (models) => ({
           ...models,
@@ -706,9 +710,11 @@ const make = Effect.gen(function* () {
 
   const dropAssembly: CadShapes["Service"]["dropAssembly"] = Effect.fn("CadShapes.dropAssembly")(
     function* ({ threadId }) {
+      const droppedAt = ++lastTurn;
       yield* Effect.gen(function* () {
         const now = assemblyOf(threadId);
-        now.droppedAt = ++lastTurn;
+        if (now.savedAt > droppedAt) return;
+        now.droppedAt = droppedAt;
         now.asked.clear();
         yield* update(threadId, (models) =>
           models.assembly ? { ...models, assembly: null } : models,
