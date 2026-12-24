@@ -1749,20 +1749,68 @@ describe("sketch constraints", () => {
       const anti = outcome(type, "ANTI_ALIGNED", b);
       expect(anti.status, `${type} ${anti.fault ?? anti.exceptions}`).toBe("OK");
     }
-    // A line so short that its ends hardly tell which way it runs would hide a contradiction.
-    const short = run(
-      sketch([
-        line("a", [0, 0], [20, 0]),
-        line("b", [0, 12], [0.001, 12]),
-        constrain(
-          "d",
-          "DISTANCE",
-          '"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.ALIGNED, "length" : 12 * millimeter',
-        ),
-        constrain("t", "ANGLE", '"localFirst" : "a", "localSecond" : "b", "angle" : 0.4 * degree'),
-      ]),
+    // An angle that contradicts the distance never passes: on a line drawn tiny, on one the solve
+    // could make tiny, and between ends that are each within zeroLength of where they belong.
+    const apart = (b: readonly [Mm, Mm], alignment: string, ...more: string[]) =>
+      run(
+        sketch([
+          line("a", [0, 0], [20, 0]),
+          line("b", ...b),
+          constrain(
+            "d",
+            "DISTANCE",
+            `"localFirst" : "a", "localSecond" : "b", "alignment" : DimensionAlignment.${alignment}, "length" : 12 * millimeter`,
+          ),
+          ...more,
+        ]),
+      );
+    const turned = (degrees: number) =>
+      constrain(
+        "t",
+        "ANGLE",
+        `"localFirst" : "a", "localSecond" : "b", "angle" : ${degrees} * degree`,
+      );
+    const ends = ["a.start", "a.end", "b.start", "b.end"].map((end, i) =>
+      constrain(`f${i}`, "FIX", `"localFirst" : "${end}"`),
     );
-    expect(short.fault).toMatch(/shorter than 0\.01 mm/);
+    for (const alignment of ["ALIGNED", "UNSPECIFIED"])
+      for (const [b, ...more] of [
+        [
+          [
+            [0, 12],
+            [0.001, 12],
+          ],
+          turned(0.4),
+        ],
+        [
+          [
+            [0, 12],
+            [20, 12],
+          ],
+          turned(0.02),
+        ],
+        [
+          [
+            [0, 12],
+            [0.02, 12.000008],
+          ],
+          ...ends,
+        ],
+      ] as const) {
+        const result = apart(b, alignment, ...more);
+        expect(result.fault, `${alignment} ${b.join(" to ")}`).toMatch(/from being parallel/);
+      }
+    // Tiny lines that are parallel are fine, wherever they are.
+    for (const x of [0, 10]) {
+      const tiny = apart(
+        [
+          [x, 12],
+          [x + 0.01, 12],
+        ],
+        "ALIGNED",
+      );
+      expect(tiny.status, `${tiny.fault ?? tiny.statusEnum}`).toBe("OK");
+    }
     // Drawn far from parallel, two lines still find their place, whatever the alignment.
     for (const alignment of ["UNSPECIFIED", "ALIGNED", "ANTI_ALIGNED"]) {
       const crossing = run(

@@ -740,8 +740,6 @@ const ALIGNMENTS: Readonly<Record<SketchConstraint["alignment"], readonly number
   ANTI_ALIGNED: [Math.PI],
   UNSPECIFIED: [0, Math.PI],
 };
-/** Below this, in meters, two ends within zeroLength of where they belong can turn a line visibly. */
-const SHORT_LINE = 1e-5;
 /** Holds two lines the way an ALIGNED or ANTI_ALIGNED alignment says; nothing when unspecified. */
 const aligned = (l: LineGeometry, m: LineGeometry, constraint: SketchConstraint, x0: Vars) =>
   constraint.alignment === "UNSPECIFIED"
@@ -995,13 +993,6 @@ function distance(
     // the side it's drawn on. Onshape solves it with any alignment, also when that says the lines run
     // the other way from how they're drawn, and takes -12 mm for 12 mm.
     const [l, m] = lines;
-    // The ends of a line this short hardly say which way it runs, so an angle that contradicts the
-    // distance would pass. The alignment used to hold it.
-    if (constraint.alignment !== "UNSPECIFIED" && lines.some((g) => lengthOf(g, x0) < SHORT_LINE))
-      return {
-        unsupported:
-          "A distance with an alignment to a line shorter than 0.01 mm is not supported locally yet.",
-      };
     const middle = side(midpoint(m.start.at(x0), m.end.at(x0)), l.start.at(x0), l.end.at(x0));
     // At distance 0 both sides are the same equation: one branch.
     return nearest(
@@ -1380,9 +1371,23 @@ export function solveConstraints(
   }
   if (!holds(residuals, x, 1) || !measurable(x, kept)) return null;
   if (!forks.every((fork) => fork.some((branch) => holds(branch, x, 1)))) return null;
+  // A distance between lines holds the ends of one, each to zeroLength. On a short line, or one the
+  // solve made short, that hides an angle which contradicts it.
+  for (const constraint of constraints) {
+    if (constraint.type !== "DISTANCE" || !constraint.first || !constraint.second) continue;
+    const [l, m] = [constraint.first, constraint.second].map((ref) => layout.resolve(ref));
+    if (l?.kind !== "line" || m?.kind !== "line") continue;
+    const [a, b] = [l, m].map((line) => direction(sub(line.end.at(x), line.start.at(x))));
+    if (Math.abs(Math.sin(a! - b!)) > NOT_PARALLEL)
+      return unsupported(
+        `The lines ${l.owner} and ${m.owner} have a distance (${constraint.id}), but something else in the sketch keeps them from being parallel.`,
+      );
+  }
   return layout.read(x);
 }
 
+/** The angle, in radians, from which two solved lines count as not parallel: 0.0006 degrees. */
+const NOT_PARALLEL = 1e-5;
 /** At most this many combinations of a group's tied branches are tried; more stops the run. */
 const COMBINATIONS = 16;
 /**
