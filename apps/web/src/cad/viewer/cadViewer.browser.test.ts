@@ -1359,6 +1359,8 @@ it("fades parts that are not in focus, which still hide what is behind them", as
     ),
   );
   await userEvent.unhover(viewer.canvas);
+  viewer.select([]);
+  await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
   viewer.select(["near"]);
   await until(() => expect(coverAt(viewer, 200, 150)[3]).toBe(255));
   expect(hueAt(viewer, 200, 150)).toBe("blue");
@@ -1471,6 +1473,48 @@ it("puts parts at other places as if the file had them there", async () => {
     const back = pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
     expect(changed(back, before)).toBeLessThan(SAME_PICTURE);
   });
+});
+
+it("fits and picks the model where its parts are now, also after a capture while suspended", async () => {
+  using opened = await openCubes([
+    {
+      ...THREE_CUBES[0]!,
+      turned: [
+        [0.6, 0, 0.8],
+        [0, 1, 0],
+        [-0.8, 0, 0.6],
+      ],
+    },
+  ]);
+  const { viewer } = opened;
+  const model = viewer.model();
+  const to = (x: number, y: number) =>
+    new Map([["near", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1]]]);
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  viewer.setPlaces(to(0, 0.1));
+  await until(() => expect(viewer.model()?.min[1]).toBeCloseTo(0.095, 6));
+  viewer.setView("fit");
+  await until(() => expect(viewer.camera()!.target[1]).toBeCloseTo(0.1, 6));
+  // What nobody has does not count, not even for how large the model is.
+  viewer.setPlaces(new Map([["unknown", to(1, 1).get("near")!]]));
+  await until(() => expect(viewer.model()).toEqual(model));
+
+  await viewer.show("cubes", FRONT_CAMERA);
+  viewer.suspend();
+  viewer.setPlaces(to(0.015, 0));
+  await viewer.capture();
+  const right = 200 + 0.015 * PIXELS_PER_METER;
+  const around = (x: number) => [
+    { x: x - 5, y: 145 },
+    { x: x + 5, y: 145 },
+    { x: x + 5, y: 155 },
+    { x: x - 5, y: 155 },
+  ];
+  expect((await viewer.pickInside(around(right))).map(({ id }) => id)).toEqual([
+    `near-face${FRONT}`,
+  ]);
+  expect(await viewer.pickInside(around(140))).toEqual([]);
+  expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
 });
 
 it("forgets a measurement of a part that moves, and no other", async () => {

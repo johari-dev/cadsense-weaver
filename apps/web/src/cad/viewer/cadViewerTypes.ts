@@ -52,7 +52,10 @@ export interface CadSection {
   readonly offset: number;
 }
 
-/** The model on the canvas, as it is assembled. */
+/**
+ * The model on the canvas, as it is assembled. With parts at other places, turned ones can make its box
+ * a little larger than they are.
+ */
 export interface CadShownModel {
   readonly min: Vec3;
   readonly max: Vec3;
