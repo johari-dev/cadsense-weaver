@@ -195,8 +195,14 @@ try {
   });
 
   const titles = [
-    ...["Plain one", "Plain two", "Small one", "Small two", "Robot one", "Robot two"],
-    ...["Assembly one", "Assembly two"],
+    "Plain one",
+    "Plain two",
+    "Small one",
+    "Small two",
+    "Robot one",
+    "Robot two",
+    "Assembly one",
+    "Assembly two",
   ];
   const links = new Map<string, string>();
   for (const title of titles) links.set(title, await startThread(page, id, title));
