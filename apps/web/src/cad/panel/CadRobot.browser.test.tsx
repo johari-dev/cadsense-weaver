@@ -910,6 +910,12 @@ it("says that the model is behind while the robot from before a sync still shows
   await expect.element(page.getByText(/not in Onshape\./)).not.toBeInTheDocument();
   await expect.element(behind).toBeVisible();
   expect(page.getByText("From Onshape").elements()).toEqual([]);
+  // Also of the same sync, such as after one that was cut off, and until the new file is there.
+  await act(() => app.cad.set({ assembly: world.assembly }));
+  await expect.element(behind).toBeVisible();
+  await act(() => app.cad.set({ assembly: withNew([]).assembly }));
+  await expect.element(behind).not.toBeInTheDocument();
+  await expect.element(page.getByText("From Onshape")).toBeVisible();
 });
 
 it("brings a part back also when nothing else has a shape", async () => {
