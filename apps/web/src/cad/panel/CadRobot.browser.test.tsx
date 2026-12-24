@@ -15,6 +15,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { create } from "zustand";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -109,6 +110,9 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
   return { status, pieces: { revision, assembly } };
 };
 
+/** The file that the browser is still loading, while the one before it stays on screen. */
+const useLate = create<{ readonly late: string | null }>(() => ({ late: null }));
+
 /** All that the panel asks of the viewer, and a way to click on the model. */
 const makeViewer = () => {
   const asked = {
@@ -141,7 +145,8 @@ const makeViewer = () => {
           : { kind: "part", id: partId, partId, point: [0, 0, 0], normal: null, featureIds: [] },
       ),
     );
-  const turn = () => viewer.canvas.dispatchEvent(new PointerEvent("pointerdown"));
+  const turn = () =>
+    viewer.canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   return { viewer, asked, click, turn };
 };
 
@@ -155,11 +160,25 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
   Object.assign(cadPanelSlots, {
     Robot: ({ revision, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
-      const isThere = revision !== "none";
-      return children(isThere ? "live" : "empty", isThere ? viewer : null, null);
+      const isLate = useLate(({ late }) => late === revision);
+      const isLive = revision !== "none" && !isLate;
+      const phase = isLive ? "live" : isLate ? "loading" : "empty";
+      return (
+        <>
+          <div
+            className="absolute inset-0"
+            ref={(host) => {
+              host?.append(viewer.canvas);
+            }}
+          />
+          {children(phase, isLive ? viewer : null, null)}
+        </>
+      );
     },
+    signIn: () => {},
   });
   localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  useLate.setState({ late: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
   __setClientSettingsForTests({
@@ -306,7 +325,7 @@ it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () =>
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(
-      /^2 of 3 kinds .* loaded\. .*limit.* 1 kind of part could not be loaded\./i,
+      /^1 of 3 kinds .* loaded\. .*limit.* 1 kind of part could not be loaded\./i,
     );
   await button("Open Arm").click();
   await expect
@@ -476,4 +495,97 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
   await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
   await expect.element(list).toBeVisible();
+});
+
+it("R5.14 finds the row of a picked piece in a group that is lit up, or behind a search", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await list.getByRole("button", { name: "Arm 7" }).click();
+  await app.click("arm p1");
+  const row = (name: string) => list.getByRole("button", { name, exact: true });
+  await expect.element(row("Arm plate <1>")).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("searchbox").fill("motor");
+  await expect.element(row("Arm plate <1>")).not.toBeInTheDocument();
+  await app.click("arm p2");
+  await expect.element(row("Arm plate <2>")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(list.getByRole("searchbox")).toHaveValue("");
+
+  // The same part once more, whose row is hidden again.
+  await list.getByRole("searchbox").fill("motor");
+  await app.click("arm p2");
+  await expect.element(row("Arm plate <2>")).toBeVisible();
+  await list.getByRole("button", { name: "Close Arm" }).click();
+  await expect.element(row("Arm plate <2>")).not.toBeInTheDocument();
+  await app.click("arm p2");
+  await expect.element(row("Arm plate <2>")).toBeVisible();
+});
+
+it("R5.18 finds one copy by its number among those alike", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await list.getByRole("searchbox").fill("bolt <3>");
+  await list.getByRole("button", { name: "Bolt <3>" }).click();
+  expect(app.asked.lit).toEqual(["arm b3"]);
+  await list.getByRole("searchbox").fill("bolt");
+  await expect.element(list.getByRole("button", { name: "Bolt 4" })).toBeVisible();
+});
+
+it("R5.15 says that the newest robot is still on its way to the screen", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+  const after = robot();
+  await act(() => useLate.setState({ late: after.status.robot!.modelId }));
+  await act(() => app.cad.set({ assembly: after }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(page.getByText("From Onshape")).not.toBeInTheDocument();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(page.getByText("From Onshape")).toBeVisible();
+});
+
+it("R5.16 a view that was turned while the next file loads stays", async () => {
+  const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  const grown = (modelId: string) => ({
+    assembly: {
+      pieces,
+      status: { ...status, robot: { ...status.robot!, modelId, isWhole: false } },
+    },
+  });
+  await using app = await openRobot(grown("one"));
+  await expect.element(list).toBeVisible();
+  await act(() => useLate.setState({ late: "two" }));
+  await act(() => app.cad.set(grown("two")));
+  app.turn();
+  await act(() => useLate.setState({ late: null }));
+  await vi.waitFor(() => expect(app.asked.mode).toBe("part"));
+  expect(app.asked.fits).toBe(0);
+});
+
+it("R5.18 counts only what is loaded, and offers Onshape after a block", async () => {
+  const stoppedBy = new OnshapeBlockedError({ reason: "blocked" });
+  const shapes = ["failed", "failed", "failed"] as const;
+  await using app = await openRobot({ assembly: robot({ shapes, robot: null, stoppedBy }) });
+  const alert = page.getByRole("alert");
+  await expect.element(alert).toMatchTextContent(/3 kinds of parts could not be loaded\./);
+  await expect.element(alert).not.toMatchTextContent(/Nothing in this assembly/);
+  await expect.element(button("Open Onshape")).toBeVisible();
+  app.cad.refuse(stoppedBy);
+  await button("Try again").click();
+  await expect.element(page.getByText(/Could not sync\./)).toBeVisible();
+  await expect.element(button("Open Onshape")).toBeVisible();
+});
+
+it("R5.19 finds the row of a new part that was clicked before the list had it", async () => {
+  const before = robot();
+  await using app = await openRobot({ assembly: before });
+  await expect.element(list).toBeVisible();
+  const after = robot({}, [
+    ...PIECES.slice(0, 5),
+    piece("arm gear hub", "Hub <1>", PLATE),
+    ...PIECES.slice(5),
+  ]);
+  await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
+  await app.click("arm gear hub");
+  expect(app.asked.lit).toEqual([]);
+  await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
+  const hub = list.getByRole("button", { name: "Hub", exact: true });
+  await expect.element(hub).toHaveAttribute("aria-pressed", "true");
+  expect(app.asked.lit).toEqual(["arm gear hub"]);
 });

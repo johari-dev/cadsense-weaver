@@ -11,7 +11,15 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type Dispatch,
+  memo,
+  type SetStateAction,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
@@ -30,6 +38,21 @@ const WARNINGS: ReadonlySet<PieceNote> = new Set(["failed", "no-shape", "lost", 
 /** Deeper ones stay in line with it, or their names would have no room. */
 const DEEPEST_INDENT = 6;
 
+/**
+ * The rows, and what the user opened and searched for. A hook of its own, as only then the compiler keeps
+ * the rows for as long as these three are the same, and `PartRow` needs that.
+ */
+function useRows(assembly: CadAssembly) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const rows = robotRows(assembly, opened, search);
+  return { rows, setOpened, search, setSearch };
+}
+
+export interface ClickedPart {
+  readonly id: string;
+}
+
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
   readonly assembly: CadAssembly;
@@ -38,23 +61,25 @@ export function CadPartsList(props: {
   readonly count: number;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
+  /** The last click, when it was on a part of the model. A new one for every click. */
+  readonly clicked: ClickedPart | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
 }) {
-  const { assembly, status, count } = props;
+  const { assembly, status, count, clicked } = props;
   const gt = useGT();
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const [search, setSearch] = useState("");
+  const { rows, setOpened, search, setSearch } = useRows(assembly);
   const list = useRef<HTMLUListElement>(null);
-  const [first] = props.selected;
-  const isOne = props.selected.length === 1;
-
-  // A click on the model has to find its row, also in a closed group.
-  const [shown, setShown] = useState(first);
-  if (first !== shown) {
-    setShown(first);
-    const around = first === undefined || !isOne ? [] : groupsAround(first);
-    if (around.some((group) => !opened.has(group))) setOpened(new Set([...opened, ...around]));
+  // A click on the model has to find its row, also in a closed group or one that a search hides.
+  // After a sync the model can have a part before the list does. It is lit up only then, so this waits.
+  const [shown, setShown] = useState<ClickedPart | null>(null);
+  if (clicked !== null && clicked !== shown && props.selected.includes(clicked.id)) {
+    const { id } = clicked;
+    setShown(clicked);
+    if (!rows.some((row) => row.isOpen === null && row.partIds.includes(id))) {
+      setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
+      setSearch("");
+    }
   }
   const showRow = useEffectEvent(() => {
     const row = list.current?.querySelector('[aria-pressed="true"]');
@@ -62,10 +87,9 @@ export function CadPartsList(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser scrolls, and only to a row that is there by now
   useEffect(() => {
-    if (first !== undefined) showRow();
-  }, [first]);
+    if (shown !== null) showRow();
+  }, [shown]);
 
-  const rows = robotRows(assembly, opened, search);
   const lit = new Set(props.selected);
   // One of several alike lights up their row, and a group does only when all of it is lit.
   const isLit = ({ partIds, isOpen }: RobotRow) =>
@@ -108,14 +132,9 @@ export function CadPartsList(props: {
               assembly.sources[row.piece.shape.source]?.versionId !== null
             }
             note={status === null ? null : noteOf(row.piece, status)}
-            onSelect={() =>
-              props.onSelect(isLit(row) && lit.size === row.partIds.length ? [] : row.partIds)
-            }
-            onToggle={() => {
-              const next = new Set(opened);
-              if (!next.delete(row.id)) next.add(row.id);
-              setOpened(next);
-            }}
+            isAllLit={lit.size === row.partIds.length && isLit(row)}
+            onSelect={props.onSelect}
+            setOpened={setOpened}
           />
         ))}
         {rows.length === 0 ? (
@@ -128,15 +147,24 @@ export function CadPartsList(props: {
   );
 }
 
-function PartRow(props: {
+/** Everything it gets stays the same for a status that is about other parts, so it is not drawn again. */
+const PartRow = memo(function PartRow(props: {
   readonly row: RobotRow;
   readonly isLit: boolean;
+  /** Nothing else is lit up either, so another click turns it off. */
+  readonly isAllLit: boolean;
   readonly isLinked: boolean;
   readonly note: PieceNote | null;
-  readonly onSelect: () => void;
-  readonly onToggle: () => void;
+  readonly onSelect: (partIds: ReadonlyArray<string>) => void;
+  readonly setOpened: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }) {
   const { row, isLit, note } = props;
+  const toggle = () =>
+    props.setOpened((opened) => {
+      const next = new Set(opened);
+      if (!next.delete(row.id)) next.add(row.id);
+      return next;
+    });
   const gt = useGT();
   const m = useMessages();
   const { name, isOpen, partIds } = row;
@@ -157,7 +185,7 @@ function PartRow(props: {
           type="button"
           aria-expanded={isOpen}
           aria-label={isOpen ? gt`Close ${{ name }}` : gt`Open ${{ name }}`}
-          onClick={props.onToggle}
+          onClick={toggle}
           className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <ChevronRightIcon aria-hidden className={cn("size-3.5", isOpen && "rotate-90")} />
@@ -167,8 +195,8 @@ function PartRow(props: {
         type="button"
         aria-pressed={isLit}
         disabled={partIds.length === 0}
-        onClick={props.onSelect}
-        onDoubleClick={isOpen === null ? undefined : props.onToggle}
+        onClick={() => props.onSelect(props.isAllLit ? [] : row.partIds)}
+        onDoubleClick={isOpen === null ? undefined : toggle}
         className={cn(
           "flex min-h-6.5 min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           note !== null && !isWarning && "text-muted-foreground",
@@ -199,4 +227,4 @@ function PartRow(props: {
       </button>
     </li>
   );
-}
+});
