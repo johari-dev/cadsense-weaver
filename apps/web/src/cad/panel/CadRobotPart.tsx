@@ -43,12 +43,14 @@ export function useOpenPart(props: {
     readonly isOpen: boolean;
   } | null>(null);
   const open = async (url: string, name: string, discardRevision?: number) => {
-    const ask = (of: OpenCopy) => setAsked({ url, name, of, isOpen: true });
-    if (copy !== null && copy.operationCount > 0 && discardRevision === undefined) return ask(copy);
+    /** What there is to ask about. An agent can start a part just now, which nobody has seen yet. */
+    const of = discardRevision === undefined ? copy : null;
+    const question = of && { url, name, of, isOpen: true };
+    if (of !== null && of.operationCount > 0) return setAsked(question);
     // Only the server knows of versions that undo or redo leads to.
-    const result = await actions.openPart(url, discardRevision);
+    const result = await actions.openPart(url, question !== null, discardRevision);
     if (result._tag === "Success") onShowPart();
-    else if (copy !== null && discardRevision === undefined && wouldDropWork(result)) ask(copy);
+    else if (question !== null && wouldDropWork(result)) setAsked(question);
   };
   const question =
     asked === null ? null : (

@@ -627,6 +627,16 @@ it("R6.10 asks about versions that undo leads to, also when nothing is picked by
   await expect.element(button("Open part")).not.toBeInTheDocument();
 });
 
+it("R6.13 says why, when an agent has started a part that nobody has seen yet", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await app.click("bumper");
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await button("Open part").click();
+  await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
 it("R6.11 leads to the open part when the robot's list cannot be read", async () => {
   const { status } = robot();
   await using _app = await openRobot({
