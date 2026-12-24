@@ -100,8 +100,12 @@ export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/ro
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isAdd = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/features");
-export const isUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
-export const isDeleteFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
+const isFeature = (call: OnshapeCall) => call.path.includes("/features/featureid/");
+/** Of parameters only. Real Onshape answers 200 to anything else and leaves it as it was. */
+const isParameterUpdate = (call: OnshapeCall) => call.path.endsWith("/features/updates");
+export const isUpdate = (call: OnshapeCall) =>
+  isParameterUpdate(call) || (call.method === "POST" && isFeature(call));
+export const isDeleteFeature = (call: OnshapeCall) => call.method === "DELETE" && isFeature(call);
 export const isCreateBranch = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/workspaces");
 export const isDeleteBranch = (call: OnshapeCall) =>
@@ -408,8 +412,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
     }
     if (isUpdate(call)) {
-      const { features } = decodeUpdateCall(body);
-      const update = features[0]!;
+      const isPartly = isParameterUpdate(call);
+      const sent = isPartly
+        ? decodeUpdateCall(body).features[0]!
+        : decodeFeature(decodeFeatureCall(body).feature);
+      const old = studio.features.find(({ featureId }) => featureId === sent.featureId);
+      const update =
+        isPartly && old !== undefined ? { ...old, parameters: sent.parameters ?? [] } : sent;
       const place = studio.features.findIndex(({ featureId }) => featureId === update.featureId);
       // Nobody has seen what real Onshape does here, so Weaver must never try.
       if (place >= studio.rollbackIndex) return refuse(400, "The feature is below the bar.");
@@ -427,7 +436,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       };
       const { microversion } = save(workspace, next);
       return ok({
-        features: [resolved(updated)],
+        ...(isPartly ? { features: [resolved(updated)] } : { feature: resolved(updated) }),
         ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
       });
     }

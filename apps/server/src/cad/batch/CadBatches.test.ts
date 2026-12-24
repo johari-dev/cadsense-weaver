@@ -1497,6 +1497,88 @@ scenario(
   [...plate, outline([a, b, c, d])],
 );
 
+const suppress =
+  (id: string, suppressed: boolean | undefined): Change =>
+  (features) =>
+    features.map((one) => {
+      const { suppressed: _, ...rest } = one;
+      if (one.featureId !== id) return one;
+      return suppressed === undefined ? rest : { ...rest, suppressed };
+    });
+const renameFeature =
+  (id: string, name: string): Change =>
+  (features) =>
+    features.map((one) => (one.featureId === id ? { ...one, name } : one));
+const nameAndState = (features: ReadonlyArray<OnshapeFeature>, id: string) => {
+  const found = features.find(({ featureId }) => featureId === id);
+  return { name: found?.name, suppressed: found?.suppressed ?? false };
+};
+
+for (const [title, change, wanted] of [
+  ["renames it", renameFeature("Fillet", "Rounded"), { name: "Rounded", suppressed: false }],
+  ["suppresses it", suppress("Fillet", true), { name: "Fillet 1", suppressed: true }],
+  [
+    "renames it and changes a size",
+    all(renameFeature("Fillet", "Rounded"), setValue("Fillet", "radius", "4 mm")),
+    { name: "Rounded", suppressed: false },
+  ],
+  [
+    "suppresses it and changes a size",
+    all(suppress("Fillet", true), setValue("Fillet", "radius", "4 mm")),
+    { name: "Fillet 1", suppressed: true },
+  ],
+] as const) {
+  scenario(`R1 the draft has a feature that is in main already, and ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(change);
+      const { state } = yield* applyAndMerge(world);
+      assert.strictEqual(state._tag, "merged");
+      assert.deepEqual(nameAndState(onshape.main().studio.features, "Fillet"), wanted);
+      assert.deepEqual(nameAndState(world.draft().workingFeatures, "Fillet"), wanted);
+      assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+    }),
+  );
+}
+
+for (const suppressed of [false, undefined]) {
+  scenario(
+    `R1 the draft turns a feature on again${suppressed === undefined ? " by leaving the field out" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(suppress("Fillet", suppressed));
+        yield* applyAndMerge(world);
+        const main = world.onshape.main().studio.features;
+        assert.deepEqual(nameAndState(main, "Fillet"), { name: "Fillet 1", suppressed: false });
+      }),
+    suppress("Fillet", true)(plate),
+  );
+}
+
+scenario(
+  "R1 the draft moves a line of a sketch that is in main already",
+  (world) =>
+    Effect.gen(function* () {
+      const moved = { ...b, geometry: { ...b.geometry, pntX: 0.5 } };
+      world.change(draw(a, moved, c, d));
+      yield* applyAndMerge(world);
+      const main = JSON.stringify(world.onshape.main().studio.features);
+      assert.include(main, '"pntX":0.5');
+    }),
+  [...plate, outline([a, b, c, d])],
+);
+
+scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
+  Effect.gen(function* () {
+    world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));
+    yield* applyAndMerge(world);
+    const paths = world.onshape.calls
+      .filter(isUpdate)
+      .map(({ path }) => path.split("/features/")[1]);
+    assert.deepEqual(paths, ["updates", "featureid/Boss"]);
+  }),
+);
+
 /** A sketch with references by id alone, as Onshape keeps them in constraints. */
 const constrained = (ids: ReadonlyArray<string>) =>
   decodeFeature({

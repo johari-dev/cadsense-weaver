@@ -28,6 +28,7 @@ const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: st
   ["GET", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features"],
   ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features"],
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/updates"],
+  ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}"],
   ["DELETE", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/featureid/{fid}"],
   // Moves the rollback bar, which is how a feature is added before existing ones.
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/rollback"],
