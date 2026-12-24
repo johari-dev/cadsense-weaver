@@ -1525,18 +1525,28 @@ it("fits and picks the model where its parts are now, also after a capture while
   expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
 });
 
-it("can still zoom out once a part is far from where the file has it", async () => {
+it("zooms out, never in, once a part is far from where the file has it or back there", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  /** Where the camera comes to rest. */
+  const distanceAfter = async (move: () => void) => {
+    settled.mockClear();
+    move();
+    await until(() => expect(settled).toHaveBeenCalled());
+    return viewer.camera()!.distance;
+  };
+  const zoomOut = () =>
+    viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
   viewer.setPlaces(new Map([["beside", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]]]));
-  viewer.setView("front");
-  viewer.setView("fit");
-  // Two meters of model in a picture a third wider than it is tall.
-  const fits = 2 / (400 / 300) / (2 * Math.tan((12 * Math.PI) / 180));
-  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(fits));
-  const { distance } = viewer.camera()!;
-  viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
-  await until(() => expect(viewer.camera()!.distance).toBeGreaterThan(distance * 1.1));
+  await distanceAfter(() => viewer.setView("front"));
+  const fits = await distanceAfter(() => viewer.setView("fit"));
+  const farther = await distanceAfter(zoomOut);
+  expect(farther).toBeGreaterThan(fits * 1.1);
+  viewer.setPlaces(null);
+  await until(() => expect(viewer.model()?.max[0]).toBeCloseTo(0.035, 6));
+  expect(await distanceAfter(zoomOut)).toBeGreaterThan(farther * 0.999);
 });
 
 it("forgets a measurement of a part that moves, and no other", async () => {
