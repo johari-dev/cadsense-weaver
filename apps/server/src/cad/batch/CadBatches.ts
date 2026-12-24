@@ -323,6 +323,15 @@ const hasStepsLeft = (saved: SavedBatch) =>
 
 const valuesOf = ({ batch }: SavedBatch) => batch.plan.variableChanges ?? [];
 
+/** The tables that get new values, as main had them and as they are to be. Main may have some already. */
+const changedTables = (saved: SavedBatch) => {
+  const start = saved.tables?.start ?? [];
+  return withValues(start, valuesOf(saved)).flatMap((after, index) => {
+    const before = start[index]!;
+    return sameRows(before, after) ? [] : [{ before, after }];
+  });
+};
+
 /**
  * Whether the branch has changed since we left it, although this Part Studio is as it was sent. So
  * someone has worked in another tab, and a merge would bring that along.
@@ -717,15 +726,13 @@ const isAllInMain = (saved: SavedBatch, main: Features) =>
  * way. Without any, main must hold the whole result; less than that proves nothing. `unclear` when all
  * that is missing is a look at the sketch references the draft changed.
  */
-const didLand = (saved: SavedBatch, main: Features): boolean | "unclear" => {
+const didLand = (saved: SavedBatch, main: Features, hasValues: boolean): boolean | "unclear" => {
   if (saved.createdFeatureIds.length > 0) return holdsCreatedFeature(saved, main);
-  const mayHave =
-    saved.start !== null &&
-    saved.checked !== null &&
-    // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
-    !sameFeaturesButForIds(saved.start, saved.checked.features) &&
-    isAllInMain(saved, main);
-  return mayHave && isShownIn(saved, main);
+  if (saved.start === null || saved.checked === null) return false;
+  // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
+  const isChanged =
+    changedTables(saved).length > 0 || !sameFeaturesButForIds(saved.start, saved.checked.features);
+  return isChanged && hasValues && isAllInMain(saved, main) && isShownIn(saved, main);
 };
 
 const make = Effect.gen(function* () {
@@ -1479,21 +1486,10 @@ const make = Effect.gen(function* () {
   });
 
   /** The tables the draft has values for, as they are in a workspace now, without those that are gone. */
-  const readTables = Effect.fn("CadBatches.readTables")(function* (
-    { saved }: Job,
-    workspaceId: OnshapeWorkspaceId,
-  ) {
-    const { documentId, elementId } = saved.batch.plan.source;
-    const reads = PartStudioReads.make(
-      bridge,
-      { documentId, elementId, workspaceId },
-      saved.accountId,
+  const readTables = ({ saved, onshape }: Job, workspaceId: OnshapeWorkspaceId) =>
+    Effect.forEach(saved.tables?.base ?? [], (table) => onshape.readTable(workspaceId, table)).pipe(
+      Effect.map((read) => read.filter((table) => table !== null)),
     );
-    const read = yield* Effect.forEach(saved.tables?.base ?? [], ({ elementId: tab, name }) =>
-      Effect.map(reads.ownTable(tab), (table) => table && { ...table, name }),
-    );
-    return read.filter((table) => table !== null);
-  });
 
   /**
    * Main's tables as the branch got them, before anything is written to it. The version is asked last, so
@@ -1505,7 +1501,7 @@ const make = Effect.gen(function* () {
   ) {
     const { tables } = job.saved;
     if (tables === undefined || tables.start !== null) return tables?.start ?? [];
-    const start = yield* readTables(job, branchId);
+    const start = yield* readTables(job, branchId).pipe(rejected("check"));
     const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     if (now !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
     yield* job.set({ ...job.saved, tables: { ...tables, start } });
@@ -1519,20 +1515,24 @@ const make = Effect.gen(function* () {
   const sendTables = Effect.fn("CadBatches.sendTables")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
-    start: ReadonlyArray<CadVariableStudio>,
   ) {
     const { tables } = job.saved;
     if (tables === undefined || tables.isSent) return;
     const sent = { ...tables, isSent: true };
-    const changed = withValues(start, valuesOf(job.saved)).filter(
-      (table, index) => !sameRows(table, start[index]!),
-    );
+    const changed = changedTables(job.saved);
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
-    for (const table of changed)
+    for (const [index, table] of changed.entries()) {
+      // The first was read just now. Somebody may have changed another one since.
+      const now =
+        index === 0
+          ? table.before
+          : yield* job.onshape.readTable(branchId, table.before).pipe(rejected("check"));
+      if (now === null || !sameRows(now, table.before)) return yield* stopped("branch-changed");
       yield* job.onshape
-        .writeTable(branchId, table.elementId, rowsToSend(table))
+        .writeTable(branchId, table.before.elementId, rowsToSend(table.after))
         .pipe(rejected("variables"));
+    }
     const versionAfter = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     yield* job.set({ ...job.saved, versionAfter, tables: sent });
   });
@@ -1544,7 +1544,7 @@ const make = Effect.gen(function* () {
   ) {
     const { tables } = job.saved;
     if (tables === undefined) return;
-    const now = yield* readTables(job, branchId);
+    const now = yield* readTables(job, branchId).pipe(rejected("check"));
     const expected = withValues(tables.start ?? [], valuesOf(job.saved));
     const isAsSent =
       now.length === expected.length &&
@@ -1616,7 +1616,7 @@ const make = Effect.gen(function* () {
 
     const isAllSent = !hasStepsLeft(job.saved);
     // First, because Onshape refuses a feature that needs a variable it does not know.
-    yield* sendTables(job, branchId, startTables);
+    yield* sendTables(job, branchId);
     if (isResumed && isAllSent) {
       yield* job.setState({ _tag: "checking" });
       const read = yield* readBranch(job, branchId);
@@ -1665,8 +1665,21 @@ const make = Effect.gen(function* () {
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
     }
-    // Before it counts as looked at, so that a failed read can be tried again.
-    const hasValues = yield* hasValuesInMain(job);
+    // What Onshape refuses to show may still be missing.
+    const hasValues = yield* hasValuesInMain(job).pipe(
+      Effect.catchIf(BatchOnshape.isRejected, () => Effect.succeed(false)),
+    );
+    if (!hasValues) {
+      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      return false;
+    }
+    // Otherwise the tables may be of another version than the features.
+    if (job.saved.tables !== undefined && !merged.unchecked) {
+      const now = yield* job.onshape
+        .microversion(job.mainId)
+        .pipe(BatchOnshape.refusedMeansBlocked);
+      merged.unchecked = now !== main.microversionId;
+    }
     const { problems, isBlocked } = yield* findProblems(job, job.mainId, main);
     yield* job.setState(
       problems.some(blocks)
@@ -1677,7 +1690,7 @@ const make = Effect.gen(function* () {
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
-    return !isBlocked && hasReferences && hasValues && isAllInMain(job.saved, main.features);
+    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
@@ -1802,11 +1815,15 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
-      // Values alone leave no feature to recognize a merge by.
-      const isOnlyValues = job.saved.batch.plan.operations.length === 0;
-      const landed = isOnlyValues
-        ? job.saved.checked !== null && (yield* hasValuesInMain(job))
-        : didLand(job.saved, main.features);
+      // A table that Onshape does not show leaves it open, which is no reason to refuse a Discard.
+      const hasValues = yield* hasValuesInMain(job).pipe(
+        Effect.catchIf(BatchOnshape.isRejected, () => Effect.succeed("unclear" as const)),
+      );
+      const isProven = job.saved.createdFeatureIds.length > 0;
+      const landed =
+        hasValues === "unclear" && !isProven
+          ? hasValues
+          : didLand(job.saved, main.features, hasValues === true);
       if (landed === "unclear") {
         // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
         yield* rememberDoubt(job);
