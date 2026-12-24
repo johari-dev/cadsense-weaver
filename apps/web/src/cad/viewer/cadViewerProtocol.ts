@@ -2,11 +2,13 @@ import type {
   CadCamera,
   CadCrossing,
   CadFeatureBounds,
+  CadFocus,
   CadFound,
   CadHintVolume,
   CadMeasurement,
   CadPick,
   CadPickMode,
+  CadPlaces,
   CadSection,
   CadShownModel,
   CadStandardView,
@@ -52,6 +54,8 @@ export type CadViewerMessage =
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "select"; ids: ReadonlyArray<string> }
+  | { type: "focus"; focus: CadFocus | null }
+  | { type: "places"; places: CadPlaces | null }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
   | { type: "section"; section: CadSection | null }
   | { type: "explode"; amount: number }

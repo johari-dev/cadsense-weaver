@@ -2,7 +2,9 @@ import {
   CadViewerError,
   isCadViewerError,
   type CadCamera,
+  type CadFocus,
   type CadPickMode,
+  type CadPlaces,
   type CadSection,
 } from "./cadViewerTypes";
 import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
@@ -32,12 +34,15 @@ import {
   partCrossings,
   pickModel,
   readCadModel,
+  withPlaces,
+  type CadGeometry,
   type CadHit,
 } from "./cadGeometry";
 import { measure } from "./cadMeasure";
 import {
   createCadRenderer,
   finish,
+  LOOKS,
   NO_HIGHLIGHTS,
   type CadGpuModel,
   type CadScene,
@@ -67,7 +72,10 @@ let pickMode: CadPickMode = "geometry";
 
 interface Shown extends CadScene {
   readonly modelId: string;
+  /** With its parts at `places`. */
   readonly model: CadGpuModel;
+  readonly places: CadPlaces | null;
+  readonly focus: CadFocus | null;
   readonly measuring: boolean;
   /** Up to two picks being measured. */
   readonly measured: ReadonlyArray<CadHit>;
@@ -78,7 +86,8 @@ let shown: Shown | null = null;
 let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas:
-  | (Omit<CadScene, "highlights"> & { readonly model: CadGpuModel; readonly size: typeof size })
+  | (Omit<CadScene, "highlights"> &
+      Pick<Shown, "modelId" | "model"> & { readonly size: typeof size })
   | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
@@ -171,14 +180,14 @@ function onFrame(now: number) {
     }
     if (showing) showing.drawn = true;
     replaced = null;
-    const { model, camera, explode, section } = shown;
+    const { modelId, model, camera, explode, section } = shown;
     const newModel = onCanvas?.model !== model;
     const news =
       newModel ||
       onCanvas?.camera !== camera ||
       onCanvas.explode !== explode ||
       onCanvas.size !== size;
-    onCanvas = { model, camera, explode, section, size };
+    onCanvas = { modelId, model, camera, explode, section, size };
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
       const { header, explodeOffsets } = model.geometry;
@@ -308,6 +317,17 @@ function inward({ normal, offset }: CadSection, { geometry }: CadGpuModel): CadS
   return { normal, offset: offset - reach * 1e-6 };
 }
 
+const placed = (model: CadGpuModel, places: CadPlaces | null): CadGpuModel =>
+  places ? { ...model, geometry: withPlaces(model.geometry, places) } : model;
+
+function looksOf({ header }: CadGeometry, focus: CadFocus | null) {
+  if (!focus) return null;
+  const [clear, marked] = [new Set(focus.clear), new Set(focus.marked)];
+  return Uint8Array.from(header.parts, ({ partId }) =>
+    marked.has(partId) ? LOOKS.marked : clear.has(partId) ? LOOKS.clear : LOOKS.faded,
+  );
+}
+
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -330,12 +350,15 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
+    const [places, focus] = [kept?.places ?? null, kept?.focus ?? null];
     shown = {
       modelId,
-      model,
+      model: placed(model, places),
+      places,
+      focus,
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
-      highlights: NO_HIGHLIGHTS,
+      highlights: { ...NO_HIGHLIGHTS, looks: looksOf(model.geometry, focus) },
       measuring: false,
       measured: [],
       // Until the next frame, which fits it.
@@ -404,11 +427,13 @@ function answer(message: CadViewerCall) {
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
       if (!shown || !hasSize() || waiting || shown.explode > 0)
         return post({ type: "answer", call, output: null });
-      const { camera, highlights, section } = shown;
-      renderer.draw(shown.model, { ...shown, section: null, highlights: NO_HIGHLIGHTS }, size);
+      const { modelId, camera, highlights, section, places } = shown;
+      const { hovered, selected, hint, looks } = highlights;
+      const plain = { ...shown, section: null, highlights: NO_HIGHLIGHTS };
+      renderer.draw(models.get(modelId)!, plain, size);
       const captured = createImageBitmap(canvas);
       // Put the live picture back in the same task, so the one of the whole model never shows.
-      if (section || highlights.hovered || highlights.selected.length > 0 || highlights.hint)
+      if (section || places || hovered || selected.length > 0 || hint || looks)
         renderer.draw(shown.model, shown, size);
       if (suspended) renderer.freeTargets();
       return void captured.then(
@@ -468,13 +493,13 @@ function receive(message: CadViewerMessage) {
       if (!model) return;
       models.delete(message.modelId);
       renderer?.forget(model);
-      if (replaced?.scene.model === model) replaced = null;
-      if (onCanvas?.model === model) {
+      if (replaced?.scene.modelId === message.modelId) replaced = null;
+      if (onCanvas?.modelId === message.modelId) {
         onCanvas = null;
         renderer?.clear();
         post({ type: "blank" });
       }
-      if (shown?.model !== model) return;
+      if (shown?.modelId !== message.modelId) return;
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
@@ -520,6 +545,25 @@ function receive(message: CadViewerMessage) {
         },
       };
       return requestFrame();
+    case "focus": {
+      const { focus } = message;
+      const looks = looksOf(shown.model.geometry, focus);
+      shown = { ...shown, focus, highlights: { ...shown.highlights, looks } };
+      return requestFrame();
+    }
+    case "places": {
+      const { places } = message;
+      const before = shown.model.geometry.header.parts;
+      const model = placed(models.get(shown.modelId)!, places);
+      const after = model.geometry.header.parts;
+      const moved = shown.measured.some(({ entity: { part } }) =>
+        after[part]!.transform.some((value, i) => value !== before[part]!.transform[i]),
+      );
+      shown = { ...shown, places, model };
+      if (moved) setMeasured(shown.measuring, []);
+      hoverPending = true;
+      return requestFrame();
+    }
     case "hint":
       shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
       return requestFrame();

@@ -1,3 +1,4 @@
+import type { CadPart } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 /** Meters, in the Part Studio's axes. Z is up. */
@@ -30,7 +31,7 @@ export interface CadPick {
   /** Onshape's id for the part, face or edge. */
   readonly id: string;
   readonly partId: string;
-  /** The picked spot on the model as Onshape places it, even while exploded. */
+  /** The picked spot on the assembled model, even while exploded. */
   readonly point: Vec3;
   /** Of a flat face, one long and pointing out of the part. Null for anything else. */
   readonly normal: Vec3 | null;
@@ -89,6 +90,17 @@ export interface CadCrossing {
   readonly enters: boolean;
 }
 
+/** Which parts to look at, by id. The others fade, but still hide what is behind them. */
+export interface CadFocus {
+  /** Drawn as usual. */
+  readonly clear: ReadonlyArray<string>;
+  /** Drawn in a color that asks for attention, also those that `clear` has too. */
+  readonly marked?: ReadonlyArray<string>;
+}
+
+/** Where parts go instead of where the file has them, by id, in the form that it uses. */
+export type CadPlaces = ReadonlyMap<string, CadPart["transform"]>;
+
 /** A shape that an edit would cut away or add: a flat base, moved along a line. */
 export interface CadHintVolume {
   readonly effect: "cut" | "add";
@@ -132,8 +144,8 @@ export type CadViewerFailure = CadViewerError["reason"];
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
- * Pick mode is a setting of the viewer. Selection, section, explode and measuring belong to the
- * model on screen and reset when another one is shown, except as `show` says.
+ * Pick mode is a setting of the viewer. Selection, section, explode, focus, places and measuring
+ * belong to the model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
   /** Fills its parent, which shows through around the model. Can move between parents. */
@@ -146,7 +158,7 @@ export interface CadViewer {
   /**
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
    * newer call rejects it. Null fits the model. "current", for another version of the one on screen,
-   * keeps the camera and its movement, the section and explode.
+   * keeps the camera and its movement, the section, explode, the focus and the places.
    */
   show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
@@ -155,8 +167,9 @@ export interface CadViewer {
   model(): CadShownModel | null;
   /**
    * The current view at the canvas's resolution and look, of the whole model, without hover, selection,
-   * measurements or a section. Null when there is no such picture to come back to: nothing is on the
-   * canvas yet, the view is exploded, or the camera is still moving.
+   * measurements, a focus or a section, and with every part where the file has it. Null when there is no
+   * such picture to come back to: nothing is on the canvas yet, the view is exploded, or the camera is
+   * still moving.
    */
   capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
   /** Stops drawing and frees everything but the loaded models. */
@@ -176,6 +189,18 @@ export interface CadViewer {
    * Ids the model does not have are ignored.
    */
   select(ids: ReadonlyArray<string>): void;
+  /**
+   * Fades all but some parts, or none. Ids the model does not have are ignored. Changes nothing about
+   * what can be picked, and a selected part looks selected as ever.
+   */
+  setFocus(focus: CadFocus | null): void;
+  /**
+   * Puts parts at other places than the file has them, until the next call, which replaces all of them.
+   * Cheap enough to call for every frame of a drag. Ids the model does not have are ignored. From then
+   * on the assembled model is the one with these places: every pick, point, box and measurement here is
+   * about it. A measurement of a part that moves is gone.
+   */
+  setPlaces(places: CadPlaces | null): void;
   /**
    * Every face and edge that is at least partly in sight inside a closed outline on the canvas, in CSS
    * pixels from its top left corner. Whatever the outline goes around counts, however often. A
