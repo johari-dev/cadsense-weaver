@@ -16,9 +16,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
-import { cadFailureText } from "./cadErrorText";
+import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
-import { CadPartsList, PIECE_NOTES } from "./CadPartsList";
+import { CadPartsList, type ClickedPart, PIECE_NOTES } from "./CadPartsList";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { countParts, nameAmong, noteOf } from "./robotRows";
@@ -99,6 +99,7 @@ function OpenedRobot(props: {
   const [isListOpen, setListOpen] = useState(true);
   /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
+  const [clicked, setClicked] = useState<ClickedPart | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
@@ -115,7 +116,10 @@ function OpenedRobot(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     if (viewer === null) return;
-    const stop = viewer.onSelect((pick) => setSelected(pick === null ? [] : [pick.partId]));
+    const stop = viewer.onSelect((pick) => {
+      setSelected(pick === null ? [] : [pick.partId]);
+      setClicked(pick && { id: pick.partId });
+    });
     return () => {
       stop();
       // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
@@ -199,6 +203,7 @@ function OpenedRobot(props: {
           status={isListCurrent ? status : null}
           count={count}
           selected={lit}
+          clicked={clicked}
           onSelect={setSelected}
           onClose={() => setListOpen(false)}
         />
@@ -444,7 +449,10 @@ function Notices(props: {
       )}
     >
       {lines.length === 0 ? null : <p role="alert">{lines.join(" ")}</p>}
-      <OpenOnshapeButton error={status.stoppedBy} />
+      {/* The last click can have failed for the same reason, and brings its own button. */}
+      <OpenOnshapeButton
+        error={needsOnshapeOpened(actions.failed?.error) ? null : status.stoppedBy}
+      />
       <ActionFailure actions={actions} />
       {props.children}
       {!canGoOn ? null : (
