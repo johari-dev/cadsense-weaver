@@ -94,14 +94,14 @@ it("is as strict on a long part, and finds a row of equal fins in any order", as
 });
 
 it("tells a surface from a solid with the same faces, where both files say which it is", () => {
-  const square = [
+  const quad = [
     [0, 0, 0],
     [0.01, 0, 0],
     [0.01, 0.01, 0],
     [0, 0.01, 0],
   ];
   const [solid, surface, unknown] = [true, false, undefined].map((isSolid) =>
-    fileOf([[square]], isSolid),
+    fileOf([[quad]], { ...(isSolid !== undefined && { isSolid }) }),
   ) as [Uint8Array, Uint8Array, Uint8Array];
   assert.isString(shapeDifference(surface, solid));
   assert.isString(shapeDifference(solid, surface));
@@ -111,50 +111,178 @@ it("tells a surface from a solid with the same faces, where both files say which
   }
 });
 
-it("tells apart what differs only between the middles and the sizes of its faces", () => {
-  type Outline = (angle: number) => readonly [number, number];
-  /** One smooth wall around the axis, 12 mm high, that starts at another place when it is turned. */
-  const wall = (outline: Outline, sides: number, turned = 0) => {
-    const at = (angle: number) => {
-      const [x, y] = outline(angle);
-      const [cos, sin] = [Math.cos(turned), Math.sin(turned)];
-      return [x * cos - y * sin, x * sin + y * cos] as const;
-    };
-    const normals = new Map<string, ReadonlyArray<number>>();
-    const corner = (side: number, height: number) => {
-      const angle = (side / sides) * 2 * Math.PI;
-      const point = [...at(angle), height];
-      const [[ax, ay], [bx, by]] = [at(angle - 1e-4), at(angle + 1e-4)];
-      const length = Math.hypot(bx - ax, by - ay);
-      normals.set(point.join(), [(by - ay) / length, (ax - bx) / length, 0]);
-      return point;
-    };
-    const quads = Array.from({ length: sides }, (_, side) => [
-      corner(side, 0),
-      corner(side + 1, 0),
-      corner(side + 1, 0.012),
-      corner(side, 0.012),
-    ]);
-    return fileOf([quads], undefined, (point) => normals.get(point.join())!);
+/** Around the axis, by the angle, in meters. */
+type Outline = (angle: number) => readonly [number, number];
+const oval =
+  (wide: number, high: number): Outline =>
+  (angle) => [wide * Math.cos(angle), high * Math.sin(angle)];
+const square =
+  (half: number): Outline =>
+  (angle) => {
+    const scale = half / Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle)));
+    return [scale * Math.cos(angle), scale * Math.sin(angle)];
   };
-  const oval: Outline = (angle) => [0.04 * Math.cos(angle), 0.01 * Math.sin(angle)];
-  // As wide in every direction by any average, so only the surface itself shows how it is turned.
-  const clover: Outline = (angle) => {
-    const radius = 0.03 + 0.002 * Math.cos(4 * angle);
+/** As wide in every direction by any average, so only the surface itself shows how it is turned. */
+const clover: Outline = (angle) => {
+  const radius = 0.03 + 0.002 * Math.cos(4 * angle);
+  return [radius * Math.cos(angle), radius * Math.sin(angle)];
+};
+const turned =
+  (outline: Outline, by: number): Outline =>
+  (angle) => {
+    const [x, y] = outline(angle);
+    return [x * Math.cos(by) - y * Math.sin(by), x * Math.sin(by) + y * Math.cos(by)];
+  };
+interface Solid {
+  readonly height: number;
+  readonly outer: Outline;
+  /** At the top, when it is not as at the bottom. */
+  readonly upper?: Outline;
+  readonly hole?: Outline;
+  /** How many edges the outer outline is made of. */
+  readonly corners?: number;
+}
+/** The model file of a closed solid with exact normals, drawn with so many flat sides. */
+const solidOf = (
+  { height, outer, upper = outer, hole, corners = 1 }: Solid,
+  sides: number,
+  place = (point: ReadonlyArray<number>) => point,
+) => {
+  const angleOf = (side: number) => (side / sides) * 2 * Math.PI;
+  const at = (outline: Outline, side: number, z: number) => [...outline(angleOf(side)), z];
+  const all = Array.from({ length: sides }, (_, side) => side);
+  const wall = (low: Outline, high: Outline, outwards: number) =>
+    all.map((side): Quad => {
+      const normal = (corner: number) => {
+        const [[ax, ay], [bx, by]] = [low(angleOf(corner) - 1e-5), low(angleOf(corner) + 1e-5)];
+        const [[x, y], [upX, upY]] = [low(angleOf(corner)), high(angleOf(corner))];
+        const [tx, ty, sx, sy] = [bx - ax, by - ay, upX - x, upY - y];
+        const across = [ty * height, -tx * height, tx * sy - ty * sx];
+        return across.map((value) => (outwards * value) / Math.hypot(...across));
+      };
+      const [near, far] = [normal(side), normal(side + 1)];
+      return [
+        [...at(low, side, 0), ...near],
+        [...at(low, side + 1, 0), ...far],
+        [...at(high, side + 1, height), ...far],
+        [...at(high, side, height), ...near],
+      ];
+    });
+  const cap = (outline: Outline, z: number, up: number) =>
+    all.map((side): Quad => {
+      const inner = hole ?? (() => [0, 0] as const);
+      return [
+        [...at(inner, side, z), 0, 0, up],
+        [...at(outline, side, z), 0, 0, up],
+        [...at(outline, side + 1, z), 0, 0, up],
+        [...at(inner, side + 1, z), 0, 0, up],
+      ];
+    });
+  const rim = (outline: Outline, z: number, count: number) => {
+    // An edge of a square goes from one corner to the next.
+    const first = count === 1 ? 0 : sides / 8;
+    return Array.from({ length: count }, (_, edge) =>
+      Array.from({ length: sides / count + 1 }, (_, step) =>
+        at(outline, first + (edge * sides) / count + step, z),
+      ),
+    );
+  };
+  const placed = (faces: ReadonlyArray<ReadonlyArray<Quad>>) =>
+    faces.map((face) =>
+      face.map((quad) =>
+        quad.map((corner) => [...place(corner.slice(0, 3)), ...place(corner.slice(3))]),
+      ),
+    );
+  return fileOf(
+    placed([
+      ...(corners === 1
+        ? [wall(outer, upper, 1)]
+        : Array.from({ length: corners }, (_, face) =>
+            Array.from(
+              { length: sides / corners },
+              (_, step) =>
+                wall(outer, upper, 1)[(sides / 8 + (face * sides) / corners + step) % sides]!,
+            ),
+          )),
+      cap(outer, 0, -1),
+      cap(upper, height, 1),
+      ...(hole ? [wall(hole, hole, -1)] : []),
+    ]),
+    {
+      isSolid: true,
+      edges: [
+        ...rim(outer, 0, corners),
+        ...rim(upper, height, corners),
+        ...(hole ? [...rim(hole, 0, 1), ...rim(hole, height, 1)] : []),
+      ].map((line) => line.map(place)),
+    },
+  );
+};
+
+const bar = { height: 0.4, outer: oval(0.015, 0.01) };
+const plate = { height: 0.0012, outer: square(0.04), corners: 4, hole: oval(0.03, 0.0034) };
+const quarter = Math.PI / 2;
+
+it.each<readonly [string, Solid, Solid]>([
+  ["a flat oval", { ...bar, height: 0.012 }, { height: 0.012, outer: turned(bar.outer, quarter) }],
+  ["an oval that is turned a little", bar, { ...bar, outer: turned(bar.outer, 0.2) }],
+  ["a long oval bar", bar, { ...bar, outer: turned(bar.outer, quarter) }],
+  [
+    "a clover",
+    { height: 0.01, outer: clover },
+    { height: 0.01, outer: turned(clover, quarter / 2) },
+  ],
+  ["a hole through a plate", plate, { ...plate, hole: turned(plate.hole, quarter) }],
+])(
+  "tells %s from one that is turned, though each face has the same size and middle",
+  (_, one, other) => {
+    for (const sides of [96, 40, 24]) {
+      assert.isString(shapeDifference(solidOf(one, 96), solidOf(other, sides)));
+      assert.isString(shapeDifference(solidOf(other, sides), solidOf(one, 96)));
+    }
+  },
+);
+
+it.each<readonly [string, Solid]>([
+  ["a long oval bar", bar],
+  ["a clover", { height: 0.01, outer: clover }],
+  ["a hole through a plate", plate],
+  // Almost flat, so its normals say nothing about how round its edges are.
+  ["a shallow bevel", { height: 0.001, outer: oval(0.1, 0.1), upper: oval(0.09, 0.09) }],
+  // Drawn as a single straight line each, which says nothing about how round they are.
+  ["a cylinder whose edges are short arcs", { height: 0.01, outer: oval(0.03, 0.03), corners: 24 }],
+  ["a cone", { height: 0.03, outer: oval(0.02, 0.02), upper: oval(1e-9, 1e-9) }],
+])("accepts %s in a coarser mesh, and from another starting point", (_, solid) => {
+  for (const sides of [24, 32, 48].filter((count) => count % (solid.corners ?? 1) === 0)) {
+    assert.isNull(shapeDifference(solidOf(solid, 96), solidOf(solid, sides)));
+    assert.isNull(shapeDifference(solidOf(solid, sides), solidOf(solid, 96)));
+  }
+  const { outer, upper = outer } = solid;
+  const from =
+    (outline: Outline): Outline =>
+    (angle) =>
+      outline(angle + Math.PI);
+  if (solid.corners === undefined)
+    assert.isNull(
+      shapeDifference(
+        solidOf({ ...solid, outer: from(outer), upper: from(upper) }, 40),
+        solidOf(solid, 96),
+      ),
+    );
+});
+
+it("takes little time and memory for thousands of long thin triangles across all axes", () => {
+  const ripples: Outline = (angle) => {
+    const radius = 0.075 + 0.00005 * Math.cos(700 * angle);
     return [radius * Math.cos(angle), radius * Math.sin(angle)];
   };
-  for (const [outline, turned] of [
-    [oval, Math.PI / 2],
-    [oval, 0.1],
-    [clover, Math.PI / 4],
-  ] as const) {
-    assert.isString(shapeDifference(wall(outline, 96, turned), wall(outline, 96)));
-    assert.isString(shapeDifference(wall(outline, 96), wall(outline, 24, turned)));
-  }
-  // The same ones, drawn with other triangles and from another place on.
-  assert.isNull(shapeDifference(wall(oval, 200), wall(oval, 24)));
-  assert.isNull(shapeDifference(wall(oval, 96, Math.PI), wall(oval, 40)));
-  assert.isNull(shapeDifference(wall(clover, 96, Math.PI / 2), wall(clover, 60)));
+  /** Turns the axis into the diagonal of a cube. */
+  const lean = ([x, y, z]: ReadonlyArray<number>) => {
+    const [a, b, c] = [1 / Math.sqrt(2), 1 / Math.sqrt(6), 1 / Math.sqrt(3)];
+    return [a * x! + b * y! + c * z!, -a * x! + b * y! + c * z!, -2 * b * y! + c * z!];
+  };
+  const file = solidOf({ height: 2, outer: ripples }, 6144, lean);
+  assert.isNull(shapeDifference(file, file));
 });
 
 it("accepts walls around one axis, whose middles are the same, in any mesh and order", () => {
@@ -167,16 +295,19 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
             const angle = (at / sides) * 2 * Math.PI;
             return [radius * Math.cos(angle), radius * Math.sin(angle)] as const;
           }) as [readonly [number, number], readonly [number, number]];
+          const [near, far] = [from, to].map(([x, y]) => [
+            x / radius,
+            y / radius,
+            0,
+          ]) as unknown as readonly [ReadonlyArray<number>, ReadonlyArray<number>];
           return [
-            [...from, 0],
-            [...to, 0],
-            [...to, 0.004],
-            [...from, 0.004],
+            [...from, 0, ...near],
+            [...to, 0, ...far],
+            [...to, 0.004, ...far],
+            [...from, 0.004, ...near],
           ];
         }),
       ),
-      undefined,
-      ([x, y]) => [x! / Math.hypot(x!, y!), y! / Math.hypot(x!, y!), 0],
     );
   for (const [inner, step] of [
     [0.03, 0.0005],
@@ -194,12 +325,15 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
   }
 });
 
+/** Four corners, each a point and the normal there. Without one, it points up. */
 type Quad = ReadonlyArray<ReadonlyArray<number>>;
-/** A model file with one body, whose faces are drawn with these quads. */
+/** A model file with one body, whose faces are drawn with these quads, and its edges with these lines. */
 const fileOf = (
   faces: ReadonlyArray<ReadonlyArray<Quad>>,
-  isSolid?: boolean,
-  normalAt: (corner: ReadonlyArray<number>) => ReadonlyArray<number> = () => [0, 0, 1],
+  {
+    isSolid,
+    edges = [],
+  }: { readonly isSolid?: boolean; readonly edges?: ReadonlyArray<Quad> } = {},
 ) => {
   const quads = faces.flat();
   const ends = (perQuad: number) => {
@@ -210,12 +344,21 @@ const fileOf = (
     id: "body",
     name: "Body",
     faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
-    positions: quads.flat(2),
-    normals: quads.flatMap((quad) => quad.flatMap(normalAt)),
+    positions: quads.flatMap((quad) => quad.flatMap((corner) => corner.slice(0, 3))),
+    normals: quads.flatMap((quad) =>
+      quad.flatMap((corner) => (corner.length === 3 ? [0, 0, 1] : corner.slice(3))),
+    ),
     faceVertexEnds: ends(4),
     indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
     faceEnds: ends(6),
   };
+  let end = 0;
+  const lines = {
+    ids: edges.map((_, edge) => `E${edge}`),
+    points: edges.flat(2),
+    ends: edges.map((line) => (end += line.length)),
+  };
   const solidParts = isSolid === undefined ? {} : { body: isSolid };
-  return writeModelFile([body], new Map(), { partColors: {}, solidParts, faceFeatureIds: {} });
+  const details = { partColors: {}, solidParts, faceFeatureIds: {} };
+  return writeModelFile([body], new Map([["body", lines]]), details);
 };

@@ -9,10 +9,12 @@ const AREA_SHARE = 0.02;
 /** 0.01 square millimeters. A smaller face may get no triangles, and then has no place. */
 const AREA_SQUARE_METERS = 1e-8;
 
-/** Of the height of an arc over a side of a triangle. Between the sides, the surface can be higher. */
-const BULGE_SHARE = 2;
-/** Along each side of a part, to find the triangles near a point. */
-const MAX_BOXES = 32;
+/** What follows from a few normals or corners is no more than close to how far a curve is from a mesh. */
+const CURVE_MARGIN = 2;
+/** Of an arc's height in its chord. Both meshes have a vertex at least every 20 degrees. */
+const MAX_ARC_SHARE = 0.05;
+/** So many distances are worked out at most, for one part against another. A second or so. */
+const MAX_DISTANCES = 5e7;
 
 type Vector = readonly [number, number, number];
 interface Face {
@@ -21,20 +23,20 @@ interface Face {
   readonly middle: Vector;
   /** From one corner of its box to the other. */
   readonly size: number;
+  /** How far its flat triangles are at most from the round face they stand for. */
+  readonly height: number;
 }
-/** A part's triangles where it stands in the Part Studio. */
-interface Surface {
-  /** Every vertex, as x, y and z. They are on the true surface, however coarse the mesh is. */
-  readonly points: Float64Array;
-  /** Nine numbers per triangle: its three corners. */
-  readonly triangles: Float64Array;
-  /** Per triangle, how far from it the true surface may be. */
-  readonly slack: Float64Array;
+/** What a mesh knows of the true surface of a part, or of its edges, where it stands in the Part Studio. */
+interface Drawn {
+  /** Four numbers each: a place, and how far from it the true shape may be. A vertex is right on it. */
+  readonly places: ReadonlyArray<number>;
+  /** Ten numbers each: a triangle, and how far from it the true shape may be. A line has its end twice. */
+  readonly pieces: ReadonlyArray<number>;
 }
 interface Part {
   readonly faces: ReadonlyArray<Face>;
   /** Only worked out for a part whose faces are the same. */
-  readonly surface: () => Surface;
+  readonly drawn: () => { readonly surface: Drawn; readonly edges: Drawn };
   /** Undefined when the file does not say, as those from before it did. */
   readonly isSolid: boolean | undefined;
 }
@@ -44,6 +46,68 @@ const once = <A>(make: () => A) => {
   return () => (made ??= { value: make() }).value;
 };
 const distance = (a: Vector, b: Vector) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const middleOf = (all: ReadonlyArray<Vector>) =>
+  ([0, 1, 2] as const).map(
+    (axis) => all.reduce((sum, one) => sum + one[axis], 0) / all.length,
+  ) as unknown as Vector;
+const SIDES = [
+  [0, 1],
+  [1, 2],
+  [2, 0],
+] as const;
+
+/** A straight piece of an edge that may be round. */
+interface Chord {
+  readonly from: Vector;
+  readonly to: Vector;
+  /** Of the edge over it, as far as the turns at its ends tell. A short arc has only this one, and none. */
+  readonly height: number;
+  /** The faces that meet here: how high each is over the chord, along its normal. */
+  readonly beside: Array<{ readonly height: number; readonly normal: Vector }>;
+}
+/** Ten micrometers. Edges and faces come in two answers, whose numbers can differ a little. */
+const SAME_PLACE_METERS = 1e-5;
+const keyOf = (at: Vector) => at.map((value) => Math.round(value / SAME_PLACE_METERS)).join();
+/** Under every key that a place next to it can have. */
+const keysAround = (at: Vector) => {
+  const near = SAME_PLACE_METERS / 4;
+  const keys = [-near, near].flatMap((x) =>
+    [-near, near].flatMap((y) =>
+      [-near, near].map((z) => keyOf([at[0] + x, at[1] + y, at[2] + z])),
+    ),
+  );
+  return new Set(keys);
+};
+/**
+ * How high a surface is over the line between two of its points, along its normal. Only as far as it
+ * bends along that line: a long bar does not bend along its length, however much it does across.
+ */
+const heightOver = (from: Vector, to: Vector, normalFrom: Vector, normalTo: Vector) =>
+  (dot(to, normalTo) - dot(from, normalTo) - dot(to, normalFrom) + dot(from, normalFrom)) / 8;
+/** Of an edge over its chord. It lies on both faces, so it is where both heights are right. */
+const heightBeside = ({ from, to, beside }: Chord) => {
+  let highest = 0;
+  for (const [at, one] of beside.entries()) {
+    highest = Math.max(highest, Math.abs(one.height));
+    for (const other of beside.slice(at + 1)) {
+      const together = dot(one.normal, other.normal);
+      const apart = 1 - together * together;
+      // Where they pass into each other, they say the same.
+      if (apart < 1e-4) continue;
+      const square = one.height ** 2 + other.height ** 2 - 2 * together * one.height * other.height;
+      highest = Math.max(highest, Math.sqrt(Math.max(0, square) / apart));
+    }
+  }
+  return Math.min(highest, MAX_ARC_SHARE * distance(from, to));
+};
+/** By how much a line changes its direction at `at`, in radians. */
+const turnAt = (before: Vector, at: Vector, after: Vector) => {
+  const [ax, ay, az] = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
+  const [bx, by, bz] = [after[0] - at[0], after[1] - at[1], after[2] - at[2]];
+  const across = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+  return Math.atan2(across, ax * bx + ay * by + az * bz);
+};
 
 /** Every face of every part where it stands in the Part Studio, from the bytes of a model file. */
 const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
@@ -54,17 +118,28 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
   // A copy with a buffer of its own. A file read by Node is often a view into a shared one, and so is
   // its `slice`.
   const { buffer } = new Uint8Array(file.subarray(start));
-  const { positions, normals, indices, faceEnds } = sections;
+  const { positions, normals, indices, faceEnds, edgePoints: lines, edgeEnds } = sections;
   const points = new Float32Array(buffer, positions.byteOffset, positions.length);
   const directions = new Int16Array(buffer, normals.byteOffset, normals.length);
   const corners = new Uint32Array(buffer, indices.byteOffset, indices.length);
   const ends = new Uint32Array(buffer, faceEnds.byteOffset, faceEnds.length);
 
+  const vectorAt = (list: Float32Array, at: number): Vector => [
+    list[at]!,
+    list[at + 1]!,
+    list[at + 2]!,
+  ];
+  const normalAt = (vertex: number): Vector => [
+    directions[vertex * 4]! / 32767,
+    directions[vertex * 4 + 1]! / 32767,
+    directions[vertex * 4 + 2]! / 32767,
+  ];
   const facesOf = meshes.map((mesh) =>
     Array.from({ length: mesh.faces.count }, (_, face): Face => {
       const at = (corner: number, axis: 0 | 1 | 2) =>
         points[mesh.positions.start + corners[mesh.indices.start + corner]! * 3 + axis]!;
       let area = 0;
+      let height = 0;
       const sum: [number, number, number] = [0, 0, 0];
       const min: [number, number, number] = [Infinity, Infinity, Infinity];
       const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -75,6 +150,22 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
         const [bx, by, bz] = [side(2, 0), side(2, 1), side(2, 2)];
         const piece = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) / 2;
         area += piece;
+        const three = [corner, corner + 1, corner + 2].map(
+          (one) => corners[mesh.indices.start + one]!,
+        );
+        const [places, normalsHere] = [
+          three.map((vertex) => vectorAt(points, mesh.positions.start + vertex * 3)),
+          three.map((vertex) => normalAt(mesh.positions.start / 3 + vertex)),
+        ];
+        for (const [one, other] of SIDES) {
+          const over = heightOver(
+            places[one]!,
+            places[other]!,
+            normalsHere[one]!,
+            normalsHere[other]!,
+          );
+          height = Math.max(height, Math.abs(over));
+        }
         for (const axis of [0, 1, 2] as const) {
           const values = [at(corner, axis), at(corner + 1, axis), at(corner + 2, axis)] as const;
           sum[axis] += (piece * (values[0] + values[1] + values[2])) / 3;
@@ -84,62 +175,89 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
       }
       const middle = sum.map((value) => (area === 0 ? 0 : value / area));
       const size = area === 0 ? 0 : distance(min, max);
-      return { area, middle: middle as unknown as Vector, size };
+      return { area, middle: middle as unknown as Vector, size, height };
     }),
   );
-  /** How much the surface turns between two vertices of a mesh, in radians. */
-  const turnBetween = (one: number, other: number) => {
-    const [ax, ay, az] = [directions[one]!, directions[one + 1]!, directions[one + 2]!];
-    const [bx, by, bz] = [directions[other]!, directions[other + 1]!, directions[other + 2]!];
-    const across = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
-    return Math.atan2(across, ax * bx + ay * by + az * bz);
-  };
-  const surfaceOf = ({ mesh, transform: t }: CadModelHeader["parts"][number]): Surface => {
-    const { positions: own, indices: used } = meshes[mesh]!;
-    const placed = new Float64Array(own.count);
-    for (let at = 0; at < own.count; at += 3) {
-      const [x, y, z] = [0, 1, 2].map(
-        (axis) => points[own.start + at + axis]!,
-      ) as unknown as Vector;
-      for (const row of [0, 1, 2] as const)
-        placed[at + row] = t[row]! * x + t[4 + row]! * y + t[8 + row]! * z + t[12 + row]!;
-    }
-    const count = used.count / 3;
-    const triangles = new Float64Array(count * 9);
-    const slack = new Float64Array(count);
-    const firstNormal = (own.start / 3) * 4;
-    for (let triangle = 0; triangle < count; triangle += 1) {
-      const [a, b, c] = [0, 1, 2].map(
-        (corner) => corners[used.start + triangle * 3 + corner]!,
-      ) as unknown as Vector;
-      for (const [corner, vertex] of [a, b, c].entries())
-        triangles.set(placed.subarray(vertex * 3, vertex * 3 + 3), triangle * 9 + corner * 3);
-      let [longest, bulge] = [0, 0];
-      for (const [from, to] of [
-        [a, b],
-        [b, c],
-        [c, a],
-      ] as const) {
-        const length = Math.hypot(
-          placed[from * 3]! - placed[to * 3]!,
-          placed[from * 3 + 1]! - placed[to * 3 + 1]!,
-          placed[from * 3 + 2]! - placed[to * 3 + 2]!,
-        );
-        const turn = turnBetween(firstNormal + from * 4, firstNormal + to * 4);
-        longest = Math.max(longest, length);
-        // The height of an arc over its chord.
-        bulge = Math.max(bulge, (length / 2) * Math.tan(turn / 4));
+  const edgePoints = new Float32Array(buffer, lines.byteOffset, lines.length);
+  const lineEnds = new Uint32Array(buffer, edgeEnds.byteOffset, edgeEnds.length);
+  const drawPart = ({ mesh, transform: t }: CadModelHeader["parts"][number]) => {
+    const own = meshes[mesh]!;
+    const place = ([x, y, z]: Vector): Vector => [
+      t[0]! * x + t[4]! * y + t[8]! * z + t[12]!,
+      t[1]! * x + t[5]! * y + t[9]! * z + t[13]!,
+      t[2]! * x + t[6]! * y + t[10]! * z + t[14]!,
+    ];
+    const chords: Array<Chord> = [];
+    /** Chords by where their middle is, to find the sides of triangles that lie along them. */
+    const byMiddle = new Map<string, Array<Chord>>();
+    const edges = { places: [] as Array<number>, pieces: [] as Array<number> };
+    for (let edge = 0; edge < own.edges.count; edge += 1) {
+      const first = edge === 0 ? 0 : lineEnds[own.edges.start + edge - 1]!;
+      const line = Array.from({ length: lineEnds[own.edges.start + edge]! - first }, (_, at) =>
+        vectorAt(edgePoints, own.edgePoints.start + (first + at) * 3),
+      );
+      const turns = line.map((point, at) =>
+        at === 0 || at === line.length - 1 ? 0 : turnAt(line[at - 1]!, point, line[at + 1]!),
+      );
+      for (const [at, from] of line.entries()) {
+        edges.places.push(...place(from), 0);
+        const to = line[at + 1];
+        if (to === undefined) continue;
+        const turn = Math.max(turns[at]!, turns[at + 1]!);
+        const height = (distance(from, to) / 2) * Math.tan(turn / 4);
+        const chord: Chord = { from, to, height, beside: [] };
+        chords.push(chord);
+        for (const key of keysAround(middleOf([from, to]))) {
+          const known = byMiddle.get(key);
+          if (known === undefined) byMiddle.set(key, [chord]);
+          else known.push(chord);
+        }
       }
-      slack[triangle] = LENGTH_METERS + LENGTH_SHARE * longest + BULGE_SHARE * bulge;
     }
-    return { points: placed, triangles, slack };
+
+    const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
+    const used = new Set<number>();
+    for (let at = 0; at < own.indices.count; at += 3) {
+      const vertices = [0, 1, 2].map((corner) => corners[own.indices.start + at + corner]!);
+      const three = vertices.map((vertex) => vectorAt(points, own.positions.start + vertex * 3));
+      const normalsHere = vertices.map((vertex) => normalAt(own.positions.start / 3 + vertex));
+      let highest = 0;
+      for (const [one, other] of SIDES) {
+        const height = heightOver(
+          three[one]!,
+          three[other]!,
+          normalsHere[one]!,
+          normalsHere[other]!,
+        );
+        highest = Math.max(highest, Math.abs(height));
+        const middle = middleOf([three[one]!, three[other]!]);
+        for (const { beside } of byMiddle.get(keyOf(middle)) ?? [])
+          beside.push({ height, normal: middleOf([normalsHere[one]!, normalsHere[other]!]) });
+      }
+      // In the middle of a triangle the surface is at most a third higher than over its sides.
+      const slack = CURVE_MARGIN * (4 / 3) * highest;
+      surface.pieces.push(...three.flatMap(place), slack);
+      surface.places.push(...place(middleOf(three)), slack);
+      for (const [corner, vertex] of vertices.entries()) {
+        if (used.has(vertex)) continue;
+        used.add(vertex);
+        surface.places.push(...place(three[corner]!), 0);
+      }
+    }
+
+    for (const chord of chords) {
+      const slack = CURVE_MARGIN * Math.max(chord.height, heightBeside(chord));
+      const [from, to] = [place(chord.from), place(chord.to)];
+      edges.pieces.push(...from, ...to, ...to, slack);
+      edges.places.push(...middleOf([from, to]), slack);
+    }
+    return { surface, edges };
   };
   return parts.map(({ isSolid, ...part }) => ({
     isSolid,
-    surface: once(() => surfaceOf(part)),
-    faces: facesOf[part.mesh]!.map(({ area, size, middle: [x, y, z] }) => ({
-      area,
-      size,
+    drawn: once(() => drawPart(part)),
+    faces: facesOf[part.mesh]!.map(({ middle: [x, y, z], ...face }) => ({
+      ...face,
       middle: ([0, 1, 2] as const).map((row) => {
         const t = part.transform;
         return t[row]! * x + t[4 + row]! * y + t[8 + row]! * z + t[12 + row]!;
@@ -180,7 +298,8 @@ const isSameFace = (ours: Face, theirs: Face) => {
   if (ours.area === 0) return theirs.area <= sliver;
   return (
     Math.abs(ours.area - theirs.area) <= AREA_SQUARE_METERS + AREA_SHARE * theirs.area &&
-    distance(ours.middle, theirs.middle) <= LENGTH_METERS + LENGTH_SHARE * theirs.size
+    distance(ours.middle, theirs.middle) <=
+      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height
   );
 };
 
@@ -192,7 +311,13 @@ const isSameKind = (ours: Part, theirs: Part) =>
   ours.isSolid === undefined || theirs.isSolid === undefined || ours.isSolid === theirs.isSolid;
 
 /** The square of how far a point is from the triangle that starts at `at` in `list`. */
-const squaredDistance = (list: Float64Array, at: number, x: number, y: number, z: number) => {
+const squaredDistance = (
+  list: ReadonlyArray<number>,
+  at: number,
+  x: number,
+  y: number,
+  z: number,
+) => {
   const [ax, ay, az] = [list[at]!, list[at + 1]!, list[at + 2]!];
   const [ux, uy, uz] = [list[at + 3]! - ax, list[at + 4]! - ay, list[at + 5]! - az];
   const [vx, vy, vz] = [list[at + 6]! - ax, list[at + 7]! - ay, list[at + 8]! - az];
@@ -221,56 +346,58 @@ const squaredDistance = (list: Float64Array, at: number, x: number, y: number, z
   );
 };
 
-/** Whether every point of one surface is on the other, as far as that one's triangles can tell. */
-const liesOn = ({ points }: Surface, { triangles, slack }: Surface) => {
-  // Only the triangles near a point can be under it, so they are kept by the boxes they reach into.
-  const [low, high] = [
-    [Infinity, Infinity, Infinity],
-    [-Infinity, -Infinity, -Infinity],
-  ];
-  for (let at = 0; at < triangles.length; at += 1) {
-    low[at % 3] = Math.min(low[at % 3]!, triangles[at]!);
-    high[at % 3] = Math.max(high[at % 3]!, triangles[at]!);
-  }
-  const extent = Math.max(...[0, 1, 2].map((axis) => high[axis]! - low[axis]!));
-  const perSide = Math.min(MAX_BOXES, Math.max(1, Math.ceil(Math.cbrt(slack.length))));
-  // One more on each side, because a surface may be a little outside its own triangles.
-  const [box, side] = [extent / perSide || 1, perSide + 2];
-  const place = (value: number, axis: number) =>
-    Math.min(side - 1, Math.max(0, Math.floor((value - low[axis]!) / box) + 1));
-  const boxes = new Map<number, Array<number>>();
-  for (let triangle = 0; triangle < slack.length; triangle += 1) {
-    const [from, to] = [Math.min, Math.max].map((pick, isUpper) =>
-      [0, 1, 2].map((axis) => {
-        const at = triangle * 9 + axis;
-        const edge = pick(triangles[at]!, triangles[at + 3]!, triangles[at + 6]!);
-        return place(edge + (isUpper ? slack[triangle]! : -slack[triangle]!), axis);
-      }),
-    ) as unknown as [Vector, Vector];
-    for (let x = from[0]; x <= to[0]; x += 1)
-      for (let y = from[1]; y <= to[1]; y += 1)
-        for (let z = from[2]; z <= to[2]; z += 1) {
-          const key = (x * side + y) * side + z;
-          const inBox = boxes.get(key);
-          if (inBox === undefined) boxes.set(key, [triangle]);
-          else inBox.push(triangle);
-        }
-  }
-  for (let at = 0; at < points.length; at += 3) {
-    const [x, y, z] = [points[at]!, points[at + 1]!, points[at + 2]!];
-    const near = boxes.get((place(x, 0) * side + place(y, 1)) * side + place(z, 2)) ?? [];
-    if (!near.some((one) => squaredDistance(triangles, one * 9, x, y, z) <= slack[one]! ** 2))
-      return false;
+/** Whether every place of one shape is on the other, as far as that one's pieces can tell. */
+const liesOn = ({ places }: Pick<Drawn, "places">, { pieces }: Pick<Drawn, "pieces">) => {
+  // The box around each piece, as far as the true shape can be from it. Most places are outside most.
+  const boxes = new Float64Array((pieces.length / 10) * 6);
+  for (let piece = 0; piece * 10 < pieces.length; piece += 1)
+    for (const axis of [0, 1, 2]) {
+      const at = piece * 10 + axis;
+      const reach = pieces[piece * 10 + 9]! + LENGTH_METERS;
+      const [a, b, c] = [pieces[at]!, pieces[at + 3]!, pieces[at + 6]!];
+      boxes[piece * 6 + axis] = Math.min(a, b, c) - reach;
+      boxes[piece * 6 + 3 + axis] = Math.max(a, b, c) + reach;
+    }
+  const count = places.length / 4;
+  // Of a huge part only every so many places, spread over all of its faces.
+  const step = Math.ceil((count * (pieces.length / 10)) / MAX_DISTANCES) | 1;
+  for (let place = 0; place < count; place += step) {
+    const [x, y, z, own] = [0, 1, 2, 3].map((at) => places[place * 4 + at]!) as unknown as [
+      ...Vector,
+      number,
+    ];
+    let isOn = false;
+    for (let at = 0; at < boxes.length && !isOn; at += 6) {
+      if (
+        x + own < boxes[at]! ||
+        y + own < boxes[at + 1]! ||
+        z + own < boxes[at + 2]! ||
+        x - own > boxes[at + 3]! ||
+        y - own > boxes[at + 4]! ||
+        z - own > boxes[at + 5]!
+      )
+        continue;
+      const piece = (at / 6) * 10;
+      const reach = LENGTH_METERS + own + pieces[piece + 9]!;
+      isOn = squaredDistance(pieces, piece, x, y, z) <= reach * reach;
+    }
+    if (!isOn) return false;
   }
   return true;
 };
 
 /**
  * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
- * But then some point of one surface is not on the other.
+ * But then some place of one surface, or of one's edges, is not on the other's. Next to a round edge,
+ * the surface reaches over the straight sides of its triangles, as far as the edge itself does.
  */
-const hasSameSurface = (ours: Part, theirs: Part) =>
-  liesOn(theirs.surface(), ours.surface()) && liesOn(ours.surface(), theirs.surface());
+const hasSameSurface = (ours: Part, theirs: Part) => {
+  const [one, other] = [ours.drawn(), theirs.drawn()];
+  const isWithin = (inner: typeof one, outer: typeof one) =>
+    liesOn(inner.edges, outer.edges) &&
+    liesOn(inner.surface, { pieces: [...outer.surface.pieces, ...outer.edges.pieces] });
+  return isWithin(one, other) && isWithin(other, one);
+};
 
 /**
  * What tells the shape built here from Onshape's shape of the same features, or null when nothing
