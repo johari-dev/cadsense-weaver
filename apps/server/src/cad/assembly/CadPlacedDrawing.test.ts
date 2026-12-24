@@ -6,6 +6,7 @@ import {
   CadBatchId,
   type CadOperation,
   type CadPlaceablePart,
+  type CadPlacing,
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
@@ -209,6 +210,14 @@ const makeWorld = Effect.gen(function* () {
         faceFeatureIds: new Map(ofOld.map((face) => [face, [madeBy]])),
       });
     }),
+    /** With the draft as it is by then. */
+    takeNow: (
+      sends: CadPlacedSends.CadPlacedSends["Service"],
+      list: Pick<CadPlacing, "on" | "revision">,
+    ) =>
+      Effect.flatMap(mirror.readDraft({ threadId }), ({ revision: draftRevision }) =>
+        sends.take({ threadId, ...list, draftRevision }),
+      ),
     /** What hands placed parts to a send. */
     startSends: Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
       Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
@@ -392,7 +401,7 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
     const [inOnshape, onOtherBranch] = ["in-onshape", "on-the-other-branch"].map((name) =>
       OnshapeFeatureId.make(name),
     ) as [OnshapeFeatureId, OnshapeFeatureId];
-    const makers = Effect.map(sends.take({ threadId, on, revision }), (taken) =>
+    const makers = Effect.map(world.takeNow(sends, { on, revision }), (taken) =>
       taken.parts.map(({ part }) => part._tag === "draft" && part.madeBy),
     );
 
@@ -422,24 +431,57 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
   }),
 );
 
-it("S3 numbers the bodies of one feature by where they are, whoever lists them", () => {
+it("S3 numbers the bodies of one feature by where they are, or not at all", () => {
   const feature = OnshapeFeatureId.make("spacers");
-  const spots = { left: [0, 0, 0], right: [0.1, 0, 0], above: [0.1, 0, 0.2] } as const;
-  const numbersIn = (order: ReadonlyArray<keyof typeof spots>, error = 0) => {
-    const parts = order.map((partId, mesh) => {
-      const transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...spots[partId], 1];
+  type Spot = readonly [x: number, y: number, z: number];
+  /** In millimeters, each with an error of its own, as round sides have it. */
+  const numbersIn = (spots: Readonly<Record<string, Spot>>, order: string, error = [0]) => {
+    const parts = [...order].map((partId, mesh) => {
+      const at = spots[partId]!.map((side) => side / 1_000);
+      const transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1];
       return { partId, name: partId, mesh, transform, faceFeatureIds: [[feature]] } as never;
     });
-    // Round sides come out a little smaller where they are drawn in fewer steps.
-    const bounds = { min: [error, 0, 0], max: [0.01 - error, 0.01, 0.01] };
-    const meshes = order.map(() => ({ bounds }) as never);
+    const meshes = [...order].map((_, at) => {
+      const by = (error[at % error.length] ?? 0) / 1_000;
+      return { bounds: { min: [by, 0, 0], max: [0.01 + by, 0.01, 0.01] } } as never;
+    });
     const bodies = draftBodies({ parts, meshes }, [feature], 1);
-    return Object.fromEntries(bodies.map(({ name, part }) => [name, part?.nth]));
+    return bodies
+      .toSorted((one, other) => one.name.localeCompare(other.name))
+      .map(({ part }) => part?.nth ?? null);
   };
-  const here = numbersIn(["above", "left", "right"]);
-  expect(here).toEqual({ left: 0, right: 1, above: 2 });
-  expect(numbersIn(["right", "above", "left"], 0.0004)).toEqual(here);
+  const far = { A: [0, 0, 0], B: [100, 0, 0], C: [100, 0, 200] } as const;
+  expect(numbersIn(far, "CAB")).toEqual([0, 1, 2]);
+  expect(numbersIn(far, "BCA", [0.2, -0.2])).toEqual([0, 1, 2]);
+  // More than round sides ever give, so it is no longer certain.
+  expect(numbersIn(far, "BCA", [0.4, -0.4])).toEqual([null, null, null]);
+  // Nearly in line along X, where a small error would turn their order around.
+  const near = { A: [0, 100, 0], B: [0.8, 0, 0] } as const;
+  expect(numbersIn(near, "AB")).toEqual([null, null]);
+  expect(numbersIn(near, "BA", [0.4, 0])).toEqual([null, null]);
+  const stairs = { A: [0, 100, 0], B: [0.75, 50, 0], C: [1.5, 0, 0] } as const;
+  for (const order of ["ABC", "BCA", "CBA"])
+    expect(numbersIn(stairs, order)).toEqual([null, null, null]);
+  // In line along X, and apart along Y.
+  const inLine = { A: [0.3, 100, 0], B: [0, 0, 0] } as const;
+  expect(numbersIn(inLine, "AB")).toEqual([1, 0]);
+  expect(numbersIn({ A: [0, 0, 0], B: [0, 0, 0] }, "AB")).toEqual([null, null]);
 });
+
+live("B5 a send takes nothing from a draft that changed since the click", (world) =>
+  Effect.gen(function* () {
+    const sends = yield* world.startSends;
+    yield* world.drawAsUser(threadId, bracket);
+    yield* world.place("Brace", brace);
+    const { on, revision } = yield* world.placed.read({ threadId });
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const take = sends.take({ threadId, on, revision, draftRevision });
+    expect((yield* take).parts).toHaveLength(1);
+    yield* world.editAsUser(threadId, [thickness("20 mm")]);
+    const refused = yield* Effect.flip(take);
+    expect(refused).toMatchObject({ reason: "draft-changed" });
+  }),
+);
 
 it("B8 an id means the feature that had it when the part was placed, or none", () => {
   const [brace_, first, second] = ["brace", "F1", "F2"].map((name) =>
@@ -473,7 +515,7 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     const sends = yield* world.startSends;
     const placedId = yield* world.place("Brace", brace);
     const { on, revision } = yield* placed.read({ threadId });
-    const take = (revision: number) => sends.take({ threadId, on, revision });
+    const take = (revision: number) => world.takeNow(sends, { on, revision });
     const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.map(Effect.flip(effect), (error) => (error as { reason?: string }).reason);
     expect(yield* reasonOf(take(revision - 1))).toBe("places-changed");
@@ -559,9 +601,11 @@ it("S3 names a body by the earliest feature that made a face of it", () => {
   const [first, second, cut] = ["sketch-1", "sketch-2", "cut"].map((name) =>
     OnshapeFeatureId.make(name),
   ) as [OnshapeFeatureId, OnshapeFeatureId, OnshapeFeatureId];
-  const body = (partId: string, ...faceFeatureIds: ReadonlyArray<Array<OnshapeFeatureId>>) =>
-    ({ partId, name: partId, mesh: 0, transform: still, faceFeatureIds }) as never;
-  const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  let at = 0;
+  const body = (partId: string, ...faceFeatureIds: ReadonlyArray<Array<OnshapeFeatureId>>) => {
+    const transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (at += 1), 0, 0, 1];
+    return { partId, name: partId, mesh: 0, transform, faceFeatureIds } as never;
+  };
   const meshes = [{ bounds: { min: [0, 0, 0], max: [1, 1, 1] } }] as never;
   const parts = [
     body("B", [cut], [second]),
