@@ -269,7 +269,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       rebuild !== null &&
       (hasChanges || hasBranch || milestones.length > 0 || milestonesQuery.error !== null) ? (
         <CadShapeRow
-          key={threadKey}
+          // Not the same as that of its sibling, or React leaves copies of both behind.
+          key={`shapes ${threadKey}`}
           threadRef={threadRef}
           copy={copy}
           batch={batch}
@@ -359,7 +360,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         {row}
         {copy.onshape !== null && !isAsking ? null : (
           <CadFirstSend
-            key={threadKey}
+            key={`first send ${threadKey}`}
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
