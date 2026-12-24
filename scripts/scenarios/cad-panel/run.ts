@@ -1781,7 +1781,9 @@ chapter("New parts on the robot", async () => {
       await apply();
       await ready().getByText("The new part is loose. Hold it with mates in Onshape.").waitFor();
       await ready()
-        .getByText(/^Somebody changed 1 part of the robot since your last sync\./)
+        .getByText(
+          /^Somebody changed Battery.* on the robot since your last sync\. What changed is orange now\./,
+        )
         .waitFor();
       await seesLiveModel(page);
     },
