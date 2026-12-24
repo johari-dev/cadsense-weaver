@@ -1982,6 +1982,24 @@ const keepReference =
       return withParameter(one, "projected", { queries: [projected!.queries[kept]!] });
     });
 
+/** Each as slow as a save of Weaver's, so that what it does in the background gets done. */
+const turnsForWeaver = Effect.fn("turnsForWeaver")(function* ({ file }: World) {
+  for (let turn = 0; turn < 20; turn += 1) {
+    yield* Effect.promise(() => NodeFS.promises.writeFile(`${file}.turn`, "", { flush: true }));
+  }
+});
+
+const pairInSketch = feature("Drawn", "newSketch", "On a face", [
+  {
+    parameterId: "projected",
+    queries: ["JA", "JB"].map((id) => ({
+      nodeId: `N${id}`,
+      queryString: "",
+      deterministicIds: [id],
+    })),
+  },
+]);
+
 scenario(
   "L10 R15 a lost merge removes one reference, and someone removes the other one in main",
   (world) =>
@@ -2001,19 +2019,7 @@ scenario(
       assert.strictEqual((yield* world.merge).state._tag, "ready-to-merge");
       assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
     }),
-  [
-    ...plate,
-    feature("Drawn", "newSketch", "On a face", [
-      {
-        parameterId: "projected",
-        queries: ["JA", "JB"].map((id) => ({
-          nodeId: `N${id}`,
-          queryString: "",
-          deterministicIds: [id],
-        })),
-      },
-    ]),
-  ],
+  [...plate, pairInSketch],
 );
 
 scenario(
@@ -2058,15 +2064,63 @@ scenario(
       onshape.answerNextListUnread();
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
-      // Each as slow as a save of Weaver's, so that a refresh of the draft has its turn.
-      for (let turn = 0; turn < 20; turn += 1)
-        yield* Effect.promise(() =>
-          NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
-        );
+      yield* turnsForWeaver(world);
       assert.notInclude(onshape.events, "Weaver: refreshes the draft from main");
       assert.include(JSON.stringify(world.draft().workingFeatures), "JB");
     }),
   [...plate, drawnSketch],
+);
+
+scenario(
+  "L10 R15 main had made one edit already, and the branch and the draft came without ids",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.forgetIds();
+      world.change(all(radius, keepReference(1)));
+      onshape.edit(onshape.mainId, "removes the first one as well", keepReference(1));
+      let lists = 0;
+      onshape.interfere({
+        on: (call) => isListRead(call) && ++lists === 2,
+        before: Effect.sync(() => onshape.answerNextListUnread()),
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.interfere({ on: isMerge, lose: "answer" });
+      yield* world.merge;
+      yield* world.settled;
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+  [...plate, pairInSketch],
+);
+
+scenario(
+  "L10 R15 a new sketch landed for sure, and someone has changed its reference since",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const sketch = (...ids: ReadonlyArray<string>) =>
+        decodeFeature({ ...constrained(ids), featureId: "new-sketch", name: "New sketch" });
+      world.change(addLast(sketch("JA", "JB")));
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "answer" });
+      yield* world.merge;
+      yield* world.settled;
+      onshape.edit(onshape.mainId, "picks JC instead of JB", (features) =>
+        features.map((one) =>
+          one.name === "New sketch"
+            ? decodeFeature(JSON.parse(JSON.stringify(one).replaceAll("JB", "JC")))
+            : one,
+        ),
+      );
+      onshape.answerNextListUnread();
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* turnsForWeaver(world);
+      assert.notInclude(onshape.events, "Weaver: refreshes the draft from main");
+    }),
 );
 
 scenario("L7 a new sketch has a reference without the field for its ids", (world) =>

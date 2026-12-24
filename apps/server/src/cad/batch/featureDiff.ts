@@ -682,29 +682,46 @@ const picksOf = (feature: OnshapeFeature): ReadonlyArray<Pick> => {
   return visit(feature, [], null);
 };
 
+/** The list the steps make of the one they start from, with every reference that was filled in. */
+export const afterSteps = (
+  start: ReadonlyArray<OnshapeFeature>,
+  steps: ReadonlyArray<BatchStep>,
+) => {
+  const written = byId(steps.flatMap((step) => (step._tag === "update" ? [step.to] : [])));
+  return start.map((feature) => written.get(feature.featureId) ?? feature);
+};
+
 /**
- * Whether main has the sketch references of every field the draft edited, as the checked branch has them.
- * They are nothing but ids, and a list can come without those: then it is `unclear`.
+ * Whether main has the sketch references of every field the draft wrote, as the checked branch has them.
+ * They are nothing but ids, and a list can come without those: then it is `unclear`. `sent` is `afterSteps`.
  */
-export const showsReferences = (input: Parameters<typeof holdsPlan>[0]): boolean | "unclear" => {
+export const showsReferences = (
+  input: Parameters<typeof holdsPlan>[0] & { readonly sent: ReadonlyArray<OnshapeFeature> },
+): boolean | "unclear" => {
   const [base, checked, main] = [byId(input.base), byId(input.checked), byId(input.main)];
+  const sentById = byId(input.sent);
   const isBranchUnread = lacksIds(input.checked);
   const answers = input.operations.flatMap((operation) => {
-    if (operation._tag !== "update-feature") return [];
+    if (operation._tag === "delete-feature") return [];
     const { feature } = operation;
-    const [before, onBranch] = [base.get(feature.featureId), checked.get(feature.featureId)];
-    const inMain = main.get(feature.featureId);
-    if (before === undefined || onBranch === undefined || inMain === undefined) return [false];
-    const edited = editedFields(before, feature).map((field) =>
-      field.in === "parameters" ? `parameters,${field.name},` : `${field.name},`,
-    );
+    const id = input.featureIds[feature.featureId] ?? feature.featureId;
+    const [before, onBranch, inMain] = [base.get(feature.featureId), checked.get(id), main.get(id)];
+    if (onBranch === undefined || inMain === undefined) return [false];
+    const sent = before === undefined ? feature : sentById.get(id);
+    // Null for a new feature, where every field is the draft's.
+    const edited =
+      before === undefined
+        ? null
+        : editedFields(before, feature).map((field) =>
+            field.in === "parameters" ? `parameters,${field.name},` : `${field.name},`,
+          );
     return picksOf(onBranch).flatMap(({ node, path }): ReadonlyArray<boolean | "unclear"> => {
       const at = `${path.join()},`;
-      if (hasQuery(node) || !edited.some((field) => at.startsWith(field))) return [];
+      if (hasQuery(node)) return [];
+      if (edited !== null && !edited.some((field) => at.startsWith(field))) return [];
       // One that is dead on the branch says nothing.
       if (!hasIds(node) && !isBranchUnread) return [];
-      // When the branch was read without ids, the draft says what was sent.
-      const wanted = hasIds(node) ? node : nodeAt(feature, path);
+      const wanted = hasIds(node) ? node : sent && nodeAt(sent, path);
       const found = nodeAt(inMain, path);
       if (!hasIds(wanted) || !hasIds(found)) return ["unclear"];
       return [sameFeatureJson(wanted?.deterministicIds, found?.deterministicIds)];
