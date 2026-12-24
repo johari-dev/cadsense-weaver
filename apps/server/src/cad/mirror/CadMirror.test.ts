@@ -71,6 +71,12 @@ const added = (featureId: string): OnshapeFeature => ({
   parameters: [],
 });
 
+/** Its first parameter twice, as when an edit is written below the old value. */
+const twice = (feature: OnshapeFeature): OnshapeFeature => {
+  const parameters = feature.parameters as ReadonlyArray<Schema.Json>;
+  return { ...feature, parameters: [...parameters, parameters[0]!] };
+};
+
 const withoutIds = <A>(value: A): A =>
   JSON.parse(JSON.stringify(value, (key, item) => (key === "deterministicIds" ? [] : item)));
 /** A feature that picks an edge by id alone, as the app does when someone clicks one. */
@@ -1844,6 +1850,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           [file([variable, sketch, extrude, unnamed]), /\["features"\]\[3\]\["name"\]/],
           [file([variable, sketch, extrude, renamed(extrude, "Copy")]), /share the id/],
           [file([sketch, variable, extrude, fillet]), /order/],
+          // The card would show one of the two, and the other would be sent.
+          [file([variable, sketch, twice(extrude), fillet]), /more than once/],
+          // The sketch on Onshape's Top plane would move onto this one.
+          [file([{ ...added("Tooling plane"), featureId: "Top" }, ...base]), /id Top/],
         ] as const) {
           yield* world.fs.writeFileString(world.workingPath, text);
           const draft = yield* world.draft;
@@ -1855,6 +1865,29 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const fixed = yield* world.draft;
         expect(fixed.workingFilesProblem).toBeNull();
         expect(names(fixed.workingFeatures)).toEqual(["#height", "Sketch 1"]);
+      }),
+    );
+
+    it.effect("lets go of a feature with a built-in id that an older version accepted", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.editWorking((features) => [...features, added("Tooling")]);
+        yield* world.draft;
+        const stored = world.path.join(world.directory, "..", "local-copy.json");
+        for (const file of [stored, world.workingPath]) {
+          const text = yield* world.fs.readFileString(file);
+          const older = text.replace(/"featureId":(\s*)"Tooling"/, '"featureId":$1"Top"');
+          expect(older).not.toBe(text);
+          yield* world.fs.writeFileString(file, older);
+        }
+        const draft = yield* world.draft;
+        expect(draft.workingFeatures.at(-1)?.featureId).toBe("Top");
+        expect(draft.workingFilesProblem).toBeNull();
+        yield* world.update(draft.revision, { _tag: "delete-feature", featureId: id("Top") });
+        const fixed = yield* world.draft;
+        expect(fixed.workingFeatures).toHaveLength(base.length);
+        expect(fixed.workingFilesProblem).toBeNull();
       }),
     );
 

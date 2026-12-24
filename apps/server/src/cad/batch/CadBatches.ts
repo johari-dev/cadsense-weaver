@@ -52,6 +52,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -1832,6 +1833,8 @@ const make = Effect.gen(function* () {
       if (draft.revision !== revision) return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
       if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
+      if (misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null)
+        return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
@@ -2021,6 +2024,9 @@ const make = Effect.gen(function* () {
       ) {
         return yield* requestError("batch-changed");
       }
+      // An older version of Weaver may have sent it. Discarding it is still possible.
+      if (misleadingProblem(job.saved.baseFeatures, job.saved.workingFeatures) !== null)
+        return yield* requestError("invalid-edit");
       // Before the first look, because the time may run out while its answer is on the way.
       const mayBeOvertaken =
         job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;
