@@ -1310,6 +1310,19 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }).pipe(Effect.provide(TestClock.layer())),
     );
 
+    it.effect("U4 a table that could not be read is read with the next sync", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.status = (path) => (path.endsWith(`/e/${TABLE}/variables`) ? 503 : 200);
+        yield* world.import();
+        expect((yield* world.draft).variableStudios).toEqual([]);
+        world.onshape.status = () => 200;
+        yield* world.sync();
+        expect((yield* world.draft).variableStudios).toHaveLength(1);
+      }),
+    );
+
     it.effect("U6 a table that cannot be changed is not read again for that", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

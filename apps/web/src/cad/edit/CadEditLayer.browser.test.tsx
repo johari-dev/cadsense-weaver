@@ -161,6 +161,12 @@ class StandInServer {
     for (const listener of this.#listeners) listener();
   }
 
+  /** As before the list was read for the first time. */
+  forgetHistory() {
+    this.state = { ...this.state, history: [] };
+    for (const listener of this.#listeners) listener();
+  }
+
   get revision() {
     return this.#versions.length;
   }
@@ -2293,6 +2299,38 @@ it.each(["Undo", "Restore"] as const)(
   },
 );
 
+it("P12 does not undo an edit that only the version list shows yet", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  await userEvent.fill(field, "100");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveValue("100 mm");
+  server.late = true;
+  server.save("agent", bracket, [span("95 mm")]);
+  await act(() => server.deliver("history"));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await act(() => server.deliver("draft"));
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/The draft just changed somewhere else/);
+  expect(server.values).toEqual([span("95 mm")]);
+});
+
+it("P12 undoes while the version list is still loading", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  await act(() => server.forgetHistory());
+  server.late = true;
+  await userEvent.fill(screen.getByLabelText("#span Value"), "100");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([span("100 mm")]);
+  await act(() => server.deliver("draft"));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await act(() => server.deliver("history"));
+  await expect.poll(() => server.values).toEqual([]);
+});
+
 it("P12 undoes an edit of one's own that is not on screen yet", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
@@ -2360,7 +2398,7 @@ it("P15 P16 shows the new value beside a long formula, and a size that is gone",
       return value!.right <= room!.right && value!.bottom <= room!.bottom;
     })
     .toBe(true);
-  expect(second?.textContent).toMatch(/#rib.*3 mm.*Deleted/);
+  expect(second?.textContent).toMatch(/#rib.*3 mm.*Not in the draft now/);
 });
 
 it("P17 a suppressed variable feature is not the part's own", async () => {
