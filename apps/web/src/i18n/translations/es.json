@@ -2101,6 +2101,7 @@
   "e9ac7c7f5c498a45": "Tu borrador es igual que este hito.",
   "20cec485050a309f": "Este hito es de antes de que la pieza estuviera en este Part Studio, así que puedes ver qué ha cambiado, pero no volver a él.",
   "8ff51b08b0915a60": "El Part Studio ha cambiado en Onshape desde este hito, así que puedes ver qué ha cambiado pero no volver a él.",
+  "461c9ff56144b839": "Tus cambios se fusionaron en Onshape y tu borrador es de antes. Sincronízalo primero.",
   "e9787fb7160934a0": "No puedes volver mientras tus cambios van de camino a Onshape. Una vez fusionados, podrás seguir viendo qué ha cambiado desde entonces.",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "791034d8f578b489": "Copiar comando de actualización",
@@ -4340,7 +4341,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "El Part Studio ha cambiado en Onshape, así que el historial de tu borrador empieza de nuevo. Lo que hayas deshecho o vuelto a quitar ya no se podrá recuperar.",
+  "0a3ac71b26244507": "El Part Studio ha cambiado en Onshape o esta versión de Weaver lo lee de otra forma, así que el historial de tu borrador empieza de nuevo. Lo que hayas deshecho o vuelto a quitar ya no se podrá recuperar.",
   "a82b06680d7a40ca": "Puede que Onshape no tenga tu versión de todo lo que fusionaste. Tu borrador aún la tiene, y al sincronizar se pierde.",
   "5450fdff194131ec": "Alguien guardó en Onshape justo antes de la fusión, así que su versión puede haber sustituido a la tuya. Tu borrador aún tiene tu versión, y al sincronizar se pierde.",
   "c1716c3aec976640": "Tus cambios se fusionaron en Onshape. Se pierde todo lo que tú o un agente hayáis cambiado en el borrador desde que lo aplicaste.",

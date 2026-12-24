@@ -2089,6 +2089,7 @@
   "e9ac7c7f5c498a45": "Your draft is the same as this milestone.",
   "20cec485050a309f": "This milestone is from before the part was in this Part Studio, so you can see what has changed but not go back to it.",
   "8ff51b08b0915a60": "The Part Studio has changed in Onshape since this milestone, so you can see what has changed but not go back to it.",
+  "461c9ff56144b839": "Your changes were merged into Onshape, and your draft is from before that. Sync it first.",
   "e9787fb7160934a0": "You cannot go back while your changes are on their way to Onshape. Once they are merged, you can still see what has changed since.",
   "e0f68c2e11d6a0a1": "Restarting…",
   "791034d8f578b489": "Copy update command",
@@ -4310,7 +4311,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "The Part Studio has changed in Onshape, so the history of your draft starts over. What you have undone or taken out again cannot be brought back then.",
+  "0a3ac71b26244507": "The Part Studio has changed in Onshape, or this version of Weaver reads it differently, so the history of your draft starts over. What you have undone or taken out again cannot be brought back then.",
   "a82b06680d7a40ca": "Onshape may not have your version of everything you merged. Your draft still has it, and syncing drops it.",
   "5450fdff194131ec": "Someone saved to Onshape just before the merge, so their version may have replaced yours. Your draft still has your version, and syncing drops it.",
   "c1716c3aec976640": "Your changes were merged into Onshape. Everything you or an agent changed in the draft since you applied is lost.",

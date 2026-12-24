@@ -2231,6 +2231,7 @@
   "e9ac7c7f5c498a45": "Szkic jest taki sam jak ten kamień milowy.",
   "20cec485050a309f": "Ten kamień milowy pochodzi sprzed dodania części do tego Part Studio, więc możesz zobaczyć, co się zmieniło, ale nie możesz do niego wrócić.",
   "8ff51b08b0915a60": "Od tego kamienia milowego Part Studio zmieniło się w Onshape, więc możesz zobaczyć, co się zmieniło, ale nie możesz do niego wrócić.",
+  "461c9ff56144b839": "Twoje zmiany scalono w Onshape, a wersja robocza jest sprzed scalenia. Najpierw ją zsynchronizuj.",
   "e9787fb7160934a0": "Nie możesz wrócić, dopóki zmiany są w drodze do Onshape. Po scaleniu nadal będzie widać, co się od tego czasu zmieniło.",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "791034d8f578b489": "Skopiuj polecenie aktualizacji",
@@ -4609,7 +4610,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "Part Studio zmieniło się w Onshape, więc historia wersji roboczej zaczyna się od nowa. Tego, co cofnięto lub usunięto, nie będzie już można przywrócić.",
+  "0a3ac71b26244507": "Part Studio zmieniło się w Onshape albo ta wersja Weaver odczytuje je inaczej, więc historia wersji roboczej zaczyna się od nowa. Tego, co cofnięto lub usunięto, nie będzie już można przywrócić.",
   "a82b06680d7a40ca": "Onshape może nie mieć Twojej wersji wszystkiego, co scalono. Wersja robocza nadal ją zawiera, a synchronizacja ją usunie.",
   "5450fdff194131ec": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, więc jego wersja mogła zastąpić Twoją. Wersja robocza nadal zawiera Twoje zmiany, a synchronizacja je usunie.",
   "c1716c3aec976640": "Twoje zmiany scalono w Onshape. Wszystko, co Ty lub agent zmieniliście w wersji roboczej od czasu zastosowania, zostanie utracone.",

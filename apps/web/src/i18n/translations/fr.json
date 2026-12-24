@@ -2098,6 +2098,7 @@
   "e9ac7c7f5c498a45": "Votre brouillon est identique à ce jalon.",
   "20cec485050a309f": "Ce jalon date d'avant l'arrivée de la pièce dans ce Part Studio : vous pouvez voir ce qui a changé, mais pas y revenir.",
   "8ff51b08b0915a60": "Le Part Studio a changé dans Onshape depuis ce jalon. Vous pouvez voir ce qui a changé, mais pas y revenir.",
+  "461c9ff56144b839": "Vos modifications ont été fusionnées dans Onshape, et votre brouillon date d'avant. Synchronisez-le d'abord.",
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "791034d8f578b489": "Copier la commande de mise à jour",
@@ -4368,7 +4369,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "Le Part Studio a changé dans Onshape, donc l'historique de votre brouillon recommence. Ce que vous avez annulé ou retiré ne pourra plus être récupéré.",
+  "0a3ac71b26244507": "Le Part Studio a changé dans Onshape, ou cette version de Weaver le lit autrement, donc l'historique de votre brouillon recommence. Ce que vous avez annulé ou retiré ne pourra plus être récupéré.",
   "a82b06680d7a40ca": "Onshape n'a peut-être pas votre version de tout ce que vous avez fusionné. Votre brouillon la contient encore, et la synchronisation la supprime.",
   "5450fdff194131ec": "Quelqu'un a enregistré dans Onshape juste avant la fusion : sa version a peut-être remplacé la vôtre. Votre brouillon contient encore votre version, et la synchronisation la supprime.",
   "c1716c3aec976640": "Vos modifications ont été fusionnées dans Onshape. Tout ce que vous ou un agent avez modifié dans le brouillon depuis l'application est perdu.",

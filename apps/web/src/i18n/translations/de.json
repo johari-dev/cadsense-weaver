@@ -2096,6 +2096,7 @@
   "e9ac7c7f5c498a45": "Dein Entwurf ist derselbe wie dieser Meilenstein.",
   "20cec485050a309f": "Dieser Meilenstein stammt aus der Zeit, bevor das Teil in diesem Part Studio war. Du kannst also sehen, was sich geändert hat, aber nicht zu ihm zurückkehren.",
   "8ff51b08b0915a60": "Das Part Studio hat sich seit diesem Meilenstein in Onshape geändert. Du kannst sehen, was sich geändert hat, aber nicht zu ihm zurückgehen.",
+  "461c9ff56144b839": "Deine Änderungen wurden in Onshape zusammengeführt, und dein Entwurf ist von davor. Synchronisiere ihn zuerst.",
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "791034d8f578b489": "Update-Befehl kopieren",
@@ -4381,7 +4382,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "Das Part Studio hat sich in Onshape geändert, deshalb beginnt der Verlauf deines Entwurfs neu. Was du rückgängig gemacht oder wieder herausgenommen hast, lässt sich dann nicht zurückholen.",
+  "0a3ac71b26244507": "Das Part Studio hat sich in Onshape geändert, oder diese Version von Weaver liest es anders. Deshalb beginnt der Verlauf deines Entwurfs neu. Was du rückgängig gemacht oder wieder herausgenommen hast, lässt sich dann nicht zurückholen.",
   "a82b06680d7a40ca": "Onshape enthält möglicherweise nicht von allem, was du zusammengeführt hast, deine Version. Dein Entwurf enthält sie noch, und das Synchronisieren verwirft sie.",
   "5450fdff194131ec": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, daher hat diese Version deine möglicherweise ersetzt. Dein Entwurf enthält noch deine Version, und das Synchronisieren verwirft sie.",
   "c1716c3aec976640": "Deine Änderungen wurden in Onshape zusammengeführt. Alles, was du oder ein Agent seit dem Anwenden am Entwurf geändert hat, geht verloren.",

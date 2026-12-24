@@ -174,6 +174,13 @@ export function CompareMilestone(props: {
         </T>
       );
     }
+    if (isLocked && batch !== null && "mergedInto" in batch.state) {
+      return (
+        <T>
+          Your changes were merged into Onshape, and your draft is from before that. Sync it first.
+        </T>
+      );
+    }
     if (isLocked) {
       return (
         <T>

@@ -13,6 +13,7 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -1211,6 +1212,22 @@ it("asks before a sync drops what was undone, once the server says that it would
       { threadId: thread.id, discardRevision: 123 },
     ]),
   );
+});
+
+it("still asks before a sync when an agent edits the draft at that moment", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft: draftOf([], 143) });
+  const refused = Deferred.makeUnsafe<never, CadRequestError>();
+  using _refused = answerRpc(CAD_WS_METHODS.sync, () => Deferred.await(refused));
+  await using _app = await openPanel(WIDE);
+  await button(/Sync$/).click();
+  // The button moves into the closed list of changes, and is gone when the answer comes.
+  await act(() => cad.set({ draft: draftOf(CHANGES, 144) }));
+  await expect.element(button("3 changes")).toBeVisible();
+  const wouldDrop = new CadRequestError({ reason: "draft-has-edits" });
+  await act(() => Deferred.doneUnsafe(refused, Effect.fail(wouldDrop)));
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
 });
 
 it("does not say that a branch has changes which were never sent", async () => {

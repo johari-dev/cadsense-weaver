@@ -2113,6 +2113,7 @@
   "e9ac7c7f5c498a45": "Seu rascunho é igual a este marco.",
   "20cec485050a309f": "Este marco é de antes de a peça estar neste Part Studio, então você pode ver o que mudou, mas não voltar a ele.",
   "8ff51b08b0915a60": "O Part Studio mudou no Onshape desde este marco, então você pode ver o que mudou, mas não voltar a ele.",
+  "461c9ff56144b839": "Suas alterações foram mescladas no Onshape, e seu rascunho é de antes disso. Sincronize-o primeiro.",
   "e9787fb7160934a0": "Você não pode voltar enquanto suas alterações estão a caminho do Onshape. Depois de mescladas, você ainda poderá ver o que mudou desde então.",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "791034d8f578b489": "Copiar comando de atualização",
@@ -4361,7 +4362,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "O Part Studio mudou no Onshape, então o histórico do seu rascunho recomeça. O que você desfez ou retirou não poderá mais ser recuperado.",
+  "0a3ac71b26244507": "O Part Studio mudou no Onshape, ou esta versão do Weaver o lê de outra forma, então o histórico do seu rascunho recomeça. O que você desfez ou retirou não poderá mais ser recuperado.",
   "a82b06680d7a40ca": "O Onshape pode não ter a sua versão de tudo o que você mesclou. Seu rascunho ainda a tem, e a sincronização a descarta.",
   "5450fdff194131ec": "Alguém salvou no Onshape logo antes da mesclagem, então a versão dessa pessoa pode ter substituído a sua. Seu rascunho ainda tem a sua versão, e a sincronização a descarta.",
   "c1716c3aec976640": "Suas alterações foram mescladas no Onshape. Tudo o que você ou um agente alterou no rascunho desde que aplicou será perdido.",

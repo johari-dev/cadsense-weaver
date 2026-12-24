@@ -2088,6 +2088,7 @@
   "e9ac7c7f5c498a45": "Ditt utkast är likadant som den här milstolpen.",
   "20cec485050a309f": "Den här milstolpen är från innan delen fanns i den här Part Studio, så du kan se vad som har ändrats men inte gå tillbaka till den.",
   "8ff51b08b0915a60": "Part Studio har ändrats i Onshape sedan den här milstolpen, så du kan se vad som har ändrats men inte gå tillbaka till den.",
+  "461c9ff56144b839": "Dina ändringar har slagits samman i Onshape, och ditt utkast är från innan dess. Synkronisera det först.",
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
   "e0f68c2e11d6a0a1": "Startar om…",
   "791034d8f578b489": "Kopiera uppdateringskommando",
@@ -4336,7 +4337,7 @@
       }
     ]
   ],
-  "c7042df295a542ac": "Part Studio har ändrats i Onshape, så utkastets historik börjar om. Det du har ångrat eller tagit bort igen går sedan inte att få tillbaka.",
+  "0a3ac71b26244507": "Part Studio har ändrats i Onshape, eller så läser den här versionen av Weaver den annorlunda, så utkastets historik börjar om. Det du har ångrat eller tagit bort igen går sedan inte att få tillbaka.",
   "a82b06680d7a40ca": "Onshape kanske inte har din version av allt du slog samman. Ditt utkast har den fortfarande, och den försvinner när du synkroniserar.",
   "5450fdff194131ec": "Någon sparade i Onshape precis före sammanslagningen, så deras version kan ha ersatt din. Ditt utkast har fortfarande din version, och den försvinner när du synkroniserar.",
   "c1716c3aec976640": "Dina ändringar slogs samman i Onshape. Allt som du eller en agent har ändrat i utkastet sedan du tillämpade går förlorat.",
