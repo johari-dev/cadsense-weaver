@@ -133,18 +133,36 @@ export const usersOf = (others: Uses, changed: ReadonlyArray<OnshapeElementId>) 
 };
 
 /**
- * Whether these features may use one of the variables. Only a list of Onshape's own features that names none
- * of them says no: a custom feature can read them out of sight, and a derived part comes from another tab.
+ * The inputs that hold all they mean. Any other kind can stand for something in another tab, such as the
+ * profile of a frame, or for a value that is kept with the Part Studio's configurations.
+ */
+const PLAIN_INPUTS = new Set([
+  "BTMParameterArray-2025",
+  "BTMParameterBoolean-144",
+  "BTMParameterEnum-145",
+  "BTMParameterFeatureList-1749",
+  "BTMParameterLookupTablePath-1419",
+  "BTMParameterQuantity-147",
+  "BTMParameterQueryList-148",
+  "BTMParameterString-149",
+]);
+
+/**
+ * Whether these features may use one of the variables. Only a list that names none of them, and has nothing
+ * from elsewhere in it, says no: what a custom feature or another tab uses is out of sight.
  */
 export const mayUse = (
   features: ReadonlyArray<OnshapeFeature>,
   names: ReadonlyArray<string> | null,
 ) => {
-  if (names === null) return true;
-  const isOpaque = ({ featureType, namespace }: OnshapeFeature) =>
-    featureType === "importDerived" || (namespace !== undefined && namespace !== "");
-  const mentioned = new Set(
-    [...JSON.stringify(features).matchAll(/#([\p{L}\p{N}_]+)/gu)].map(([, name]) => name),
+  const text = JSON.stringify(features);
+  const found = (pattern: RegExp) => Array.from(text.matchAll(pattern), ([, match]) => match!);
+  const mentioned = new Set(found(/#([\p{L}\p{N}_]+)/gu));
+  return (
+    names === null ||
+    names.some((name) => mentioned.has(name)) ||
+    features.some(({ featureType }) => featureType === "importDerived") ||
+    found(/"namespace":"([^"]+)"/g).length > 0 ||
+    found(/"btType":"(BTMParameter[^"]*)"/g).some((kind) => !PLAIN_INPUTS.has(kind))
   );
-  return features.some(isOpaque) || names.some((name) => mentioned.has(name));
 };
