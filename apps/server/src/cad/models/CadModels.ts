@@ -1,4 +1,6 @@
 import {
+  type CadAssembly,
+  type CadAssemblyModelFile,
   type CadBatchInput,
   CadBatchId,
   type CadColor,
@@ -38,6 +40,7 @@ import { issueCadModelUrl } from "../../assets/AssetAccess.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { RobotAnswer, type RobotRequest } from "../assembly/writeRobotFile.ts";
 import { cadModelPath } from "./modelPath.ts";
 import type { ModelDetails } from "./writeModelFile.ts";
 
@@ -54,6 +57,18 @@ const BUILD_TIMEOUT = "5 minutes";
 /** What this computer rebuilt, and Onshape has not seen. */
 type LocalSource = Extract<CadModelSource, { readonly _tag: "local" | "milestone" }>;
 
+/** Onshape's answers about one Part Studio at one version, unparsed. */
+interface OnshapeShape {
+  /** Binary glTF with a node per face and face appearances. */
+  readonly facesGlb: Uint8Array;
+  /** The tessellated edges, as JSON, at the same level of detail. */
+  readonly edgesJson: Uint8Array;
+  /** By part id, used where the glTF is white, as it is for parts on Onshape's automatic color. */
+  readonly partColors: ReadonlyMap<string, CadColor>;
+  /** By part id, whether it is a solid and not a surface. Unknown parts are left out. */
+  readonly solidParts: ReadonlyMap<string, boolean>;
+}
+
 /** Ready-to-draw model files, one per distinct model, shared by the threads that show it. */
 export class CadModels extends Context.Service<
   CadModels,
@@ -65,21 +80,15 @@ export class CadModels extends Context.Service<
      * and a failed one replaces nothing. Null when there are no parts: then the thread has no model
      * of that kind.
      */
-    readonly save: (input: {
-      readonly threadId: ThreadId;
-      readonly source: CadOnshapeModelFile["source"];
-      readonly microversionId: OnshapeMicroversionId;
-      /** Binary glTF with a node per face and face appearances. */
-      readonly facesGlb: Uint8Array;
-      /** The tessellated edges, as JSON. */
-      readonly edgesJson: Uint8Array;
-      /** By part id, used where the glTF is white, as it is for parts on Onshape's automatic color. */
-      readonly partColors: ReadonlyMap<string, CadColor>;
-      /** By part id, whether it is a solid and not a surface. Unknown parts are left out. */
-      readonly solidParts: ReadonlyMap<string, boolean>;
-      /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
-      readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
-    }) => Effect.Effect<CadModelFile | null, CadLocalError>;
+    readonly save: (
+      input: OnshapeShape & {
+        readonly threadId: ThreadId;
+        readonly source: CadOnshapeModelFile["source"];
+        readonly microversionId: OnshapeMicroversionId;
+        /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
+        readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
+      },
+    ) => Effect.Effect<CadModelFile | null, CadLocalError>;
     /** For a copy that Onshape has no model of: of `base`, or of a part that was started here. */
     readonly dropSynced: (
       input: CadThreadInput & { readonly base: CadModelBase | null },
@@ -124,6 +133,42 @@ export class CadModels extends Context.Service<
 >()("t3/cad/models/CadModels") {}
 
 /**
+ * The shapes that the pieces of an assembly are drawn from, and the assembly put together from them. All
+ * threads share a shape. A thread's own are in use from the moment it asks for them until it drops its
+ * assembly or saves one without them, so no cleanup takes one while the others still arrive. A save that
+ * was overtaken by a newer one, or by a drop, changes nothing and fails with `no-model`.
+ */
+export class CadShapes extends Context.Service<
+  CadShapes,
+  {
+    /** Gives the shape's model id, null when there is nothing to draw. */
+    readonly saveShape: (
+      input: OnshapeShape & { readonly threadId: ThreadId },
+    ) => Effect.Effect<string | null, CadLocalError>;
+    /** Whether a shape from before is still here. Then the thread uses it from now on. */
+    readonly keepShape: (input: {
+      readonly threadId: ThreadId;
+      readonly modelId: string;
+    }) => Effect.Effect<boolean, CadLocalError>;
+    /**
+     * Puts the pieces together from the shapes there are, null for one that is not here yet, and makes that
+     * the thread's assembly. `modelId` is null when there is nothing to draw. `missing` are the ids of
+     * pieces whose part is not in its shape.
+     */
+    readonly saveAssembly: (input: {
+      readonly threadId: ThreadId;
+      readonly pieces: CadAssembly["pieces"];
+      readonly shapes: ReadonlyArray<string | null>;
+    }) => Effect.Effect<RobotAnswer, CadLocalError>;
+    /** The last one put together. Fails with `no-model` when there is none. */
+    readonly readAssembly: (
+      input: CadThreadInput,
+    ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
+    readonly dropAssembly: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
+  }
+>()("t3/cad/models/CadModels/CadShapes") {}
+
+/**
  * Whether the synced model is of the base that is asked about. With `other`, what Onshape has to draw
  * for that base is not known. `not-noted` is for records from before it was kept: nothing speaks
  * against them, and the next sync replaces them.
@@ -150,8 +195,23 @@ const ThreadModels = Schema.Struct({
   milestone: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ modelId: savedModel.modelId, milestoneId: CadMilestoneId })),
   ),
+  /** `modelId` is of the last one put together, and `shapes` are all it needs or will need. */
+  assembly: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        modelId: Schema.NullOr(savedModel.modelId),
+        shapes: Schema.Array(savedModel.modelId),
+      }),
+    ),
+  ),
 });
 type ThreadModels = typeof ThreadModels.Type;
+/** Every model the thread needs. */
+const modelsOf = ({ synced, batch, local, milestone, assembly }: ThreadModels) => [
+  ...[synced, batch, local, milestone].flatMap((model) => model?.modelId ?? []),
+  ...(assembly?.modelId ? [assembly.modelId] : []),
+  ...(assembly?.shapes ?? []),
+];
 /** Both were compared with the synced model, and go with it. */
 const NOTHING_LOCAL = { local: null, milestone: null };
 const matchOf = ({ synced, syncedBase }: ThreadModels, base: CadModelBase | null): SyncedMatch => {
@@ -166,6 +226,7 @@ const matchOf = ({ synced, syncedBase }: ThreadModels, base: CadModelBase | null
 };
 const ThreadModelsJson = Schema.fromJsonString(ThreadModels);
 const encodeDetails = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeRobotAnswer = Schema.decodeEffect(Schema.fromJsonString(RobotAnswer));
 const decodeThreadModels = Schema.decodeUnknownEffect(ThreadModelsJson);
 const encodeThreadModels = Schema.encodeEffect(ThreadModelsJson);
 
@@ -189,6 +250,25 @@ const make = Effect.gen(function* () {
   const dropsOf = (source: CadOnshapeModelFile["source"]) =>
     source._tag === "batch" ? (drops.get(source.batchId) ?? 0) : 0;
 
+  /**
+   * What happened to each thread's assembly, and when, so that a slow save undoes nothing that came after
+   * it began. `asked` are the shapes the thread asked for since its last save began.
+   */
+  const assemblies = new Map<
+    ThreadId,
+    { droppedAt: number; savedAt: number; readonly asked: Map<string, number> }
+  >();
+  let lastTurn = 0;
+  /** The shapes of each assembly that is being put together, which no cleanup may take meanwhile. */
+  const building = new Set<ReadonlyArray<string | null>>();
+  const assemblyOf = (threadId: ThreadId) => {
+    const known = assemblies.get(threadId);
+    if (known) return known;
+    const fresh = { droppedAt: 0, savedAt: 0, asked: new Map<string, number>() };
+    assemblies.set(threadId, fresh);
+    return fresh;
+  };
+
   const modelPath = (modelId: string) => cadModelPath(path, stateDir, modelId);
   const modelsDir = path.dirname(modelPath("any"));
   const threadsDir = path.join(modelsDir, "threads");
@@ -206,13 +286,10 @@ const make = Effect.gen(function* () {
     fs.readFileString(filePath).pipe(Effect.flatMap(decodeThreadModels));
 
   /** Cleanup counts how long a file was unused from its modification time. */
-  const startUnusedAge = Effect.fnUntraced(function* (
-    models: ReadonlyArray<{ readonly modelId: string } | null | undefined>,
-  ) {
+  const startUnusedAge = Effect.fnUntraced(function* (modelIds: ReadonlyArray<string>) {
     const now = (yield* Clock.currentTimeMillis) / 1000;
-    for (const model of models) {
-      if (model) yield* fs.utimes(modelPath(model.modelId), now, now).pipe(Effect.ignore);
-    }
+    for (const modelId of modelIds)
+      yield* fs.utimes(modelPath(modelId), now, now).pipe(Effect.ignore);
   });
 
   /** Changes which models a thread uses. The file of one it stops using stays for a while. */
@@ -228,23 +305,29 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
-      yield* startUnusedAge([before.synced, before.batch, before.local, before.milestone]);
+      const stillUsed = new Set(modelsOf(after));
+      yield* startUnusedAge(modelsOf(before).filter((modelId) => !stillUsed.has(modelId)));
     },
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
 
-  const describe = Effect.fn("CadModels.describe")(function* (
+  /** Where to download a model file, and how large it is. */
+  const locate = Effect.fn("CadModels.locate")(function* (modelId: string) {
+    const { size } = yield* fs.stat(modelPath(modelId));
+    const relativeUrl = yield* issueCadModelUrl(modelId).pipe(
+      Effect.provideService(AssetSigner.AssetSigner, signer),
+    );
+    return { modelId, relativeUrl, byteLength: Number(size) };
+  });
+  const describe = (
     model:
       | Pick<CadOnshapeModelFile, "modelId" | "microversionId" | "source">
       | { readonly modelId: string; readonly source: LocalSource },
-  ) {
-    const { size } = yield* fs.stat(modelPath(model.modelId));
-    const relativeUrl = yield* issueCadModelUrl(model.modelId).pipe(
-      Effect.provideService(AssetSigner.AssetSigner, signer),
+  ) =>
+    locate(model.modelId).pipe(
+      Effect.map((file) => ({ ...model, ...file }) satisfies CadModelFile),
     );
-    return { ...model, relativeUrl, byteLength: Number(size) } satisfies CadModelFile;
-  });
 
   /** Runs at startup, every hour and after each change. */
   const cleanUp = Effect.gen(function* () {
@@ -262,13 +345,11 @@ const make = Effect.gen(function* () {
       if (!name.endsWith(".json")) continue;
       const filePath = path.join(threadsDir, name);
       // Without knowing what every thread uses, no model is safe to delete, so a failure ends here.
-      const { threadId, synced, batch, local, milestone } = yield* readThreadModels(filePath);
-      if (deletedThreads.has(threadId)) {
+      const models = yield* readThreadModels(filePath);
+      if (deletedThreads.has(models.threadId)) {
         yield* fs.remove(filePath);
-        yield* startUnusedAge([synced, batch, local, milestone]);
-      } else
-        for (const model of [synced, batch, local, milestone])
-          if (model) used.add(modelPath(model.modelId));
+        yield* startUnusedAge(modelsOf(models));
+      } else for (const modelId of modelsOf(models)) used.add(modelPath(modelId));
     }
 
     const unused: Array<{ filePath: string; bytes: number; since: number }> = [];
@@ -289,6 +370,9 @@ const make = Effect.gen(function* () {
     }
     for (const { filePath, bytes, since } of unused.toSorted((a, b) => a.since - b.since)) {
       if (total <= SIZE_LIMIT_BYTES && now - since < UNUSED_KEEP_MS) break;
+      // Asked right before, because a build can begin at any time.
+      if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
+        continue;
       yield* fs.remove(filePath);
       total -= bytes;
     }
@@ -300,41 +384,48 @@ const make = Effect.gen(function* () {
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
 
-  /**
-   * Builds the file in `folder`. Returns null if it cannot be drawn. `modelId` is the hash of its bytes,
-   * or null when there are no parts and so no file.
-   */
-  const build = Effect.fn("CadModels.build")(function* (input: SaveInput, folder: string) {
-    const inFolder = (name: string) => path.join(folder, name);
-    const output = inFolder("model.cadm");
-    const details: ModelDetails = {
-      partColors: Object.fromEntries(input.partColors),
-      solidParts: Object.fromEntries(input.solidParts),
-      faceFeatureIds: Object.fromEntries(input.faceFeatureIds),
-    };
-    yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);
-    yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
-    yield* fs.writeFileString(inFolder("details.json"), yield* encodeDetails(details));
+  /** Runs the model worker and gives what it prints, or null when it fails. */
+  const runWorker = Effect.fn("CadModels.runWorker")(function* (args: ReadonlyArray<string>) {
     const { code, stdout, stderr } = yield* spawnAndCollect(
       node,
       ChildProcess.make(
         node,
-        [
-          ...(fromSource ? ["--experimental-strip-types"] : []),
-          worker,
-          ...["faces.glb", "edges.json", "details.json", "model.cadm"].map(inFolder),
-        ],
+        [...(fromSource ? ["--experimental-strip-types"] : []), worker, ...args],
         { env: { ...environment, ELECTRON_RUN_AS_NODE: "1" } },
       ),
     ).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.timeout(BUILD_TIMEOUT),
     );
-    const printed = stdout.trim();
-    if (code === 0) return { output, modelId: printed === "empty" ? null : printed };
+    if (code === 0) return stdout.trim();
     yield* Effect.logError("Could not build a CAD model.", { code, stderr });
     return null;
   }, builds.withPermit);
+
+  /**
+   * Builds the file in `folder`. Returns null if it cannot be drawn. `modelId` is the hash of its bytes,
+   * or null when there are no parts and so no file.
+   */
+  const build = Effect.fn("CadModels.build")(function* (
+    input: OnshapeShape & Partial<Pick<SaveInput, "faceFeatureIds">>,
+    folder: string,
+  ) {
+    const inFolder = (name: string) => path.join(folder, name);
+    const output = inFolder("model.cadm");
+    const details: ModelDetails = {
+      partColors: Object.fromEntries(input.partColors),
+      solidParts: Object.fromEntries(input.solidParts),
+      faceFeatureIds: Object.fromEntries(input.faceFeatureIds ?? []),
+    };
+    yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);
+    yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
+    yield* fs.writeFileString(inFolder("details.json"), yield* encodeDetails(details));
+    const printed = yield* runWorker(
+      ["faces.glb", "edges.json", "details.json", "model.cadm"].map(inFolder),
+    );
+    if (printed === null) return null;
+    return { output, modelId: printed === "empty" ? null : printed };
+  });
 
   /** Moves a finished file into place, unless the same one is there already. */
   const publish = Effect.fn("CadModels.publish")(function* (output: string, target: string) {
@@ -349,16 +440,17 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Beside the models, so that a finished file can be renamed into place. */
+  const makeBuildFolder = Effect.gen(function* () {
+    yield* fs.makeDirectory(modelsDir, { recursive: true });
+    return yield* fs.makeTempDirectoryScoped({ directory: modelsDir, prefix: BUILD_PREFIX });
+  });
+
   const save = Effect.fn("CadModels.save")(
     function* (input: SaveInput) {
       const { threadId, source, microversionId } = input;
       const dropsBefore = dropsOf(source);
-      yield* fs.makeDirectory(modelsDir, { recursive: true });
-      // Beside the models, so the finished file can be renamed into place.
-      const folder = yield* fs.makeTempDirectoryScoped({
-        directory: modelsDir,
-        prefix: BUILD_PREFIX,
-      });
+      const folder = yield* makeBuildFolder;
       const built = yield* build(input, folder);
       if (built === null) return yield* new CadRequestError({ reason: "no-model" });
       const { output, modelId } = built;
@@ -526,9 +618,125 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const useShape = (threadId: ThreadId, modelId: string) =>
+    update(threadId, (models) => {
+      const { modelId: last = null, shapes = [] } = models.assembly ?? {};
+      return shapes.includes(modelId)
+        ? models
+        : { ...models, assembly: { modelId: last, shapes: [...shapes, modelId] } };
+    }).pipe(Effect.andThen(Effect.sync(() => assemblyOf(threadId).asked.set(modelId, ++lastTurn))));
+
+  const saveShape: CadShapes["Service"]["saveShape"] = Effect.fn("CadShapes.saveShape")(
+    function* ({ threadId, ...shape }) {
+      const startedAt = ++lastTurn;
+      const built = yield* build(shape, yield* makeBuildFolder);
+      if (built === null) return yield* new CadRequestError({ reason: "no-model" });
+      const { output, modelId } = built;
+      if (modelId === null) return null;
+      yield* Effect.gen(function* () {
+        if (assemblyOf(threadId).droppedAt > startedAt)
+          return yield* new CadRequestError({ reason: "no-model" });
+        yield* publish(output, modelPath(modelId));
+        yield* useShape(threadId, modelId);
+      }).pipe(Effect.uninterruptible, files.withPermit);
+      yield* cleanUp;
+      return modelId;
+    },
+    Effect.scoped,
+    Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
+  );
+
+  const keepShape: CadShapes["Service"]["keepShape"] = Effect.fn("CadShapes.keepShape")(
+    function* ({ threadId, modelId }) {
+      if (!(yield* fs.exists(modelPath(modelId)))) return false;
+      yield* useShape(threadId, modelId);
+      return true;
+    },
+    Effect.uninterruptible,
+    files.withPermit,
+    Effect.catch(localFailed),
+  );
+
+  const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
+    function* ({ threadId, pieces, shapes }) {
+      const startedAt = ++lastTurn;
+      // An older save may end during this one, and drop them. They become this thread's only with the result.
+      const given = [...shapes];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => building.add(given)),
+        () => Effect.sync(() => building.delete(given)),
+      );
+      const folder = yield* makeBuildFolder;
+      const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
+      const wanted: RobotRequest = {
+        pieces,
+        shapes: shapes.map((modelId) => modelId && modelPath(modelId)),
+      };
+      yield* fs.writeFileString(request!, yield* encodeDetails(wanted));
+      const printed = yield* runWorker(["robot", request!, output!]);
+      if (printed === null) return yield* new CadRequestError({ reason: "no-model" });
+      const answer = yield* decodeRobotAnswer(printed);
+      const { modelId } = answer;
+      yield* Effect.gen(function* () {
+        const now = assemblyOf(threadId);
+        if (Math.max(now.droppedAt, now.savedAt) > startedAt)
+          return yield* new CadRequestError({ reason: "no-model" });
+        if (modelId !== null) yield* publish(output!, modelPath(modelId));
+        const needed = new Set(shapes.flatMap((shape) => shape ?? []));
+        for (const [shape, at] of now.asked) if (at > startedAt) needed.add(shape);
+        yield* update(threadId, (models) => ({
+          ...models,
+          assembly: { modelId, shapes: [...needed] },
+        }));
+        now.savedAt = startedAt;
+        for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
+      }).pipe(Effect.uninterruptible, files.withPermit);
+      yield* cleanUp;
+      return answer;
+    },
+    Effect.scoped,
+    Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
+  );
+
+  const readAssembly: CadShapes["Service"]["readAssembly"] = Effect.fn("CadShapes.readAssembly")(
+    function* ({ threadId }) {
+      const recordPath = yield* threadPath(threadId);
+      const record = (yield* fs.exists(recordPath)) ? yield* readThreadModels(recordPath) : null;
+      const modelId = record?.assembly?.modelId;
+      if (!modelId) return yield* new CadRequestError({ reason: "no-model" });
+      return { ...(yield* locate(modelId)), source: { _tag: "assembly" as const } };
+    },
+    Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
+  );
+
+  const dropAssembly: CadShapes["Service"]["dropAssembly"] = Effect.fn("CadShapes.dropAssembly")(
+    function* ({ threadId }) {
+      const droppedAt = ++lastTurn;
+      yield* Effect.gen(function* () {
+        const now = assemblyOf(threadId);
+        if (now.savedAt > droppedAt) return;
+        now.droppedAt = droppedAt;
+        now.asked.clear();
+        yield* update(threadId, (models) =>
+          models.assembly ? { ...models, assembly: null } : models,
+        );
+      }).pipe(Effect.uninterruptible, files.withPermit);
+      yield* cleanUp;
+    },
+    Effect.catch(dropFailed),
+  );
+
   yield* forkParked(cleanUp.pipe(Effect.repeat(Schedule.spaced("1 hour"))));
 
-  return CadModels.of({ read, save, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch });
+  return Context.make(
+    CadModels,
+    CadModels.of({ read, save, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
+  ).pipe(
+    Context.add(
+      CadShapes,
+      CadShapes.of({ saveShape, keepShape, saveAssembly, readAssembly, dropAssembly }),
+    ),
+  );
 });
 
-export const layer = Layer.effect(CadModels, make);
+export const layer = Layer.effectContext(make);
