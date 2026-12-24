@@ -53,6 +53,7 @@ import {
   smoothSheet,
   surfaceType,
   thickenFace,
+  tidied,
   touchesSeam,
 } from "./faceEdit.ts";
 import { edgeConvexity } from "./edges.ts";
@@ -375,15 +376,18 @@ function rimOf(
 
 /** Edges selected directly, plus the edges of selected faces. */
 function edgesOf(oc: Oc, model: ModelContext, entities: readonly Entity[]): Entity[] {
-  const faces = entities.filter((entity) => entity.type === "FACE");
-  const inFaces = new ShapeSet<true>(oc);
-  for (const face of faces)
-    for (const edge of subShapes(oc, face.shape, "EDGE")) inFaces.set(edge, true);
+  // By body: two halves of a split part share the edges between them, but each has its own faces.
+  const inFaces = new Map<string, ShapeSet<true>>();
+  for (const face of entities) {
+    if (face.type !== "FACE") continue;
+    const edges = inFaces.get(face.body) ?? new ShapeSet<true>(oc);
+    for (const edge of subShapes(oc, face.shape, "EDGE")) edges.set(edge, true);
+    inFaces.set(face.body, edges);
+  }
   return [...model.geometry.entities.values()].filter(
     (entity) =>
       entity.type === "EDGE" &&
-      (entities.includes(entity) ||
-        (faces.some((face) => face.body === entity.body) && inFaces.has(entity.shape))),
+      (entities.includes(entity) || inFaces.get(entity.body)?.has(entity.shape) === true),
   );
 }
 
@@ -1420,6 +1424,11 @@ export const OPERATION_BUILTINS = {
     const edges = edgesOf(oc, model, resolve(call, model, oc, definition.getField("entities")));
     if (edges.length === 0) return call.fail("Nothing to chamfer.");
     rejectUnpropagated(call, oc, model, definition, edges);
+    // Edges that measure the other way round than `oppositeDirection` says.
+    const overrides = definition.getField("directionOverrides");
+    const turned = new ShapeSet<true>(oc);
+    if (overrides !== undefined)
+      for (const { shape } of resolve(call, model, oc, overrides)) turned.set(shape, true);
     for (const [body, bodyEdges] of byBody(model, edges)) {
       const alone = bodyEdges.map((edge) => edge.shape);
       // In a replay, loops whose faces meet at a changing angle, when the method is asked for:
@@ -1462,7 +1471,8 @@ export const OPERATION_BUILTINS = {
                 call.unsupported(
                   "Chamfering this edge by distance and angle is not supported locally yet: Onshape only says which face takes the distance where a cylinder meets the flat end the same extrude or revolve gave it.",
                 );
-              const from = untag(definition.getField("oppositeDirection")) === true ? end : wall;
+              const opposite = untag(definition.getField("oppositeDirection")) === true;
+              const from = opposite !== turned.has(edge) ? end : wall;
               chamfer.Add(width, across, oc.TopoDS.Edge(edge), oc.TopoDS.Face(from));
             }
           }
@@ -1971,8 +1981,14 @@ export const OPERATION_BUILTINS = {
       const kept = (piece: Shape) =>
         keep === "KEEP_ALL" || !side || (keep === "KEEP_FRONT") === ahead(piece, side);
       let pieces: Shape[];
-      if (target.bodyType === "SOLID") pieces = subShapes(oc, splitter.Shape(), "SOLID");
-      else if (target.bodyType === "SHEET" || target.bodyType === "WIRE") {
+      let history = historyOf(oc, splitter);
+      if (target.bodyType === "SOLID") {
+        // Onshape's cylinders have no seam, so none may be left across the halves of a rim.
+        const tidy = tidied(oc, splitter, [target.shape]);
+        if (!tidy) return regenError(call, "SPLIT_FAILED");
+        history = tidy.history;
+        pieces = subShapes(oc, tidy.shape, "SOLID");
+      } else if (target.bodyType === "SHEET" || target.bodyType === "WIRE") {
         // The splitter only imprints a sheet or wire, so its halves still touch along the cut:
         // the pieces are the faces (edges) on each side of the plane that touch each other.
         if (!side)
@@ -2012,7 +2028,7 @@ export const OPERATION_BUILTINS = {
         consumed: [target.id],
         keepIds: [target.id],
         results: pieces.map((shape) => ({ shape, bodyType: target.bodyType })),
-        history: historyOf(oc, splitter),
+        history,
         createdBy: idOf(id),
       }).state;
     }

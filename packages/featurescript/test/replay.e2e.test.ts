@@ -2789,6 +2789,180 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(discFrom(left, right)).toHaveLength(2);
   });
 
+  it("keeps two parts, profiles and rims apart that look alike", () => {
+    /**
+     * Ways this goes wrong: a part gets what belongs to the other (a draft's plane, an edge they
+     * share, its maker); a rim is in pieces where the kernel starts its circle; one edge of several
+     * doesn't get its own setting; an edge that runs almost along a direction counts as along it; a
+     * pick of a feature finds what another kind of feature made in its place.
+     */
+    const volumes = (features: readonly FeatureJson[]) => {
+      const result = replay(features);
+      expect(result.last.status, why(result)).toBe("OK");
+      return result.volumes.toSorted((a, b) => a - b);
+    };
+    const lifted = (id: string, z: number) =>
+      feature(id, "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        byId("entities", "JDC"),
+        amount("offset", `${z} mm`),
+      ]);
+    const upper = made("DUMMY", "FACE", "Up_1/planeOp");
+    const sketchOnFace = (plane: string) => ({
+      ...sketch("On_1", TOP, [circle("dot", [0, 0], 1)]),
+      parameters: [written("sketchPlane", plane)],
+    });
+    const oneMillimeter = "1 mm";
+
+    // Two squares at two heights, drafted in one extrude: each narrows from its own sketch up.
+    const tan = Math.tan((10 * Math.PI) / 180);
+    const end = (20 - 2 * 10 * tan) ** 2;
+    const frustum = (10 / 3) * (400 + end + Math.sqrt(400 * end));
+    const drafted = (...order: string[]) => [
+      rectangle("Low_1", TOP, [0, 0], [20, 20]),
+      lifted("Up_1", 5),
+      rectangle("High_1", upper, [40, 0], [60, 20]),
+      set(
+        extrude("Draft_1", regionsOf("Low_1"), "10 mm", "NEW"),
+        written("entities", ...order.map((id) => `qSketchRegion(makeId("${id}"))`)),
+        flag("hasDraft", true),
+        flag("draftPullDirection", true),
+        amount("draftAngle", "10 deg"),
+      ),
+    ];
+    for (const order of [
+      ["Low_1", "High_1"],
+      ["High_1", "Low_1"],
+    ])
+      expect(volumes(drafted(...order))).toEqual([
+        expect.closeTo(frustum, 5),
+        expect.closeTo(frustum, 5),
+      ]);
+
+    // Two halves share the edges between them. The left one's top and the right one's bottom.
+    const halved = (tool: string, features: readonly FeatureJson[], part: string) => [
+      ...features,
+      feature("Split_1", "splitPart", [
+        choice("splitType", "SplitType", "PART"),
+        written("targets", `qCreatedBy(makeId("${part}"), EntityType.BODY)`),
+        written("tool", tool),
+        flag("keepTools", true),
+        flag("keepBothSides", true),
+      ]),
+    ];
+    const RIGHT = 'qCreatedBy(makeId("Right"), EntityType.FACE)';
+    const slab = [
+      rectangle("Slab_1", TOP, [-15, 0], [15, 20]),
+      extrude("Slab_2", regionsOf("Slab_1"), "10 mm", "NEW"),
+    ];
+    const at = (type: string, x: number, y: number, z: number) =>
+      `qContainsPoint(qOwnedByBody(qAllSolidBodies(), EntityType.${type}), vector(${x}, ${y}, ${z}) * millimeter)`;
+    const [topLeft, bottomRight] = [at("FACE", -5, 5, 10), at("FACE", 5, 5, 0)];
+    const around = [topLeft, bottomRight].map(
+      (face) => `qAdjacent(${face}, AdjacencyType.EDGE, EntityType.EDGE)`,
+    );
+    const halves = halved(RIGHT, slab, "Slab_2");
+    const byFaces = volumes([...halves, rounded("Round_1", oneMillimeter, topLeft, bottomRight)]);
+    const byEdges = volumes([...halves, rounded("Round_1", oneMillimeter, ...around)]);
+    expect(byFaces).toEqual(byEdges.map((volume) => expect.closeTo(volume, 6)));
+
+    // A part of which only what a tool inside it covers is left is still that part.
+    const met = [
+      sketch("Pair_1", TOP, [circle("a", [0, 0], 10), circle("b", [40, 0], 10)]),
+      extrude("Pair_2", regionsOf("Pair_1"), "10 mm", "NEW"),
+      lifted("Up_1", 2),
+      sketch("Pins_1", upper, [circle("in", [0, 0], 3), circle("across", [50, 0], 3)]),
+      set(extrude("Pins_2", regionsOf("Pins_1"), "4 mm", "INTERSECT"), flag("defaultScope", true)),
+    ];
+    expect(volumes(met)).toHaveLength(2);
+    const drop = (query: string) => feature("Drop_1", "deleteBodies", [written("entities", query)]);
+    expect(volumes([...met, drop('qCreatedBy(makeId("Pair_2"), EntityType.BODY)')])).toEqual([]);
+
+    // A split through a cylinder's axis leaves four equal half circles, however it lies.
+    const disc = [
+      sketch("Disc_1", TOP, [circle("disc", [0, 0], 10)]),
+      extrude("Disc_2", regionsOf("Disc_1"), "10 mm", "NEW"),
+    ];
+    const largestArcs =
+      "qLargest(qGeometry(qOwnedByBody(qAllSolidBodies(), EntityType.EDGE), GeometryType.ARC))";
+    const roundedHalves = (tool: string) =>
+      volumes([...halved(tool, disc, "Disc_2"), rounded("Round_1", oneMillimeter, largestArcs)]);
+    const [one, other] = roundedHalves(RIGHT) as [number, number];
+    expect(one).toBeCloseTo(other, 5);
+    expect(one).toBeLessThan((Math.PI * 1000) / 2 - 10);
+    expect(roundedHalves('qCreatedBy(makeId("Front"), EntityType.FACE)')).toEqual([
+      expect.closeTo(one, 5),
+      expect.closeTo(one, 5),
+    ]);
+
+    // By distance and angle, one rim the other way round: 2 mm along the end, not down the wall.
+    const across = 2 * Math.tan(Math.PI / 6);
+    const ring = (radial: number, axial: number) =>
+      2 * Math.PI * (10 - radial / 3) * ((radial * axial) / 2);
+    const bevelled = (...more: ParameterJson[]) =>
+      volumes([
+        ...disc,
+        feature("Bevel_1", "chamfer", [
+          written("entities", 'qCreatedBy(makeId("Disc_2"), EntityType.EDGE)'),
+          choice("chamferMethod", "ChamferMethod", "FACE_OFFSET"),
+          choice("chamferType", "ChamferType", "OFFSET_ANGLE"),
+          amount("width", "2 mm"),
+          amount("angle", "30 deg"),
+          flag("oppositeDirection", false),
+          flag("tangentPropagation", false),
+          ...more,
+        ]),
+      ])[0];
+    expect(bevelled()).toBeCloseTo(Math.PI * 1000 - 2 * ring(across, 2), 5);
+    expect(
+      bevelled(
+        written("directionOverrides", 'qCapEntity(makeId("Disc_2"), CapType.END, EntityType.EDGE)'),
+      ),
+    ).toBeCloseTo(Math.PI * 1000 - ring(across, 2) - ring(2, across), 5);
+
+    // One side rises 0.03 mm over a meter, so only the other runs along x.
+    const sloped = [
+      sketch("Slope_1", TOP, [
+        line("bottom", [0, 0], [1000, 0]),
+        line("right", [1000, 0], [1000, 20.03]),
+        line("top", [1000, 20.03], [0, 20]),
+        line("left", [0, 20], [0, 0]),
+      ]),
+      extrude("Slope_2", regionsOf("Slope_1"), "10 mm", "NEW"),
+    ];
+    const alongX =
+      'qParallelEdges(qCreatedBy(makeId("Slope_2"), EntityType.EDGE), vector(1, 0, 0))';
+    const bar = (20 + 20.03) * 500 * 10;
+    expect(volumes([...sloped, rounded("Round_1", oneMillimeter, alongX)])[0]).toBeCloseTo(
+      bar - 2 * 1000 * (1 - Math.PI / 4),
+      4,
+    );
+
+    // What lies next to a whole body isn't known, nor what a pick of an extrude means in a revolve.
+    const nextToBody = `qAdjacent(qOwnerBody(${at("FACE", -5, 5, 10)}), AdjacencyType.EDGE, EntityType.FACE)`;
+    expect(why(replay([...slab, sketchOnFace(nextToBody)]))).toMatch(/next to a whole body/);
+    const revolved = [
+      disc[0]!,
+      sketch("Ax_1", TOP, [line("axis", [20, -5], [20, 5])]),
+      feature("Disc_2", "revolve", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        regionsOf("Disc_1"),
+        written("axis", 'sketchEntityQuery(makeId("Ax_1"), EntityType.EDGE, "axis")'),
+        flag("fullRevolve", false),
+        choice("endBound", "RevolveBoundingType", "BLIND"),
+        amount("angle", "90 deg"),
+      ]),
+    ];
+    const cap = made("CAP_FACE", "FACE", "Disc_2/opExtrude", {
+      ...from(curve("Disc_1", "disc")),
+      isStart: false,
+    });
+    const onCap = sketch("On_1", cap, [circle("dot", [0, 0], 1)]);
+    expect(replay([...disc, onCap]).last.status).toBe("OK");
+    expect(why(replay([...revolved, onCap]))).toMatch(/names an operation that didn't run/);
+  });
+
   it("knows which inputs std's dialogs give to one pick", () => {
     const std = runtime.load(
       "test/dialogs.fs",
