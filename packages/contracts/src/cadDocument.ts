@@ -13,6 +13,9 @@ export const OnshapeElementId = onshapeId("OnshapeElementId");
 export type OnshapeElementId = typeof OnshapeElementId.Type;
 export const OnshapeMicroversionId = onshapeId("OnshapeMicroversionId");
 export type OnshapeMicroversionId = typeof OnshapeMicroversionId.Type;
+/** A named state of a document, which never changes. */
+export const OnshapeVersionId = onshapeId("OnshapeVersionId");
+export type OnshapeVersionId = typeof OnshapeVersionId.Type;
 export const OnshapeUserId = onshapeId("OnshapeUserId");
 export type OnshapeUserId = typeof OnshapeUserId.Type;
 

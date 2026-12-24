@@ -40,6 +40,7 @@ export * from "./assets.ts";
 export * from "./mcpApps.ts";
 export * from "./browserProfile.ts";
 export * from "./cadBatch.ts";
+export * from "./cadAssembly.ts";
 export * from "./cadDocument.ts";
 export * from "./cadLocalRebuild.ts";
 export * from "./cadMilestone.ts";
