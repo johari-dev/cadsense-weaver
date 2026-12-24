@@ -571,14 +571,16 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
   ),
 ];
 
-/** Two tests share the states, because one that goes through them all takes too long on CI. */
-const HALF = Math.ceil(SCENES.length / 2);
+/** Three tests share the states, because one that goes through them all takes too long on CI. */
+const SHARE = Math.ceil(SCENES.length / 3);
 
 it.each([
   ["narrow", NARROW, 0],
-  ["narrow", NARROW, HALF],
+  ["narrow", NARROW, SHARE],
+  ["narrow", NARROW, SHARE * 2],
   ["wide", WIDE, 0],
-  ["wide", WIDE, HALF],
+  ["wide", WIDE, SHARE],
+  ["wide", WIDE, SHARE * 2],
 ] as const)(
   "says what happened and what to do next, %s, %i px, from state %i",
   async (label, width, first) => {
@@ -592,7 +594,7 @@ it.each([
 
     // Each state only says what changes since the one before.
     for (const { show } of SCENES.slice(0, first)) await act(() => cad.set(show));
-    for (const scene of SCENES.slice(first, first + HALF)) {
+    for (const scene of SCENES.slice(first, first + SHARE)) {
       const { name, show, says, next, card, phase = "live" } = scene;
       await act(() => {
         usePhase.setState({ phase });
