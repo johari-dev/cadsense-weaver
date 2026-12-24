@@ -23,6 +23,7 @@ import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
+import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
@@ -43,6 +44,8 @@ export function CadRobot(props: {
   readonly status: CadAssemblyStatus;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
+  /** Whether that part is being read from Onshape. */
+  readonly syncing: boolean;
   readonly onShowPart: () => void;
 }) {
   const { threadRef, status, copy, onShowPart } = props;
@@ -84,6 +87,7 @@ export function CadRobot(props: {
           phase={phase}
           viewer={viewer}
           copy={copy}
+          syncing={props.syncing}
           onShowPart={onShowPart}
         />
       )}
@@ -100,6 +104,8 @@ function OpenedRobot(props: {
   readonly phase: CadModelPhase;
   readonly viewer: CadViewer | null;
   readonly copy: CadLocalCopyStatus["copy"];
+  /** Whether that part is being read from Onshape. */
+  readonly syncing: boolean;
   readonly onShowPart: () => void;
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
@@ -137,13 +143,27 @@ function OpenedRobot(props: {
     if (!hasNew) forgetShown();
   }, [hasNew]);
   // Without any on screen, a pale robot would have no reason.
-  const clear = showsRobot ? [] : drawnNew;
-  const focusViewer = useEffectEvent(() => viewer?.setFocus(clear.length === 0 ? null : { clear }));
+  const { environmentId, threadId } = props.threadRef;
+  const batchQuery = useEnvironmentQuery(
+    cadEnvironment.batch({ environmentId, input: { threadId } }),
+  );
+  const batch = batchQuery.data;
+  // What others changed, for as long as the user has that before them on the card.
+  const marked =
+    batch?.state._tag === "ready-to-merge" && isOfRobot(batch, assembly)
+      ? (batch.state.placed?.changedSinceSync ?? []).map(({ pieceId }) => pieceId)
+      : [];
+  const isFaded = !showsRobot && drawnNew.length > 0;
+  const clear = isFaded
+    ? drawnNew
+    : [...drawnNew, ...assembly.pieces.map(({ path }) => pieceId(path))];
+  const focus = isFaded || marked.length > 0 ? { clear, marked } : null;
+  const focusViewer = useEffectEvent(() => viewer?.setFocus(focus));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     focusViewer();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the ids are a new list in every render
-  }, [viewer, clear.join("\n")]);
+  }, [viewer, JSON.stringify(focus)]);
   const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
   const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
   const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
@@ -286,6 +306,13 @@ function OpenedRobot(props: {
           count={newParts.parts.length}
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
+          hint={
+            canSendWith(copy, assembly) ? null : copy === null ? (
+              <T>To send them, open one of your parts of this robot.</T>
+            ) : (
+              <T>Your open part is not in the robot's document, so they cannot be sent with it.</T>
+            )
+          }
           onShowRobot={show}
         />
       ) : null}
@@ -342,6 +369,18 @@ function OpenedRobot(props: {
         {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
+      {copy === null || !canSendWith(copy, assembly) ? null : (
+        <div className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
+          <RobotSend
+            threadRef={props.threadRef}
+            assembly={assembly}
+            copy={copy}
+            syncing={props.syncing}
+            batchQuery={batchQuery}
+            placing={hasNew ? newParts.placing : null}
+          />
+        </div>
+      )}
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
         {viewer === null ? null : (

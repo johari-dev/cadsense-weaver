@@ -1760,13 +1760,16 @@ const make = Effect.gen(function* () {
       ({ change, pieceId }) => change === "added" && ids.includes(pieceId),
     );
     if (!isAllThere || !isOnlyThat) return yield* stopped("unexpected-result");
+    const changedSinceSync = changesBetween(places.seen, places.start);
+    // The user has to see it before they merge.
+    if (changedSinceSync.length > 0) yield* placedSends.refresh({ threadId: job.threadId, on });
     return {
       microversionId,
       placed: {
         count: inserts.length,
         others: countParts(before),
         otherSize: places.parts.flatMap(({ name }, at) => (inserts[at]!.isAsDrawn ? [] : name)),
-        changedSinceSync: changesBetween(places.seen, places.start),
+        changedSinceSync,
         alsoChanged: changesBetween(places.start, before),
       },
     };

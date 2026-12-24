@@ -464,6 +464,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             const isKnown = new Set(extrudes.map(({ featureId }) => featureId));
             return placing.inOnshape ?? bodiesOf(buildOrder.filter((id) => isKnown.has(id)));
           }),
+        refresh: () => Effect.sync(() => void (placing.syncs += 1)),
         settle: ({ sent }) =>
           Effect.sync(() => {
             const isSent = (one: CadPlacedPart) =>
@@ -10491,6 +10492,8 @@ placing(
       const first = placedIn((yield* world.settled).state);
       assert.deepEqual(first?.changedSinceSync, [moved, added]);
       assert.strictEqual(first?.others, 3);
+      // So that the robot on screen has it too.
+      assert.strictEqual(world.placing.syncs, 1);
 
       // Somebody goes on after the check, so the user has to look again.
       onshape.editRobot(onshape.mainId, ROBOT, (copies) =>
