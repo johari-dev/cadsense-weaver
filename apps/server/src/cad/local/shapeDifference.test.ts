@@ -280,12 +280,23 @@ const revolved = (
   {
     sides,
     steps,
-    cuts = 1,
-  }: { readonly sides: number; readonly steps: number; readonly cuts?: number },
+    cuts = [0],
+    angles = Array.from({ length: sides }, (_, side) => (side / sides) * 360),
+  }: {
+    readonly sides: number;
+    readonly steps: number;
+    /** Where one edge ends and the next begins, by the side. */
+    readonly cuts?: ReadonlyArray<number>;
+    /** Where the sides begin, in degrees. */
+    readonly angles?: ReadonlyArray<number> | undefined;
+  },
   swell = (_angle: number, _height: number) => 0,
 ) => {
   const at = (line: (along: number) => readonly [number, number], along: number, side: number) => {
-    const angle = (side / sides) * 2 * Math.PI;
+    const [before, share] = [Math.floor(side), side - Math.floor(side)];
+    const degrees = (index: number) =>
+      angles[((index % sides) + sides) % sides]! + Math.floor(index / sides) * 360;
+    const angle = ((degrees(before) * (1 - share) + degrees(before + 1) * share) * Math.PI) / 180;
     const [out, height] = line(along);
     const radius = out + swell(angle, height);
     return [radius * Math.cos(angle), radius * Math.sin(angle), height] as const;
@@ -317,15 +328,12 @@ const revolved = (
       ];
     }),
   );
-  const edges = lines
-    .slice(1)
-    .flatMap((line) =>
-      Array.from({ length: cuts }, (_, cut) =>
-        Array.from({ length: sides / cuts + 1 }, (_, side) =>
-          at(line, 0, (cut * sides) / cuts + side),
-        ),
-      ),
-    );
+  const edges = lines.slice(1).flatMap((line) =>
+    cuts.map((from, cut) => {
+      const to = cuts[cut + 1] ?? cuts[0]! + sides;
+      return Array.from({ length: to - from + 1 }, (_, side) => at(line, 0, from + side));
+    }),
+  );
   return fileOf(faces, { isSolid: true, edges });
 };
 const cylinder = [
@@ -333,15 +341,18 @@ const cylinder = [
   (along: number) => [0.1, 0.5 * along] as const,
   (along: number) => [0.1 * (1 - along), 0.5] as const,
 ];
-const roundedDisk = [
-  (along: number) => [0.032 * along, 0] as const,
-  (along: number) => [0.032, 0.008 * along] as const,
-  (along: number) => {
-    const angle = (along * Math.PI) / 2;
-    return [0.03 + 0.002 * Math.cos(angle), 0.008 + 0.002 * Math.sin(angle)] as const;
-  },
-  (along: number) => [0.03 * (1 - along), 0.01] as const,
-];
+/** A disk whose upper edge is rounded with 2 mm, and whose top rises to the middle by this angle. */
+const roundedDisk = (slope = 0) => {
+  const end = Math.PI / 2 - slope;
+  const [out, high] = [0.03 + 0.002 * Math.cos(end), 0.008 + 0.002 * Math.sin(end)];
+  return [
+    (along: number) => [0.032 * along, 0] as const,
+    (along: number) => [0.032, 0.008 * along] as const,
+    (along: number) =>
+      [0.03 + 0.002 * Math.cos(along * end), 0.008 + 0.002 * Math.sin(along * end)] as const,
+    (along: number) => [out * (1 - along), high + out * along * Math.tan(slope)] as const,
+  ];
+};
 
 it("notices a swelling in the middle of a face, in whatever order its triangles come", () => {
   const swellAt = (around: number) => (angle: number, height: number) => {
@@ -356,14 +367,27 @@ it("notices a swelling in the middle of a face, in whatever order its triangles 
   }
 });
 
-it("accepts a round edge that is cut into single chords where its faces pass into each other", () => {
-  const whole = revolved(roundedDisk, { sides: 96, steps: 8 });
-  for (const cuts of [1, 12, 24]) {
-    const other = revolved(roundedDisk, { sides: 24, steps: 6, cuts });
-    assert.isNull(shapeDifference(whole, other), `${cuts} cuts`);
-    assert.isNull(shapeDifference(other, whole), `${cuts} cuts`);
-  }
-});
+it.each([0, 5, 10, 15, 20])(
+  "accepts a round edge that is cut into short arcs where its faces pass into each other, on a slope of %i degrees",
+  (degrees) => {
+    const disk = roundedDisk((degrees * Math.PI) / 180);
+    const whole = revolved(disk, { sides: 96, steps: 8 });
+    // The last one has arcs of 3, 15 and 3 degrees next to each other.
+    for (const [cuts, angles] of [
+      [[0], undefined],
+      [Array.from({ length: 12 }, (_, cut) => cut * 2), undefined],
+      [Array.from({ length: 24 }, (_, cut) => cut), undefined],
+      [
+        [0, 1, 2, 3],
+        [0, 3, 18, ...Array.from({ length: 23 }, (_, side) => 21 + side * 14.74)],
+      ],
+    ] as const) {
+      const other = revolved(disk, { sides: angles?.length ?? 24, steps: 6, cuts, angles });
+      assert.isNull(shapeDifference(whole, other), `${cuts.length} cuts`);
+      assert.isNull(shapeDifference(other, whole), `${cuts.length} cuts`);
+    }
+  },
+);
 
 it("takes little time and memory for thousands of long thin triangles across all axes", () => {
   const ripples: Outline = (angle) => {
