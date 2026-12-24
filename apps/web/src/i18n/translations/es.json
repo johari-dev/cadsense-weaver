@@ -4469,6 +4469,16 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo cargar ", ["count"], " tipo de pieza."],
+        "other": ["No se pudieron cargar ", ["count"], " tipos de piezas."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "No se pudieron juntar las piezas en este ordenador. Sincroniza para volver a intentarlo.",
   "9b724fe5f9568900": "No se pudo mostrar el modelo.",
   "eabfd405fc468135": "Nada en este ensamblaje tiene una forma que mostrar.",

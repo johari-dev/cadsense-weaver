@@ -357,6 +357,8 @@ function Notices(props: {
   const gt = useGT();
   const messages = useMessages();
   const { done, all } = progressOf(status);
+  const failed = status.shapes.filter((state) => state === "failed").length;
+  const canGoOn = !status.isLoading && (!isDone || failed > 0);
   const lines = [
     status.isLoading || isDone
       ? null
@@ -368,6 +370,15 @@ function Notices(props: {
           },
         )}`,
     status.stoppedBy === null ? null : messages(cadFailureText(status.stoppedBy, messages)),
+    status.isLoading || failed === 0
+      ? null
+      : gt`${plural(
+          { count: failed },
+          {
+            one: part`${{ count: failed }} kind of part could not be loaded.`,
+            other: part`${{ count: failed }} kinds of parts could not be loaded.`,
+          },
+        )}`,
     status.isDrawingBroken
       ? gt`The parts could not be put together on this computer. Sync to try again.`
       : null,
@@ -387,14 +398,14 @@ function Notices(props: {
       {lines.length === 0 ? null : <p role="alert">{lines.join(" ")}</p>}
       <ActionFailure actions={actions} />
       {props.children}
-      {isDone || status.isLoading ? null : (
+      {!canGoOn ? null : (
         <Button
           size="xs"
           variant="outline"
           disabled={actions.pending !== null}
           onClick={() => void actions.syncAssembly()}
         >
-          <T>Load the rest</T>
+          {isDone ? <T>Try again</T> : <T>Load the rest</T>}
         </Button>
       )}
     </div>

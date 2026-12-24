@@ -4465,6 +4465,16 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sorts del kunde inte läsas in."],
+        "other": [["count"], " sorters delar kunde inte läsas in."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Delarna kunde inte sättas ihop på den här datorn. Synka för att försöka igen.",
   "9b724fe5f9568900": "Modellen kunde inte visas.",
   "eabfd405fc468135": "Inget i sammanställningen har en form att visa.",

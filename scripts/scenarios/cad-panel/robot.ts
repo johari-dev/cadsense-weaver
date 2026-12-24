@@ -161,6 +161,7 @@ const tessellationOf = ({ name, size, radius, hole = 0, color }: Shape) => {
       ],
     },
     edges: {
+      errorEnum: "NO_ERROR",
       bodies: [{ id: PART, edges: rings.map((vertices, at) => ({ id: `E${at}`, vertices })) }],
     },
   };

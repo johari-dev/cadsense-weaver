@@ -4497,6 +4497,16 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " type de pièce n'a pas pu être chargé."],
+        "other": [["count"], " types de pièces n'ont pas pu être chargés."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Les pièces n'ont pas pu être assemblées sur cet ordinateur. Synchronisez pour réessayer.",
   "9b724fe5f9568900": "Impossible d'afficher le modèle.",
   "eabfd405fc468135": "Rien dans cet assemblage n'a de forme à afficher.",

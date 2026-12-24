@@ -4762,6 +4762,18 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się wczytać ", ["count"], " rodzaju części."],
+        "few": ["Nie udało się wczytać ", ["count"], " rodzajów części."],
+        "many": ["Nie udało się wczytać ", ["count"], " rodzajów części."],
+        "other": ["Nie udało się wczytać ", ["count"], " rodzaju części."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Nie udało się złożyć części na tym komputerze. Zsynchronizuj, aby spróbować ponownie.",
   "9b724fe5f9568900": "Nie udało się wyświetlić modelu.",
   "eabfd405fc468135": "Nic w tym złożeniu nie ma kształtu do pokazania.",

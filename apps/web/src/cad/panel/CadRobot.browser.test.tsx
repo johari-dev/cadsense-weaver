@@ -101,7 +101,7 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
     syncedAt: "2026-03-17T19:12:28.000Z",
     isLoading: false,
     shapes: ["ready", "ready", "ready"],
-    robot: { modelId: `robot ${revision}`, revision, missing: [] },
+    robot: { modelId: `robot ${revision}`, revision, missing: [], isWhole: true },
     isDrawingBroken: false,
     stoppedBy: null,
     ...fields,
@@ -291,7 +291,9 @@ it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () =>
   await using app = await openRobot({ assembly: robot({ shapes, stoppedBy }) });
   await expect
     .element(page.getByRole("alert"))
-    .toMatchTextContent(/^2 of 3 kinds of parts are loaded\. .*limit/i);
+    .toMatchTextContent(
+      /^2 of 3 kinds .* loaded\. .*limit.* 1 kind of part could not be loaded\./i,
+    );
   await button("Open Arm").click();
   await expect
     .element(list.getByRole("button", { name: /^Bolt Its shape could not/ }))

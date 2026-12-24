@@ -4490,6 +4490,16 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível carregar ", ["count"], " tipo de peça."],
+        "other": ["Não foi possível carregar ", ["count"], " tipos de peças."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Não foi possível juntar as peças neste computador. Sincronize para tentar novamente.",
   "9b724fe5f9568900": "Não foi possível mostrar o modelo.",
   "eabfd405fc468135": "Nada nesta montagem tem uma forma para mostrar.",

@@ -4510,6 +4510,16 @@
       }
     ]
   ],
+  "46a355ceee570904": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Art von Teil konnte nicht geladen werden."],
+        "other": [["count"], " Arten von Teilen konnten nicht geladen werden."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Die Teile konnten auf diesem Computer nicht zusammengesetzt werden. Synchronisiere, um es noch einmal zu versuchen.",
   "9b724fe5f9568900": "Das Modell konnte nicht angezeigt werden.",
   "eabfd405fc468135": "Nichts in dieser Baugruppe hat eine Form zum Anzeigen.",
