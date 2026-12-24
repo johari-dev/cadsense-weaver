@@ -114,16 +114,19 @@ function OpenedRobot(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     if (viewer === null) return;
-    // A face's id says nothing here, because every copy of a part has the same ones.
-    viewer.setPickMode("part");
     const stop = viewer.onSelect((pick) => setSelected(pick === null ? [] : [pick.partId]));
     return () => {
       stop();
-      // Threads share one viewer, and a part is picked by its faces and edges.
+      // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
       viewer.select([]);
-      viewer.setPickMode("geometry");
     };
   }, [viewer]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
+  useEffect(() => {
+    // A face's id says nothing here, because every copy of a part has the same ones.
+    viewer?.setPickMode(measuring ? "geometry" : "part");
+    return () => viewer?.setPickMode("geometry");
+  }, [viewer, measuring]);
 
   const count = countParts(assembly);
   const [one] = lit;

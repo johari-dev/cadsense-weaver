@@ -1,0 +1,361 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type CadAssembly,
+  type CadAssemblyPiece,
+  type CadAssemblyStatus,
+  CadRequestError,
+  OnshapeBlockedError,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeMicroversionId,
+  OnshapeVersionId,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+// Its first transform is slow; importing it here keeps that out of the tests' timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { installFakeCad } from "../../../test/fakeCad";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { installFakeSocket } from "../../../test/fakeSocket";
+import { act, render } from "../../../test/render";
+import type { CadPick, CadViewer } from "../viewer/cadViewerTypes";
+import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
+
+// The failures (R5.1 to R5.11) are in the lane's list for the panel.
+
+const id = (digit: string) => digit.repeat(24);
+const thread = threadWithHistory("thread-robot", 1);
+const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+const DOCUMENT = OnshapeDocumentId.make(id("d"));
+
+const source = (digit: string, isLinked = false) => ({
+  documentId: isLinked ? OnshapeDocumentId.make(id("e")) : DOCUMENT,
+  elementId: OnshapeElementId.make(id(digit)),
+  microversionId: OnshapeMicroversionId.make(id("1")),
+  versionId: isLinked ? OnshapeVersionId.make(id("3")) : null,
+  configuration: "default",
+});
+const [PLATE, BOLT, MOTOR] = [0, 1, 2];
+const SOURCES = [source("4"), source("5"), source("6", true)];
+const piece = (
+  path: string,
+  name: string,
+  from: number | null,
+  state: CadAssemblyPiece["state"] = "shown",
+): CadAssemblyPiece => ({
+  path: path.split(" "),
+  name,
+  kind: from === null ? "group" : "part",
+  state,
+  isHidden: state === "hidden",
+  transform: null,
+  shape: from === null || state === "lost" ? null : { source: from, partId: "JHD" },
+});
+const PIECES = [
+  piece("arm", "Arm <1>", null),
+  piece("arm p1", "Arm plate <1>", PLATE),
+  piece("arm p2", "Arm plate <2>", PLATE),
+  piece("arm gear", "Gearbox <1>", null),
+  piece("arm gear motor", "Motor <1>", MOTOR),
+  ...[1, 2, 3, 4].map((at) => piece(`arm b${at}`, `Bolt <${at}>`, BOLT)),
+  piece("bumper", "Bumper <1>", PLATE),
+  piece("gone", "Old spacer <1>", PLATE, "lost"),
+  piece("off", "Test weight <1>", PLATE, "suppressed"),
+  piece("away", "Cover <1>", BOLT, "hidden"),
+];
+const assemblyOf = (pieces: CadAssembly["pieces"]): CadAssembly => ({
+  formatVersion: 1,
+  name: "Practice robot",
+  ref: {
+    documentId: DOCUMENT,
+    workspaceId: OnshapeWorkspaceId.make(id("9")),
+    elementId: OnshapeElementId.make(id("a")),
+    microversionId: OnshapeMicroversionId.make(id("1")),
+  },
+  sources: SOURCES,
+  pieces,
+});
+/** The app reads a list again only for a new revision, so no two tests may share one. */
+let lastRevision = 100;
+const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces = PIECES) => {
+  const revision = fields.revision ?? (lastRevision += 1);
+  const assembly = assemblyOf(pieces);
+  const status: CadAssemblyStatus = {
+    url: "https://cad.onshape.com/documents/robot",
+    name: assembly.name,
+    ref: assembly.ref,
+    revision,
+    syncedAt: new Date(Date.now() - 120_000).toISOString(),
+    isLoading: false,
+    shapes: ["ready", "ready", "ready"],
+    robot: { modelId: `robot ${revision}`, revision, missing: [] },
+    isDrawingBroken: false,
+    stoppedBy: null,
+    ...fields,
+  };
+  return { status, pieces: { revision, assembly } };
+};
+
+/** All that the panel asks of the viewer, and a way to click on the model. */
+const makeViewer = () => {
+  const asked = { lit: [] as ReadonlyArray<string>, mode: "geometry", models: [] as string[] };
+  let onSelect: ((pick: CadPick | null) => void) | null = null;
+  const viewer = {
+    select: (ids) => (asked.lit = ids),
+    setPickMode: (mode) => (asked.mode = mode),
+    onSelect: (listener) => {
+      onSelect = listener;
+      return () => (onSelect = null);
+    },
+    setMeasuring: () => {},
+    onMeasure: () => () => {},
+  } as Partial<CadViewer> as CadViewer;
+  const click = (partId: string | null) =>
+    act(() =>
+      onSelect?.(
+        partId === null
+          ? null
+          : { kind: "part", id: partId, partId, point: [0, 0, 0], normal: null, featureIds: [] },
+      ),
+    );
+  return { viewer, asked, click };
+};
+
+async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760) {
+  const stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([thread]));
+  const cad = stack.use(installFakeCad(world));
+  const { viewer, asked, click } = makeViewer();
+  const shipped = { ...cadPanelSlots };
+  stack.defer(() => void Object.assign(cadPanelSlots, shipped));
+  Object.assign(cadPanelSlots, {
+    Robot: ({ revision, children }: CadRobotSlotProps) => {
+      if (asked.models.at(-1) !== revision) asked.models.push(revision);
+      const isThere = revision !== "none";
+      return children(isThere ? "live" : "empty", isThere ? viewer : null, null);
+    },
+  });
+  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
+  localStorage.setItem("t3code:theme-appearance-mode", "dark");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1500, 700);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ref.threadId}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() => useRightPanelStore.getState().open(ref, "cad"));
+  return Object.assign(stack, { cad, asked, click });
+}
+
+installFakeSocket();
+vi.setConfig({ testTimeout: 30_000 });
+
+const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+const list = page.getByRole("region", { name: "Parts" });
+const rows = () =>
+  list
+    .getByRole("listitem")
+    .elements()
+    .map((row) => row.textContent);
+const shot = (name: string) => page.screenshot({ path: `__screenshots__/cad-panel/${name}.png` });
+
+it("R5.1 R5.2 R5.6 lists what the assembly is made of, and says what is not on screen", async () => {
+  await using _app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  // Groups are closed at first, and a name has its number only where it is needed.
+  expect(rows()).toEqual([
+    "Arm7",
+    "Bumper",
+    "Old spacerIts part is gone from the Part Studio.",
+    "Test weightSwitched off in Onshape",
+    "CoverHidden in Onshape",
+  ]);
+  await button("Open Arm").click();
+  await button("Open Gearbox").click();
+  expect(rows().slice(0, 6)).toEqual([
+    "Arm7",
+    "Arm plate <1>",
+    "Arm plate <2>",
+    "Gearbox1",
+    "MotorFrom another document",
+    "Bolt4",
+  ]);
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+  await shot("robot-list");
+});
+
+it("R5.1 finds the row of a clicked piece, and lights up what a row stands for", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  expect(app.asked.mode).toBe("part");
+  await app.click("arm p2");
+  const row = list.getByRole("button", { name: "Arm plate <2>" });
+  await expect.element(row).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(list.getByRole("button", { name: "Arm plate <1>" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(app.asked.lit).toEqual(["arm p2"]);
+  await expect.element(page.getByText("In Arm. Yours.")).toBeVisible();
+  await shot("robot-picked");
+
+  await app.click("arm gear motor");
+  await expect
+    .element(page.getByText(/^In Gearbox\. From another document, at a fixed version\./))
+    .toBeVisible();
+  // All of the bolts, or all that is in a group.
+  await list.getByRole("button", { name: "Bolt 4" }).click();
+  expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
+  await list.getByRole("button", { name: "Gearbox 1" }).click();
+  expect(app.asked.lit).toEqual(["arm gear motor"]);
+  // One of the bolts is their row.
+  await app.click("arm b3");
+  await expect
+    .element(list.getByRole("button", { name: "Bolt 4" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(app.asked.lit).toEqual(["arm b3"]);
+  await app.click(null);
+  expect(app.asked.lit).toEqual([]);
+  await expect.element(list.getByRole("button", { pressed: true })).not.toBeInTheDocument();
+});
+
+it("R5.6 R5.11 finds a part by its name, with the keyboard too", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await list.getByRole("searchbox").fill("mot");
+  await vi.waitFor(() =>
+    expect(rows()).toEqual(["Arm7", "Gearbox1", "MotorFrom another document"]),
+  );
+  await userEvent.keyboard("{Tab}{Tab}{Tab}{Tab}{Tab}{Enter}");
+  expect(app.asked.lit).toEqual(["arm gear motor"]);
+  // The name of a group shows the group, and all that is in it once it is open.
+  await list.getByRole("searchbox").fill("gearb");
+  await vi.waitFor(() => expect(rows().slice(0, 2)).toEqual(["Arm7", "Gearbox1"]));
+  await list.getByRole("searchbox").fill("nothing like this");
+  await expect.element(list.getByText("No part has this name.")).toBeVisible();
+});
+
+it("R5.3 R5.7 says how far the loading is, and keeps what is lit up in every new file", async () => {
+  const first = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
+  await using app = await openRobot({ assembly: first });
+  const loading = page.getByRole("progressbar", { name: "Loading parts" });
+  await expect.element(loading).toHaveAttribute("aria-valuenow", "1");
+  await expect.element(page.getByText("1 of 3 kinds")).toBeVisible();
+  await expect.element(page.getByText("Mates are not checked")).not.toBeInTheDocument();
+  await app.click("arm p1");
+  await expect.element(list.getByRole("button", { name: "Bolt Loading 4" })).toBeVisible();
+  await shot("robot-loading");
+  const { status, pieces } = first;
+  const next = { ...status.robot!, modelId: "robot with bolts" };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        pieces,
+        status: { ...status, shapes: ["ready", "ready", "waiting"], robot: next },
+      },
+    }),
+  );
+  await expect.element(loading).toHaveAttribute("aria-valuenow", "2");
+  expect(app.asked.models.at(-1)).toBe("robot with bolts");
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        pieces,
+        status: { ...status, isLoading: false, shapes: ["ready", "ready", "ready"], robot: next },
+      },
+    }),
+  );
+  await expect.element(loading).not.toBeInTheDocument();
+  await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+});
+
+it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () => {
+  const stoppedBy = new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 60 });
+  const shapes = ["ready", "failed", "waiting"] as const;
+  await using app = await openRobot({ assembly: robot({ shapes, stoppedBy }) });
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/^2 of 3 kinds of parts are loaded\. .*limit/i);
+  await button("Open Arm").click();
+  await expect
+    .element(list.getByRole("button", { name: /^Bolt Its shape could not/ }))
+    .toBeVisible();
+  await shot("robot-stopped");
+  await button("Load the rest").click();
+  expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
+});
+
+it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {
+  const before = robot();
+  await using app = await openRobot({ assembly: before });
+  await app.click("bumper");
+  expect(app.asked.lit).toEqual(["bumper"]);
+  const after = robot(
+    { shapes: ["ready", "failed", "ready"], robot: before.status.robot },
+    PIECES.filter(({ path }) => path[0] !== "bumper"),
+  );
+  // The robot is still the one from before.
+  await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
+  await expect.element(page.getByText("As before the last sync")).toBeVisible();
+  expect(list.getByText(/could not be loaded/).elements()).toEqual([]);
+  await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
+  await vi.waitFor(() => expect(rows().some((row) => row?.startsWith("Bumper"))).toBe(false));
+  expect(app.asked.lit).toEqual([]);
+});
+
+it("R5.8 one field opens the link of an assembly or of a Part Studio", async () => {
+  await using app = await openRobot({});
+  const link = page.getByRole("textbox", { name: "Onshape link" });
+  await link.fill("https://cad.onshape.com/robot");
+  await button("Open").click();
+  const input = { threadId: thread.id };
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toEqual([
+      { method: "openAssembly", input: { ...input, url: "https://cad.onshape.com/robot" } },
+    ]),
+  );
+  await link.fill("https://cad.onshape.com/part");
+  await button("Open").click();
+  await vi.waitFor(() =>
+    expect(app.cad.calls.slice(1)).toEqual([
+      { method: "import", input: { ...input, url: "https://cad.onshape.com/part" } },
+    ]),
+  );
+  app.cad.refuse(new CadRequestError({ reason: "not-a-part-studio" }));
+  await link.fill("https://cad.onshape.com/drawing");
+  await button("Open").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(
+      "Could not open the link. This link does not open an Onshape Part Studio or assembly.",
+    );
+});
+
+it("measures faces and edges, and leaves the viewer as a Part Studio needs it", async () => {
+  const app = await openRobot({ assembly: robot() });
+  await app.click("bumper");
+  await button("Measure").click();
+  expect(app.asked).toMatchObject({ mode: "geometry", lit: [] });
+  await button("Measure").click();
+  expect(app.asked).toMatchObject({ mode: "part", lit: ["bumper"] });
+  await shot("robot-narrow");
+  await app.disposeAsync();
+  expect(app.asked).toMatchObject({ mode: "geometry", lit: [] });
+});
