@@ -220,8 +220,13 @@ const valueProblem = (
   )
     return `Every item must be a ${LIST_ITEM}.`;
   // Onshape refuses the whole feature over another name, even when the choice itself is right.
-  if (kind === "enum" && enumName !== undefined && parameter.enumName !== enumName)
-    return `enumName is ${JSON.stringify(parameter.enumName ?? null)}, not "${enumName}".`;
+  if (
+    kind === "enum" &&
+    enumName !== undefined &&
+    typeof parameter.enumName === "string" &&
+    parameter.enumName !== enumName
+  )
+    return `enumName is "${parameter.enumName}", not "${enumName}".`;
   return kind === "enum" && !choices.includes(String(value))
     ? `"${String(value)}" is not a choice here.`
     : null;

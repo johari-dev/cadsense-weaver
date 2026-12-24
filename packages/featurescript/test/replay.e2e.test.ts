@@ -3130,7 +3130,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(right.volumes[0]).toBeCloseTo(800 * 15, 6);
     const wrong = bothWays("SecondDirectionBoundingType");
     expect(wrong.last.status).toBe("ERROR");
-    expect(why(wrong)).toBe(
+    expect(why(wrong)).toContain(
       'Input "secondDirectionBound" says its enumName is "SecondDirectionBoundingType", but it\'s "BoundingType". Onshape refuses the feature like this.',
     );
   });

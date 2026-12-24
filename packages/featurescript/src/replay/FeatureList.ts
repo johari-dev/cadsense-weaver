@@ -312,8 +312,11 @@ function checkEnums(std: StdFeatures, { featureType, parameters }: FeatureJson):
     if (kindOf(parameter) !== "ParameterEnum") return;
     const wanted = [...(types.get(parameter.parameterId) ?? [])].filter(std.isEnum);
     if (wanted.length === 0 || wanted.includes(parameter.enumName ?? "")) return;
+    const right = literal(wanted.join('" or "'));
     throw new UnreplayableError(
-      `Input "${parameter.parameterId}" says its enumName is ${literal(parameter.enumName ?? "")}, but it's ${literal(wanted.join('" or "'))}. Onshape refuses the feature like this.`,
+      parameter.enumName
+        ? `Input "${parameter.parameterId}" says its enumName is ${literal(parameter.enumName)}, but it's ${right}. Onshape refuses the feature like this.`
+        : `Input "${parameter.parameterId}" has no enumName. It's ${right}.`,
     );
   };
   parameters.forEach(check);
