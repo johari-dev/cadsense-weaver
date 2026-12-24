@@ -276,10 +276,11 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
-    /** The robot there is stays on screen, whole, until there is a whole new one. */
-    keepsRobot: boolean,
   ) {
-    const { assembly, revision } = opened.saved;
+    const { assembly, revision, robot: before } = opened.saved;
+    /** The robot there is stays on screen until there is a whole new one, unless it is still growing. */
+    const keepsRobot = before !== null && (before.isWhole || before.revision !== revision);
+    const order = orderOf(assembly);
     const drawing = yield* Semaphore.make(1);
     let lastDrawn: ReadonlyArray<string | null> | null = null;
     let doneAtLast = 0;
@@ -297,13 +298,14 @@ const make = Effect.gen(function* () {
         const shapes = opened.saved.shapes.map(({ modelId }) => modelId);
         if (lastDrawn !== null && sameJson(lastDrawn, shapes)) return;
         const { pieces } = assembly;
+        const isWhole = !order.some(isWaiting);
         yield* models.saveAssembly({
           threadId,
           pieces,
           shapes,
           whenSaved: ({ modelId, missing }) => {
             lastDrawn = shapes;
-            const robot = modelId === null ? null : { modelId, revision, missing };
+            const robot = modelId === null ? null : { modelId, revision, missing, isWhole };
             return change({ robot, isDrawingBroken: false });
           },
         });
@@ -324,7 +326,6 @@ const make = Effect.gen(function* () {
       return draw;
     });
 
-    const order = orderOf(assembly);
     for (const index of order) {
       const known = yield* knownShape(threadId, assembly.sources[index]!);
       if (known !== null) yield* setShape(index, known);
@@ -356,11 +357,6 @@ const make = Effect.gen(function* () {
     const { microversionId: _before, ...placeBefore } = before?.assembly.ref ?? {};
     const isUnchanged = before !== null && sameJson(before.assembly, assembly);
     const robot = before !== null && sameJson(place, placeBefore) ? before.robot : null;
-    // Only one that was still growing goes on to grow. Any other gives way to a whole one.
-    const isGrowing =
-      isUnchanged &&
-      robot?.revision === before.revision &&
-      before.shapes.some(({ state }) => state === "waiting");
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
@@ -376,7 +372,7 @@ const make = Effect.gen(function* () {
     };
     yield* save(saved);
     const next = Object.assign(opened, { saved, isLoading: true });
-    opened.loading = yield* load(threadId, accountId, next, robot !== null && !isGrowing).pipe(
+    opened.loading = yield* load(threadId, accountId, next).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;

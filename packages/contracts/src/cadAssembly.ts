@@ -112,6 +112,8 @@ export const CadAssemblyStatus = Schema.Struct({
       modelId: Schema.String,
       revision: NonNegativeInt,
       missing: Schema.Array(Schema.String),
+      /** No shape was still to come when it was put together. */
+      isWhole: Schema.Boolean,
     }),
   ),
   /** The shapes there are could not be put together on this computer. `robot` is the last that could. */

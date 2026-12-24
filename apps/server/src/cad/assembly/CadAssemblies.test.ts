@@ -772,11 +772,14 @@ robotTest("R4.17 a whole robot stays when a lost shape cannot be read again", (w
     yield* loseShape(world, keyOf(sources[1]!));
     const limited = new OnshapeBlockedError({ reason: "limited" });
     onshape.fails = (path) => (path.includes("/partstudios/") ? limited : null);
-    yield* assemblies.sync({ threadId });
-    const status = yield* settled(assemblies);
-    assert.deepInclude(status, { stoppedBy: limited, shapes: ["ready", "waiting", "ready"] });
-    assert.deepEqual(status.robot, before.robot);
-    assert.lengthOf(yield* world.drawn, 4);
+    // Again, and once more after a restart: it is not taken for a robot that was still growing.
+    for (const service of [assemblies, assemblies, yield* world.start]) {
+      yield* service.sync({ threadId });
+      const status = yield* settled(service);
+      assert.deepInclude(status, { stoppedBy: limited, shapes: ["ready", "waiting", "ready"] });
+      assert.deepEqual(status.robot, before.robot);
+      assert.lengthOf(yield* world.drawn, 4);
+    }
     onshape.fails = () => null;
     yield* assemblies.sync({ threadId });
     assert.deepEqual((yield* settled(assemblies)).robot, before.robot);
