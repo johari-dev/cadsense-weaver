@@ -430,16 +430,27 @@ robotTest(
     Effect.gen(function* () {
       const { onshape } = world;
       const assemblies = yield* world.start;
-      onshape.assemblies[SECOND] = [{ name: "Only", tab: ARM }];
+      const other = id("8");
+      onshape.assemblies[SECOND] = [{ name: "Only", tab: other }];
       const held = yield* hold(onshape, `/e/${MOTOR}/gltf`);
       yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
       yield* held.reached;
+      yield* assemblies.status({ threadId }).pipe(
+        Stream.filter((status) => status?.robot != null),
+        Stream.runHead,
+      );
+      const next = yield* hold(onshape, `/e/${other}/gltf`);
       // Two clicks at once, and the last one counts.
       yield* Effect.all(
         [assemblies.sync({ threadId }), assemblies.open({ threadId, url: linkTo(SECOND) })],
         { concurrency: 2 },
       );
       yield* held.release;
+      yield* next.reached;
+      // Nothing of the new one is here yet, and the old one is not shown for it.
+      assert.isNull((yield* statusOf(assemblies))!.robot);
+      assert.strictEqual(yield* reasonOf(world.shapes.readAssembly({ threadId })), "no-model");
+      yield* next.release;
       const status = yield* settled(assemblies);
       assert.deepInclude(status, { name: "Robot b", shapes: ["ready"] });
       assert.deepEqual(yield* world.drawn, ["Only"]);
