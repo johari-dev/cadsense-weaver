@@ -351,6 +351,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     body: { message, status },
   });
 
+  const assemblyTabs = () =>
+    assemblies.map(({ name }, index) => ({
+      id: `${index}`.padStart(24, "5"),
+      name,
+      elementType: "ASSEMBLY",
+    }));
+
   const perform = (call: OnshapeCall): OnshapeResponse => {
     const body = "body" in call ? call.body : undefined;
     if (isCreateBranch(call)) {
@@ -360,16 +367,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
 
-    if (isTabsRead(call)) {
+    if (isTabsRead(call))
       return ok([
         { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
-        ...assemblies.map(({ name }, index) => ({
-          id: `${index}`.padStart(24, "5"),
-          name,
-          elementType: "ASSEMBLY",
-        })),
+        ...assemblyTabs(),
       ]);
-    }
     const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/5*(\d)$/.exec(call.path);
     if (asked) {
       const { studio } = workspaces.get(OnshapeWorkspaceId.make(asked[2]!))!;
@@ -614,6 +616,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
     /** Fewer than five fit. */
+    assemblyTabs,
     addAssembly: (assembly: FakeAssembly) => void assemblies.push(assembly),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),

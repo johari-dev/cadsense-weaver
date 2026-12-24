@@ -261,7 +261,7 @@ export const start = async (options: { readonly folder: string; readonly port: n
       if (features !== undefined && !path.endsWith("/features")) {
         reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
         if (path.endsWith("/elements")) {
-          return answer([{ id: EID, name, elementType: "PARTSTUDIO" }]);
+          return answer([{ id: EID, name, elementType: "PARTSTUDIO" }, ...fake.assemblyTabs()]);
         }
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");

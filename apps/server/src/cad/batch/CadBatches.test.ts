@@ -6782,7 +6782,7 @@ scenario(
       world.onshape.interfere({ on: isMerge, lose: "request" });
       yield* world.merge;
       yield* world.settled;
-      yield* world.checkMerge;
+      yield* world.merge;
       assert.deepEqual((yield* world.settled).state, ready);
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");

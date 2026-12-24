@@ -1,4 +1,5 @@
 import type {
+  CadAssemblyCheck,
   CadBatch,
   CadBatchFailure,
   CadConflict,
@@ -566,7 +567,10 @@ const NewerLeftOut = () => (
 
 /** Merging is held back until the user could have seen the model and what is wrong with it. */
 function ReadyToMerge(
-  props: BatchCardProps & { readonly problems: ReadonlyArray<CadFeatureProblem> },
+  props: BatchCardProps & {
+    readonly problems: ReadonlyArray<CadFeatureProblem>;
+    readonly assemblies: CadAssemblyCheck | undefined;
+  },
 ) {
   const { batch, draft, problems } = props;
   const gt = useGT();
@@ -604,6 +608,7 @@ function ReadyToMerge(
         </p>
       )}
       {warning}
+      {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
       <ProblemList problems={problems} />
       {hasNewerChanges(batch, draft) ? (
         <p className="text-warning-foreground">
@@ -614,6 +619,47 @@ function ReadyToMerge(
       )}
       {props.notices}
     </Card>
+  );
+}
+
+/** Only a warning, because deleting a part can be just what the user wants. */
+function AssemblyWarning({ lostParts, isComplete }: CadAssemblyCheck) {
+  const gt = useGT();
+  const [first, ...others] = lostParts;
+  return (
+    <>
+      {first === undefined ? null : (
+        <div
+          role="note"
+          className="flex items-start gap-2 rounded-md border border-warning/32 bg-warning-surface px-2.5 py-2"
+        >
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          <div className="min-w-0 wrap-anywhere">
+            <p className="text-foreground">
+              {others.length === 0
+                ? gt`${{ assembly: first.assembly }} loses a part.`
+                : gt`Assemblies lose parts.`}
+            </p>
+            {lostParts.map(({ assembly, part: name, copies }) => (
+              <p key={`${assembly} ${name}`}>
+                {gt`${plural(
+                  { count: copies },
+                  {
+                    one: part`Your changes remove ${{ name }}. Its copy in ${{ assembly }} stays there without a part.`,
+                    other: part`Your changes remove ${{ name }}. Its ${{ count: copies }} copies in ${{ assembly }} stay there without a part.`,
+                  },
+                )}`}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+      {isComplete ? null : (
+        <p>
+          <T>Weaver could not check every assembly for lost parts.</T>
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1050,7 +1096,7 @@ export function CadBatchCard(props: BatchCardProps) {
         </Card>
       );
     case "ready-to-merge":
-      return <ReadyToMerge {...props} problems={state.problems} />;
+      return <ReadyToMerge {...props} problems={state.problems} assemblies={state.assemblies} />;
     case "merging":
       return (
         <Card batch={batch}>

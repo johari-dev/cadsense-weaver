@@ -1445,6 +1445,31 @@ chapter("An agent's hole", async () => {
   });
 });
 
+chapter("An assembly loses a part", async () => {
+  await step("Open the bracket", () => openBracket("Lost part"));
+  await step("The assembly is named before the merge", async (page) => {
+    await editDraft(page, (draft) => {
+      const { featureId } = featureNamed(draft, "Root fillet");
+      // The stand-in's assembly has a part for as long as this feature is there.
+      onshape.fake.addAssembly({
+        name: "Gearbox",
+        copies: ["Spacer <1>", "Spacer <2>"].map((name) => ({ name, madeBy: featureId })),
+      });
+      return { _tag: "delete-feature", featureId };
+    });
+    await apply();
+    const ready = card("Ready to merge");
+    await ready.getByText("Gearbox loses a part.").waitFor();
+    await ready.getByText("Its 2 copies in Gearbox stay there without a part.").waitFor();
+  });
+  await step("It is only a warning", async () => {
+    await mergeOpened();
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    return [check("In main", namesIn(onshape.fake.main()).includes("Root fillet"), false)];
+  });
+});
+
 /** What the first chapter leaves behind for the others. */
 const setUp = async () => {
   await running.page
