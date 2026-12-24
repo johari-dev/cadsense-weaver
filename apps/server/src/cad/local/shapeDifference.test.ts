@@ -11,7 +11,7 @@ import { shapeDifference } from "./shapeDifference.ts";
 // Failures these guard against: a hole or fillet of another size passes, or one of the right size in
 // another place, also on a long part; a wrong part hides behind others; the same shape is refused,
 // also with many faces that are nearly alike; a file read from disk, which is a view into a larger
-// buffer, is misread.
+// buffer, is misread; a closed surface with the faces of a solid passes for it.
 
 const decodeFeatures = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)));
 const text = JSON.stringify(recorded.features);
@@ -93,6 +93,24 @@ it("is as strict on a long part, and finds a row of equal fins in any order", as
   assert.isNull(shapeDifference(comb(shuffled), comb(inOrder)));
 });
 
+it("tells a surface from a solid with the same faces, where both files say which it is", () => {
+  const square = [
+    [0, 0, 0],
+    [0.01, 0, 0],
+    [0.01, 0.01, 0],
+    [0, 0.01, 0],
+  ];
+  const [solid, surface, unknown] = [true, false, undefined].map((isSolid) =>
+    fileOf([[square]], isSolid),
+  ) as [Uint8Array, Uint8Array, Uint8Array];
+  assert.isString(shapeDifference(surface, solid));
+  assert.isString(shapeDifference(solid, surface));
+  for (const same of [solid, surface, unknown]) {
+    assert.isNull(shapeDifference(same, same));
+    assert.isNull(shapeDifference(same, unknown));
+  }
+});
+
 it("accepts walls around one axis, whose middles are the same, in any mesh and order", () => {
   /** Upright round walls, 4 mm high, each drawn with this many flat sides. */
   const walls = (radii: ReadonlyArray<number>, sides: number) =>
@@ -130,7 +148,7 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
 
 type Quad = ReadonlyArray<ReadonlyArray<number>>;
 /** A model file with one body, whose faces are drawn with these quads. */
-const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>) => {
+const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>, isSolid?: boolean) => {
   const quads = faces.flat();
   const ends = (perQuad: number) => {
     let end = 0;
@@ -146,5 +164,6 @@ const fileOf = (faces: ReadonlyArray<ReadonlyArray<Quad>>) => {
     indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
     faceEnds: ends(6),
   };
-  return writeModelFile([body], new Map(), { partColors: {}, solidParts: {}, faceFeatureIds: {} });
+  const solidParts = isSolid === undefined ? {} : { body: isSolid };
+  return writeModelFile([body], new Map(), { partColors: {}, solidParts, faceFeatureIds: {} });
 };

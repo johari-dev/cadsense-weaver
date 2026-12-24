@@ -123,13 +123,13 @@ async function openPanel(
     files.set(name, { relativeUrl, byteLength: block.size });
   }
   const asked: Array<CadModelSource> = [];
-  /** Draft revisions whose rebuild was replaced before the panel could read it. */
-  const replaced = new Set<number>();
+  /** Shapes on this computer that another rebuild has replaced. */
+  const replaced = new Set<string>();
   stack.use(
     answerRpc(CAD_WS_METHODS.readModel, ({ source, threadId }: CadReadModelInput) => {
       asked.push(source);
       if (threadId === stuckThread.id) return Effect.never;
-      if (source._tag === "local" && replaced.has(source.draftRevision)) {
+      if ("modelId" in source && replaced.has(source.modelId)) {
         return Effect.fail(new CadRequestError({ reason: "no-model" }));
       }
       // As the server does, it keeps the shape of the last milestone that was rebuilt.
@@ -139,9 +139,8 @@ async function openPanel(
       const file = files.get(source._tag)!;
       switch (source._tag) {
         case "local":
-          return Effect.succeed({ ...file, modelId: `local-${source.draftRevision}`, source });
         case "milestone":
-          return Effect.succeed({ ...file, modelId: source.milestoneId, source });
+          return Effect.succeed({ ...file, modelId: `${source._tag} ${source.modelId}`, source });
         default:
           return Effect.succeed({
             ...file,
@@ -267,7 +266,7 @@ it.each([
 /** A rebuild whose shape cannot be shown, because the part itself comes out differently here. */
 const untrusted = (revision: number) =>
   rebuiltHere(revision, "outline", {
-    hasModel: false,
+    modelId: null,
     stop: {
       featureId: null,
       reason: "differs-from-onshape",
@@ -305,15 +304,26 @@ const NEWS: ReadonlyArray<{
     hasNow: true,
   },
   {
+    name: "failed-in-onshape-too",
+    result: rebuiltHere(3, null, {
+      features: rebuiltHere(3).features.map((feature, index) =>
+        index === 1 ? { ...feature, status: "ERROR" } : feature,
+      ),
+    }),
+    says: "Not sent",
+    labelled: "On this computer1 feature not shown",
+    hasNow: true,
+  },
+  {
     name: "older-without-shape",
-    result: rebuiltHere(2, null, { hasModel: false }),
+    result: rebuiltHere(2, null, { modelId: null }),
     says: "Building the shape with your changes",
     labelled: "From OnshapeWithout your changes",
     hasNow: false,
   },
   {
     name: "nothing-solid",
-    result: rebuiltHere(3, null, { hasModel: false }),
+    result: rebuiltHere(3, null, { modelId: null }),
     says: "Your draft has no solid part, so there is no shape with your changes.",
     labelled: "From OnshapeWithout your changes",
     hasNow: false,
@@ -533,7 +543,7 @@ it("does not say that there is no shape while the user measures on one", async (
 
 it("goes on to the next shape when one could not be read while measuring", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(4)) });
-  app.replaced.add(4);
+  app.replaced.add(rebuiltHere(4).modelId!);
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
@@ -953,7 +963,7 @@ it("says why there is no shape of a milestone, and still compares it", async () 
     draft: later,
     milestones: [first, older],
     milestoneShapes: {
-      "milestone-2": { ...shapeOf(2, "outline"), hasModel: false, stop },
+      "milestone-2": { ...shapeOf(2, "outline"), modelId: null, stop },
       "milestone-1": new CadRequestError({ reason: "storage-failed" }),
     },
     ...rebuilt(rebuiltHere(30)),
@@ -1077,6 +1087,30 @@ it("has a milestone built again when another window took its place", async () =>
     other,
     "milestone-2",
   ]);
+});
+
+it("never puts a milestone's shape beside what is known of another rebuild of it", async () => {
+  await using app = await openPanel({
+    draft: later,
+    milestones: [milestoneOf("Gears", 2)],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(shown).toHaveTextContent("Gears, on this computerNot checked by Onshape");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  // Another window has it built again, and this time that ends early.
+  app.replaced.add(shapeOf(2).modelId!);
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2, "bolts") } }));
+  await gears.click();
+  await expect
+    .element(shown, SLOW)
+    .toHaveTextContent("Gears, on this computer3 features not shown");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 });
 
 it("keeps the draft's news and the way back to the draft apart from a milestone", async () => {

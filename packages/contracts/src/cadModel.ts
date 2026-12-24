@@ -98,13 +98,15 @@ export type CadModelHeader = typeof CadModelHeader.Type;
 
 const SyncedSource = Schema.TaggedStruct("synced", {});
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
-const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt });
-const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId });
+const modelId = TrimmedNonEmptyString;
+const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt, modelId });
+const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId, modelId });
 
 /**
  * Which of a thread's models: the local copy as last synced, what a batch rebuilt on its branch, or
  * what this computer rebuilt and Onshape has not seen: the draft (see `CadLocalRebuild`), or the
- * milestone last given to `rebuildMilestone`.
+ * milestone last given to `rebuildMilestone`. The same edits can come out as another shape the next
+ * time, so those two are asked for by the `modelId` of the result that tells what is in them.
  */
 export const CadModelSource = Schema.Union([
   SyncedSource,
@@ -116,7 +118,7 @@ export type CadModelSource = typeof CadModelSource.Type;
 
 const fileFields = {
   /** Names the content: the same id always means the same bytes. */
-  modelId: TrimmedNonEmptyString,
+  modelId,
   relativeUrl: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,
 };

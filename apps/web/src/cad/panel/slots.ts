@@ -4,6 +4,7 @@ import type {
   CadDraft,
   CadDraftVersionSummary,
   CadLocalResult,
+  CadMilestoneId,
   CadModelSource,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
@@ -68,7 +69,13 @@ export interface CadEditSlotProps {
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
 }
 
-export type CadPictureSlotProps = Omit<CadModelSlotProps, "visible" | "children"> & {
+/** A picture of a milestone is of whichever shape of it was last on screen here. */
+export type CadPictureSource =
+  | Exclude<CadModelSource, { readonly _tag: "milestone" }>
+  | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId };
+
+export type CadPictureSlotProps = Omit<CadModelSlotProps, "source" | "visible" | "children"> & {
+  readonly source: CadPictureSource;
   /** Shown while there is no picture at all. */
   readonly fallback?: ReactNode;
 };

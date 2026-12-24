@@ -133,11 +133,11 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           Layer.succeed(CadModels.CadModels)({
             read: ({ threadId: of, source }) => {
               const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
-              // As in `CadModels`, only one revision has a shape.
+              // As in `CadModels`, only the last shape is there.
               if (source._tag === "local")
-                return source.draftRevision === world.rebuiltRevision
+                return source.modelId === `${of} local ${world.rebuiltRevision}`
                   ? Effect.succeed({
-                      modelId: `${of} local ${source.draftRevision}`,
+                      modelId: source.modelId,
                       relativeUrl: "/model",
                       byteLength: 1,
                       source,
@@ -580,7 +580,7 @@ const rebuilt = (
           ]
         : [],
     ),
-    hasModel: true,
+    modelId: `${mine} local ${revision}`,
     ...change,
   });
 };
@@ -645,12 +645,12 @@ live("shows Onshape's shape, and says why, when the rebuild has nothing more to 
         Effect.succeed(
           rebuilt(now, plateIds.outline, {
             stop: { ...failed, reason: "differs-from-onshape" },
-            hasModel: false,
+            modelId: null,
           }),
         ),
         "Not as Onshape has it.",
       ],
-      [Effect.succeed(rebuilt(now, undefined, { hasModel: false })), "makes no solid"],
+      [Effect.succeed(rebuilt(now, undefined, { modelId: null })), "makes no solid"],
       [Effect.fail(new CadRequestError({ reason: "storage-failed" })), "could not rebuild"],
       [
         Effect.succeed(rebuilt(now, undefined, { draftRevision: now.revision + 1 })),

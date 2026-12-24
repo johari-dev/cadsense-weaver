@@ -87,17 +87,17 @@ export const localShape = Effect.fn("cad.localShape")(
     const rebuilding = yield* Effect.forkDetach(rebuilds.rebuild({ threadId }));
     const result = yield* Fiber.join(rebuilding);
     const draft = yield* mirror.readDraft({ threadId });
-    const { draftRevision, leftOut, hasModel } = result;
+    const { draftRevision, leftOut, modelId } = result;
     if (draftRevision !== draft.revision)
       return none(
         "The draft was edited while this computer rebuilt it. Look again to see it.",
         draft,
       );
     const reason = reasonOf(draft, result.stop);
-    if (!hasModel)
+    if (modelId === null)
       return none(reason ?? "Rebuilt on this computer, the draft makes no solid part yet.", draft);
 
-    const { modelId } = yield* models.read({ threadId, source: { _tag: "local", draftRevision } });
+    yield* models.read({ threadId, source: { _tag: "local", draftRevision, modelId } });
     const absent = new Set(leftOut.map(({ featureId }) => featureId));
     const isShown = (operation: CadDraft["operations"][number]) =>
       !absent.has(

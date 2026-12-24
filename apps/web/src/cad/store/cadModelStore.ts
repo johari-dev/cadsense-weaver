@@ -7,6 +7,7 @@ import type { CadStill, CadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
 import { createGpuModels } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
+import type { CadPictureSource } from "../panel/slots";
 import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
 
 export type CadModelState =
@@ -52,11 +53,11 @@ const isServerLost = Schema.is(CadServerLostError);
  * A batch replaces the one before it, so a thread needs room for one still of each kind, and for one
  * of each milestone.
  */
-const stillKey = (thread: ScopedThreadRef, source: CadModelSource) =>
+const stillKey = (thread: ScopedThreadRef, source: CadPictureSource) =>
   `${scopedThreadKey(thread)}:${source._tag}${source._tag === "milestone" ? `:${source.milestoneId}` : ""}`;
 
 /** The server's answer about one model holds until the panel hears of another revision or batch. */
-const versionOf = (source: CadModelSource, revision: string) =>
+const versionOf = (source: CadPictureSource, revision: string) =>
   JSON.stringify([source._tag === "batch" ? source.batchId : null, revision]);
 
 /** Resolves once `view` has painted the page as it is now. A hidden window does not paint. */
@@ -170,7 +171,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
    */
   const watchTile = (
     thread: ScopedThreadRef,
-    source: CadModelSource,
+    source: CadPictureSource,
     revision: string,
     onTile: (tile: ImageBitmap | null) => void,
   ) => {
@@ -180,7 +181,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const report = async () => {
       const turn = (latest = Symbol());
       const isFixed = source._tag === "milestone";
-      if (!isFixed && !isAnswered() && (await stills.getTile(key)) !== null) {
+      if (source._tag !== "milestone" && !isAnswered() && (await stills.getTile(key)) !== null) {
         // Without an answer there is no picture, and the next capture brings one.
         await ask(thread, source, revision).catch(() => {});
       }

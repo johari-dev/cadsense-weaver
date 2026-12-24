@@ -104,7 +104,7 @@ describe("CAD contracts", () => {
     const file = { modelId: "m", relativeUrl: "/m", byteLength: 1 };
     const synced = { ...file, source: { _tag: "synced" } };
     const batch = { ...file, source: { _tag: "batch", batchId: "b" } };
-    const local = { ...file, source: { _tag: "local", draftRevision: 3 } };
+    const local = { ...file, source: { _tag: "local", draftRevision: 3, modelId: "m" } };
 
     expect(Exit.isSuccess(decodeModelFile({ ...synced, microversionId: accountId }))).toBe(true);
     expect(Exit.isSuccess(decodeModelFile({ ...batch, microversionId: accountId }))).toBe(true);
@@ -125,7 +125,7 @@ describe("CAD contracts", () => {
       features: [built("A"), built("B")],
       stop: null,
       leftOut: [],
-      hasModel: true,
+      modelId: "m",
     };
     const stop = { featureId: "B", reason: "not-supported", message: "Not yet." };
     const added = { featureId: "B", name: "B", change: "added" };
@@ -138,7 +138,7 @@ describe("CAD contracts", () => {
     const distrusted = {
       ...stopped,
       stop: { ...stop, featureId: null, reason: "differs-from-onshape" },
-      hasModel: false,
+      modelId: null,
     };
     const accepts = (result: object) => Exit.isSuccess(decodeLocalResult(result));
 
@@ -149,25 +149,25 @@ describe("CAD contracts", () => {
       leftOut: [],
     };
     const crashed = { ...stopped, stop: { ...stop, featureId: null, reason: "crashed" } };
-    const empty = { ...complete, features: [], hasModel: false };
+    const empty = { ...complete, features: [], modelId: null };
 
     for (const result of [complete, stopped, distrusted, failed, crashed, empty])
       expect(accepts(result)).toBe(true);
     expect(accepts({ ...stopped, stop: null, leftOut: [] })).toBe(false);
     expect(accepts({ ...complete, leftOut: [added] })).toBe(false);
     expect(accepts({ ...stopped, stop: { ...stop, featureId: "C" } })).toBe(false);
-    expect(accepts({ ...distrusted, hasModel: true })).toBe(false);
+    expect(accepts({ ...distrusted, modelId: "m" })).toBe(false);
     // What is built is the start of the list, and ends at the stop.
     const [a, b] = [built("A"), built("B")];
     expect(accepts({ ...stopped, features: [built("A", "NOT_BUILT"), b] })).toBe(false);
-    expect(accepts({ ...crashed, hasModel: false, features: [built("A", "NOT_BUILT"), b] })).toBe(
+    expect(accepts({ ...crashed, modelId: null, features: [built("A", "NOT_BUILT"), b] })).toBe(
       false,
     );
     expect(accepts({ ...stopped, features: [a, b] })).toBe(false);
     expect(accepts({ ...stopped, features: [a, built("B", "NOT_BUILT"), built("C")] })).toBe(false);
     expect(accepts({ ...stopped, features: [a, built("B", "ERROR")] })).toBe(false);
     expect(accepts({ ...stopped, stop: { ...stop, reason: "failed" } })).toBe(false);
-    expect(accepts({ ...empty, hasModel: true })).toBe(false);
+    expect(accepts({ ...empty, modelId: "m" })).toBe(false);
     expect(accepts({ ...stopped, features: [built("B", "NOT_BUILT")] })).toBe(false);
   });
 

@@ -17,7 +17,11 @@ interface Face {
   /** From one corner of its box to the other. */
   readonly size: number;
 }
-type Part = ReadonlyArray<Face>;
+interface Part {
+  readonly faces: ReadonlyArray<Face>;
+  /** Undefined when the file does not say, as those from before it did. */
+  readonly isSolid: boolean | undefined;
+}
 
 const distance = (a: Vector, b: Vector) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
@@ -62,15 +66,16 @@ const measureModel = (file: Uint8Array): ReadonlyArray<Part> => {
       return { area, middle: middle as unknown as Vector, size };
     }),
   );
-  return parts.map(({ mesh, transform: t }) =>
-    facesOf[mesh]!.map(({ area, size, middle: [x, y, z] }) => ({
+  return parts.map(({ mesh, transform: t, isSolid }) => ({
+    isSolid,
+    faces: facesOf[mesh]!.map(({ area, size, middle: [x, y, z] }) => ({
       area,
       size,
       middle: ([0, 1, 2] as const).map(
         (row) => t[row]! * x + t[4 + row]! * y + t[8 + row]! * z + t[12 + row]!,
       ) as unknown as Vector,
     })),
-  );
+  }));
 };
 
 /**
@@ -109,12 +114,18 @@ const isSameFace = (ours: Face, theirs: Face) => {
   );
 };
 
-const isSamePart = (ours: Part, theirs: Part) =>
+const hasSameFaces = ({ faces: ours }: Part, { faces: theirs }: Part) =>
   ours.length === theirs.length && theirs.every(makePairing(ours, isSameFace));
+
+/** A closed surface has the faces of a solid, and what is cut from it comes out differently. */
+const isSamePart = (ours: Part, theirs: Part) =>
+  (ours.isSolid === undefined || theirs.isSolid === undefined || ours.isSolid === theirs.isSolid) &&
+  hasSameFaces(ours, theirs);
 
 /**
  * What tells the shape built here from Onshape's shape of the same features, or null when nothing
- * does. Every face that can be seen counts, by its size and its middle. Null is a part without a shape.
+ * does. Every face that can be seen counts, by its size and its middle, and so does whether a
+ * part is a solid. Null is a part without a shape.
  */
 export const shapeDifference = (
   local: Uint8Array | null,
@@ -124,9 +135,10 @@ export const shapeDifference = (
     file === null ? [] : measureModel(file),
   ) as [ReadonlyArray<Part>, ReadonlyArray<Part>];
   if (ours.length !== theirs.length) return `it has ${ours.length} parts, not ${theirs.length}`;
-  const hasTwin = makePairing(ours, isSamePart);
+  if (theirs.every(makePairing(ours, isSamePart))) return null;
+  const hasTwin = makePairing(ours, hasSameFaces);
   const different = theirs.filter((part) => !hasTwin(part));
-  if (different.length === 0) return null;
+  if (different.length === 0) return "a part is a surface in one and a solid in the other";
   return theirs.length === 1
     ? "a face has another size or place"
     : `${different.length} of ${theirs.length} parts have a face of another size or place`;

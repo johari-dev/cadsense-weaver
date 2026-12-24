@@ -130,7 +130,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const saved = new Map<ThreadId, { readonly revision: number; readonly bytes: string }>();
   const savedMilestones = new Map<
     ThreadId,
-    { readonly milestoneId: CadMilestoneId; readonly bytes: string }
+    { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
   >();
   let beforeSave: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
@@ -193,6 +193,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                 else
                   savedMilestones.set(threadId, {
                     milestoneId: source.milestoneId,
+                    modelId: source.modelId,
                     bytes: content,
                   });
                 return true;
@@ -307,7 +308,8 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
       const draft = yield* world.mirror.readDraft({ threadId: mine });
       const second = yield* world.rebuild();
       assert.isNull(second.stop, JSON.stringify(second.stop));
-      assert.deepInclude(second, { draftRevision: draft.revision, hasModel: true, leftOut: [] });
+      assert.deepInclude(second, { draftRevision: draft.revision, leftOut: [] });
+      assert.isNotNull(second.modelId);
       assert.strictEqual(world.saved.get(mine)!.revision, draft.revision);
       assert.notStrictEqual(world.saved.get(mine)!.bytes, before.bytes);
       assert.deepEqual(yield* world.mirror.readDraft({ threadId: mine }), draft);
@@ -328,7 +330,7 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
       ]);
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: stopAt.featureId, reason: "not-supported" });
-      assert.isTrue(result.hasModel);
+      assert.isNotNull(result.modelId);
       // The size comes before the stop. The deleted fillet stood behind features that are not built.
       assert.deepEqual(changesOf(result), [
         "added Someone's feature",
@@ -350,7 +352,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       yield* world.edit(mine, [thickness("20 mm")]);
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: null, reason: "differs-from-onshape" });
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
       assert.isFalse(world.saved.has(mine));
       // The change was built, and that is no less true.
       assert.deepEqual(result.leftOut, []);
@@ -360,7 +362,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
       assert.match(stopped.stop!.message, /does not rebuild the original part as Onshape does/);
-      assert.isFalse(stopped.hasModel);
+      assert.isNull(stopped.modelId);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
   ),
@@ -375,7 +377,7 @@ it.live("W3 shows no solid for a part that Onshape has nothing to draw of", () =
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
       // Only the reader knows what is shown instead: main's shape, the branch's or nothing.
       assert.notMatch(result.stop!.message, /So (you see|there is)/);
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
     }),
   ),
 );
@@ -385,9 +387,9 @@ it.live("W3 S2 a part started here has no shape in Onshape to compare with, and 
     Effect.gen(function* () {
       const world = yield* startWorld([[mine, bracket]]);
       world.onshapeHasNone();
-      assert.isFalse((yield* world.rebuild()).hasModel);
+      assert.isNull((yield* world.rebuild()).modelId);
       yield* world.mirror.startPart({ threadId: mine }, "user");
-      assert.deepInclude(yield* world.rebuild(), { features: [], stop: null, hasModel: false });
+      assert.deepInclude(yield* world.rebuild(), { features: [], stop: null, modelId: null });
 
       yield* world.edit(
         mine,
@@ -398,8 +400,29 @@ it.live("W3 S2 a part started here has no shape in Onshape to compare with, and 
         })),
       );
       const result = yield* world.rebuild();
-      assert.deepInclude(result, { stop: null, hasModel: true, leftOut: [] });
+      assert.deepInclude(result, { stop: null, leftOut: [] });
+      assert.isNotNull(result.modelId);
       assert.lengthOf(result.features, plate.length);
+    }),
+  ),
+);
+
+it.live("X5 a rebuild that outlives its part leaves no shape to the next one", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, []]], { puppet: true });
+      yield* world.mirror.startPart({ threadId: mine }, "user");
+      yield* world.edit(mine, [{ _tag: "add-feature", feature: plate[0]!, afterFeatureId: null }]);
+      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+      // Neither part has a shape in Onshape, so that is the same before and after.
+      world.beforeSave(
+        world.mirror
+          .startPart({ threadId: mine, discardRevision: revision }, "user")
+          .pipe(Effect.orDie),
+      );
+      const result = yield* world.rebuild();
+      assert.deepInclude(result, { draftRevision: revision, modelId: null });
+      assert.isFalse(world.saved.has(mine));
     }),
   ),
 );
@@ -416,7 +439,7 @@ it.live("W3 the same shape as Onshape's passes, and the edited one is shown", ()
       yield* world.edit(mine, [thickness("20 mm")]);
       const result = yield* world.rebuild();
       assert.isNull(result.stop, JSON.stringify(result.stop));
-      assert.isTrue(result.hasModel);
+      assert.isNotNull(result.modelId);
     }),
   ),
 );
@@ -483,7 +506,7 @@ it.live("P1 S2 a feature that never ends is named, and what comes before it is s
       yield* world.edit(mine, [addLast(stuck, plate.at(-1)!.featureId)]);
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: stuck.featureId, reason: "out-of-time" });
-      assert.isTrue(result.hasModel);
+      assert.isNotNull(result.modelId);
       assert.deepEqual(changesOf(result), ["added Someone's feature"]);
       yield* world.edit(mine, [{ _tag: "delete-feature", featureId: stuck.featureId }]);
       assert.isNull((yield* world.rebuild()).stop);
@@ -503,13 +526,14 @@ it.live("U2 S5 listening works before there is a copy, and an empty part is no f
       const later = yield* Effect.forkScoped(world.until(nobody, ({ result }) => result !== null));
       yield* world.importInto(nobody, 0);
       const { result } = yield* Fiber.join(later);
-      assert.deepInclude(result, { stop: null, hasModel: true });
+      assert.isNull(result!.stop);
+      assert.isNotNull(result!.modelId);
 
       assert.deepInclude(yield* world.rebuild(empty), {
         features: [],
         stop: null,
         leftOut: [],
-        hasModel: false,
+        modelId: null,
       });
     }),
   ),
@@ -615,7 +639,7 @@ it.live("W6 text that cannot be read counts as none", () =>
       yield* world.haveText("<html>");
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
     }),
   ),
 );
@@ -627,7 +651,7 @@ it.live("W3 a crash during the comparison does not let a wrong shape through", (
       yield* world.onshapeHasText("early");
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
     }),
   ),
 );
@@ -646,7 +670,7 @@ it.live.each([
       yield* world.onshapeHasText(crashes);
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
-      assert.isFalse(failed.hasModel);
+      assert.isNull(failed.modelId);
 
       yield* world.edit(mine, [thickness("20 mm")]);
       assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
@@ -664,12 +688,12 @@ it.live.each(["early early", "loading loading"])(
         yield* world.edit(mine, [addLast(custom("stuck"), plate.at(-1)!.featureId)]);
         const early = yield* world.rebuild();
         assert.deepInclude(early.stop, { featureId: OnshapeFeatureId.make("stuck") });
-        assert.isFalse(early.hasModel);
+        assert.isNull(early.modelId);
 
         yield* world.edit(mine, [thickness("20 mm")]);
         const compared = yield* world.rebuild();
         assert.match(compared.stop!.message, /does not rebuild the original part as Onshape does/);
-        assert.isFalse(compared.hasModel);
+        assert.isNull(compared.modelId);
       }),
     ),
 );
@@ -684,11 +708,11 @@ it.live(
         const file = yield* world.onshapeHasText("");
         for (const size of ["20 mm", "25 mm", "30 mm"]) {
           yield* world.edit(mine, [thickness(size)]);
-          const { stop, hasModel, leftOut } = yield* world.rebuild();
+          const { stop, modelId, leftOut } = yield* world.rebuild();
           assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
           assert.match(stop!.message, /could not rebuild the original part completely/);
           // What was built is still said, without a shape of it.
-          assert.deepInclude({ hasModel, leftOut }, { hasModel: false, leftOut: [] });
+          assert.deepInclude({ modelId, leftOut }, { modelId: null, leftOut: [] });
         }
         // Once more, because the first could have been chance.
         assert.strictEqual(yield* world.timesCompared(file), 2);
@@ -700,9 +724,9 @@ it.live(
         ];
         for (const cure of cures) {
           yield* world.edit(mine, [cure]);
-          const { stop, hasModel } = yield* world.rebuild();
+          const { stop, modelId } = yield* world.rebuild();
           assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
-          assert.isFalse(hasModel);
+          assert.isNull(modelId);
         }
         // Their own trouble says nothing about the part without them.
         assert.strictEqual(yield* world.timesCompared(file), 2);
@@ -721,7 +745,7 @@ it.live("W3 a part that could not be compared for lack of text is compared once 
       yield* world.onshapeHas(other);
       const early = yield* world.rebuild();
       assert.deepInclude(early.stop, { featureId: holePoint.featureId });
-      assert.isFalse(early.hasModel);
+      assert.isNull(early.modelId);
 
       yield* world.haveText(textOf(borePoint));
       yield* world.edit(mine, [thickness("20 mm")]);
@@ -819,7 +843,7 @@ it.live("W3 a new model from Onshape under the same features is compared again",
       yield* world.onshapeHas(other);
       const changed = yield* world.rebuild();
       assert.deepInclude(changed.stop, { reason: "differs-from-onshape" });
-      assert.isFalse(changed.hasModel);
+      assert.isNull(changed.modelId);
       assert.isFalse(world.saved.has(mine));
     }),
   ),
@@ -844,9 +868,9 @@ it.live("W3 S2 a shape that was dropped from the disk is not said to be there", 
   run(
     Effect.gen(function* () {
       const world = yield* startWorld();
-      assert.isTrue((yield* world.rebuild()).hasModel);
+      assert.isNotNull((yield* world.rebuild()).modelId);
       world.saved.delete(mine);
-      assert.isTrue((yield* world.rebuild()).hasModel);
+      assert.isNotNull((yield* world.rebuild()).modelId);
       assert.isTrue(world.saved.has(mine));
     }),
   ),
@@ -864,7 +888,7 @@ it.live("W3 shows nothing when the comparison itself fails, and tries it again",
       const file = yield* world.onshapeHasText("not a model");
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
-      assert.isFalse(failed.hasModel);
+      assert.isNull(failed.modelId);
 
       yield* fs.writeFile(file, Buffer.from(world.saved.get(other)!.bytes, "base64"));
       yield* world.edit(mine, [thickness("20 mm")]);
@@ -889,10 +913,11 @@ it.live("S1 a milestone is built as it was, and the draft keeps its own shape", 
       assert.notStrictEqual(now.bytes, then.bytes);
 
       const result = yield* world.rebuildMilestone(milestone);
-      assert.deepInclude(result, { stop: null, hasModel: true, leftOut: [] });
+      assert.deepInclude(result, { stop: null, leftOut: [] });
       assert.strictEqual(result.draftRevision, milestone.draftRevision);
       const { milestoneId, bytes } = world.savedMilestones.get(mine)!;
       assert.strictEqual(milestoneId, milestone.milestoneId);
+      assert.strictEqual(result.modelId, world.savedMilestones.get(mine)!.modelId);
       assert.strictEqual(bytes, then.bytes);
       assert.strictEqual(world.saved.get(mine), now);
       assert.deepEqual(yield* world.rebuild(), draft);
@@ -909,12 +934,12 @@ it.live("S2 a milestone of a part that differs from Onshape's shows no shape", (
         [other, plate],
       ]);
       const milestone = yield* world.keep("Start");
-      assert.isTrue((yield* world.rebuildMilestone(milestone)).hasModel);
+      assert.isNotNull((yield* world.rebuildMilestone(milestone)).modelId);
       yield* world.rebuild(other);
       yield* world.onshapeHas(other);
       const result = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(result.stop, { reason: "differs-from-onshape" });
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
       assert.isFalse(world.savedMilestones.has(mine));
     }),
   ),
@@ -940,7 +965,7 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
       const result = yield* world.rebuildMilestone(milestone);
       assert.deepEqual(saves, ["save"]);
       assert.deepInclude(result.stop, { featureId: null, reason: "not-compared" });
-      assert.isFalse(result.hasModel);
+      assert.isNull(result.modelId);
       assert.isFalse(world.savedMilestones.has(mine));
       assert.isTrue(result.features.every(({ status }) => status === "NOT_BUILT"));
       assert.lengthOf(result.features, bracket.length);
@@ -963,7 +988,7 @@ it.live(
             if (++drops === 1) world.savedMilestones.delete(mine);
           }),
         );
-        assert.isTrue((yield* world.rebuildMilestone(milestone)).hasModel);
+        assert.isNotNull((yield* world.rebuildMilestone(milestone)).modelId);
         assert.isTrue(world.savedMilestones.has(mine));
         assert.strictEqual(drops, 2);
 
@@ -990,7 +1015,7 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       yield* world.until(mine, ({ rebuilding }) => rebuilding !== null);
       yield* Fiber.interrupt(looking);
       assert.isFalse(world.savedMilestones.has(mine));
-      assert.isTrue((yield* Fiber.join(draft)).hasModel);
+      assert.isNotNull((yield* Fiber.join(draft)).modelId);
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });
