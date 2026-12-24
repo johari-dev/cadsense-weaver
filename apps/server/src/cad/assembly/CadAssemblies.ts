@@ -296,9 +296,15 @@ const make = Effect.gen(function* () {
     const draw = drawing.withPermit(
       Effect.gen(function* () {
         const shapes = opened.saved.shapes.map(({ modelId }) => modelId);
-        if (lastDrawn !== null && sameJson(lastDrawn, shapes)) return;
-        const { pieces } = assembly;
         const isWhole = !order.some(isWaiting);
+        if (lastDrawn !== null && sameJson(lastDrawn, shapes)) {
+          // The last sources can have had nothing to draw.
+          const { robot } = opened.saved;
+          return isWhole && robot !== null
+            ? yield* change({ robot: { ...robot, isWhole } })
+            : undefined;
+        }
+        const { pieces } = assembly;
         yield* models.saveAssembly({
           threadId,
           pieces,
