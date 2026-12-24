@@ -140,6 +140,8 @@ const makeWorld = Effect.gen(function* () {
   const gate = {
     /** Holds a drawing that looks for a shape, while it is set. */
     before: (): Effect.Effect<void> => Effect.void,
+    /** The robot's file is still the one from before a sync. */
+    isBehind: false,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
   };
@@ -168,6 +170,16 @@ const makeWorld = Effect.gen(function* () {
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
       Effect.provideService(CadAssemblies.CadAssemblies, {
         ...assemblies,
+        status: (input) =>
+          assemblies
+            .status(input)
+            .pipe(
+              Stream.map((status) =>
+                gate.isBehind && status?.robot
+                  ? { ...status, robot: { ...status.robot, revision: status.robot.revision - 1 } }
+                  : status,
+              ),
+            ),
         shapeOf: (input) => Effect.andThen(Effect.suspend(gate.before), assemblies.shapeOf(input)),
       }),
       Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
@@ -365,7 +377,14 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
     yield* world.place("Second", brace);
     const { on, revision } = yield* placed.read({ threadId });
     const inOnshape = OnshapeFeatureId.make("in-onshape");
-    yield* sends.rename({ threadId, on: null, featureIds: { [BASE]: inOnshape } });
+    yield* sends.rename({
+      threadId,
+      // On two branches. The draft gets the one that was merged.
+      pairs: [OnshapeFeatureId.make("on-the-other-branch"), inOnshape].map((to) => ({
+        from: BASE,
+        to,
+      })),
+    });
     const madeBy = Effect.map(placed.read({ threadId }), ({ parts }) =>
       parts.map(({ part }) => part._tag === "draft" && part.madeBy),
     );
@@ -391,8 +410,17 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
     yield* placed.step({ threadId, on, revision, step: "undo" });
     expect(yield* madeBy).toEqual([inOnshape]);
     // An agent may give a new feature the old id. That one is another part.
+    const { featureId } = bracket.at(-1)!;
+    const again = decodeFeature(
+      JSON.stringify(synced.find((one) => one.featureId === featureId)).replaceAll(featureId, BASE),
+    );
+    yield* world.editAsUser(threadId, [
+      { _tag: "add-feature", feature: { ...again, suppressed: true }, afterFeatureId: featureId },
+    ]);
     yield* sends.adoptIds({ threadId });
-    expect((yield* placed.read({ threadId })).parts[0]?.placedId).toBe(placedId);
+    expect((yield* placed.read({ threadId })).parts).toMatchObject([
+      { placedId, part: { madeBy: inOnshape } },
+    ]);
   }),
 );
 
@@ -459,6 +487,16 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect((yield* placed.read({ threadId })).parts).toEqual([]);
     expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
     yield* Fiber.join(synced);
+  }),
+);
+
+live("T5 T6 never says where a piece is from two versions of the robot", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    const [plate_] = yield* drawing.whereabouts({ threadId, ids: ["Own"] });
+    expect(plate_).toMatchObject({ id: "Own" });
+    world.gate.isBehind = true;
+    expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toEqual([]);
   }),
 );
 

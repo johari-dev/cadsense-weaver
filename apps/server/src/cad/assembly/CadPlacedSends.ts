@@ -1,6 +1,5 @@
 import {
   type CadAssembly,
-  type CadBatch,
   type CadLocalError,
   type CadPlacedOn,
   type CadPlacedPart,
@@ -8,7 +7,6 @@ import {
   CadRequestError,
   type CadThreadInput,
   type OnshapeFeatureId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -56,16 +54,8 @@ export class CadPlacedSends extends Context.Service<
       readonly modelId: string;
       readonly buildOrder: ReadonlyArray<OnshapeFeatureId>;
     }) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
-    /**
-     * A merge gave features of the draft these ids. Call `adoptIds` when the draft has them. Also for parts
-     * that were placed after the send, or on another assembly than `on`, which is open by now.
-     */
-    readonly rename: (
-      input: CadThreadInput & {
-        readonly on: CadPlacedOn | null;
-        readonly featureIds: CadBatch["featureIds"];
-      },
-    ) => Effect.Effect<void, CadLocalError>;
+    /** As in `CadPlacedParts`, and with the draft as it is now. */
+    readonly rename: CadPlacedParts.CadPlacedParts["Service"]["rename"];
     readonly adoptIds: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** As in `CadPlacedParts`, and reads the assembly again, which has them now. */
     readonly settle: CadPlacedParts.CadPlacedParts["Service"]["settle"];
@@ -120,37 +110,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Null without one. */
-  const openRobot = (threadId: ThreadId) =>
-    assemblies.read({ threadId }).pipe(
-      Effect.map(({ assembly }) => placeOf(assembly)),
-      Effect.catchIf(
-        (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
-        () => Effect.succeed(null),
-      ),
-    );
-
-  const rename: CadPlacedSends["Service"]["rename"] = Effect.fn("CadPlacedSends.rename")(
-    function* ({ threadId, on: sentTo, featureIds }) {
-      const open = yield* openRobot(threadId);
-      for (const on of sameJson(open, sentTo) ? [open] : [open, sentTo])
-        if (on !== null) yield* placed.rename({ threadId, on, featureIds });
-    },
-  );
-
-  const adoptIds: CadPlacedSends["Service"]["adoptIds"] = Effect.fn("CadPlacedSends.adoptIds")(
-    function* ({ threadId }) {
-      if ((yield* openRobot(threadId)) !== null) yield* drawing.adoptIds({ threadId });
-    },
-  );
-
   const settle: CadPlacedSends["Service"]["settle"] = Effect.fn("CadPlacedSends.settle")(
     function* ({ threadId, on, sent }) {
       yield* placed.settle({ threadId, on, sent });
       // Without it they are gone from the screen until the user syncs, but nothing is lost.
-      yield* openRobot(threadId).pipe(
-        Effect.flatMap((open) =>
-          sameJson(open, on) ? assemblies.sync({ threadId }) : Effect.void,
+      yield* assemblies.read({ threadId }).pipe(
+        Effect.flatMap(({ assembly }) =>
+          sameJson(placeOf(assembly), on) ? assemblies.sync({ threadId }) : Effect.void,
         ),
         Effect.catch((error) =>
           Effect.logWarning("Did not sync the assembly after a merge.", { error }),
@@ -163,8 +129,8 @@ const make = Effect.gen(function* () {
   return CadPlacedSends.of({
     take,
     areAsTaken,
-    rename,
-    adoptIds,
+    rename: placed.rename,
+    adoptIds: drawing.adoptIds,
     bodiesIn,
     settle,
   });

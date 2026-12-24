@@ -1051,10 +1051,12 @@ export const layerCadToolkit = servedToolkitRegistration(CadToolkit, CadHandlers
 
 export const layerCadViewToolkit = imageToolRegistration(registerCadView(), CadView.layer);
 
-export const layerCadRobotToolkit = Layer.merge(
-  servedToolkitRegistration(CadRobot.CadRobotToolkit, CadRobot.layer),
-  imageToolRegistration(registerCadViewRobot(), CadRobot.layerView),
-);
+export const cadRobotToolkitWith = (options: Parameters<typeof CadRobot.layerWith>[0]) =>
+  Layer.merge(
+    servedToolkitRegistration(CadRobot.CadRobotToolkit, CadRobot.layerWith(options)),
+    imageToolRegistration(registerCadViewRobot(), CadRobot.layerView),
+  );
+export const layerCadRobotToolkit = cadRobotToolkitWith({ canPlace: CAD_PLACING_ENABLED });
 
 export const layerCadPlaceToolkit = servedToolkitRegistration(
   CadPlace.CadPlaceToolkit,
