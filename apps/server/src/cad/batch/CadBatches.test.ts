@@ -7445,6 +7445,72 @@ tableScenario("O3 what was broken there before does not stop the merge", (world)
   }),
 );
 
+const isListOf = (tab: string) => (call: OnshapeCall) => isListRead(call) && isRead(tab)(call);
+const breaksSide = {
+  tab: SIDE,
+  name: "Side plate",
+  uses: [SIZES],
+  status: (tables: Parameters<typeof widthIn>[0]) =>
+    widthIn(tables) === "50 mm" ? ("ERROR" as const) : ("OK" as const),
+};
+
+tableScenario("O3 a feature that main says nothing about is not taken for a broken one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    const isMain = (call: OnshapeCall) => call.path.includes(onshape.main().id);
+    onshape.interfere({
+      on: (call) => isListOf(SIDE)(call) && isMain(call),
+      answer: {
+        status: 200,
+        body: {
+          features: [{ featureId: "Theirs", featureType: "extrude", name: "Side plate extrude" }],
+          featureStates: {},
+          rollbackIndex: 1,
+          isComplete: true,
+          sourceMicroversion: onshape.main().microversion,
+        },
+      },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
+  }),
+);
+
+tableScenario("O3 one that somebody deleted from main meanwhile cannot break there", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    onshape.interfere({
+      on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.main().id),
+      answer: { status: 404, body: { message: "Not found." } },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  }),
+);
+
+tableScenario("O4 a table whose contents nobody can tell apart stops the send", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editTable(onshape.main().id, OUTER, () => sizes.slice(0, 1));
+    onshape.putInside(OUTER, SIZES);
+    onshape.addStudio({ ...breaksSide, uses: [OUTER] });
+    const table = { variableStudioReference: null, variables: [] };
+    onshape.interfere({
+      on: (call) => isTableRead(call) && isRead(OUTER)(call),
+      answer: { status: 200, body: [table, table] },
+    });
+    world.changeVariable();
+    yield* world.apply;
+    const failure = { _tag: "other-part-studio", name: "Table 3", problems: [] } as const;
+    assert.deepEqual((yield* world.settled).state, { _tag: "failed", failure });
+  }),
+);
+
 tableScenario("O3 one whose rollback bar hides features is named as not checked", (world) =>
   Effect.gen(function* () {
     const status = () => "UNKNOWN" as const;
@@ -7489,10 +7555,9 @@ tableScenario(
   "O5 when the reads run out, the next try does not look again at what it has seen",
   (world) =>
     Effect.gen(function* () {
-      world.onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+      world.onshape.addStudio({ ...breaksSide, status: () => "OK", isRolledBack: true });
       world.onshape.addStudio({ tab: COVER, name: "Cover", uses: [SIZES] });
-      const isList = (tab: string) => (call: OnshapeCall) => isListRead(call) && isRead(tab)(call);
-      world.onshape.interfere({ on: isList(COVER), fail: limited });
+      world.onshape.interfere({ on: isListOf(COVER), fail: limited });
       world.changeVariable();
       yield* world.apply;
       const { state } = yield* world.settled;
@@ -7501,9 +7566,11 @@ tableScenario(
         assert.deepInclude(state.failure, { _tag: "onshape", during: "checking" });
       yield* world.restart;
       yield* world.apply;
-      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-      assert.lengthOf(world.onshape.calls.filter(isList(SIDE)), 1);
-      assert.lengthOf(world.onshape.calls.filter(isList(COVER)), 2);
+      const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Side plate"] };
+      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      assert.deepEqual((yield* world.settled).state, ready);
+      assert.lengthOf(world.onshape.calls.filter(isListOf(SIDE)), 1);
+      assert.lengthOf(world.onshape.calls.filter(isListOf(COVER)), 2);
     }),
 );
 
