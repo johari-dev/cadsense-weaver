@@ -1212,8 +1212,8 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(edges("viewProjection"), false, matrix);
     gl.uniform1f(edges("explode"), explode);
     gl.uniform2f(edges("scale"), height / (2 * TAN_HALF_FOV), CAD_LOOK.edges.fullAtSize * ratio);
-    // Only surfaces sit back. Drawing in software moves lines too, unless this is off, and by far too
-    // much: they come out in pieces, and hidden ones show.
+    // Only surfaces sit back. SwiftShader, which draws where there is no graphics card, moves lines too
+    // unless this is off, by amounts that do not fit them: they come out in pieces, and hidden ones show.
     gl.disable(gl.POLYGON_OFFSET_FILL);
     drawBatches(model.edges, gl.LINES);
     gl.enable(gl.POLYGON_OFFSET_FILL);
