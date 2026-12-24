@@ -7,7 +7,6 @@ import {
   type OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -37,8 +36,10 @@ const decodeAssembly = Schema.decodeUnknownEffect(
   }),
 );
 
-/** For one assembly, and until when another one is begun. The user waits, and the merge is safe without. */
-const TIMEOUT = Duration.seconds(10);
+/** For all the reading together. The user waits for it, and the merge is safe without. */
+const READING_MS = 12_000;
+/** For the last question after that, whether main is still the one the branch was made from. */
+const ASKING_MAIN_MS = 3_000;
 
 /** `Spacer <2>` is a copy of `Spacer`. */
 const partOf = (name: string | null | undefined) => name?.replace(/ <\d+>$/, "") || null;
@@ -98,32 +99,34 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     get(`/documents/d/${documentId}/w/${mainId}/currentmicroversion`),
     decodeVersion,
   ).pipe(Effect.map(({ microversion }) => microversion));
-  const orNull = <A, E>(effect: Effect.Effect<A, E>) =>
+  const orNull = <A, E>(effect: Effect.Effect<A, E>, millis: number) =>
     effect.pipe(
-      Effect.timeout(TIMEOUT),
+      Effect.timeout(millis),
       Effect.catch((error) =>
         Effect.logWarning("Could not check an assembly for lost parts.", { error }).pipe(
           Effect.as(null),
         ),
       ),
     );
+  const end = (yield* Clock.currentTimeMillis) + READING_MS;
+  /** Null as well when the time is up before it begins. */
+  const inTime = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      now < end ? orNull(effect, end - now) : Effect.succeed(null),
+    );
 
-  const tabs = yield* orNull(
+  const nothingSure: CadAssemblyCheck = { lostParts: [], isComplete: false };
+  const tabs = yield* inTime(
     Effect.flatMap(get(`/documents/d/${documentId}/m/${microversionId}/elements`), decodeTabs),
   );
-  if (tabs === null) return { lostParts: [], isComplete: false } satisfies CadAssemblyCheck;
-  const end = (yield* Clock.currentTimeMillis) + Duration.toMillis(TIMEOUT);
+  if (tabs === null) return nothingSure;
   const found = yield* Effect.forEach(
     tabs.filter(({ elementType }) => elementType === "ASSEMBLY"),
-    (tab) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        now < end ? orNull(lostIn(tab)) : Effect.succeed(null),
-      ),
+    (tab) => inTime(lostIn(tab)),
     { concurrency: 4 },
   );
   const lostParts = found.flatMap((lost) => lost ?? []);
-  const nothingSure = { lostParts: [], isComplete: false };
-  if (lostParts.length > 0 && (yield* orNull(mainNow)) !== checkedAgainst)
-    return nothingSure satisfies CadAssemblyCheck;
+  if (lostParts.length > 0 && (yield* orNull(mainNow, ASKING_MAIN_MS)) !== checkedAgainst)
+    return nothingSure;
   return { lostParts, isComplete: !found.includes(null) } satisfies CadAssemblyCheck;
 });

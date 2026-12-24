@@ -375,22 +375,29 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/5*(\d)$/.exec(call.path);
     if (asked) {
       const { studio } = workspaces.get(OnshapeWorkspaceId.make(asked[2]!))!;
-      const { copies, others = [] } = assemblies[Number(asked[3])]!;
-      const instances = copies.map(({ name, madeBy }, index) => {
-        const maker = studio.features.find(({ featureId }) => featureId === madeBy);
-        return {
-          id: `copy ${index}`,
-          name,
-          type: "Part",
-          suppressed: false,
-          partId: maker !== undefined && maker.suppressed !== true ? madeBy : "",
-          documentId: asked[1]!,
-          elementId: "e".repeat(24),
-        };
-      });
+      const partsOf = ({ copies }: FakeAssembly) =>
+        copies.map(({ name, madeBy }, index) => {
+          const maker = studio.features.find(({ featureId }) => featureId === madeBy);
+          return {
+            id: `copy ${index}`,
+            name,
+            type: "Part",
+            suppressed: false,
+            partId: maker !== undefined && maker.suppressed !== true ? madeBy : "",
+            documentId: asked[1]!,
+            elementId: "e".repeat(24),
+          };
+        });
+      const index = Number(asked[3]);
+      const assembly = assemblies[index]!;
       const partId = asked[2] === mainId ? "JXX" : "";
-      const all = [...instances, ...others.map((other) => ({ ...other, partId }))];
-      return ok({ rootAssembly: { instances: all }, subAssemblies: [{ instances }] });
+      const others = (assembly.others ?? []).map((other) => ({ ...other, partId }));
+      // What is inside the others comes along, and each of those is a tab of its own as well.
+      const inside = assembly.others === undefined ? [] : assemblies.toSpliced(index, 1);
+      return ok({
+        rootAssembly: { instances: [...partsOf(assembly), ...others] },
+        subAssemblies: inside.map((one) => ({ instances: partsOf(one) })),
+      });
     }
 
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
@@ -617,7 +624,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     edit,
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
-    /** Fewer than five fit. */
+    /** No more than ten fit. */
     assemblyTabs,
     addAssembly: (assembly: FakeAssembly) => void assemblies.push(assembly),
     /** Someone takes every copy out of the assemblies, in main and so on every new branch. */
