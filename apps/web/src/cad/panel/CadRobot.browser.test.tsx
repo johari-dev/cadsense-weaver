@@ -508,6 +508,15 @@ it("R5.14 finds the row of a picked piece in a group that is lit up, or behind a
   await app.click("arm p2");
   await expect.element(row("Arm plate <2>")).toHaveAttribute("aria-pressed", "true");
   await expect.element(list.getByRole("searchbox")).toHaveValue("");
+
+  // The same part once more, whose row is hidden again.
+  await list.getByRole("searchbox").fill("motor");
+  await app.click("arm p2");
+  await expect.element(row("Arm plate <2>")).toBeVisible();
+  await list.getByRole("button", { name: "Close Arm" }).click();
+  await expect.element(row("Arm plate <2>")).not.toBeInTheDocument();
+  await app.click("arm p2");
+  await expect.element(row("Arm plate <2>")).toBeVisible();
 });
 
 it("R5.18 finds one copy by its number among those alike", async () => {
@@ -552,9 +561,13 @@ it("R5.16 a view that was turned while the next file loads stays", async () => {
 it("R5.18 counts only what is loaded, and offers Onshape after a block", async () => {
   const stoppedBy = new OnshapeBlockedError({ reason: "blocked" });
   const shapes = ["failed", "failed", "failed"] as const;
-  await using _app = await openRobot({ assembly: robot({ shapes, robot: null, stoppedBy }) });
+  await using app = await openRobot({ assembly: robot({ shapes, robot: null, stoppedBy }) });
   const alert = page.getByRole("alert");
   await expect.element(alert).toMatchTextContent(/3 kinds of parts could not be loaded\./);
   await expect.element(alert).not.toMatchTextContent(/Nothing in this assembly/);
+  await expect.element(button("Open Onshape")).toBeVisible();
+  app.cad.refuse(stoppedBy);
+  await button("Try again").click();
+  await expect.element(page.getByText(/Could not sync\./)).toBeVisible();
   await expect.element(button("Open Onshape")).toBeVisible();
 });

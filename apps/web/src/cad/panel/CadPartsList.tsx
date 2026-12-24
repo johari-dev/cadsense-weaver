@@ -49,6 +49,10 @@ function useRows(assembly: CadAssembly) {
   return { rows, setOpened, search, setSearch };
 }
 
+export interface ClickedPart {
+  readonly id: string;
+}
+
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
   readonly assembly: CadAssembly;
@@ -57,25 +61,26 @@ export function CadPartsList(props: {
   readonly count: number;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
+  /** The last click on a part of the model, a new one for every click. */
+  readonly clicked: ClickedPart | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
 }) {
-  const { assembly, status, count } = props;
+  const { assembly, status, count, clicked } = props;
   const gt = useGT();
   const { rows, setOpened, search, setSearch } = useRows(assembly);
   const list = useRef<HTMLUListElement>(null);
-  const [first] = props.selected;
-  const isOne = props.selected.length === 1;
-
   // A click on the model has to find its row, also in a closed group or one that a search hides.
-  const picked = isOne ? first : undefined;
-  const [shown, setShown] = useState(picked);
-  if (picked !== shown) {
-    setShown(picked);
-    const hasRow = rows.some((row) => row.isOpen === null && row.partIds.includes(picked ?? ""));
-    if (picked !== undefined && !hasRow) {
-      setOpened((opened) => new Set([...opened, ...groupsAround(picked)]));
-      setSearch("");
+  const [shown, setShown] = useState<ClickedPart | null>(null);
+  if (clicked !== shown) {
+    setShown(clicked);
+    // Opened later, the list may find another part lit up than the one that was clicked.
+    if (clicked !== null && props.selected.includes(clicked.id)) {
+      const { id } = clicked;
+      if (!rows.some((row) => row.isOpen === null && row.partIds.includes(id))) {
+        setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
+        setSearch("");
+      }
     }
   }
   const showRow = useEffectEvent(() => {
@@ -84,8 +89,8 @@ export function CadPartsList(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser scrolls, and only to a row that is there by now
   useEffect(() => {
-    if (picked !== undefined) showRow();
-  }, [picked]);
+    if (clicked !== null) showRow();
+  }, [clicked]);
 
   const lit = new Set(props.selected);
   // One of several alike lights up their row, and a group does only when all of it is lit.
