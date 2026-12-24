@@ -14,6 +14,7 @@ import {
   sizesOf,
   typedExpression,
   undefinedVariable,
+  type VariableSource,
 } from "./cadFeatures";
 import {
   newChamfer,
@@ -184,7 +185,7 @@ const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "com
  */
 export const finishTool = (
   tool: FeatureTool,
-  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "variableTables">,
+  draft: VariableSource,
 ): { readonly problem: ToolProblem } | { readonly operations: ReadonlyArray<CadOperation> } => {
   const features = draft.workingFeatures;
   const add = (feature: OnshapeFeature, afterFeatureId: OnshapeFeatureId | null): CadOperation => ({

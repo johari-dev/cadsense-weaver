@@ -7,6 +7,7 @@ import {
   type CadLocalResult,
   type CadOperation,
   CadRequestError,
+  OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
   ThreadId,
@@ -50,6 +51,7 @@ const NEW = OnshapeFeatureId.make("New1");
 
 type Features = ReadonlyArray<OnshapeFeature>;
 type Author = "user" | "agent";
+type Values = CadDraft["variableChanges"];
 
 const id = "0123456789abcdef01234567";
 const savedAt = "2026-12-23T06:00:00.000Z";
@@ -59,9 +61,10 @@ const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 /** The server's side of the draft: one list, a revision that goes up, and every version kept. */
 class StandInServer {
   readonly #listeners = new Set<() => void>();
-  readonly #versions: Array<{ features: Features; author: Author }> = [
-    { features: bracket, author: "user" },
+  readonly #versions: Array<{ features: Features; values: Values; author: Author }> = [
+    { features: bracket, values: [], author: "user" },
   ];
+  #tables: Partial<Pick<CadDraft, "variableStudios" | "variableTables">> = {};
   #historyStart = 1;
   /** The server drops old versions, except the synced one. */
   oldestKept = 1;
@@ -74,7 +77,7 @@ class StandInServer {
   state = this.#read();
 
   #read() {
-    const { features } = this.#versions.at(-1)!;
+    const { features, values } = this.#versions.at(-1)!;
     return {
       draft: makeDraft({
         manifest: !this.inOnshape
@@ -94,7 +97,8 @@ class StandInServer {
         workingFeatures: features,
         variableTables: [],
         variableStudios: [],
-        variableChanges: [],
+        ...this.#tables,
+        variableChanges: values,
         revision: this.#versions.length,
         operations: this.seesNoChange ? [] : draftOperations(bracket, features),
         workingFilesProblem: null,
@@ -110,10 +114,10 @@ class StandInServer {
   #history(): ReadonlyArray<CadDraftVersionSummary> {
     const entries: Array<CadDraftVersionSummary> = [];
     const at = (revision: number | null) => entries.find((entry) => entry.revision === revision);
-    for (const [index, { features, author }] of this.#versions.entries()) {
+    for (const [index, { features, values, author }] of this.#versions.entries()) {
       const revision = index + 1;
       if (revision < this.#historyStart) continue;
-      const contentId = JSON.stringify(features);
+      const contentId = JSON.stringify([features, values]);
       const last = entries.at(-1);
       const undone = at(last?.undoTo ?? null);
       const redone = at(last?.redoTo ?? null);
@@ -141,8 +145,8 @@ class StandInServer {
       .toReversed();
   }
 
-  save(author: Author, features: Features) {
-    this.#versions.push({ author, features });
+  save(author: Author, features: Features, values = this.values) {
+    this.#versions.push({ author, features, values });
     if (!this.late) this.deliver("draft", "history");
   }
 
@@ -161,8 +165,18 @@ class StandInServer {
 
   /** The history starts over, and the revision does not. */
   sync(features: Features) {
-    this.#versions.push({ author: "user", features });
+    this.#versions.push({ author: "user", features, values: [] });
     this.#historyStart = this.#versions.length;
+  }
+
+  /** What the part gets from Variable Studios, as of the last sync. */
+  useTables(tables: Pick<CadDraft, "variableStudios" | "variableTables">) {
+    this.#tables = tables;
+    this.deliver("draft");
+  }
+
+  get values(): Values {
+    return this.#versions.at(-1)!.values;
   }
 
   /** A fresh page: nothing is left but what the server saved. */
@@ -175,14 +189,26 @@ class StandInServer {
     return () => void this.#listeners.delete(listener);
   };
 
-  readonly readVersion = async (revision: number) => this.#versions[revision - 1]?.features ?? null;
+  readonly readVersion = async (revision: number) => {
+    const version = this.#versions[revision - 1];
+    return version ? { workingFeatures: version.features, variableChanges: version.values } : null;
+  };
 
-  readonly updateDraft: UpdateDraft = async ({ revision, operations }) => {
+  readonly updateDraft: UpdateDraft = async ({ revision, operations, variableChanges }) => {
     await this.gate;
     if (revision !== this.revision) {
       return AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" })));
     }
-    this.save("user", operations.reduce(applyOne, this.features));
+    const synced = this.#tables.variableStudios ?? [];
+    // One that is what the table has is no change.
+    const values = variableChanges?.filter(({ elementId, name, expression }) =>
+      synced.some(
+        (studio) =>
+          studio.elementId === elementId &&
+          studio.variables.some((row) => row.name === name && row.expression !== expression),
+      ),
+    );
+    this.save("user", operations.reduce(applyOne, this.features), values);
     return AsyncResult.success({ revision: this.revision });
   };
 }
@@ -2064,4 +2090,176 @@ it("leaves no hint in the next thread, over a rebuilt shape, or from a late answ
   await act(() => viewer.waitForModel!);
   await act(() => {});
   expect(viewer.hint).toBeNull();
+});
+
+// Sizes in Variable Studios. The failures (P1 to P11) are in the lane's list for the panel.
+
+const SIZES = OnshapeElementId.make("b".repeat(24));
+const row = (name: string, expression: string, type = "LENGTH") => ({
+  name,
+  type,
+  expression,
+  value: "0.08 meter",
+});
+const sizes = {
+  elementId: SIZES,
+  name: "Sizes",
+  variables: [row("width", "80 mm"), row("half", "#width / 2"), row("holes", "4", "NUMBER")],
+  usedBy: ["Side plate", "Cover"],
+};
+const sizesTable = { variableStudioReference: { referenceElementId: SIZES }, ...sizes };
+const ofOthers = {
+  variableStudioReference: { referenceElementId: SIZES, referenceDocumentId: "f".repeat(24) },
+  variables: [row("pitch", "5 mm")],
+};
+
+const openVariables = async (
+  tables: Parameters<StandInServer["useTables"]>[0] = {
+    variableStudios: [sizes],
+    variableTables: [sizesTable],
+  },
+) => {
+  const panel = await open();
+  await act(() => panel.server.useTables(tables));
+  await panel.screen.getByRole("button", { name: /features$/ }).click();
+  await panel.screen.getByRole("button", { name: "Variables" }).click();
+  return panel;
+};
+const width = (expression: string) => ({ elementId: SIZES, name: "width", expression });
+
+it("P1 P2 saves a shared size to its table, and undo and redo follow", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#width Value");
+  await userEvent.fill(field, "100");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([width("100 mm")]);
+  expect(server.features).toEqual(bracket);
+  await expect.element(field).toHaveValue("100 mm");
+  await expect.element(screen.getByText("80 mm", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("The model still shows the old shape. It updates after Apply."))
+    .toBeVisible();
+
+  await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
+  await screen.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => server.features).toEqual(bracket);
+  expect(server.values).toEqual([width("100 mm")]);
+  await screen.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => server.values).toEqual([]);
+  await expect.element(field).toHaveValue("80 mm");
+  await screen.getByRole("button", { name: "Redo" }).click();
+  await expect.poll(() => server.values).toEqual([width("100 mm")]);
+});
+
+it("P2 restores a version with its values and its features", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const bored = change(bracket, BORE, "holeDiameterV3", "9 mm");
+  await act(() => server.save("agent", bored, [width("90 mm")]));
+  await act(() => server.save("agent", bracket, []));
+  await screen.getByRole("button", { name: "Versions" }).click();
+  await expect.element(screen.getByText("2 changes").first()).toBeVisible();
+  await screen.getByRole("button", { name: "Restore" }).first().click();
+  await expect.poll(() => server.values).toEqual([width("90 mm")]);
+  expect(server.features).toEqual(bored);
+
+  await act(() => server.save("agent", bored, [width("95 mm")]));
+  await expect.element(screen.getByText("#width = 95 mm")).toBeVisible();
+  await act(() => server.save("agent", bored, []));
+  await expect.element(screen.getByText("#width = 80 mm")).toBeVisible();
+});
+
+it("P3 does not replace a shared size that somebody changed meanwhile", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#width Value");
+  await userEvent.fill(field, "100 mm");
+  const theirs = { ...width("3 mm"), name: "half" };
+  await act(() => server.save("agent", bracket, [width("90 mm"), theirs]));
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/This changed to 90 mm while you were typing/);
+  expect(server.values).toEqual([width("90 mm"), theirs]);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([theirs, width("100 mm")]);
+});
+
+it("P4 types shared sizes by the rules of all others", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#width Value");
+  await userEvent.fill(field, "1,500");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/without a comma/);
+  // A row can only use the ones above it.
+  await userEvent.fill(field, "#half * 2");
+  await expect
+    .element(screen.getByText("#half is not defined higher up in this Variable Studio."))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const half = screen.getByLabelText("#half Value");
+  await userEvent.fill(half, "#width / 4");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => server.values)
+    .toEqual([{ elementId: SIZES, name: "half", expression: "#width / 4" }]);
+  // A plain number gets no unit.
+  await userEvent.fill(screen.getByLabelText("#holes Value"), "6");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values.at(-1)?.expression).toBe("6");
+});
+
+it("P5 P8 says where each variable comes from and who else uses it", async () => {
+  await using panel = await openVariables({
+    variableStudios: [
+      { ...sizes, variables: [...sizes.variables, row("thk", "3 mm")] },
+      { elementId: OnshapeElementId.make("c".repeat(24)), name: "More", variables: [] },
+    ],
+    variableTables: [sizesTable, ofOthers, { variables: [row("fromConfiguration", "1 mm")] }],
+  });
+  const { screen } = panel;
+  const shared = screen.getByRole("region", { name: "Sizes" });
+  await expect.element(shared.getByText("Also used by Side plate and Cover")).toBeVisible();
+  // The bracket has a variable feature of that name.
+  await expect.element(shared.getByText("This part sets its own.")).toBeVisible();
+  await expect
+    .element(
+      screen.getByRole("region", { name: "More" }).getByText("Other Part Studios may use it too."),
+    )
+    .toBeVisible();
+  const own = screen.getByRole("region", { name: "This part" });
+  await expect.element(own.getByRole("textbox")).toHaveValue("12 mm");
+  await expect.element(own.getByText("#fromConfiguration")).toBeVisible();
+  const fixed = screen.getByRole("region", { name: "Variable Studio", exact: true });
+  await expect.element(fixed.getByText("5 mm")).toBeVisible();
+  await expect.element(fixed.getByText("Other document")).toBeVisible();
+  expect(fixed.getByRole("textbox").query()).toBeNull();
+});
+
+it("P8 P10 keeps the sizes in sight when names are many or long", async () => {
+  const long = "a_name_that_is_much_longer_than_the_list_is_wide";
+  await using panel = await openVariables({
+    variableStudios: [
+      {
+        ...sizes,
+        variables: [row(long, "80 mm")],
+        usedBy: ["One", "Two", "Three", "Four", "Five"],
+      },
+    ],
+    variableTables: [sizesTable],
+  });
+  const { screen } = panel;
+  await expect.element(screen.getByText("Also used by One, Two, Three and 2 more")).toBeVisible();
+  const list = screen.getByRole("region", { name: "Features and variables" }).element();
+  const field = screen.getByLabelText(`#${long} Value`).element();
+  expect(field.getBoundingClientRect().right).toBeLessThan(list.getBoundingClientRect().right);
+});
+
+it("P11 lists a part without tables as before", async () => {
+  await using panel = await openVariables({ variableStudios: [], variableTables: [] });
+  const { screen } = panel;
+  await expect.element(screen.getByText("#thk")).toBeVisible();
+  expect(screen.getByRole("heading").query()).toBeNull();
 });
