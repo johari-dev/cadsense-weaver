@@ -90,6 +90,9 @@ const make = Effect.gen(function* () {
     if (now.revision !== revision || !sameJson(now.on, on))
       return yield* new CadRequestError({ reason: "places-changed" });
     const { assembly } = yield* assemblies.read({ threadId });
+    // Another one was opened just now.
+    if (!sameJson(placeOf(assembly), on))
+      return yield* new CadRequestError({ reason: "places-changed" });
     const { parts, bodies, isWhole } = yield* drawing.inDraft({
       threadId,
       parts: now.parts,

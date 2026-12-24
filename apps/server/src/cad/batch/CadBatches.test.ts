@@ -9944,6 +9944,25 @@ placing("B5 a part that came out in another size than on screen is named on the 
   }),
 );
 
+placing("B5 what a teammate may have reshaped since the sync is on the card", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0") };
+    yield* world.place(
+      placedAt("Plate", part, 0.4),
+      placedAt("Spare wheel", known("Boss"), 0.5),
+      placedAt("Motor", known("JHD", BOUGHT), 0.6),
+    );
+    // A shape can change without any piece of the robot moving, such as by a hole.
+    onshape.edit(onshape.mainId, "makes the boss longer", setValue("Boss", "depth", "9 mm"));
+    yield* world.apply;
+    const placed = placedIn((yield* world.settled).state);
+    assert.deepEqual(placed?.changedSinceSync, []);
+    assert.deepEqual(placed?.maybeDifferent, ["Plate", "Spare wheel"]);
+    assert.strictEqual(world.placing.syncs, 1);
+  }),
+);
+
 for (const [title, prepare, expected] of [
   ["a draft that is built here is as drawn", () => undefined, []],
   [
