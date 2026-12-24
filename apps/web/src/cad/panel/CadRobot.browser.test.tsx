@@ -64,7 +64,7 @@ const piece = (
   transform: null,
   shape: from === null || state === "lost" ? null : { source: from, partId: "JHD" },
 });
-const PIECES = [
+const PIECES: CadAssembly["pieces"] = [
   piece("arm", "Arm <1>", null),
   piece("arm p1", "Arm plate <1>", PLATE),
   piece("arm p2", "Arm plate <2>", PLATE),
@@ -90,7 +90,7 @@ const assemblyOf = (pieces: CadAssembly["pieces"]): CadAssembly => ({
 });
 /** The app reads a list again only for a new revision, so no two tests may share one. */
 let lastRevision = 100;
-const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces = PIECES) => {
+const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pieces"] = PIECES) => {
   const revision = fields.revision ?? (lastRevision += 1);
   const assembly = assemblyOf(pieces);
   const status: CadAssemblyStatus = {
@@ -98,7 +98,7 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces = PIECES) => {
     name: assembly.name,
     ref: assembly.ref,
     revision,
-    syncedAt: new Date(Date.now() - 120_000).toISOString(),
+    syncedAt: "2026-03-17T19:12:28.000Z",
     isLoading: false,
     shapes: ["ready", "ready", "ready"],
     robot: { modelId: `robot ${revision}`, revision, missing: [] },
@@ -166,7 +166,6 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
 }
 
 installFakeSocket();
-vi.setConfig({ testTimeout: 30_000 });
 
 const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const list = page.getByRole("region", { name: "Parts" });
