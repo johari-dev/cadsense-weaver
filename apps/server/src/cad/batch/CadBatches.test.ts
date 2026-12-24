@@ -1580,6 +1580,49 @@ scenario("M10 main's bar is before the last feature, and the draft deletes one a
   }),
 );
 
+scenario("L6 a name that quotes a placeholder stays as the user wrote it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const name = 'Round "new-pocket"';
+    world.change(
+      all(
+        addAfter("Sketch", extrude("new-pocket", "Pocket", "Sketch", "2 mm")),
+        suppress("Fillet", true),
+        renameFeature("Boss", name),
+      ),
+    );
+    yield* applyAndMerge(world);
+    const main = onshape.main().studio.features;
+    assert.deepEqual(nameAndState(main, "Fillet"), { name: "Fillet 1", suppressed: true });
+    assert.deepEqual(nameAndState(main, "Boss"), { name, suppressed: false });
+  }),
+);
+
+scenario(
+  "L1 U1 the draft and someone in main turn the same feature on again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(suppress("Fillet", undefined), renameFeature("Boss", "Raised")));
+      onshape.edit(onshape.mainId, "turns the fillet on", suppress("Fillet", false));
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
+  suppress("Fillet", true)(plate),
+);
+
+scenario("R9 the answer to a new name shows another feature, so it counts as lost", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(renameFeature("Fillet", "Rounded"));
+    const feature = onshape.main().studio.features.find(({ featureId }) => featureId === "Boss");
+    onshape.interfere({ on: isUpdate, answer: { status: 200, body: { feature } } });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  }),
+);
+
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
   Effect.gen(function* () {
     world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));

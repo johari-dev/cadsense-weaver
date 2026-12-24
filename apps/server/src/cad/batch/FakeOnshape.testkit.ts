@@ -427,8 +427,11 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
         ? decodeUpdateCall(body).features[0]!
         : decodeFeature(decodeFeatureCall(body).feature);
       const old = studio.features.find(({ featureId }) => featureId === sent.featureId);
-      const update =
-        isPartly && old !== undefined ? { ...old, parameters: sent.parameters ?? [] } : sent;
+      const update: OnshapeFeature = {
+        // Seen on real Onshape: without the field, a suppressed feature stays suppressed.
+        ...(old?.suppressed === undefined ? {} : { suppressed: old.suppressed }),
+        ...(isPartly && old !== undefined ? { ...old, parameters: sent.parameters ?? [] } : sent),
+      };
       const place = studio.features.findIndex(({ featureId }) => featureId === update.featureId);
       // Nobody has seen what real Onshape does here, so Weaver must never try.
       if (place >= studio.rollbackIndex) return refuse(400, "The feature is below the bar.");

@@ -309,7 +309,10 @@ export const planSteps = (input: {
       conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "main" });
       return;
     }
-    const local = operation.feature;
+    const { feature } = operation;
+    // Left out, Onshape would keep a feature suppressed, but the draft shows it as active.
+    const isLeftOut = base.suppressed !== undefined && feature.suppressed === undefined;
+    const local = isLeftOut ? { ...feature, suppressed: false } : feature;
     let to = main;
     let hidesReferences = false;
     for (const field of editedFields(base, local)) {
@@ -335,8 +338,6 @@ export const planSteps = (input: {
       to = write(to, field, values.local);
     }
     if (to === main) return;
-    // Left out, Onshape would keep it suppressed.
-    if (main.suppressed === true && to.suppressed === undefined) to = { ...to, suppressed: false };
     const filled = withReferences(to, main, base, isMainUnread);
     if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
@@ -467,8 +468,8 @@ export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): Onshape
   const visit = (value: Json, key: string): Json => {
     if (typeof value === "string") {
       if (key === "featureId" || key === "featureIds") return chosen.get(value) ?? value;
-      // Most texts name no feature, and there can be hundreds of ids to look for.
-      if (!value.includes('"')) return value;
+      // Only queries name a feature in their text. The same words in a name are the user's.
+      if (key !== "queryString" && key !== "queryStatement") return value;
       return placeholders.reduce(
         (text, [placeholder, id]) => text.replaceAll(`"${placeholder}"`, () => `"${id}"`),
         value,

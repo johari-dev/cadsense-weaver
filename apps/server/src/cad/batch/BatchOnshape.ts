@@ -234,7 +234,13 @@ export const make = (input: {
         method: "POST",
         path: featureIn(branchId, feature.featureId),
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
-      }).pipe(Effect.map((body) => ({ answer: body.feature, version: versionIn(body) }))),
+      }).pipe(
+        Effect.flatMap((body) =>
+          body.feature.featureId === feature.featureId
+            ? Effect.succeed({ answer: body.feature, version: versionIn(body) })
+            : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+        ),
+      ),
 
     deleteFeature: (branchId: OnshapeWorkspaceId, featureId: OnshapeFeatureId) =>
       send({
