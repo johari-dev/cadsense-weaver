@@ -12,7 +12,7 @@ const MAX_CHANGES = 12;
 /** Choices that say what a feature does, beside its sizes. */
 const CHOICES = ["operationType", "endBound", "endStyleV2"];
 
-const firstFew = (items: ReadonlyArray<string>, max: number) =>
+export const firstFew = (items: ReadonlyArray<string>, max: number) =>
   items.length > max
     ? `${items.slice(0, max).join(", ")}, and ${items.length - max} more`
     : items.join(", ");
@@ -110,45 +110,102 @@ export const changeLines = ({
   return [...values, ...features];
 };
 
-/** `name = expression` for every variable, taken from the draft and not from the last sync. */
-export const variableLines = (draft: CadDraft): ReadonlyArray<string> => {
+interface VariableRows {
+  /** Says which table the rows are of, and what a change there means. Null for the part's own. */
+  readonly header: string | null;
+  readonly place: string;
+  readonly rows: ReadonlyArray<{ readonly name: string; readonly text: string }>;
+}
+
+/** Every variable there is, from the draft and not from the last sync, by where it comes from. */
+const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
   const own = draft.workingFeatures.flatMap((feature) => {
     if (feature.featureType !== "assignVariable") return [];
     const name = inputsOf(feature.parameters).get("name")?.value;
     return typeof name === "string" ? [{ name, feature }] : [];
   });
-  const shared = draft.variableStudios.flatMap((studio) => [
-    `Variable Studio "${studio.name}" (${studio.elementId}), ${usersOf(studio)}. Its sizes, for set_variable:`,
-    ...studio.variables.map(({ name, expression: before }) => {
-      const change = draft.variableChanges.find(
-        (one) => one.elementId === studio.elementId && one.name === name,
-      );
-      const notes = [
-        `in "${studio.name}"`,
-        ...(change === undefined ? [] : [`${before} in Onshape`]),
-        ...(own.some((one) => one.name === name) ? ["but this part sets its own"] : []),
-      ];
-      return `#${name}: ${change?.expression ?? before} (${notes.join(", ")})`;
-    }),
-  ]);
+  const isOwn = (name: string) =>
+    own.some((one) => one.name === name && one.feature.suppressed !== true);
+  const shared = draft.variableStudios.map((studio): VariableRows => {
+    const inPart = new Set(
+      draft.variableTables
+        .filter((table) => changeableStudioOf(table) === studio.elementId)
+        .flatMap((table) => table.variables.map(({ name }) => name)),
+    );
+    return {
+      header: `Variable Studio "${studio.name}" (${studio.elementId}), ${usersOf(studio)}. Its sizes, for set_variable:`,
+      place: `"${studio.name}"`,
+      rows: studio.variables.map(({ name, expression: before }) => {
+        const change = draft.variableChanges.find(
+          (one) => one.elementId === studio.elementId && one.name === name,
+        );
+        const notes = [
+          `in "${studio.name}"`,
+          ...(change === undefined ? [] : [`${before} in Onshape`]),
+          ...(isOwn(name)
+            ? ["but this part sets its own"]
+            : inPart.has(name)
+              ? []
+              : ["not in this part, so its features cannot use it"]),
+        ];
+        return { name, text: `#${name}: ${change?.expression ?? before} (${notes.join(", ")})` };
+      }),
+    };
+  });
   const fixed = draft.variableTables.filter((table) => {
     const elementId = changeableStudioOf(table);
     const isListed = draft.variableStudios.some((studio) => studio.elementId === elementId);
     return table.variableStudioReference && !isListed;
   });
   return [
-    ...own.map(
-      ({ name, feature }) =>
-        `#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`,
-    ),
+    {
+      header: null,
+      place: "this part",
+      rows: own.map(({ name, feature }) => ({
+        name,
+        text: `#${name}: ${firstFew(sizesOf(feature), MAX_SIZES)} (feature ${feature.featureId})`,
+      })),
+    },
     ...shared,
-    ...fixed.flatMap((table) =>
-      table.variables.map(
-        ({ name, expression }) =>
-          `#${name}: ${expression} (from a Variable Studio, not editable here)`,
-      ),
-    ),
+    ...fixed.map((table) => ({
+      header: null,
+      place: "a Variable Studio that is not editable here",
+      rows: table.variables.map(({ name, expression }) => ({
+        name,
+        text: `#${name}: ${expression} (from a Variable Studio, not editable here)`,
+      })),
+    })),
   ];
+};
+
+/**
+ * The variables with `wanted` in their line or their table's, or all of them. Each table keeps its header
+ * and gets its share of `max` lines, so that a long one hides no other.
+ */
+export const variableLines = (
+  draft: CadDraft,
+  wanted: string,
+  max: number,
+): ReadonlyArray<string> => {
+  const isExact = ({ name }: { readonly name: string }) =>
+    name.toLowerCase() === wanted.replace(/^#/, "");
+  const found = variableRows(draft).flatMap((group) => {
+    const isAll = group.header?.toLowerCase().includes(wanted) ?? false;
+    const rows = group.rows.filter(({ text }) => isAll || text.toLowerCase().includes(wanted));
+    return rows.length === 0
+      ? []
+      : [{ ...group, rows: [...rows.filter(isExact), ...rows.filter((row) => !isExact(row))] }];
+  });
+  const share = Math.max(2, Math.floor(max / found.length) - 2);
+  return found
+    .toSorted((a, b) => Number(b.rows.some(isExact)) - Number(a.rows.some(isExact)))
+    .flatMap(({ header, place, rows }) => [
+      ...(header === null ? [] : [header]),
+      ...rows.slice(0, share).map(({ text }) => text),
+      ...(rows.length > share
+        ? [`${rows.length - share} more in ${place}, not shown. Use \`search\`.`]
+        : []),
+    ]);
 };
 
 const PAGE_LENGTH = 16_000;

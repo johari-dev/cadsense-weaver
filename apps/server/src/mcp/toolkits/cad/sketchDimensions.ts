@@ -1,4 +1,5 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import type { CadProblem } from "./check.ts";
@@ -105,15 +106,30 @@ const faceOf = (sketch: OnshapeFeature, earlier: Features): string | null => {
 /** Lengths the variables before a feature stand for, in meters. */
 const lengthsBefore = (draft: CadDraft, earlier: Features) => {
   const lengths = new Map<string, number>();
-  const set = (name: Json | undefined, expression: Json | undefined) => {
+  const set = (name: Json | undefined, expression: Json | undefined, into = lengths) => {
     if (typeof name !== "string") return;
-    const length = typeof expression === "string" ? lengthOf(expression, lengths) : null;
-    if (length === null) lengths.delete(name);
-    else lengths.set(name, length);
+    const length = typeof expression === "string" ? lengthOf(expression, into) : null;
+    if (length === null) into.delete(name);
+    else into.set(name, length);
   };
-  for (const table of draft.variableTables)
-    if (table.variableStudioReference)
-      for (const { name, expression } of table.variables) set(name, expression);
+  for (const table of draft.variableTables) {
+    if (!table.variableStudioReference) continue;
+    const elementId = changeableStudioOf(table);
+    const studio = draft.variableStudios.find((one) => one.elementId === elementId);
+    // Worked out in the whole table, because the part may not have all the rows that one of its own needs.
+    const inTable = new Map<string, number>();
+    for (const { name, expression } of studio?.variables ?? table.variables) {
+      const change = draft.variableChanges.find(
+        (one) => one.elementId === elementId && one.name === name,
+      );
+      set(name, change?.expression ?? expression, inTable);
+    }
+    for (const { name } of table.variables) {
+      const length = inTable.get(name);
+      if (length === undefined) lengths.delete(name);
+      else lengths.set(name, length);
+    }
+  }
   for (const feature of earlier) {
     if (feature.featureType !== "assignVariable" || feature.suppressed === true) continue;
     const inputs = inputsOf(feature.parameters);

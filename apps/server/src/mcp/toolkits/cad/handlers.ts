@@ -13,7 +13,7 @@ import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
-import { changeLines, featureLine, featurePage, variableLines } from "./describe.ts";
+import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
@@ -34,6 +34,8 @@ const readDraft = Effect.gen(function* () {
   return yield* mirror.readDraft({ threadId: yield* threadId }).pipe(Effect.mapError(toFailure));
 });
 
+/** Names in a refusal, which are only there to help. */
+const MAX_NAMED = 12;
 const MAX_TEXT = 500;
 const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
 const bounded = (lines: ReadonlyArray<string>) =>
@@ -158,14 +160,17 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
           named.length > 1
             ? `${named.length} Variable Studios are called "${table}". Use the id. Nothing was saved.`
             : `The part uses no Variable Studio "${table}" that can be changed from here. Nothing was saved.`,
-          ...(named.length > 1 ? named : variableStudios).map(
-            (one) => `"${one.name}" (${one.elementId})`,
+          firstFew(
+            (named.length > 1 ? named : variableStudios).map(
+              (one) => `"${one.name}" (${one.elementId})`,
+            ),
+            MAX_NAMED,
           ),
         ].join("\n"),
       );
     if (!studio.variables.some((one) => one.name === name))
       return yield* invalid(
-        `Variable Studio "${studio.name}" has no #${name}. It has ${studio.variables.map((one) => `#${one.name}`).join(", ")}. New ones can only be made in Onshape. Nothing was saved.`,
+        `Variable Studio "${studio.name}" has no #${name}. It has ${firstFew(studio.variables.map((one) => `#${one.name}`), MAX_NAMED)}. Find one with the search of cad_read. New ones can only be made in Onshape. Nothing was saved.`,
       );
     if (expression.trim() === "")
       return yield* invalid(`#${name} needs an expression. Nothing was saved.`);
@@ -228,7 +233,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           ? [featureLine(feature, index, change === undefined ? [] : [change])]
           : [];
       });
-      const variables = variableLines(draft).filter((line) => line.toLowerCase().includes(wanted));
+      const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
       const failed = workingFeatures.filter(
         (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
