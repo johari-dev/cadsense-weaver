@@ -321,12 +321,12 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
     const many = Array.from({ length: 1_001 }, () => place(0));
     expect(yield* reasonOf(edit(service, 0, many))).toBe("not-placeable");
     let { revision } = yield* service.read({ threadId });
-    for (let step = 0; step < 60; step += 1)
+    for (let step = 0; step < 52; step += 1)
       ({ revision } = yield* edit(service, revision, [place(0, `Part ${step}`)]));
-    let undone = 0;
-    for (let now = yield* service.read({ threadId }); now.canUndo; undone += 1)
-      now = yield* service.step({ ...now, threadId, step: "undo" });
-    expect(undone).toBe(50);
+    const [file] = yield* world.files;
+    const { before } = JSON.parse(yield* world.fs.readFileString(file!));
+    // The oldest steps are gone, not the newest.
+    expect([before.length, before.at(-1).length]).toEqual([50, 51]);
     expect(yield* world.files).toHaveLength(1);
   }),
 );
