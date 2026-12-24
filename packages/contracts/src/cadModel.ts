@@ -149,3 +149,10 @@ export const CadModelFile = Schema.Union([
   Schema.Struct({ ...fileFields, source: Schema.Union([LocalSource, MilestoneSource]) }),
 ]);
 export type CadModelFile = typeof CadModelFile.Type;
+
+/** The thread's assembly, with every piece that had a shape by then. The bytes are a model file as well. */
+export const CadAssemblyModelFile = Schema.Struct({
+  ...fileFields,
+  source: Schema.TaggedStruct("assembly", {}),
+});
+export type CadAssemblyModelFile = typeof CadAssemblyModelFile.Type;

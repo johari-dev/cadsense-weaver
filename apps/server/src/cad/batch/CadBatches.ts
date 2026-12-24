@@ -1445,6 +1445,28 @@ const make = Effect.gen(function* () {
     if (entries.some(isForeign)) return yield* stopped("branch-changed");
   });
 
+  /**
+   * Stops when somebody worked in another tab of the branch between two of our writes, or merged into it.
+   * No version shows that, because the next answer names one that has it all. The tabs we wrote to are
+   * compared in full.
+   */
+  const verifyHistory = Effect.fn("CadBatches.verifyHistory")(function* (
+    { saved, onshape }: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const own = saved.ownVersions ?? [];
+    // An unnamed write of ours would look like somebody else's.
+    if (own.length === 0 || own.includes(null)) return;
+    const history = yield* onshape.history(branchId).pipe(rejected("check"));
+    const first = history.findIndex(({ before }) => before === saved.batch.checkedAgainst);
+    const entries = history.slice(0, first + 1);
+    const isOwn = ({ microversionId }: (typeof entries)[number]) => own.includes(microversionId);
+    const ownTabs = new Set(entries.filter(isOwn).flatMap(({ tab }) => tab ?? []));
+    const isForeign = (entry: (typeof entries)[number]) =>
+      !isOwn(entry) && (entry.tab === null || !ownTabs.has(entry.tab));
+    if (entries.some(isForeign)) return yield* stopped("branch-changed");
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
