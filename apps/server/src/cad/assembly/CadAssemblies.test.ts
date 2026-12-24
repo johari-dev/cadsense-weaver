@@ -203,6 +203,16 @@ const reasonOf = <A, R>(effect: Effect.Effect<A, CadError | CadLocalError, R>) =
     Effect.map((error) => (error._tag === "CadRequestError" ? error.reason : error._tag)),
   );
 
+/** Moves the clock on in small steps, for a wait that begins at some time during `work`. */
+const passTime = <A, E>(work: Effect.Effect<A, E>) =>
+  Effect.raceFirst(
+    work,
+    TestClock.adjust("1 second").pipe(
+      Effect.andThen(TestClock.withLive(Effect.sleep("50 millis"))),
+      Effect.forever,
+    ),
+  );
+
 const robotTest = <E>(name: string, test: (world: World) => Effect.Effect<void, E, Scope.Scope>) =>
   it.effect(name, () =>
     makeWorld.pipe(Effect.flatMap(test), Effect.scoped, Effect.provide(Layer.fresh(layerStore))),
@@ -354,12 +364,7 @@ robotTest("R4.3 says once that Onshape does not answer, after trying again", (wo
     const silent = new OnshapeUnavailableError({ maybeSent: true });
     onshape.fails = (path) => (path.startsWith("/partstudios") ? silent : null);
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
-    const waiting = yield* settled(assemblies).pipe(Effect.forkChild({ startImmediately: true }));
-    // Each try waits two seconds, and there are two more.
-    yield* Effect.repeat(TestClock.adjust("2 seconds").pipe(Effect.andThen(Effect.yieldNow)), {
-      times: 4,
-    });
-    const status = yield* Fiber.join(waiting);
+    const status = yield* passTime(settled(assemblies));
     assert.deepEqual(status.shapes, ["waiting", "waiting", "waiting"]);
     assert.deepEqual(status.stoppedBy, silent);
     assert.isNull(status.robot);
@@ -369,10 +374,7 @@ robotTest("R4.3 says once that Onshape does not answer, after trying again", (wo
     const errors = [silent];
     onshape.fails = (path) => (path.endsWith("/gltf") && errors.pop()) || null;
     yield* assemblies.sync({ threadId });
-    const again = yield* settled(assemblies).pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Effect.yieldNow;
-    yield* TestClock.adjust("2 seconds");
-    assert.deepInclude(yield* Fiber.join(again), {
+    assert.deepInclude(yield* passTime(settled(assemblies)), {
       shapes: ["ready", "ready", "ready"],
       stoppedBy: null,
     });
