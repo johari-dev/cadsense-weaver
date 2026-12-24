@@ -1434,8 +1434,9 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
   });
 
   /**
-   * Writes the new values. Onshape does not say which version came of it, so the branch is asked. Cut off
-   * before that, the branch has a version that nobody expects, and applying starts over.
+   * Writes the new values. Onshape does not say which version came of a write, so the branch is asked
+   * right after each. Only what somebody does in that moment could pass for Weaver's own. Cut off before,
+   * the branch has a version that nobody expects, and applying starts over.
    */
   const sendTables = Effect.fn("CadBatches.sendTables")(function* (
     job: Job,
@@ -1447,18 +1448,21 @@ const make = Effect.fn("CadBatches.make")(function* (options: CadBatchesOptions)
     const changed = changedTables(job.saved);
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
-    for (const [index, table] of changed.entries()) {
-      // The first was read just now. Somebody may have changed another one since.
-      const now =
-        index === 0
-          ? table.before
-          : yield* job.onshape.readTable(branchId, table.before).pipe(rejected("check"));
-      if (now === null || !sameRows(now, table.before)) return yield* stopped("branch-changed");
+    const readVersion = job.onshape.microversion(branchId).pipe(rejected("check"));
+    let versionAfter: OnshapeMicroversionId | null = null;
+    for (const table of changed) {
+      // The first was read just now, with its version. Somebody may have worked there since.
+      if (versionAfter !== null) {
+        const now = yield* job.onshape.readTable(branchId, table.before).pipe(rejected("check"));
+        const isUntouched = now !== null && sameRows(now, table.before);
+        if (!isUntouched || (yield* readVersion) !== versionAfter)
+          return yield* stopped("branch-changed");
+      }
       yield* job.onshape
         .writeTable(branchId, table.before.elementId, rowsToSend(table.after))
         .pipe(rejected("variables"));
+      versionAfter = yield* readVersion;
     }
-    const versionAfter = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     yield* job.set({ ...job.saved, versionAfter, tables: sent });
   });
 
