@@ -1840,6 +1840,8 @@ const make = Effect.gen(function* () {
         return yield* requestError("invalid-edit");
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
+      // Nothing sends these yet, and leaving them out would go unnoticed.
+      if (draft.variableChanges.length > 0) return yield* requestError("invalid-edit");
       const { source } = manifest;
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};

@@ -51,6 +51,7 @@ const DOCUMENT = "d".repeat(24);
 const WORKSPACE = "a".repeat(24);
 const ELEMENT = "e".repeat(24);
 const OTHER_TAB = "f".repeat(24);
+const TABLE = OnshapeElementId.make("b".repeat(24));
 const URL = `https://cad.onshape.com/documents/${DOCUMENT}/w/${WORKSPACE}/e/${ELEMENT}`;
 const ACCOUNT = OnshapeUserId.make("c".repeat(24));
 const threadId = ThreadId.make("mcp:launch:thread/1");
@@ -92,6 +93,17 @@ const picking = (featureId: string, edge: string): OnshapeFeature => ({
   ],
 });
 
+const row = (name: string, expression: string, value = "0.01 meter") => ({
+  name,
+  type: "LENGTH",
+  expression,
+  value,
+  description: "",
+});
+type Row = ReturnType<typeof row>;
+const SIZES = [row("width", "40 mm "), row("height", "20 mm"), row("half", "#width / 2")];
+const change = (name: string, expression: string) => ({ elementId: TABLE, name, expression });
+
 /** Onshape's main workspace, as the bridge would answer for it. */
 const makeOnshape = () => {
   const onshape = {
@@ -113,11 +125,24 @@ const makeOnshape = () => {
     /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
     losesIds: false,
     fails: (_call: OnshapeCall): OnshapeError | null => null,
+    /** The rows of a Variable Studio that the part uses, when there is one. */
+    table: null as ReadonlyArray<Row> | null,
+    /** How the part refers to it, and what else its own tab answers. */
+    reference: {} as Record<string, unknown>,
+    inserted: null as ReadonlyArray<string> | null,
+    nested: false,
+    /** The part uses another one as well, with the same rows. */
+    hasSecondTable: false,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
       onshape.microversion = version(onshape.history.size + 1);
       onshape.history.set(onshape.microversion, next);
+    },
+    /** Someone changes only the Variable Studio. */
+    editTable(rows: ReadonlyArray<Row>) {
+      onshape.edit(onshape.history.get(onshape.microversion)!);
+      onshape.table = rows;
     },
   };
   const answer = (path: string): unknown => {
@@ -128,8 +153,33 @@ const makeOnshape = () => {
       const list = { ...recordedFeatures, features };
       return onshape.losesIds ? withoutIds(list) : list;
     }
+    const ownRows = { variableStudioReference: null, variables: onshape.table };
+    if (onshape.hasSecondTable && path.endsWith(`/e/${OTHER_TAB}/variables`)) return [ownRows];
+    if (path.endsWith(`/e/${TABLE}/variables`))
+      return onshape.nested ? [ownRows, { ...ownRows, variableStudioReference: {} }] : [ownRows];
     if (path.endsWith("/variables"))
       return [
+        ...(onshape.table === null
+          ? []
+          : [
+              {
+                variableStudioReference: {
+                  referenceElementId: TABLE,
+                  referenceDocumentId: "",
+                  referenceVersionId: "",
+                  configurationIdToValue: null,
+                  entireVariableStudio: onshape.inserted === null,
+                  variableNames: onshape.inserted ?? [],
+                  ...onshape.reference,
+                },
+                variables: onshape.table.filter(
+                  ({ name }) => onshape.inserted?.includes(name) ?? true,
+                ),
+              },
+            ]),
+        ...(onshape.hasSecondTable
+          ? [{ ...ownRows, variableStudioReference: { referenceElementId: OTHER_TAB } }]
+          : []),
         {
           variableStudioReference: null,
           variables: [
@@ -141,6 +191,7 @@ const makeOnshape = () => {
       return [
         { id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType },
         { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
+        { id: TABLE, name: "Sizes", elementType: "VARIABLESTUDIO" },
       ];
     if (path.endsWith("/featurescript"))
       return {
@@ -407,6 +458,9 @@ const makeWorld = Effect.gen(function* () {
       revision: number,
       ...operations: Parameters<CadMirror.CadMirror["Service"]["updateDraft"]>[0]["operations"]
     ) => mirror.updateDraft({ threadId, revision, operations }, "user"),
+    /** Gives the draft exactly these values. */
+    setValues: (revision: number, ...variableChanges: ReadonlyArray<ReturnType<typeof change>>) =>
+      mirror.updateDraft({ threadId, revision, operations: [], variableChanges }, "user"),
     history: mirror.readHistory({ threadId }),
     version: (revision: number) => mirror.readDraftVersion({ threadId, revision }),
   };
@@ -954,6 +1008,297 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect((yield* Effect.flip(world.sync()))._tag).toBe("OnshapeUnavailableError");
         expect(yield* world.draft).toEqual(before);
         expect(world.models.saves).toHaveLength(1);
+      }),
+    );
+  });
+
+  // Titles name the failures in the lane's list for V2.
+  describe("values of a Variable Studio", () => {
+    const withTable = Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      yield* world.import();
+      return { ...world, draft: world.draft, start: yield* world.draft };
+    });
+    const count = (world: { readonly mirror: CadMirror.CadMirror["Service"] }) =>
+      world.mirror.status({ threadId }).pipe(
+        Stream.runHead,
+        Effect.map((status) => Option.getOrThrow(status).copy?.operationCount),
+      );
+
+    it.effect("D1 S5 S6 are changed, counted, undone and kept over a restart", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const { start } = world;
+        expect(start.variableStudios).toEqual([
+          { elementId: TABLE, name: "Sizes", variables: SIZES },
+        ]);
+        expect(yield* count(world)).toBe(0);
+
+        const changed = yield* world.setValues(start.revision, change("width", " 50 mm "));
+        const draft = yield* world.draft;
+        expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+        expect(draft.operations).toEqual([]);
+        expect(yield* count(world)).toBe(1);
+        expect(yield* (yield* world.restart).readDraft({ threadId })).toEqual(draft);
+
+        const [now, before] = yield* world.history;
+        expect(now).toMatchObject({ undoTo: start.revision, changesVariables: true });
+        expect(before).not.toHaveProperty("changesVariables");
+        const older = yield* world.version(start.revision);
+        expect(older.variableChanges).toEqual([]);
+        const undone = yield* world.setValues(changed.revision, ...older.variableChanges);
+        expect((yield* world.history)[0]).toMatchObject({ redoTo: changed.revision });
+        expect((yield* world.version(changed.revision)).variableChanges).toEqual([
+          change("width", "50 mm"),
+        ]);
+
+        // Its old value again is no change.
+        yield* world.setValues(undone.revision, change("width", " 40 mm "));
+        expect((yield* world.draft).variableChanges).toEqual([]);
+        expect(yield* count(world)).toBe(0);
+      }),
+    );
+
+    it.effect("D2 are not dropped unasked, and go when the user agrees", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const { revision } = yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        world.onshape.edit([...base, added("theirs")]);
+        for (const replace of [world.sync(), world.import(), world.startPart()])
+          expect(yield* Effect.flip(replace)).toEqual(requestError("draft-has-edits"));
+        yield* world.sync(revision);
+        const draft = yield* world.draft;
+        expect(draft).toMatchObject({ variableChanges: [], operations: [] });
+        expect(names(draft.baseFeatures)).toContain("theirs");
+
+        // Main has not moved this time.
+        const again = yield* world.setValues(draft.revision, change("width", "50 mm"));
+        yield* world.sync(again.revision);
+        expect((yield* world.draft).variableChanges).toEqual([]);
+      }),
+    );
+
+    it.effect("D3 stop a sync when the table changed, also while redo leads to one", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const { revision } = yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        const theirs = [row("width", "44 mm"), ...SIZES.slice(1)];
+        world.onshape.editTable(theirs);
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+
+        yield* world.setValues(revision);
+        expect(yield* Effect.flip(world.sync())).toEqual(requestError("draft-has-edits"));
+        const undone = yield* world.draft;
+        yield* world.sync(undone.revision);
+        const draft = yield* world.draft;
+        expect(draft.variableStudios[0]?.variables).toEqual(theirs);
+        expect((yield* world.history).map(({ undoTo, redoTo }) => [undoTo, redoTo])).toEqual([
+          [null, null],
+        ]);
+      }),
+    );
+
+    it.effect("D3 stay when a sync finds the same table", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        // Another tab changed. A finished value may be written another way, and spaces mean nothing.
+        world.onshape.editTable([row("width", "40 mm", "0.04 meter"), ...SIZES.slice(1)]);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
+      }),
+    );
+
+    it.effect.each([
+      ["cannot be reached", null],
+      ["is refused", 403],
+      ["takes too long", 408],
+    ] as const)("D2 stay, with the reason, when the table %s for a sync", ([, status]) =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        const draft = yield* world.draft;
+        world.onshape.edit(base);
+        const failure = new OnshapeUnavailableError({ maybeSent: true });
+        const isTable = (path: string) => path.endsWith(`/e/${TABLE}/variables`);
+        if (status === null) world.onshape.fails = ({ path }) => (isTable(path) ? failure : null);
+        else world.onshape.status = (path) => (isTable(path) ? status : 200);
+        expect(yield* Effect.flip(world.sync())).toEqual(failure);
+        expect(yield* world.draft).toEqual(draft);
+      }),
+    );
+
+    it.effect("D2 stay when only a table without values cannot be read, now or before", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.hasSecondTable = true;
+        const isSecond = (path: string) => path.endsWith(`/e/${OTHER_TAB}/variables`);
+        world.onshape.status = (path) => (isSecond(path) ? 403 : 200);
+        yield* world.import();
+        const { revision, variableStudios } = yield* world.draft;
+        expect(variableStudios).toHaveLength(1);
+        yield* world.setValues(revision, change("width", "50 mm"));
+        world.onshape.edit(base);
+        yield* world.sync();
+        // It can be read again, which changes nothing about the other one.
+        world.onshape.status = () => 200;
+        world.onshape.edit(base);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(draft.variableStudios).toHaveLength(2);
+        expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+      }),
+    );
+
+    it.effect(
+      "D2 ask before another part takes their place, also when its table cannot be read",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* withTable;
+          yield* world.setValues(world.start.revision, change("width", "50 mm"));
+          world.onshape.status = (path) => (path.endsWith(`/e/${TABLE}/variables`) ? 403 : 200);
+          const url = URL.replace(ELEMENT, OTHER_TAB);
+          const refused = yield* Effect.flip(world.mirror.importPartStudio({ threadId, url }));
+          expect(refused).toEqual(requestError("draft-has-edits"));
+        }),
+    );
+
+    it.effect("D4 do not stand in the way of a draft that only changes features", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        yield* world.update(world.start.revision, update(renamed(sketch, "Mine")));
+        world.onshape.editTable([row("width", "44 mm"), ...SIZES.slice(1)]);
+        yield* world.sync();
+        const draft = yield* world.draft;
+        expect(names(draft.workingFeatures)).toContain("Mine");
+        expect(draft.variableStudios[0]?.variables[0]?.expression).toBe("44 mm");
+      }),
+    );
+
+    it.effect("D5 are in a milestone, and only fit the table they were made on", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const changed = yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        const { milestoneId } = yield* world.mirror.saveMilestone(
+          { threadId, revision: changed.revision, name: "Wide" },
+          "user",
+        );
+        const { draft: kept } = yield* world.mirror.milestoneDraft({ threadId, milestoneId });
+        expect(kept.variableChanges).toEqual([change("width", "50 mm")]);
+
+        const undone = yield* world.setValues(changed.revision);
+        yield* world.mirror.restoreMilestone({ threadId, milestoneId, ...undone });
+        const restored = yield* world.draft;
+        expect(restored.variableChanges).toEqual([change("width", "50 mm")]);
+
+        world.onshape.editTable([row("width", "44 mm"), ...SIZES.slice(1)]);
+        yield* world.sync(restored.revision);
+        const { revision } = yield* world.draft;
+        const restore = world.mirror.restoreMilestone({ threadId, milestoneId, revision });
+        expect(yield* Effect.flip(restore)).toEqual(requestError("milestone-of-older-base"));
+      }),
+    );
+
+    it.effect("D6 stay when the working file is edited", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        yield* world.setValues(world.start.revision, change("width", "50 mm"));
+        yield* world.editWorking((features) => [...features, added("by an agent")]);
+        const draft = yield* world.draft;
+        expect(draft.operations).toHaveLength(1);
+        expect(draft.variableChanges).toEqual([change("width", "50 mm")]);
+        expect((yield* world.history)[0]).toMatchObject({ changesVariables: true });
+      }),
+    );
+
+    it.effect("D7 a copy from an older version of the app can still be read", () =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const file = world.path.join(world.path.dirname(world.directory), "local-copy.json");
+        const stored = JSON.parse(yield* world.fs.readFileString(file));
+        delete stored.variableStudios;
+        delete stored.variableChanges;
+        yield* world.fs.writeFileString(file, JSON.stringify(stored));
+        const draft = yield* (yield* world.restart).readDraft({ threadId });
+        expect(draft).toEqual({ ...world.start, variableStudios: [] });
+      }),
+    );
+
+    it.effect.each([
+      ["of a row that does not exist", [change("depth", "1 mm")]],
+      ["that is empty", [change("width", " ")]],
+      ["that is there twice", [change("width", "1 mm"), change("width", "2 mm")]],
+      [
+        "of another tab",
+        [{ ...change("width", "1 mm"), elementId: OnshapeElementId.make(ELEMENT) }],
+      ],
+    ] as const)("S1 refuse a value %s", ([, values]) =>
+      Effect.gen(function* () {
+        const world = yield* withTable;
+        const refused = yield* Effect.flip(world.setValues(world.start.revision, ...values));
+        expect(refused).toEqual(requestError("invalid-edit"));
+        expect(yield* world.draft).toEqual(world.start);
+      }),
+    );
+
+    it.effect("S2 come from the whole table, also when the part has only some of it", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.inserted = ["width"];
+        yield* world.import();
+        const draft = yield* world.draft;
+        expect(draft.variableTables[0]?.variables).toHaveLength(1);
+        expect(draft.variableStudios[0]?.variables).toEqual(SIZES);
+      }),
+    );
+
+    it.effect.each([
+      ["in another document", { referenceDocumentId: DOCUMENT }],
+      ["of a fixed version", { referenceVersionId: DOCUMENT }],
+      ["with a configuration", { configurationIdToValue: { size: "large" } }],
+      ["with another one inside", { nested: true }],
+      ["that cannot be read", { status: 403 }],
+      ["that cannot be reached", { failure: new OnshapeUnavailableError({ maybeSent: true }) }],
+      ["that is too large", { failure: new OnshapeTooLargeError({ limitBytes: 1 }) }],
+    ] as const)("S3 A2 leave out a table %s, and the part opens", ([, about]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        if ("nested" in about) world.onshape.nested = true;
+        else if ("failure" in about)
+          world.onshape.fails = ({ path }) =>
+            path.endsWith(`/e/${TABLE}/variables`) ? about.failure : null;
+        else if ("status" in about)
+          world.onshape.status = (path) =>
+            path.endsWith(`/e/${TABLE}/variables`) ? about.status : 200;
+        else world.onshape.reference = about;
+        yield* world.import();
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures).toHaveLength(base.length);
+        expect(draft.variableTables[0]?.variables).toEqual(SIZES);
+        expect(draft.variableStudios).toEqual([]);
+      }),
+    );
+
+    it.effect("S4 are read again when somebody saves in between", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        let reads = 0;
+        world.onshape.after = (path) => {
+          if (path.endsWith(`/e/${TABLE}/variables`) && reads++ === 0)
+            world.onshape.editTable([row("width", "44 mm"), ...SIZES.slice(1)]);
+        };
+        yield* world.import();
+        const draft = yield* world.draft;
+        expect(reads).toBe(2);
+        expect(draft.variableStudios[0]?.variables[0]?.expression).toBe("44 mm");
+        expect(draft.manifest?.source.microversionId).toBe(version(2));
       }),
     );
   });

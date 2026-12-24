@@ -25,6 +25,14 @@ const hexId = (index: number) => index.toString(16).padStart(24, "0");
 const accountId = OnshapeUserId.make(hexId(4));
 const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
 
+/** A part's variables as Onshape lists them. */
+export interface TestTable {
+  readonly variableStudioReference: { readonly referenceElementId: string } | null;
+  readonly variables: ReadonlyArray<unknown>;
+  /** The Variable Studio's own rows, when the part has only some of them. */
+  readonly whole?: ReadonlyArray<unknown>;
+}
+
 /**
  * The real local copies, on disk in a folder of their own, each imported from a part given as the
  * feature list Onshape would answer with. Only Onshape and the model files are stood in for.
@@ -32,16 +40,23 @@ const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
 export const importParts = Effect.fn("importParts")(function* (
   parts: ReadonlyMap<ThreadId, unknown>,
   /** What Onshape answers when asked for a part's variables, for each of them. */
-  variableTables: ReadonlyArray<unknown> = [],
+  variableTables: ReadonlyArray<TestTable> = [],
 ) {
   const lists = [...parts.values()];
   const calls: Array<string> = [];
   let version = 3;
-  let tables: ReadonlyArray<unknown> = variableTables;
+  let tables = variableTables;
   const answer = (path: string): unknown => {
     const element = /\/e\/([0-9a-f]{24})/.exec(path)?.[1];
     if (path.endsWith("/currentmicroversion")) return { microversion: hexId(version) };
-    if (path.endsWith("/variables")) return tables;
+    if (path.endsWith("/variables")) {
+      const own = tables.find(
+        (table) => table.variableStudioReference?.referenceElementId === element,
+      );
+      return own === undefined
+        ? tables.map(({ whole: _whole, ...table }) => table)
+        : [{ variableStudioReference: null, variables: own.whole ?? own.variables }];
+    }
     if (path.endsWith("/elements"))
       return lists.map((_, index) => ({
         id: hexId(index),
@@ -133,7 +148,7 @@ export const importParts = Effect.fn("importParts")(function* (
     editAsUser,
     importInto,
     /** Someone changes only the Variable Studio in Onshape, and the user syncs. */
-    syncTables: (threadId: ThreadId, changed: ReadonlyArray<unknown>) => {
+    syncTables: (threadId: ThreadId, changed: ReadonlyArray<TestTable>) => {
       version += 100;
       tables = changed;
       return real.sync({ threadId });
