@@ -4,8 +4,11 @@ import type { CadModelHeader } from "@t3tools/contracts";
 const LENGTH_METERS = 1e-4;
 /** and on a large face by this share of its size, because Onshape's coarser meshes do. */
 const LENGTH_SHARE = 0.002;
-/** Flat sides cut the corners of a round face, by less than this share of its area. */
-const AREA_SHARE = 0.02;
+/**
+ * Flat sides cut the corners of a round face, and a flat one with a large round hole changes by more than
+ * the hole does. Only a first look: where faces really are is compared after that.
+ */
+const AREA_SHARE = 0.05;
 /** 0.01 square millimeters. A smaller face may get no triangles, and then has no place. */
 const AREA_SQUARE_METERS = 1e-8;
 
@@ -317,6 +320,11 @@ const squaredDistance = (
   );
 };
 
+/** So many places at most are measured to say by how much two shapes differ. */
+const MAX_MEASURED = 200;
+const inMillimeters = (length: number) => `${Math.round(length * 1e5) / 100} mm`;
+const nameOf = (at: Vector) => `(${at.map((value) => Math.round(value * 1e4) / 10).join(", ")}) mm`;
+
 /** Finds which of these pieces are near a place. */
 const treeOf = (pieces: ReadonlyArray<number>) => {
   const count = pieces.length / 10;
@@ -397,17 +405,36 @@ const treeOf = (pieces: ReadonlyArray<number>) => {
     // The next place is mostly near the last one.
     return count > 0 && (isHere(last) || find(at, own, isHere));
   };
-  const holdsAll = (places: ReadonlyArray<number>) => {
-    for (let at = 0; at < places.length; at += 4)
-      if (!holds([places[at]!, places[at + 1]!, places[at + 2]!], places[at + 3]!)) return false;
-    return true;
+  /** The place that is farthest from all pieces, of those that are too far. Null when there is none. */
+  const farthest = (places: ReadonlyArray<number>) => {
+    const outside: Array<{ readonly at: Vector; readonly own: number }> = [];
+    for (let place = 0; place < places.length; place += 4) {
+      const at: Vector = [places[place]!, places[place + 1]!, places[place + 2]!];
+      if (!holds(at, places[place + 3]!)) outside.push({ at, own: places[place + 3]! });
+    }
+    const step = Math.ceil(outside.length / MAX_MEASURED) || 1;
+    let worst: { readonly at: Vector; readonly by: number; readonly allowed: number } | null = null;
+    for (const { at, own } of outside.filter((_, index) => index % step === 0)) {
+      let [by, allowed] = [Infinity, 0];
+      for (let piece = 0; piece < count; piece += 1) {
+        const away = Math.sqrt(squaredDistance(pieces, piece * 10, at[0], at[1], at[2]));
+        if (away < by) [by, allowed] = [away, LENGTH_METERS + own + pieces[piece * 10 + 9]!];
+      }
+      if (worst === null || by > worst.by) worst = { at, by, allowed };
+    }
+    return worst;
   };
-  return { find, holds, holdsAll };
+  return { find, holds, farthest };
 };
 type Tree = ReturnType<typeof treeOf>;
 
 /** One of our chords, or a part of one of Onshape's arcs, as a piece with its end twice. */
 const lineOf = (from: Vector, to: Vector, slack: number) => [...from, ...to, ...to, slack];
+
+/** Of its height, how much of an arc there is after so many of its parts: none at its ends. */
+const liftAt = (part: number) => 4 * (part / ARC_PARTS) * (1 - part / ARC_PARTS);
+/** How far a curve that is no circle can be from the arc there. Its ends are Onshape's own points. */
+const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * height * liftAt(part);
 
 /**
  * What one of Onshape's chords stands for, by our own edges, which are drawn finely: the straight line, or
@@ -436,12 +463,11 @@ const readChord = ({ from, to, maxHeight }: Chord, ourChords: ReadonlyArray<Chor
     if (arcs.some((known) => distance(known.over, over) <= LENGTH_METERS)) return false;
     const points = Array.from({ length: ARC_PARTS + 1 }, (_, part) => {
       const at = part / ARC_PARTS;
-      const lift = 4 * at * (1 - at);
       return ([0, 1, 2] as const).map(
-        (axis) => from[axis] + at * along[axis] + lift * over[axis],
+        (axis) => from[axis] + at * along[axis] + liftAt(part) * over[axis],
       ) as unknown as Vector;
     });
-    if (points.every((point) => ours.holds(point, ARC_TOLERANCE_SHARE * height)))
+    if (points.every((point, part) => ours.holds(point, toleranceAt(part, height))))
       arcs.push({ points, over, height });
     // There can be another one.
     return false;
@@ -449,11 +475,15 @@ const readChord = ({ from, to, maxHeight }: Chord, ourChords: ReadonlyArray<Chor
   return arcs;
 };
 
+/** Says where and by how much something is off. Its numbers tell whether the tolerances here are right. */
+const describe = (what: string, off: NonNullable<ReturnType<Tree["farthest"]>>) =>
+  `${what} at ${nameOf(off.at)} is ${off.by === Infinity ? "missing" : `${inMillimeters(off.by)} off`}, where ${inMillimeters(off.allowed)} would count as the same`;
+
 /**
  * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
- * But then some place of one surface, or of one's edges, is not on the other's.
+ * But then some place of one surface, or of one's edges, is not on the other's. Null when all are.
  */
-const hasSameSurface = (ours: Part, theirs: Part) => {
+const surfaceDifference = (ours: Part, theirs: Part): string | null => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
   const ourEdges = treeOf(
     one.chords.flatMap(({ from, to }) => lineOf(from, to, OUR_HEIGHT_METERS)),
@@ -462,21 +492,56 @@ const hasSameSurface = (ours: Part, theirs: Part) => {
   /** Between an arc and its chord, where one mesh has surface and the other may have none. */
   const gaps: Array<number> = [];
   for (const chord of other.chords) {
+    const { from, to } = chord;
     const arcs = readChord(chord, one.chords, ourEdges);
-    if (arcs.length === 0) return false;
+    if (arcs.length === 0) {
+      // Its ends are on Onshape's true edge. In between, an arc over it can be off by its height.
+      const places = [
+        0,
+        1,
+        ...Array.from({ length: ARC_PARTS }, (_, part) => part / ARC_PARTS),
+      ].map((share) => [...from.map((value, axis) => value + share * (to[axis]! - value)), 0]);
+      const off = ourEdges.farthest(places.slice(0, 2).flat()) ?? ourEdges.farthest(places.flat());
+      const which = `Onshape's edge from ${nameOf(from)} to ${nameOf(to)}`;
+      return off === null ? `${which} has another shape here` : describe(`${which},`, off);
+    }
     for (const { points, height } of arcs)
-      for (const [at, to] of points.slice(1).entries()) {
-        edges.push(...lineOf(points[at]!, to, ARC_TOLERANCE_SHARE * height));
-        if (height > LENGTH_METERS) gaps.push(...chord.from, ...points[at]!, ...to, height);
+      for (const [at, next] of points.slice(1).entries()) {
+        const slack = Math.max(toleranceAt(at, height), toleranceAt(at + 1, height));
+        edges.push(...lineOf(points[at]!, next, slack));
+        if (height > LENGTH_METERS) gaps.push(...from, ...points[at]!, ...next, height);
       }
   }
-  return (
-    treeOf(edges).holdsAll(
-      one.chords.flatMap(({ from, to }) => [...from, 0, ...to, 0, ...middleOf([from, to]), 0]),
-    ) &&
-    treeOf(other.surface.pieces.concat(gaps)).holdsAll(one.surface.places) &&
-    treeOf(one.surface.pieces.concat(gaps)).holdsAll(other.surface.places)
+  const ourPlaces = one.chords.flatMap(({ from, to }) => [
+    ...from,
+    0,
+    ...to,
+    0,
+    ...middleOf([from, to]),
+    0,
+  ]);
+  const checks = [
+    ["an edge here", edges, ourPlaces],
+    ["the surface here", other.surface.pieces.concat(gaps), one.surface.places],
+    ["Onshape's surface", one.surface.pieces.concat(gaps), other.surface.places],
+  ] as const;
+  for (const [what, pieces, places] of checks) {
+    const off = treeOf(pieces).farthest(places);
+    if (off !== null) return describe(what, off);
+  }
+  return null;
+};
+
+/** What tells two parts apart by the size, the middle and the number of their faces. */
+const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part) => {
+  if (ours.length !== theirs.length) return `a part has ${ours.length} faces, not ${theirs.length}`;
+  const hasTwin = makePairing(ours, isSameFace);
+  const face = theirs.find((one) => !hasTwin(one))!;
+  const nearest = ours.reduce((best, one) =>
+    distance(one.middle, face.middle) < distance(best.middle, face.middle) ? one : best,
   );
+  const area = (value: number) => `${Math.round(value * 1e8) / 100} mm²`;
+  return `a face of ${area(face.area)} in Onshape, with its middle at ${nameOf(face.middle)}, has ${area(nearest.area)} here and its middle ${inMillimeters(distance(nearest.middle, face.middle))} away`;
 };
 
 /**
@@ -491,15 +556,34 @@ export const shapeDifference = (
   const ours = local === null ? [] : measureModel(local, true);
   const theirs = onshape === null ? [] : measureModel(onshape, false);
   if (ours.length !== theirs.length) return `it has ${ours.length} parts, not ${theirs.length}`;
-  const hasTwin = makePairing(ours, hasSameFaces);
-  const different = theirs.filter((part) => !hasTwin(part));
-  if (different.length > 0)
-    return theirs.length === 1
-      ? "a face has another size or place"
-      : `${different.length} of ${theirs.length} parts have a face of another size or place`;
+  /** The one of ours that a part of Onshape's most likely is. */
+  const nearestTo = (part: Part) => {
+    const middle = (one: Part) => middleOf(one.faces.map((face) => face.middle));
+    const strangeness = (one: Part) => Math.abs(one.faces.length - part.faces.length);
+    return ours.toSorted(
+      (one, other) =>
+        strangeness(one) - strangeness(other) ||
+        distance(middle(one), middle(part)) - distance(middle(other), middle(part)),
+    )[0]!;
+  };
+  const without = (isSame: (one: Part, other: Part) => boolean) => {
+    const hasTwin = makePairing(ours, isSame);
+    return theirs.filter((part) => !hasTwin(part));
+  };
+  const more = (different: ReadonlyArray<Part>) =>
+    different.length === 1 ? "" : `, and ${different.length - 1} more parts differ`;
+
+  const [face, ...others] = without(hasSameFaces);
+  if (face !== undefined)
+    return `${faceDifference(nearestTo(face), face)}${more([face, ...others])}`;
   const isLike = (one: Part, other: Part) => isSameKind(one, other) && hasSameFaces(one, other);
-  if (!theirs.every(makePairing(ours, isLike)))
-    return "a part is a surface in one and a solid in the other";
-  const isSame = (one: Part, other: Part) => isLike(one, other) && hasSameSurface(one, other);
-  return theirs.every(makePairing(ours, isSame)) ? null : "a face has another outline or bend";
+  if (without(isLike).length > 0) return "a part is a surface in one and a solid in the other";
+  const different = without(
+    (one, other) => isLike(one, other) && surfaceDifference(one, other) === null,
+  );
+  const [first] = different;
+  if (first === undefined) return null;
+  const like = ours.filter((one) => isLike(one, first));
+  const differences = like.flatMap((one) => surfaceDifference(one, first) ?? []);
+  return `${differences[0] ?? "two parts share one twin"}${more(different)}`;
 };

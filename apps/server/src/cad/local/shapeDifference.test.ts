@@ -71,7 +71,10 @@ it("is as strict on a long part, and finds a row of equal fins in any order", as
   const long = text.replace('"80 mm"', '"1000 mm"');
   assert.notStrictEqual(long, text);
   const moved = long.replace('"60 mm"', '"61 mm"');
-  assert.isString(shapeDifference(shapeOf(moved), shapeOf(long)));
+  assert.match(
+    shapeDifference(shapeOf(moved), shapeOf(long))!,
+    /^a face of .* mm² in Onshape, .* 1 mm away$/,
+  );
 
   // Thirty fins of half a millimeter, as close together, on a long bar.
   const comb = (order: ReadonlyArray<number>) =>
@@ -571,7 +574,11 @@ it("accepts a round sheet, which has only one face beside its edge", () => {
   };
   for (const sides of [24, 32, 48, 72])
     assert.isNull(shapeDifference(sheet(160), sheet(sides)), `${sides} sides`);
-  assert.isString(shapeDifference(sheet(160, 0.1005), sheet(24)));
+  // Where and by how much, which shows whether the tolerances fit what Onshape really gives.
+  assert.match(
+    shapeDifference(sheet(160, 0.1003), sheet(24))!,
+    /^Onshape's edge .* 0\.3 mm off, where 0\.2/,
+  );
 });
 
 /** A flat sheet with this outline, counterclockwise, whose corners the middle can see. */
