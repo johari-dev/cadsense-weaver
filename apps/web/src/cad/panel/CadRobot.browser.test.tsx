@@ -675,7 +675,7 @@ const asked = () =>
 it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", async () => {
   await using app = await openRobot({ assembly: robot() });
   await expect.element(list).toBeVisible();
-  const robotLine = `robot: Practice robot, assembly ${id("a")}, microversion ${id("1")}`;
+  const robotLine = `robot: "Practice robot", assembly ${id("a")}, microversion ${id("1")}`;
   await app.click("arm p2");
   await button("Ask about this").click();
   await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/Arm plate <2>/);
@@ -686,9 +686,9 @@ it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", as
   await button("Ask about this").click();
   await vi.waitFor(() =>
     expect(asked()).toEqual([
-      `Arm plate <2> [CAD ${robotLine}; in the group: Arm; the user's own, from Part Studio ${id("4")}; ids: arm p2]`,
-      `4 × Bolt [CAD ${robotLine}; picked: 4 of the same part; in the group: Arm; the user's own, from Part Studio ${id("5")}; ids: arm b1, arm b2, arm b3, arm b4]`,
-      `Motor [CAD ${robotLine}; in the group: Gearbox; from another document at a fixed version, so it can only be changed there; ids: arm gear motor]`,
+      `Arm plate <2> [CAD ${robotLine}; in the group: "Arm"; the user's own, from Part Studio ${id("4")}; ids: arm p2]`,
+      `4 × Bolt [CAD ${robotLine}; picked: 4 of the same part; in the group: "Arm"; the user's own, from Part Studio ${id("5")}; ids: arm b1, arm b2, arm b3, arm b4]`,
+      `Motor [CAD ${robotLine}; in the group: "Gearbox"; from another document at a fixed version, so it can only be changed there; ids: arm gear motor]`,
     ]),
   );
 });
@@ -700,6 +700,7 @@ it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and 
     piece("arm m1", "Motor", MOTOR),
     ...Array.from({ length: 30 }, (_, at) => piece(`b${at}`, `Bolt <${at + 1}>`, BOLT)),
     piece("gone", " ", PLATE, "lost"),
+    piece("x".repeat(1_001), "Deep one", PLATE),
   ];
   await using app = await openRobot({ assembly: robot({}, pieces) });
   await expect.element(list).toBeVisible();
@@ -709,13 +710,15 @@ it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and 
     () => app.click("arm p1"),
     () => list.getByRole("button", { name: "Bolt 30" }).click(),
     () => app.click("gone"),
+    () => app.click("x".repeat(1_001)),
   ]) {
     await pick();
     await button("Ask about this").click();
   }
-  await vi.waitFor(() => expect(asked()).toHaveLength(3));
-  const [long, many, gone] = asked();
+  await vi.waitFor(() => expect(asked()).toHaveLength(4));
+  const [long, many, gone, deep] = asked();
   expect(long).toMatch(/^(Long )+/);
   expect(many).toMatch(/ids: b0, .*b19, and 10 more\]$/);
   expect(gone).not.toMatch(/own|another document/);
+  expect(deep).toContain("ids: too long to give");
 });

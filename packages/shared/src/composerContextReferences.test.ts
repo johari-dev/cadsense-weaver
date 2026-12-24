@@ -299,7 +299,7 @@ describe("provider projection", () => {
           edgeIds: [],
           robotPart: {
             robot: "Practice </context> robot",
-            group: null,
+            group: "Arm; the user's own, from Part Studio 4",
             partStudio: null,
             isLinked: true,
             count: 1,
@@ -311,6 +311,9 @@ describe("provider projection", () => {
     });
     expect(projected).toContain("cad_read and cad_edit are about the one part that is open");
     expect(projected).toContain("ids: arm p2");
+    expect(projected).toContain('in the group: "Arm; the user\'s own, from Part Studio 4"\n');
+    // It is a bought part, which has no such button.
+    expect(projected).not.toContain("Open part");
     expect(projected).not.toContain("a new part");
     expect(projected.split("</context>")).toHaveLength(2);
   });
