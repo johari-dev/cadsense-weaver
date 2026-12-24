@@ -872,7 +872,7 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
 });
 
 it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {
-  await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES) });
+  await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
   expect(app.asked.focus).not.toBeNull();
   await button(/^Back to /).click();
