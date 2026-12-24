@@ -13,6 +13,7 @@ import {
   add,
   dot,
   fitCamera,
+  lookAcross,
   looksSame,
   orbit,
   pan,
@@ -181,10 +182,16 @@ function onFrame(now: number) {
     if (news) {
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
       const { header, explodeOffsets } = model.geometry;
-      const partOffsets = newModel
-        ? new Map(header.parts.map(({ partId }, index) => [partId, explodeOffsets[index]!]))
+      const described = newModel
+        ? {
+            ...header.bounds,
+            hasUnknownBodies: header.parts.some(({ isSolid }) => isSolid === undefined),
+            partOffsets: new Map(
+              header.parts.map(({ partId }, index) => [partId, explodeOffsets[index]!]),
+            ),
+          }
         : null;
-      post({ type: "drawn", camera, explode, width, height, partOffsets });
+      post({ type: "drawn", camera, explode, width, height, model: described });
     }
   }
   if (settled) post({ type: "settled" });
@@ -395,13 +402,13 @@ function answer(message: CadViewerCall) {
     case "capture": {
       // A picture that `show` has yet to draw is not the current one.
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
-      if (!shown || !hasSize() || waiting || shown.section || shown.explode > 0)
+      if (!shown || !hasSize() || waiting || shown.explode > 0)
         return post({ type: "answer", call, output: null });
-      const { camera, highlights } = shown;
-      renderer.draw(shown.model, { ...shown, highlights: NO_HIGHLIGHTS }, size);
+      const { camera, highlights, section } = shown;
+      renderer.draw(shown.model, { ...shown, section: null, highlights: NO_HIGHLIGHTS }, size);
       const captured = createImageBitmap(canvas);
-      // Put the live picture back in the same task, so the one without highlights never shows.
-      if (highlights.hovered || highlights.selected.length > 0 || highlights.hint)
+      // Put the live picture back in the same task, so the one of the whole model never shows.
+      if (section || highlights.hovered || highlights.selected.length > 0 || highlights.hint)
         renderer.draw(shown.model, shown, size);
       if (suspended) renderer.freeTargets();
       return void captured.then(
@@ -516,6 +523,12 @@ function receive(message: CadViewerMessage) {
     case "hint":
       shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
       return requestFrame();
+    case "lookAcross": {
+      // Nothing to turn to while another model or view is on its way.
+      if (!hasSize() || showing || nextView) return;
+      const across = lookAcross(goal ?? shown.camera, message.normal);
+      return moveTo(across, message.animate ? EASE.view : 1e-3);
+    }
     case "section":
       shown = { ...shown, section: message.section && inward(message.section, shown.model) };
       hoverPending = true;

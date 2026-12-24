@@ -217,6 +217,7 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "unexpected-result": "not what your draft asked for",
   "picks-unreadable": "This happens now and then.",
   "pick-missing": "pick it again",
+  "other-app": "This version cannot continue it.",
 };
 
 /** One entry or more for every state, so a new one must say what the panel shows for it. */

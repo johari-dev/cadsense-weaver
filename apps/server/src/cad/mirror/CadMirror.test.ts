@@ -100,6 +100,8 @@ const makeOnshape = () => {
     status: (_path: string): number => 200,
     /** Faces and edges arrive as answers without content. */
     emptyShapes: false,
+    /** What Onshape answers in. */
+    apiVersion: "v17",
     /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
     losesIds: false,
     fails: (_call: OnshapeCall): OnshapeError | null => null,
@@ -174,7 +176,7 @@ const makeOnshape = () => {
         };
       return {
         status,
-        headers: { "x-api-version": "v17" },
+        headers: { "x-api-version": onshape.apiVersion },
         body: status === 200 ? body : { message: "no" },
       } satisfies OnshapeResponse;
     }),
@@ -1122,6 +1124,49 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
   });
+
+  it.effect(
+    "V6 answers in a version that this app does not speak are refused, and nothing is saved",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const before = yield* world.draft;
+        world.onshape.apiVersion = "v18";
+        world.onshape.edit([...base, added("Theirs")]);
+        expect(yield* Effect.flip(world.sync())).toMatchObject({
+          _tag: "OnshapeVersionMismatchError",
+          expected: "v17",
+          actual: "v18",
+        });
+        expect(yield* world.draft).toEqual(before);
+      }),
+  );
+
+  it.effect(
+    "V2 V5 a sync reads a copy of an older app again, and keeps its edits and milestones",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { fs, path, directory, mirror } = world;
+        yield* world.import();
+        const { revision } = yield* world.update(1, update(renamed(extrude, "Mine")));
+        yield* mirror.saveMilestone({ threadId, revision, name: "Kept" }, "user");
+        const before = yield* world.draft;
+        const stored = path.join(directory, "..", "local-copy.json");
+        const text = yield* fs.readFileString(stored);
+        yield* fs.writeFileString(stored, text.replace('"apiVersion":"v17"', '"apiVersion":"v16"'));
+        const updated = yield* world.restart;
+        expect((yield* updated.readDraft({ threadId })).manifest?.apiVersion).toBe("v16");
+
+        yield* updated.sync({ threadId });
+        const after = yield* updated.readDraft({ threadId });
+        expect(after.manifest?.apiVersion).toBe("v17");
+        expect(after.operations).toEqual(before.operations);
+        const kept = yield* updated.milestones({ threadId }).pipe(Stream.runHead);
+        expect(Option.getOrThrow(kept)).toMatchObject([{ name: "Kept", canRestore: true }]);
+      }),
+  );
 
   describe("picks whose ids Onshape left out", () => {
     // N1 to N5 in the lane's list: what someone else changed there must not look as if it was always so.

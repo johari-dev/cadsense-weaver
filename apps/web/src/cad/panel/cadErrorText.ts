@@ -58,6 +58,18 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(
         msg("These changes have moved on since you last saw them. Look again before you decide."),
       );
+    case "draft-of-other-app":
+      return resolve(
+        msg(
+          "Another version of Weaver read this Part Studio. It has changed in Onshape since, or this version reads it differently. Save a milestone to keep your changes to look at, then sync.",
+        ),
+      );
+    case "batch-of-other-app":
+      return resolve(
+        msg(
+          "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
+        ),
+      );
     case "already-merged":
       return resolve(msg("These changes were already merged. Sync before you apply again."));
     case "edited-since-merge":
