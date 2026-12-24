@@ -1,0 +1,132 @@
+import {
+  type CadAssemblyCheck,
+  type CadPartStudioRef,
+  type OnshapeMicroversionId,
+  OnshapeUnavailableError,
+  type OnshapeUserId,
+  type OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type { OnshapeBridge } from "../OnshapeBridge.ts";
+
+const decodeTabs = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
+  ),
+);
+const decodeVersion = Schema.decodeUnknownEffect(Schema.Struct({ microversion: Schema.String }));
+/** An assembly inside another one is a tab of its own, so only the outermost copies are looked at. */
+const decodeAssembly = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    rootAssembly: Schema.Struct({
+      instances: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          documentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          documentVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          elementId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          partId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    }),
+  }),
+);
+
+/** For all the reading together. The user waits for it, and the merge is safe without. */
+const READING_MS = 12_000;
+/** For the last question after that, whether main is still the one the branch was made from. */
+const ASKING_MAIN_MS = 3_000;
+
+/** `Spacer <2>` is a copy of `Spacer`. */
+const partOf = (name: string | null | undefined) => name?.replace(/ <\d+>$/, "") || null;
+
+/**
+ * Compares the assemblies on a branch with those in main. Onshape keeps a copy whose part is gone where
+ * it was and only empties its `partId`, so nothing else tells. Never fails: the send is fine without it.
+ */
+export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
+  readonly bridge: OnshapeBridge["Service"];
+  readonly source: CadPartStudioRef;
+  readonly accountId: OnshapeUserId;
+  readonly branchId: OnshapeWorkspaceId;
+  readonly microversionId: OnshapeMicroversionId;
+  /** What the branch was made from. Main at another version may have got parts back, or lost others. */
+  readonly checkedAgainst: OnshapeMicroversionId | null;
+}) {
+  const { bridge, accountId, branchId, microversionId, checkedAgainst } = input;
+  const { documentId, elementId, workspaceId: mainId } = input.source;
+  const get = Effect.fnUntraced(function* (path: string) {
+    const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
+    return status === 200 ? body : yield* new OnshapeUnavailableError({ maybeSent: true });
+  });
+  /** This Part Studio's copies in one assembly, by their id. */
+  const copiesIn = Effect.fnUntraced(function* (workspaceId: OnshapeWorkspaceId, tab: string) {
+    const { rootAssembly } = yield* Effect.flatMap(
+      get(`/assemblies/d/${documentId}/w/${workspaceId}/e/${tab}`),
+      decodeAssembly,
+    );
+    return new Map(
+      rootAssembly.instances
+        .filter(
+          (copy) =>
+            copy.elementId === elementId && copy.documentId === documentId && !copy.documentVersion,
+        )
+        .map((copy) => [copy.id, copy]),
+    );
+  });
+  const lostIn = Effect.fnUntraced(function* (tab: { readonly id: string; readonly name: string }) {
+    const without = [...(yield* copiesIn(branchId, tab.id)).values()].filter(
+      ({ partId }) => !partId,
+    );
+    if (without.length === 0) return [];
+    const inMain = yield* copiesIn(mainId, tab.id);
+    // By id, because two parts can have the same name.
+    const parts = Map.groupBy(
+      without.filter(({ id }) => inMain.get(id)?.partId),
+      ({ id }) => inMain.get(id)?.partId,
+    );
+    return Array.from(parts.values(), (copies) => ({
+      assembly: tab.name,
+      part: partOf(copies[0]?.name),
+      copies: copies.length,
+    }));
+  });
+  const mainNow = Effect.flatMap(
+    get(`/documents/d/${documentId}/w/${mainId}/currentmicroversion`),
+    decodeVersion,
+  ).pipe(Effect.map(({ microversion }) => microversion));
+  const orNull = <A, E>(effect: Effect.Effect<A, E>, millis: number) =>
+    effect.pipe(
+      Effect.timeout(millis),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check an assembly for lost parts.", { error }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+  const end = (yield* Clock.currentTimeMillis) + READING_MS;
+  /** Null as well when the time is up before it begins. */
+  const inTime = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      now < end ? orNull(effect, end - now) : Effect.succeed(null),
+    );
+
+  const nothingSure: CadAssemblyCheck = { lostParts: [], isComplete: false };
+  const tabs = yield* inTime(
+    Effect.flatMap(get(`/documents/d/${documentId}/m/${microversionId}/elements`), decodeTabs),
+  );
+  if (tabs === null) return nothingSure;
+  const found = yield* Effect.forEach(
+    tabs.filter(({ elementType }) => elementType === "ASSEMBLY"),
+    (tab) => inTime(lostIn(tab)),
+    { concurrency: 4 },
+  );
+  const lostParts = found.flatMap((lost) => lost ?? []);
+  if (lostParts.length > 0 && (yield* orNull(mainNow, ASKING_MAIN_MS)) !== checkedAgainst)
+    return nothingSure;
+  return { lostParts, isComplete: !found.includes(null) } satisfies CadAssemblyCheck;
+});

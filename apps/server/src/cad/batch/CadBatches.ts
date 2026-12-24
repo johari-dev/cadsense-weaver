@@ -1,4 +1,5 @@
 import {
+  CadAssemblyCheck,
   type CadApplyInput,
   CadBatch,
   CadBatchFailure,
@@ -55,6 +56,7 @@ import { misleadingProblem } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
@@ -172,6 +174,7 @@ const SavedBatch = Schema.Struct({
       microversionId: OnshapeMicroversionId,
       features: Features,
       problems: Schema.Array(CadFeatureProblem),
+      assemblies: Schema.optionalKey(CadAssemblyCheck),
     }),
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
@@ -1295,9 +1298,21 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     yield* saveShape(job, branchId, microversionId);
+    const { accountId, batch } = job.saved;
+    // After the shape, because a refusal can stop every later read, and the shape matters more.
+    const assemblies = yield* checkAssemblies({
+      bridge,
+      source: batch.plan.source,
+      accountId,
+      branchId,
+      microversionId,
+      checkedAgainst: batch.checkedAgainst,
+    });
+    const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
+    const found = { problems: warnings, ...(hasNews && { assemblies }) };
     yield* job.set({
-      ...withState(job.saved, { _tag: "ready-to-merge", problems: warnings }),
-      checked: { microversionId, features: now.features, problems: warnings },
+      ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
+      checked: { microversionId, features: now.features, ...found },
     });
   });
 
@@ -1603,7 +1618,12 @@ const make = Effect.gen(function* () {
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      yield* job.setState({ _tag: "ready-to-merge", problems: checked?.problems ?? [] });
+      const { problems = [], assemblies } = checked ?? {};
+      yield* job.setState({
+        _tag: "ready-to-merge",
+        problems,
+        ...(assemblies === undefined ? {} : { assemblies }),
+      });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
   });

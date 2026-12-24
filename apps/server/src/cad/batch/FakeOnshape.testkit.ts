@@ -32,6 +32,14 @@ interface Workspace {
   readonly origin: Studio;
 }
 
+/** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
+export interface FakeAssembly {
+  readonly name: string;
+  readonly copies: ReadonlyArray<{ readonly name: string; readonly madeBy: OnshapeFeatureId }>;
+  /** As Onshape lists them, without `partId`: main has one, and branches have lost it. */
+  readonly others?: ReadonlyArray<Readonly<Record<string, Schema.Json>>>;
+}
+
 type Answer = Partial<OnshapeResponse> & { readonly status: number };
 
 /** Interferes with the next call that matches, once. */
@@ -96,8 +104,11 @@ export const isAskWhy = (call: OnshapeCall) => call.path.endsWith("/featurescrip
 const isWrite = (call: OnshapeCall) => call.method !== "GET" && !isAskWhy(call);
 export const isListRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.endsWith("/features");
+export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements");
+export const isAssemblyRead = (call: OnshapeCall) => call.path.startsWith("/assemblies/");
 /** Faces, edges and colors, which come over the read route. */
-export const isShapeRead = (call: OnshapeCall) => call.route === "read";
+export const isShapeRead = (call: OnshapeCall) =>
+  call.route === "read" && !isTabsRead(call) && !isAssemblyRead(call);
 export const isBarMove = (call: OnshapeCall) => call.path.endsWith("/features/rollback");
 export const isMerge = (call: OnshapeCall) => call.path.endsWith("/merge");
 export const isAdd = (call: OnshapeCall) =>
@@ -132,6 +143,7 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   const events: Array<string> = [];
   const calls: Array<OnshapeCall> = [];
   const hiddenStates = new Set<string>();
+  const assemblies: Array<FakeAssembly> = [];
   /** Geometry that nothing is left of, and whether main has lost it too. */
   const goneGeometry = new Map<string, { readonly inMain: boolean }>();
   const storage = new Map<
@@ -339,6 +351,13 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     body: { message, status },
   });
 
+  const assemblyTabs = () =>
+    assemblies.map(({ name }, index) => ({
+      id: `${index}`.padStart(24, "5"),
+      name,
+      elementType: "ASSEMBLY",
+    }));
+
   const perform = (call: OnshapeCall): OnshapeResponse => {
     const body = "body" in call ? call.body : undefined;
     if (isCreateBranch(call)) {
@@ -347,6 +366,43 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       return ok(create(OnshapeWorkspaceId.make(nextHex()), name, from.studio, from.microversion));
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
+
+    if (isTabsRead(call))
+      return ok([
+        { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
+        ...assemblyTabs(),
+      ]);
+    const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/5*(\d)$/.exec(call.path);
+    if (asked) {
+      const { studio } = workspaces.get(OnshapeWorkspaceId.make(asked[2]!))!;
+      const partsOf = ({ copies }: FakeAssembly) =>
+        copies.map(({ name, madeBy }, index) => {
+          const maker = studio.features.find(({ featureId }) => featureId === madeBy);
+          return {
+            id: `copy ${index}`,
+            name,
+            type: "Part",
+            suppressed: false,
+            partId: maker !== undefined && maker.suppressed !== true ? madeBy : "",
+            documentId: asked[1]!,
+            elementId: "e".repeat(24),
+          };
+        });
+      const index = Number(asked[3]);
+      const assembly = assemblies[index]!;
+      const partId = asked[2] === mainId ? "JXX" : "";
+      const others = (assembly.others ?? []).map((other): Schema.JsonObject => ({
+        ...other,
+        partId,
+      }));
+      // An assembly inside this one comes along, and is a tab of its own as well.
+      const isInside = (tab: string) => others.some(({ elementId }) => elementId === tab);
+      const inside = assemblies.filter((_, at) => isInside(assemblyTabs()[at]!.id));
+      return ok({
+        rootAssembly: { instances: [...partsOf(assembly), ...others] },
+        subAssemblies: inside.map((one) => ({ instances: partsOf(one) })),
+      });
+    }
 
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
     if (pinned !== undefined) {
@@ -492,6 +548,9 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
   };
 
   const describe = (call: OnshapeCall) => {
+    if (isTabsRead(call)) return "list the tabs";
+    if (isAssemblyRead(call))
+      return `read an assembly (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (isShapeRead(call)) {
       return isAskWhy(call) ? "ask which faces a feature made" : "read the rebuilt shape";
     }
@@ -569,6 +628,14 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
     edit,
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
+    /** No more than ten fit. */
+    assemblyTabs,
+    addAssembly: (assembly: FakeAssembly) => void assemblies.push(assembly),
+    /** Someone takes every copy out of the assemblies, in main and so on every new branch. */
+    emptyAssemblies: () => {
+      assemblies.forEach((assembly, index) => (assemblies[index] = { ...assembly, copies: [] }));
+      editElsewhere(mainId);
+    },
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
     workspace: (id: OnshapeWorkspaceId) => workspaces.get(id),

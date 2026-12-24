@@ -2640,6 +2640,33 @@
   ],
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
+  "c43ae77689b329eb": [["assembly"], " pierde una pieza."],
+  "e992fe44772d3680": "Estos cambios dejan copias sin pieza en los ensamblajes.",
+  "10b3aab1494055a6": "una pieza sin nombre",
+  "e317b5bc35159674": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Tus cambios eliminan ",
+          ["name"],
+          ". Su copia en ",
+          ["assembly"],
+          " se queda sin pieza."
+        ],
+        "other": [
+          "Tus cambios eliminan ",
+          ["name"],
+          ". Sus ",
+          ["count"],
+          " copias en ",
+          ["assembly"],
+          " se quedan sin pieza."
+        ]
+      }
+    ]
+  ],
   "5bb2d5d1f7629d44": [
     "Tras la fusión, estas operaciones dejaron de funcionar en el espacio de trabajo principal de Onshape: ",
     ["names"],
@@ -4168,6 +4195,7 @@
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
+  "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
   "1646208e61508e73": "Tras la fusión no hay errores nuevos en este Part Studio. Las demás pestañas no se comprobaron.",

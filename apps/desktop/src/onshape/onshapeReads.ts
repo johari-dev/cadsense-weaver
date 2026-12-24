@@ -30,6 +30,7 @@ const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
     `/documents/d/${ID}/w/${ID}/currentmicroversion`,
     `/documents/d/${ID}/m/${ID}/elements`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
+    `/assemblies/d/${ID}/w/${ID}/e/${ID}`,
     `/parts/d/${ID}/m/${ID}/e/${ID}`,
     `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|gltf|tessellatededges|featurescriptrepresentation)`,
   ),
