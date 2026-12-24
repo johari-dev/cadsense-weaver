@@ -1798,7 +1798,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     expect(upright.last.status, why(upright)).toBe("OK");
     expect(upright.volumes[0]).toBeCloseTo(8000 - 4 * 10 * off(1), 6);
 
-    // A cut's, a loft's, and no feature's at all.
+    // A cut has none, as recorded: what it made is all of it not its ends.
     const pocket = [
       ...block,
       sketch("Cut_1", TOP, [circle("bore", [10, 10], 2)]),
@@ -1809,8 +1809,17 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         flag("oppositeDirection", false),
       ),
     ];
-    for (const pick of [end("Cut_2", "END", "EDGE"), except("Cut_2"), except("Cut_2", "FACE")])
-      expect(why(replay([...pocket, rounded("R_1", "0.5 mm", pick)]))).toMatch(uncertain);
+    const onCut = (pick: string) => {
+      const result = replay([...pocket, rounded("R_1", "0.5 mm", pick)]);
+      return result.last.status === "OK" ? result.volumes[0]! : why(result);
+    };
+    expect(onCut(end("Cut_2", "END", "EDGE"))).toMatch(/finds nothing/);
+    for (const type of ["EDGE", "FACE"]) {
+      const everything = onCut(`qCreatedBy(makeId("Cut_2"), EntityType.${type})`);
+      expect(everything).toBeTypeOf("number");
+      expect(onCut(except("Cut_2", type))).toBe(everything);
+    }
+    // A loft's, and no feature's at all.
     expect(
       why(
         replay([
@@ -2244,7 +2253,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     // Its own end, and the four faces that run on into the block's.
     expect(facesBy([...slotted, ...flush], "B_2")).toBe(5);
     // A boss sketched on the block's bottom plane and drawn through it: its bottom lies in the
-    // block's, whichever of the two comes first.
+    // block's, and is the block's alone. Made first, the boss keeps it too, as recorded.
     const pin = (id: string) => sketch(id, TOP, [circle("boss", [10, 10], 5)]);
     const through = [
       ...block,
@@ -2263,7 +2272,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         made("SWEPT_BODY", "BODY", "Boss_2/opExtrude", from(curve("Boss_1", "boss"))),
       ]),
     ];
-    expect(facesBy(pinFirst, "Boss_2")).toBe(2);
+    expect(facesBy(pinFirst, "Boss_2")).toBe(3);
     expect(facesBy(pinFirst, "Block_2")).toBe(6);
     // Its side and its top, not the face it stands on.
     expect(facesBy([...block, ...boss], "Boss_2")).toBe(2);
@@ -2426,7 +2435,11 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       return result.last.status === "OK" ? result.volumes[0]! : why(result);
     };
     expect(around(block)).toBeLessThan(40 * 20 * 10);
-    expect(around(studded)).toMatch(/a face's holes/);
+    // As recorded: the hole's edge too.
+    const outside = `qAdjacent(${top}, AdjacencyType.EDGE, EntityType.EDGE)`;
+    const allRound = replay([...studded, rounded("Round_1", "1 mm", outside)]);
+    expect(allRound.last.status, why(allRound)).toBe("OK");
+    expect(around(studded)).toBeCloseTo(allRound.volumes[0]!, 6);
     // Not hidden by a part whose faces, all of them, leave no edge around them.
     const spare = [
       rectangle("Spare_1", TOP, [60, 0], [70, 10]),

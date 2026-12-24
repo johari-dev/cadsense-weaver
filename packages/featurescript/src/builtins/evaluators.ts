@@ -4,7 +4,14 @@ import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
 import { flatNormal } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
-import { faceRegion, filletRadius, insideOther, onFace, reach } from "../geometry/Query.ts";
+import {
+  faceRegion,
+  filletRadius,
+  insideOther,
+  onFace,
+  picksIn,
+  reach,
+} from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   planeFacing,
@@ -725,8 +732,8 @@ export const EVALUATOR_BUILTINS = {
       return call.fail("CANNOT_RESOLVE_AXIS: flat faces have no axis.");
     // Onshape also throws for a hole's two rims and for two lines that run the same way.
     // A saved pick names one edge, though it may be in several pieces here.
-    const picked = untag(axis);
-    const isOne = picked instanceof FsMap && picked.getField("savedPick") === true;
+    const [pick, ...others] = picksIn(axis);
+    const isOne = others.length === 0 && pick?.query.getField("savedPick") === true;
     if (candidates.length > 1 && !isOne && candidates.every((one) => one.type === "EDGE"))
       return input.model.exact
         ? call.unsupported("An axis is picked as several edges, which Onshape refuses. Pick one.")
