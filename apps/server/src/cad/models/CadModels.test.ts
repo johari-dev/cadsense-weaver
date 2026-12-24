@@ -1094,7 +1094,7 @@ it.layer(layerTest)("CadModels", (it) => {
 
   it.effect("S11 an older robot takes no shape from a newer one that is still being built", () =>
     Effect.gen(function* () {
-      const held = yield* holdSaves("robot.json", 2);
+      const held = yield* holdSaves("robot.json", 3);
       yield* Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -1105,14 +1105,19 @@ it.layer(layerTest)("CadModels", (it) => {
         const pieces = [pieceOf("Rail", 0, "RAIL", 0), pieceOf("Motor", 1, "MOTOR", 2)];
         const rail = yield* saveShape("robot", "RAIL");
         const motor = yield* saveShape("robot", "MOTOR");
-        const saveWith = (second: string | null) =>
+        const saveWith = (given: ReadonlyArray<string | null>) =>
           shapes
-            .saveAssembly({ threadId, pieces, shapes: [rail, second] })
+            .saveAssembly({ threadId, pieces, shapes: given })
             .pipe(Effect.forkChild({ startImmediately: true }));
-        const older = yield* saveWith(null);
+        const older = yield* saveWith([rail, null]);
         yield* held.reached(0);
-        const newer = yield* saveWith(motor);
+        const both = [rail, motor];
+        const newer = yield* saveWith(both);
         yield* held.reached(1);
+        // One with the very same list is cut off, and takes only its own protection along.
+        const cutOff = yield* saveWith(both);
+        yield* held.reached(2);
+        yield* Fiber.interrupt(cutOff);
 
         // Too much in all, and whatever nobody uses goes before this one.
         const large = `${stateDir}/cad-models/${"f".repeat(64)}.cadm`;
