@@ -82,6 +82,8 @@ function useFailureTitle() {
         return gt`Onshape left out part of its answer`;
       case "pick-missing":
         return gt`A pick no longer points to anything`;
+      case "other-app":
+        return gt`Another version of Weaver began this`;
     }
   };
   return (failure: CadBatchFailure): string => {
@@ -765,6 +767,8 @@ function StoppedText({ reason }: { readonly reason: StopReason }) {
           and pick it again.
         </T>
       );
+    case "other-app":
+      return <T>This version cannot continue it. Go back to your draft and apply again.</T>;
   }
 }
 

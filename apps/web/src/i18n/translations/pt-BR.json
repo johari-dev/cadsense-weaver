@@ -2555,6 +2555,7 @@
   "cd33b0af2c76ed06": "O resultado do Onshape não corresponde ao seu rascunho",
   "9a8257288a0492f3": "O Onshape omitiu parte da resposta",
   "e9a79dddb8b1c0b2": "Uma seleção não aponta mais para nada",
+  "a92649f460e029d7": "Outra versão do Weaver começou isto",
   "7683681c6a90a6d1": "As alterações não funcionam no Onshape",
   "1ff880aa9a0aabc3": [["name"], " não funciona no Onshape"],
   "5140c4d22efd080d": [["count"], " recursos não funcionam no Onshape"],
@@ -4156,6 +4157,7 @@
   "82f82f25845710d1": "O que está na ramificação temporária não é o que seu rascunho pedia. Volte ao seu rascunho e aplique de novo.",
   "299449490d352e88": "O Weaver não conseguiu ler a que algumas seleções se referem. Isso acontece de vez em quando.",
   "9151bed6f7e799cf": "Um recurso que você alterou usa uma face ou aresta que o Onshape não encontra. Volte ao seu rascunho e selecione-a de novo.",
+  "52c3161d5c9dd7b2": "Esta versão não pode continuar. Volte ao seu rascunho e aplique as alterações novamente.",
   "48690f9a3cc87e66": "Corrija estes primeiro. O que quebrou por causa deles talvez volte a funcionar.",
   "d31e8bf6d3330003": [
     "O Onshape não informou o motivo (código ",
@@ -4408,6 +4410,8 @@
   "a8af0705025a888f": "Primeiro mescle ou descarte as alterações que você já aplicou.",
   "638fd31ce6e2755e": "O estado destas alterações já mudou, então isto não pode mais ser feito.",
   "08482aed8a52f62c": "O estado destas alterações mudou desde que você as viu. Olhe de novo antes de decidir.",
+  "572fc298e4718ca6": "Outra versão do Weaver leu este Part Studio. Ele mudou no Onshape desde então, ou esta versão o lê de outra forma. Salve um marco para continuar vendo suas alterações e depois sincronize.",
+  "2b2c12650cd96d4d": "Outra versão do Weaver enviou estas alterações, e o Onshape mudou desde então. Descarte-as e aplique novamente.",
   "5b2a10b3ed33e2fb": "Estas alterações já foram mescladas. Sincronize antes de aplicar de novo.",
   "c3f79d31f6fd36ea": "Suas alterações anteriores foram mescladas, e o rascunho foi editado depois que você as aplicou. A sincronização descarta as edições mais recentes.",
   "3169b7dff23bd2fe": [

@@ -50,6 +50,7 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
 import { referencesWithoutIds } from "./featureDiff.ts";
 import { withIdsFrom } from "../mirror/featureList.ts";
+import { sameFeatureJson } from "./sameFeatureJson.ts";
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
@@ -286,7 +287,6 @@ const startWorld = Effect.fn("startWorld")(function* (
     here: { onshape, documentId: "d".repeat(24), elementId: "e".repeat(24) },
     elsewhere: { onshape: elsewhere, documentId: "9".repeat(24), elementId: "8".repeat(24) },
   };
-  let apiVersion = "v17";
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
   const importMain = (revision: number) => {
@@ -303,7 +303,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         microversionId: main.microversion,
       },
       accountId,
-      apiVersion,
+      apiVersion: "v17",
       serializationVersion: "1.2.26",
       libraryVersion: 3149,
       featureStatuses: target.reportedStatuses(),
@@ -322,6 +322,16 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   importMain(1);
 
+  /** As the mirror does without permission to drop anything. */
+  const syncKeepingEdits = Effect.suspend(() => {
+    beforeSyncReads();
+    const { baseFeatures: known, workingFeatures, workingFilesProblem } = draft;
+    if (!sameFeatureJson(known, places[place].onshape.main().studio.features))
+      return Effect.fail(new CadRequestError({ reason: "draft-has-edits" }));
+    importMain(draft.revision + 1);
+    draft = { ...draft, workingFeatures, workingFilesProblem };
+    return Effect.void;
+  });
   const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
@@ -358,6 +368,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         readDraft: () => Effect.sync(() => draft),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
+            if (discardRevision === undefined) return yield* syncKeepingEdits;
             yield* Queue.offer(syncs, discardRevision);
             if (draft.manifest === null) {
               return yield* new CadRequestError({ reason: "not-in-onshape" });
@@ -413,12 +424,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (isDead()) return Effect.never;
             const isElsewhere = call.path.includes(places.elsewhere.documentId);
             const answered = (isElsewhere ? elsewhere : onshape).call(call);
-            return apiVersion === "v17"
-              ? answered
-              : Effect.map(answered, (answer) => ({
-                  ...answer,
-                  headers: { "x-api-version": apiVersion },
-                }));
+            return answered;
           }),
         session: Stream.empty,
       }),
@@ -492,6 +498,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         revision: draft.revision + 1,
       };
     },
+    /** Someone saves a working file that is no valid edit. The next read sets it aside and says so. */
+    breakWorkingFile: () => {
+      draft = { ...draft, workingFilesProblem: "It is not valid JSON." };
+    },
     sync: () => importMain(draft.revision + 1),
     /** The draft becomes a part that was started here, with these features. */
     startPart: (workingFeatures: ReadonlyArray<OnshapeFeature>) => {
@@ -506,10 +516,16 @@ const startWorld = Effect.fn("startWorld")(function* (
       importMain(draft.revision + 1);
       draft = { ...draft, workingFeatures };
     },
-    /** Onshape and the app move on to another version of the API. */
-    moveToApi: (version: string) => {
-      apiVersion = version;
-    },
+    /** The app is updated to another version of the API: all that is saved is from the one before. */
+    updateApp: Effect.gen(function* () {
+      yield* stop;
+      onshape.events.push("Weaver: is updated");
+      const older = (text: string) => text.replaceAll('"apiVersion":"v17"', '"apiVersion":"v16"');
+      if (NodeFS.existsSync(file))
+        NodeFS.writeFileSync(file, older(NodeFS.readFileSync(file, "utf8")));
+      draft = { ...draft, manifest: draft.manifest && { ...draft.manifest, apiVersion: "v16" } };
+      yield* start;
+    }),
     /** The user pastes the link of one of the two Part Studios. */
     setTarget: (url: keyof typeof places, revision = draft.revision) =>
       Effect.suspend(() => {
@@ -613,7 +629,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** The rebuilt shape the panel would show. */
     shape: () => shape,
     shapesSaved,
-    /** What someone else does after the merge was checked, and before the sync reads main. */
+    /** What someone else does before a sync reads main, such as the one after a merge was checked. */
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
     },
@@ -4634,6 +4650,111 @@ for (const [title, fail] of [
   );
 }
 
+for (const act of ["merge", "discard"] as const)
+  scenario(`V4 changes sent before the app was updated can still be ${act}d`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      yield* act === "merge" ? world.merge : world.discard;
+      if (act === "merge") assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* act === "merge" ? world.refreshed : Effect.void;
+      assert.deepEqual(world.onshape.branches(), []);
+    }),
+  );
+
+scenario(
+  "V1 V5 after an update Apply reads main again by itself, and sends the same edits",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.updateApp;
+      yield* world.apply;
+      const { plan } = (yield* world.settled)!;
+      assert.strictEqual(plan.draftRevision, world.draft().revision);
+      assert.deepEqual(
+        plan.operations.map(({ _tag }) => _tag),
+        ["update-feature"],
+      );
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+scenario(
+  "V2 V3 V5 after an update and a change in Onshape, Apply sends nothing and drops nothing",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      onshape.edit(onshape.mainId, "adds a feature", addLast(theirs));
+      yield* world.updateApp;
+      const before = world.draft();
+      assert.strictEqual(yield* reasonOf(world.apply), "draft-of-other-app");
+      assert.deepEqual(world.draft(), before);
+      assert.isFalse(onshape.calls.some((call) => isUpdate(call) || isCreateBranch(call)));
+    }),
+);
+
+for (const [title, interference] of [
+  ["the new branch's answer was lost", { on: isCreateBranch, lose: "answer" }],
+  ["a change's answer was lost", { on: isUpdate, lose: "answer" }],
+  [
+    "Onshape answered in a newer version",
+    { on: isUpdate, fail: new OnshapeVersionMismatchError({ expected: "v16", actual: "v17" }) },
+  ],
+] as const)
+  scenario(`V7 ${title}, and the app was updated`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      onshape.interfere(interference);
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      const { state } = (yield* world.read)!;
+      assert.deepEqual(state, {
+        _tag: "failed",
+        failure: { _tag: "stopped", reason: "other-app" },
+      });
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(onshape.branches(), []);
+    }),
+  );
+
+scenario("V8 a file edit that cannot be read arrives while Apply reads main again", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.updateApp;
+    world.beforeSync(world.breakWorkingFile);
+    assert.strictEqual(yield* reasonOf(world.apply), "invalid-edit");
+    assert.isFalse(world.onshape.calls.some((call) => isUpdate(call) || isCreateBranch(call)));
+  }),
+);
+
+scenario(
+  "V3 a merge after an update and a change in Onshape does not send the older plan again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.updateApp;
+      onshape.edit(onshape.mainId, "saves another tab", (features) => features);
+      const writes = () =>
+        onshape.calls.filter((call) => isUpdate(call) || isCreateBranch(call)).length;
+      const sent = writes();
+      assert.strictEqual(yield* reasonOf(world.merge), "batch-of-other-app");
+      assert.strictEqual(writes(), sent);
+      assert.strictEqual((yield* world.read)!.state._tag, "ready-to-merge");
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
+);
+
 for (const when of ["during Apply", "before Merge"] as const) {
   scenario(`R8 someone deletes the branch ${when}`, (world) =>
     Effect.gen(function* () {
@@ -5022,6 +5143,17 @@ firstSend("someone is faster than the first Apply, and than the one after Discar
   }),
 );
 
+firstSend("V9 someone is faster than the first Apply after an update", (world) =>
+  Effect.gen(function* () {
+    yield* linkPart(world);
+    addsTheirs(world);
+    yield* world.updateApp;
+    yield* world.apply;
+    yield* expectRefused(world);
+    assert.deepEqual(writesOf(world), []);
+  }),
+);
+
 firstSend("someone is faster than Merge", (world) =>
   Effect.gen(function* () {
     yield* linkPart(world);
@@ -5285,12 +5417,12 @@ firstSend("a part that was merged and then deleted in Onshape can be sent again"
 firstSend("a discarded send of an older API version holds nothing up", (world) =>
   Effect.gen(function* () {
     yield* linkPart(world);
-    for (const version of ["v18", "v19"]) {
+    for (const _ of ["one update", "another"]) {
       yield* world.apply;
       const { state } = yield* world.settled;
       assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
       yield* world.discard;
-      world.moveToApi(version);
+      yield* world.updateApp;
       world.syncOtherTab();
     }
     yield* world.setTarget("elsewhere");

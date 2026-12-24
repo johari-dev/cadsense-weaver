@@ -78,6 +78,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "no-model",
     "reordered",
     "nothing-to-apply",
+    "draft-of-other-app",
+    "batch-of-other-app",
     "already-merged",
     "edited-since-merge",
     "batch-in-progress",
@@ -119,6 +121,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The draft moves an existing feature, which Onshape's API cannot do. Move it back, or delete it and add a new one.";
       case "nothing-to-apply":
         return "The draft has no changes to apply.";
+      case "draft-of-other-app":
+        return "Another version of Weaver read this Part Studio, and it has changed in Onshape since. Save a milestone to keep your changes to look at, then sync.";
+      case "batch-of-other-app":
+        return "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.";
       case "already-merged":
         return "This draft's changes were already merged. Sync before applying again.";
       case "edited-since-merge":

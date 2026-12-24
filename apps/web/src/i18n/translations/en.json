@@ -2529,6 +2529,7 @@
   "cd33b0af2c76ed06": "Onshape's result does not match your draft",
   "9a8257288a0492f3": "Onshape left out part of its answer",
   "e9a79dddb8b1c0b2": "A pick no longer points to anything",
+  "a92649f460e029d7": "Another version of Weaver began this",
   "7683681c6a90a6d1": "The changes do not work in Onshape",
   "1ff880aa9a0aabc3": [["name"], " does not work in Onshape"],
   "5140c4d22efd080d": [["count"], " features do not work in Onshape"],
@@ -4099,6 +4100,7 @@
   "82f82f25845710d1": "What is on the temporary branch is not what your draft asked for. Go back to your draft and apply again.",
   "299449490d352e88": "Weaver could not read what some picks refer to. This happens now and then.",
   "9151bed6f7e799cf": "A feature you changed uses a face or edge that Onshape cannot find. Go back to your draft and pick it again.",
+  "52c3161d5c9dd7b2": "This version cannot continue it. Go back to your draft and apply again.",
   "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
@@ -4357,6 +4359,8 @@
   "a8af0705025a888f": "Merge or discard the changes you already applied first.",
   "638fd31ce6e2755e": "These changes have moved on, so this can no longer be done.",
   "08482aed8a52f62c": "These changes have moved on since you last saw them. Look again before you decide.",
+  "572fc298e4718ca6": "Another version of Weaver read this Part Studio. It has changed in Onshape since, or this version reads it differently. Save a milestone to keep your changes to look at, then sync.",
+  "2b2c12650cd96d4d": "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
   "5b2a10b3ed33e2fb": "These changes were already merged. Sync before you apply again.",
   "c3f79d31f6fd36ea": "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
   "3169b7dff23bd2fe": [
