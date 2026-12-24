@@ -1060,13 +1060,10 @@ it.layer(layerTest)("CadModels", (it) => {
         const threadId = thread("robot");
         yield* TestClock.setTime(yield* realNow);
         const pieces = [pieceOf("Rail", 0, "RAIL", 0)];
-        const slow = yield* (
-          name === "faces.glb"
-            ? saveShape("robot", "RAIL")
-            : saveShape("robot", "RAIL").pipe(
-                Effect.flatMap((rail) => shapes.saveAssembly({ threadId, pieces, shapes: [rail] })),
-              )
-        ).pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
+        const saveBoth = saveShape("robot", "RAIL").pipe(
+          Effect.flatMap((rail) => shapes.saveAssembly({ threadId, pieces, shapes: [rail] })),
+        );
+        const slow = yield* saveBoth.pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
         yield* held.reached;
         yield* shapes.dropAssembly({ threadId });
         yield* held.release;
