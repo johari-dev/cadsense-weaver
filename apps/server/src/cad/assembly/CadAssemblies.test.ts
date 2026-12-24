@@ -9,8 +9,11 @@ import {
   OnshapeBlockedError,
   type OnshapeCall,
   type OnshapeError,
+  OnshapeDocumentId,
+  OnshapeElementId,
   OnshapeUnavailableError,
   OnshapeUserId,
+  OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -888,6 +891,12 @@ const extraOf = Effect.fnUntraced(function* (
   }));
   return { pieces, shapes: [shape!] };
 });
+const onTab = (tab: string) => ({
+  documentId: OnshapeDocumentId.make(DOCUMENT),
+  workspaceId: OnshapeWorkspaceId.make(WORKSPACE),
+  elementId: OnshapeElementId.make(tab),
+});
+const NOTHING = { pieces: [], shapes: [] };
 const placedIn = ({ robot }: { readonly robot: CadAssemblyStatus["robot"] }) =>
   robot?.placed.map(({ placedId }) => placedId);
 
@@ -897,11 +906,11 @@ robotTest("D1 D2 D7 draws extra pieces with the robot, until they are taken away
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     const plain = yield* settled(assemblies);
     assert.deepEqual(placedIn(plain), []);
-    yield* assemblies.drawWith({ threadId, extra: { pieces: [], shapes: [] } });
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: NOTHING });
     assert.deepEqual(yield* settled(assemblies), plain);
 
     const extra = yield* extraOf(world, ["new-1", "new-2"]);
-    yield* assemblies.drawWith({ threadId, extra });
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
     const both = yield* settled(assemblies);
     assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm", "new-1", "new-2"]);
     assert.deepEqual(placedIn(both), ["new-1", "new-2"]);
@@ -915,15 +924,19 @@ robotTest("D1 D2 D7 draws extra pieces with the robot, until they are taken away
 
     // Moved only, so whoever shows it moves it there.
     const moved = yield* extraOf(world, ["new-1", "new-2"], 0.3, 0.9);
-    yield* assemblies.drawWith({ threadId, extra: moved });
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: moved });
     assert.deepEqual(yield* settled(assemblies), both);
     // Another shape, and one of them less.
     const longer = yield* extraOf(world, ["new-1", "new-2"], 0.4);
-    yield* assemblies.drawWith({ threadId, extra: longer });
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: longer });
     assert.notStrictEqual((yield* settled(assemblies)).robot?.modelId, both.robot?.modelId);
-    yield* assemblies.drawWith({ threadId, extra: yield* extraOf(world, ["new-2"]) });
+    yield* assemblies.drawWith({
+      threadId,
+      on: onTab(ROBOT),
+      extra: yield* extraOf(world, ["new-2"]),
+    });
     assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-2"]);
-    yield* assemblies.drawWith({ threadId, extra: { pieces: [], shapes: [] } });
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: NOTHING });
     assert.deepEqual(yield* settled(assemblies), plain);
     // They are never pieces of the assembly.
     assert.lengthOf((yield* assemblies.read({ threadId })).assembly.pieces, 4);
@@ -936,7 +949,11 @@ robotTest("D3 extra pieces stay through a sync, and never bring half a robot", (
     const assemblies = yield* world.start;
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
-    yield* assemblies.drawWith({ threadId, extra: yield* extraOf(world, ["new-1"]) });
+    yield* assemblies.drawWith({
+      threadId,
+      on: onTab(ROBOT),
+      extra: yield* extraOf(world, ["new-1"]),
+    });
     const { robot: before } = yield* settled(assemblies);
 
     onshape.now = id("2");
@@ -944,7 +961,11 @@ robotTest("D3 extra pieces stay through a sync, and never bring half a robot", (
     const held = yield* hold(onshape, "/gltf");
     yield* assemblies.sync({ threadId });
     yield* held.reached;
-    yield* assemblies.drawWith({ threadId, extra: yield* extraOf(world, ["new-1", "new-2"]) });
+    yield* assemblies.drawWith({
+      threadId,
+      on: onTab(ROBOT),
+      extra: yield* extraOf(world, ["new-1", "new-2"]),
+    });
     // The old robot is still whole, with what was placed on it.
     assert.deepEqual((yield* statusOf(assemblies))?.robot, before);
     yield* held.release;
@@ -966,9 +987,13 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
     const [one, two] = [yield* extraOf(world, ["new-1"]), yield* extraOf(world, ["new-2"], 0.4)];
-    yield* Effect.forEach([one, two], (extra) => assemblies.drawWith({ threadId, extra }), {
-      concurrency: 2,
-    });
+    yield* Effect.forEach(
+      [one, two],
+      (extra) => assemblies.drawWith({ threadId, on: onTab(ROBOT), extra }),
+      {
+        concurrency: 2,
+      },
+    );
     const last = yield* settled(assemblies);
     assert.deepEqual(placedIn(last), ["new-2"]);
     assert.deepEqual((yield* world.drawn).slice(4), ["new-2"]);
@@ -976,12 +1001,13 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
     const restarted = yield* world.start;
     assert.deepEqual(yield* settled(restarted), last);
     // Nobody has said yet that there are any, so an empty list has to take them away.
-    yield* restarted.drawWith({ threadId, extra: { pieces: [], shapes: [] } });
+    yield* restarted.drawWith({ threadId, on: onTab(ROBOT), extra: NOTHING });
     assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
     // One whose shape is gone is left out, and says so by not being there.
     yield* world.fs.remove(world.fileOf(one.shapes[0]!));
     yield* restarted.drawWith({
       threadId,
+      on: onTab(ROBOT),
       extra: {
         pieces: [...one.pieces, { ...two.pieces[0]!, shape: { source: 1, partId: "NEW" } }],
         shapes: [...one.shapes, ...two.shapes],
@@ -989,5 +1015,85 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
     });
     assert.deepEqual(placedIn(yield* settled(restarted)), ["new-2"]);
     assert.isFalse((yield* settled(restarted)).isDrawingBroken);
+  }),
+);
+
+robotTest("D8 D10 no half robot after a lost shape, and nothing from another assembly", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const { sources } = (yield* assemblies.read({ threadId })).assembly;
+    yield* loseShape(world, keyOf(sources[1]!));
+    onshape.fails = (path) =>
+      path.includes("/partstudios/") ? new OnshapeBlockedError({ reason: "limited" }) : null;
+    yield* assemblies.sync({ threadId });
+    yield* settled(assemblies);
+    const extra = yield* extraOf(world, ["new-1"]);
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    assert.deepEqual((yield* settled(assemblies)).robot, before.robot);
+    // It comes with the next whole robot.
+    onshape.fails = () => null;
+    yield* assemblies.sync({ threadId });
+    assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-1"]);
+
+    // Asked for while another assembly is being opened.
+    onshape.assemblies[SECOND] = [{ name: "Alone", tab: PLATE }];
+    const held = yield* hold(onshape, `/e/${SECOND}`);
+    const opening = yield* Effect.forkChild(assemblies.open({ threadId, url: linkTo(SECOND) }));
+    yield* held.reached;
+    const drawing = yield* Effect.forkChild(
+      reasonOf(assemblies.drawWith({ threadId, on: onTab(ROBOT), extra })),
+    );
+    yield* held.release;
+    yield* Fiber.join(opening);
+    assert.strictEqual(yield* Fiber.join(drawing), "places-changed");
+    assert.deepEqual(placedIn(yield* settled(assemblies)), []);
+  }),
+);
+
+robotTest("D9 draws what changed while the last file was put together", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    const [one, two] = [yield* extraOf(world, ["new-1"]), yield* extraOf(world, ["new-2"])];
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: one });
+    onshape.now = id("2");
+    onshape.lengths[ARM] = 0.7;
+    yield* assemblies.sync({ threadId });
+    yield* drawingBegins(world);
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: two });
+    assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-2"]);
+    assert.deepEqual((yield* world.drawn).slice(4), ["new-2"]);
+  }),
+);
+
+robotTest("D11 D12 a drawing that nobody waits for is kept, and a lost shape comes back", (world) =>
+  Effect.gen(function* () {
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    const extra = yield* extraOf(world, ["new-1"]);
+    const file = world.fileOf(extra.shapes[0]!);
+    const bytes = yield* world.fs.readFile(file);
+    yield* world.fs.remove(file);
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    assert.deepEqual(placedIn(yield* settled(assemblies)), []);
+    yield* world.fs.writeFile(file, bytes);
+    const held = yield* world.holdCleanup;
+    const drawing = yield* Effect.forkChild(
+      assemblies.drawWith({ threadId, on: onTab(ROBOT), extra }),
+    );
+    yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.robot?.placed.length === 1),
+      Stream.runHead,
+    );
+    yield* Fiber.interrupt(drawing);
+    yield* held.release;
+    const { robot: shown } = yield* settled(assemblies);
+    assert.deepEqual((yield* settled(yield* world.start)).robot, shown);
   }),
 );

@@ -72,6 +72,12 @@ const sourceOf = (reference: typeof Reference.Type): CadShapeSource => ({
   versionId: reference.documentVersion ?? null,
   configuration: reference.fullConfiguration || reference.configuration || "default",
 });
+/** Which assembly it is, whatever its version. */
+export const placeOf = ({ ref }: Pick<CadAssembly, "ref">): CadPlacedOn => ({
+  documentId: ref.documentId,
+  workspaceId: ref.workspaceId,
+  elementId: ref.elementId,
+});
 /** The same for two sources that have the same shapes. */
 export const keyOf = (source: CadShapeSource) =>
   [

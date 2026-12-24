@@ -4,6 +4,7 @@ import {
   CadAssemblyStatus,
   type CadError,
   type CadLocalError,
+  type CadPlacedOn,
   CadRequestError,
   type CadShapeSource,
   CadShapeState,
@@ -41,7 +42,7 @@ import { parseTabUrl } from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { readGeometry } from "../readGeometry.ts";
-import { keyOf, readAssembly } from "./readAssembly.ts";
+import { keyOf, placeOf, readAssembly } from "./readAssembly.ts";
 
 /** More would only wait for each other, and leave the user's own calls waiting too. */
 const SOURCES_AT_ONCE = 3;
@@ -74,10 +75,11 @@ export class CadAssemblies extends Context.Service<
      * Draws these pieces too from now on, until the server restarts or they are replaced. They are none of
      * the assembly's own, so `read` never has them, and `CadAssemblyStatus.robot` says which of them are in
      * its file. Makes a new file when others come or go, or have another shape, and not when one only moves.
-     * While a sync still shows the assembly from before, they follow with the new one.
+     * While a sync still shows the assembly from before, they follow with the new one. Fails with
+     * `places-changed` when another assembly is open than the one they are `on`.
      */
     readonly drawWith: (
-      input: CadThreadInput & { readonly extra: ExtraPieces },
+      input: CadThreadInput & { readonly on: CadPlacedOn; readonly extra: ExtraPieces },
     ) => Effect.Effect<void, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
@@ -158,6 +160,13 @@ const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
     .toSorted((a, b) => a.rank - b.rank || a.uses - b.uses)
     .map(({ index }) => index);
 };
+
+const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");
+/** The robot there is stays on screen until there is a whole new one, unless it is still growing. */
+const staysAsItIs = (saved: Saved) =>
+  saved.robot !== null &&
+  (saved.robot.isWhole || saved.robot.revision !== saved.revision) &&
+  isMissingShapes(saved);
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -308,44 +317,58 @@ const make = Effect.gen(function* () {
       if (opened.saved !== null) opened.saved = { ...opened.saved, ...next };
     }).pipe(Effect.andThen(announce(threadId)));
 
-  /** Puts together what is here now. One at a time, and each draws the newest state. */
+  /** One file of what is here now, unless that is on screen already. */
+  const drawOnce = Effect.fn("CadAssemblies.drawOnce")(function* (
+    threadId: ThreadId,
+    opened: Opened,
+  ) {
+    const { pieces, shapes } = opened.extra;
+    // First, because a shape of the assembly that arrives meanwhile has to be among those below.
+    const extra = yield* Effect.forEach(shapes, (modelId) =>
+      Effect.map(models.keepShape({ threadId, modelId }), (isHere) => (isHere ? modelId : null)),
+    );
+    const { saved } = opened;
+    if (saved === null || staysAsItIs(saved)) return;
+    const { assembly, revision, robot } = saved;
+    const own = saved.shapes.map(({ modelId }) => modelId);
+    const isWhole = !isMissingShapes(saved);
+    const wanted = [revision, own, extra, pieces.map(({ path, shape }) => [path, shape])];
+    if (sameJson(opened.drawn, wanted)) {
+      // The last sources can have had nothing to draw.
+      if (isWhole && robot !== null)
+        yield* changeSaved(threadId, opened, { robot: { ...robot, isWhole } });
+      return;
+    }
+    yield* models.saveAssembly({
+      threadId,
+      pieces: [
+        ...assembly.pieces,
+        ...pieces.map((piece) => ({
+          ...piece,
+          shape: piece.shape && { ...piece.shape, source: own.length + piece.shape.source },
+        })),
+      ],
+      shapes: [...own, ...extra],
+      movable: pieces.map(({ path }) => pieceId(path)),
+      whenSaved: Effect.fnUntraced(function* ({ modelId, missing, own }) {
+        opened.drawn = wanted;
+        const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
+        const robot = modelId === null ? null : { modelId, revision, missing, isWhole, placed };
+        yield* changeSaved(threadId, opened, { robot, isDrawingBroken: false });
+        // In the same step, or a restart would not know the file that is there now.
+        if (opened.saved !== null) yield* save(opened.saved).pipe(Effect.ignore({ log: true }));
+      }),
+    });
+  });
+
+  /** Until the newest state is drawn, because the extra pieces can change while a file is put together. */
   const draw = Effect.fn("CadAssemblies.draw")(
     function* (threadId: ThreadId, opened: Opened) {
-      const { saved } = opened;
-      if (saved === null) return;
-      const { assembly, revision, robot } = saved;
-      const own = saved.shapes.map(({ modelId }) => modelId);
-      const isWhole = saved.shapes.every(({ state }) => state !== "waiting");
-      const { pieces, shapes: wanted } = opened.extra;
-      const wantedNow = [revision, own, wanted, pieces.map(({ path, shape }) => [path, shape])];
-      if (opened.drawn !== null && sameJson(opened.drawn, wantedNow)) {
-        // The last sources can have had nothing to draw.
-        return isWhole && robot !== null
-          ? yield* changeSaved(threadId, opened, { robot: { ...robot, isWhole } })
-          : undefined;
-      }
-      const extra = yield* Effect.forEach(wanted, (modelId) =>
-        Effect.map(models.keepShape({ threadId, modelId }), (isHere) => (isHere ? modelId : null)),
-      );
-      yield* models.saveAssembly({
-        threadId,
-        pieces: [
-          ...assembly.pieces,
-          ...pieces.map((piece) => ({
-            ...piece,
-            shape: piece.shape && { ...piece.shape, source: own.length + piece.shape.source },
-          })),
-        ],
-        shapes: [...own, ...extra],
-        movable: pieces.map(({ path }) => pieceId(path)),
-        whenSaved: ({ modelId, missing, own }) => {
-          opened.drawn = wantedNow;
-          const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
-          const robot = modelId && { modelId, revision, missing, isWhole, placed };
-          return changeSaved(threadId, opened, { robot: robot || null, isDrawingBroken: false });
-        },
-      });
-      yield* save(opened.saved ?? saved);
+      let drawn: ExtraPieces;
+      do {
+        drawn = opened.extra;
+        yield* drawOnce(threadId, opened);
+      } while (opened.extra !== drawn);
     },
     (effect, threadId, opened) =>
       effect.pipe(
@@ -364,9 +387,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
   ) {
-    const { assembly, revision, robot: before } = opened.saved;
-    /** The robot there is stays on screen until there is a whole new one, unless it is still growing. */
-    const keepsRobot = before !== null && (before.isWhole || before.revision !== revision);
+    const { assembly } = opened.saved;
     const order = orderOf(assembly);
     // The file can still be of the assembly before this one.
     opened.drawn = null;
@@ -380,7 +401,7 @@ const make = Effect.gen(function* () {
     /** A large robot is a large file, so there is a new one only when twice as much is here. */
     const drawIfWorthIt = Effect.suspend(() => {
       const done = opened.saved.shapes.filter(({ state }) => state !== "waiting").length;
-      if (keepsRobot || done === 0 || done < 2 * doneAtLast) return Effect.void;
+      if (done === 0 || done < 2 * doneAtLast) return Effect.void;
       doneAtLast = done;
       return draw(threadId, opened);
     });
@@ -399,7 +420,7 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: SOURCES_AT_ONCE, discard: true },
     ).pipe(Effect.catch(({ error }) => change({ stoppedBy: error })));
-    if (!keepsRobot || !order.some(isWaiting)) yield* draw(threadId, opened);
+    yield* draw(threadId, opened);
     yield* save(opened.saved).pipe(Effect.ignore);
   });
 
@@ -412,10 +433,9 @@ const make = Effect.gen(function* () {
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
 
     const before = opened.saved;
-    const { microversionId: _now, ...place } = assembly.ref;
-    const { microversionId: _before, ...placeBefore } = before?.assembly.ref ?? {};
+
     const isUnchanged = before !== null && sameJson(before.assembly, assembly);
-    const isSamePlace = before !== null && sameJson(place, placeBefore);
+    const isSamePlace = before !== null && sameJson(placeOf(before.assembly), placeOf(assembly));
     const robot = isSamePlace ? before.robot : null;
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
@@ -468,16 +488,16 @@ const make = Effect.gen(function* () {
   });
 
   const drawWith: CadAssemblies["Service"]["drawWith"] = Effect.fn("CadAssemblies.drawWith")(
-    function* ({ threadId, extra }) {
+    function* ({ threadId, on, extra }) {
       const opened = yield* find(threadId);
       const { saved } = opened;
       if (saved === null) return yield* refuse("no-assembly");
+      if (!sameJson(placeOf(saved.assembly), on)) return yield* refuse("places-changed");
       opened.extra = extra;
-      const { robot, revision } = saved;
+      const { robot } = saved;
       const isEmpty = extra.pieces.length === 0 && !robot?.placed.length;
-      // The robot from before a sync stays until the new one is whole, and a load draws its first parts itself.
-      const isLater = robot === null ? opened.isLoading : robot.revision !== revision;
-      if (!isEmpty && !isLater) yield* draw(threadId, opened);
+      // A load draws the first parts itself.
+      if (!isEmpty && (robot !== null || !opened.isLoading)) yield* draw(threadId, opened);
     },
     // Or it could end after another assembly was opened, and be taken for that one.
     (effect, { threadId }) => threadLock.withLock(threadId, effect),
