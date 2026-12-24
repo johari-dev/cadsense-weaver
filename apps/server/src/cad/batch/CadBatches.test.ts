@@ -57,6 +57,7 @@ import {
   isAdd,
   isAskWhy,
   isAssemblyRead,
+  isHistoryRead,
   isTableRead,
   isTableWrite,
   type FakeRow,
@@ -4454,11 +4455,11 @@ const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
  * Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. The
  * other two are with a value for a Variable Studio as well, and with nothing but that.
  */
-const CALLS = 19;
+const CALLS = 20;
 const plans = [
   { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
-  { what: "values and features, ", calls: 27, prepare: withSizes, edits: true, value: true },
-  { what: "only a value, ", calls: 21, prepare: withSizes, edits: false, value: true },
+  { what: "values and features, ", calls: 28, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 22, prepare: withSizes, edits: false, value: true },
 ] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],
@@ -7065,6 +7066,191 @@ tableScenario(
     }),
 );
 
+tableScenario(
+  "T1 a value somebody changes in main after the check is a conflict, not overwritten",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      onshape.editTable(onshape.main().id, SIZES, ([width, ...rest]) => [
+        { ...width!, expression: "44 mm" },
+        ...rest,
+      ]);
+      const theirs = onshape.main().tables[SIZES];
+      yield* world.merge;
+      assert.deepEqual((yield* world.settled).state, {
+        _tag: "conflicted",
+        conflicts: [conflict("50 mm", "44 mm")],
+      });
+      assert.deepEqual(onshape.main().tables[SIZES], theirs);
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+);
+
+for (const [title, name, wanted] of [
+  ["T2 the same value", "width", ["50 mm", "20 mm"]],
+  ["T3 another value", "height", ["50 mm", "33 mm"]],
+] as const)
+  tableScenario(`${title} saved to main in the moment of the merge is told, not hidden`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({
+        on: isMerge,
+        before: Effect.sync(() =>
+          onshape.editTable(onshape.main().id, SIZES, (rows) =>
+            rows.map((row) => (row.name === name ? { ...row, expression: "33 mm" } : row)),
+          ),
+        ),
+      });
+      yield* world.merge;
+      const { state, checkedAgainst } = yield* world.landed;
+      const values = onshape.main().tables[SIZES]!.map(({ expression }) => expression);
+      assert.deepEqual(values.slice(0, 2), [...wanted]);
+      assert.isTrue(state._tag === "merged" && state.unchecked);
+      // The panel says that somebody saved just before the merge when these two differ.
+      assert.isTrue("mergedInto" in state && state.mergedInto !== null);
+      assert.isFalse("mergedInto" in state && state.mergedInto === checkedAgainst);
+    }),
+  );
+
+for (const when of ["before", "after"] as const)
+  tableScenario(
+    `T4 work in another tab right ${when} the write of a table stops the send`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        onshape.interfere({
+          on: isTableWrite,
+          [when]: Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id)),
+        });
+        yield* world.apply;
+        const failure = { _tag: "stopped", reason: "branch-changed" };
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure,
+        } as CadBatchState);
+        yield* world.discard;
+        assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      }),
+  );
+
+/** Two features of the plate, so that something can happen between two writes. */
+const twoEdits = (world: World) => {
+  world.change(setValue("Fillet", "radius", "4 mm"));
+  world.change(setValue("Boss", "depth", "9 mm"));
+};
+for (const [title, prepare] of [
+  [
+    "a table and a feature",
+    (world) => {
+      world.changeVariable();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+    },
+  ],
+  ["two features", twoEdits],
+] as const satisfies ReadonlyArray<readonly [string, (world: World) => void]>)
+  for (const [what, disturb] of [
+    ["another tab", (world, branch) => world.onshape.editElsewhere(branch)],
+    [
+      "another table",
+      (world, branch) => world.onshape.editTable(branch, OUTER, (rows) => rows.slice(1)),
+    ],
+    [
+      "a merge",
+      (world, branch) =>
+        world.onshape.editTable(branch, OUTER, (rows) => rows.slice(1), "Merge from their branch"),
+    ],
+  ] as const satisfies ReadonlyArray<
+    readonly [string, (world: World, branch: OnshapeWorkspaceId) => void]
+  >)
+    tableScenario(`T7 work in ${what} between the writes of ${title} stops the send`, (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.editTable(onshape.main().id, OUTER, () => sizes);
+        prepare(world);
+        const isWrite = (call: OnshapeCall) => isTableWrite(call) || isUpdate(call);
+        onshape.interfere({
+          on: (call) => isUpdate(call) && onshape.calls.filter(isWrite).length > 1,
+          before: Effect.sync(() => disturb(world, onshape.branches()[0]!.id)),
+        });
+        yield* world.apply;
+        const failure = { _tag: "stopped", reason: "branch-changed" };
+        assert.deepEqual((yield* world.settled).state, {
+          _tag: "failed",
+          failure,
+        } as CadBatchState);
+      }),
+    );
+
+tableScenario("T8 a send that an older version began is finished by this one", (world) =>
+  Effect.gen(function* () {
+    world.changeVariable();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({ on: isUpdate, lose: "request" });
+    yield* world.apply;
+    yield* world.settled;
+    const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+    assert.lengthOf(saved.ownVersions, 1);
+    delete saved.ownVersions;
+    NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+    yield* world.restart;
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }),
+);
+
+tableScenario("T8 what others did in main before the send stops nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editElsewhere(onshape.main().id);
+    twoEdits(world);
+    onshape.editElsewhere(onshape.main().id);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+tableScenario("T8 a history that does not reach back to the start stops nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editElsewhere(onshape.main().id);
+    twoEdits(world);
+    const entry = { microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) };
+    onshape.interfere({
+      on: isHistoryRead,
+      answer: { status: 200, body: [{ ...entry, description: "Drawing 1 :: Add sheet" }] },
+    });
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+for (const body of [[], { items: [] }])
+  tableScenario(
+    `T5 a history that says ${Array.isArray(body) ? "nothing" : "something else"} proves nothing`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        onshape.interfere({ on: isHistoryRead, answer: { status: 200, body } });
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.deepInclude(state._tag === "failed" && state.failure, {
+          _tag: "rejected",
+          step: "check",
+        });
+        assert.isFalse(onshape.calls.some(isMerge));
+        yield* world.discard;
+        yield* world.apply;
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      }),
+  );
+
 for (const [title, change] of [
   ["another value", { expression: "51 mm" }],
   ["another description", { description: "Changed on the branch" }],
@@ -7075,15 +7261,13 @@ for (const [title, change] of [
       Effect.gen(function* () {
         const { onshape } = world;
         world.changeVariable();
-        // It comes in with Weaver's own write, so no version tells.
+        // Onshape itself made something else of Weaver's write, so no version tells.
+        const [width, ...rest] = sizes;
+        const stored = [{ ...width!, expression: "50 mm", ...change }, ...rest];
+        const variables = stored.map((row) => ({ ...row, value: "worked out" }));
         onshape.interfere({
-          on: isTableWrite,
-          after: Effect.sync(() =>
-            onshape.editTable(onshape.branches()[0]!.id, SIZES, ([width, ...rest]) => [
-              { ...width!, ...change },
-              ...rest,
-            ]),
-          ),
+          on: (call) => isTableRead(call) && onshape.calls.some(isTableWrite),
+          answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
         });
         yield* world.apply;
         const { state } = yield* world.settled;
