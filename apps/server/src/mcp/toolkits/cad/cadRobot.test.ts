@@ -167,10 +167,12 @@ const connect = Effect.fn("connect")(function* (
         Layer.effect(
           CadPlacedDrawing.CadPlacedDrawing,
           Effect.map(CadPlacedParts.CadPlacedParts, (placed) => ({
-            placeable: () =>
+            bodies: () =>
               Effect.succeed(
                 (world?.bodies ?? []).map((name, nth) => ({
+                  partId: name,
                   name,
+                  box: { min: [0, 0, 0], max: [1, 1, 1] },
                   part: { _tag: "draft", madeBy: OnshapeFeatureId.make("own-1"), nth } as const,
                 })),
               ),

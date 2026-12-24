@@ -390,7 +390,9 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
         const bodies = options.canPlace
-          ? yield* drawing.placeable({ threadId }).pipe(Effect.mapError(toFailure))
+          ? (yield* drawing.bodies({ threadId }).pipe(Effect.mapError(toFailure))).filter(
+              ({ part }) => part !== null,
+            )
           : [];
         const found =
           ids.length === 0 || robot.status.robot === null

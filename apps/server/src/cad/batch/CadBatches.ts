@@ -1,5 +1,6 @@
 import {
   CadAssemblyCheck,
+  CadAssembly,
   type CadApplyInput,
   CadBatch,
   CadBatchFailure,
@@ -10,6 +11,10 @@ import {
   type CadMergeInput,
   CadOtherTabs,
   type CadPartStudioRef,
+  CadPlaceablePart,
+  CadPlacedCheck,
+  CadPlacedId,
+  CadPlacedPart,
   type CadSetTargetInput,
   type CadUpdateDraftResult,
   CadVariableStudio,
@@ -17,8 +22,9 @@ import {
   type CadMismatch,
   type CadError,
   CadFeatureProblem,
-  type CadLocalError,
+  CadLocalError,
   CadRequestError,
+  type CadPlacedOn,
   type CadThreadInput,
   type OnshapeError,
   OnshapeElementId,
@@ -54,8 +60,11 @@ import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
+import type { DraftBody } from "../assembly/draftBodies.ts";
+import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
-import { misleadingProblem } from "../mirror/featureList.ts";
+import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -63,6 +72,7 @@ import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
+import { changesBetween, countParts, findBody, findPart, type Insert } from "./placing.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
   afterSteps,
@@ -132,6 +142,12 @@ const PROGRESS_EVERY_MS = 500;
 const Features = Schema.Array(OnshapeFeature);
 type Features = typeof Features.Type;
 
+const Robot = Schema.Struct({
+  sources: CadAssembly.fields.sources,
+  pieces: CadAssembly.fields.pieces,
+});
+const Corner = Schema.Array(Schema.Finite);
+
 /** A batch with all it needs to go on after a restart, saved before every call that writes. */
 const SavedBatch = Schema.Struct({
   formatVersion: Schema.Literal(1),
@@ -167,6 +183,30 @@ const SavedBatch = Schema.Struct({
       ),
     }),
   ),
+  /** The parts that go on the assembly in `batch.plan.placed`. Absent when there are none. */
+  places: Schema.optionalKey(
+    Schema.Struct({
+      parts: Schema.Array(CadPlacedPart),
+      /** The draft's bodies as they were here. Empty when none of them is placed. */
+      bodies: Schema.Array(
+        Schema.Struct({
+          partId: Schema.String,
+          box: Schema.Struct({ min: Corner, max: Corner }),
+          part: Schema.NullOr(CadPlaceablePart),
+        }),
+      ),
+      /** The assembly as the user knew it when they clicked Apply. */
+      seen: Robot,
+      /** As it was on the branch before anything was written to it, which is as main had it. */
+      start: Schema.NullOr(Robot),
+      /** They may be on this branch, whether Onshape answered or not. They never go on it again. */
+      isSending: Schema.Boolean,
+      /** Onshape's id of every copy, on any branch, and which part it is. Found in main, they prove a merge. */
+      inserted: Schema.Record(Schema.String, CadPlacedId),
+    }),
+  ),
+  /** The same of all earlier batches. */
+  earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedId)),
   /** The manifest's, when the user clicked Apply. */
   unseenReferences: CadManifest.fields.unseenReferences,
   /** How main's features rebuilt before this batch, as of the sync or the last branch. */
@@ -203,6 +243,7 @@ const SavedBatch = Schema.Struct({
       problems: Schema.Array(CadFeatureProblem),
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
+      placed: Schema.optionalKey(CadPlacedCheck),
     }),
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
@@ -308,12 +349,24 @@ class BatchStopped extends Schema.TaggedError<BatchStopped>()("BatchStopped", {
 }) {}
 
 type StopReason = Extract<CadBatchFailure, { readonly _tag: "stopped" }>["reason"];
-const stopped = (reason: StopReason, mismatch: CadMismatch | null = null) =>
+const stopped = (
+  reason: StopReason,
+  mismatch: CadMismatch | null = null,
+  /** The name of the placed part it is about. */
+  part?: string,
+) =>
   new BatchStopped({
-    failure: { _tag: "stopped", reason, ...(mismatch === null ? {} : { mismatch }) },
+    failure: {
+      _tag: "stopped",
+      reason,
+      ...(mismatch === null ? {} : { mismatch }),
+      ...(part !== undefined && { part }),
+    },
   });
 
 const isStopped = Schema.is(BatchStopped);
+/** Something on this computer failed, such as its disk. */
+const isLocal = Schema.is(CadLocalError);
 
 /** Turns Onshape's refusal of one step into the batch's failure. */
 const rejected =
@@ -366,7 +419,7 @@ const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
  * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, versionAfter, retiredBranches, tables } = saved;
+  const { batch, versionAfter, retiredBranches, tables, places } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
@@ -386,6 +439,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
         : [...retiredBranches, { workspaceId, microversionId }],
     start: null,
     ...(tables && { tables: { ...tables, start: null, isSent: false, checked: [] } }),
+    ...(places && { places: { ...places, start: null, isSending: false } }),
     movedRollbackBar: false,
     landedSteps: 0,
     answers: {},
@@ -727,8 +781,11 @@ const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
   isSamePart(plan.source, source) && plan.source.microversionId === source.microversionId;
 
 /** Weaver sent a merge, or the branch holds new features and someone may have merged it by hand. */
-const mayBeMerged = ({ createdFeatureIds, mergeSentAt }: SavedBatch) =>
-  mergeSentAt !== null || createdFeatureIds.length > 0;
+const mayBeMerged = ({ createdFeatureIds, mergeSentAt, places }: SavedBatch) =>
+  mergeSentAt !== null || createdFeatureIds.length > 0 || insertedIn(places).length > 0;
+
+/** The ids of the copies that this batch put on any branch. */
+const insertedIn = (places: SavedBatch["places"]) => Object.keys(places?.inserted ?? {});
 
 const planIn = ({ batch, baseFeatures, checked }: SavedBatch, main: Features) => ({
   base: baseFeatures,
@@ -748,6 +805,9 @@ const isShownIn = (saved: SavedBatch, main: Features) => {
 const isAllInMain = (saved: SavedBatch, main: Features) =>
   saved.checked !== null && holdsPlan(planIn(saved, main));
 
+/** Which of the copies this batch made are on main's assembly. `unclear` when it could not be read. */
+type PlacedInMain = ReadonlyMap<string, CadPlacedId> | "unclear";
+
 /**
  * Whether a merge whose answer was lost did land. Ids Onshape made for this batch reach main no other
  * way. Without any, main must hold the whole result; less than that proves nothing. `unclear` when all
@@ -757,8 +817,10 @@ const didLand = (
   saved: SavedBatch,
   main: Features,
   hasValues: boolean | "unclear",
+  placed: PlacedInMain,
 ): boolean | "unclear" => {
   if (saved.createdFeatureIds.length > 0) return holdsCreatedFeature(saved, main);
+  if (insertedIn(saved.places).length > 0) return placed === "unclear" ? placed : placed.size > 0;
   if (saved.start === null || saved.checked === null) return false;
   // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
   const isChanged =
@@ -771,6 +833,7 @@ const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
   const models = yield* CadModels.CadModels;
+  const placedSends = yield* CadPlacedSends.CadPlacedSends;
   const random = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1237,14 +1300,15 @@ const make = Effect.gen(function* () {
 
   /**
    * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
-   * check has passed, and the panel says when there is no model.
+   * check has passed, and the panel says when there is no model. Gives the model, null without one.
    */
   const saveShape = (
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
+    features: Features,
   ) => {
-    const { batch, accountId } = job.saved;
+    const { batch, accountId, places } = job.saved;
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
     return Effect.gen(function* () {
@@ -1252,21 +1316,25 @@ const make = Effect.gen(function* () {
         .geometry(microversionId)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
-      if (geometry === null)
-        return yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
+      if (geometry === null) {
+        yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
+        return null;
+      }
       // Last, because a refusal can stop every later read. Onshape allows few of these calls, and
       // without an answer the panel says it could not check. The wait takes no time from the shape.
-      const holes = addedHoles(batch);
+      // What made each face also tells which part a placed one is.
+      const isPlacing = places?.parts.some(({ part }) => part._tag === "draft") ?? false;
+      const asked = isPlacing ? features : addedHoles(batch);
       const faceMakers =
-        holes.length === 0
+        asked.length === 0
           ? null
-          : yield* reads.faceMakers(microversionId, holes).pipe(
+          : yield* reads.faceMakers(microversionId, asked).pipe(
               Effect.timeoutOrElse({
                 duration: FACE_MAKERS_TIMEOUT,
                 orElse: () => Effect.succeed(null),
               }),
             );
-      yield* models
+      const model = yield* models
         .save({
           threadId: job.threadId,
           source: { _tag: "batch", batchId: batch.batchId },
@@ -1275,7 +1343,18 @@ const make = Effect.gen(function* () {
           faceFeatureIds: faceMakers ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
-    }).pipe(logOnly("Could not show what Onshape rebuilt for a CAD batch"));
+      return model?.modelId ?? null;
+    }).pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("Could not show what Onshape rebuilt for a CAD batch", cause).pipe(
+            Effect.as(null),
+          ),
+      ),
+      // Only interruption is left, but its type still names the errors handled above.
+      Effect.orDie,
+    );
   };
 
   /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
@@ -1445,6 +1524,155 @@ const make = Effect.gen(function* () {
     if (entries.some(isForeign)) return yield* stopped("branch-changed");
   });
 
+  /** The assembly that parts were placed on, as a workspace has it now, with that workspace's version. */
+  const readRobot = ({ saved: { accountId } }: Job, on: CadPlacedOn, id: OnshapeWorkspaceId) =>
+    readPieces({ bridge, accountId, tab: { ...on, workspaceId: id } });
+  const readRobotOnBranch = (job: Job, on: CadPlacedOn, branchId: OnshapeWorkspaceId) =>
+    readRobot(job, on, branchId).pipe(
+      Effect.catchTags({ CadRequestError: () => Effect.fail(stopped("assembly-missing")) }),
+    );
+
+  /** Of these copies, the ones that an assembly has. */
+  const presentIn = ({ pieces }: Pick<CadAssembly, "pieces">, ids: Record<string, CadPlacedId>) =>
+    new Map(
+      pieces.flatMap(({ path: [id, ...inside] }) =>
+        id !== undefined && inside.length === 0 && ids[id] !== undefined
+          ? [[id, ids[id]] as const]
+          : [],
+      ),
+    );
+
+  /**
+   * Main's assembly as the branch got it, before anything is written to it. Says false when main has the
+   * placed parts by now, after a merge that nobody heard of.
+   */
+  const findRobot = Effect.fn("CadBatches.findRobot")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { places, earlierPlaces = {} } = job.saved;
+    const { placed } = job.saved.batch.plan;
+    if (places === undefined || placed === undefined || places.start !== null) return true;
+    const { on } = placed;
+    const { microversionId, ...start } = yield* readRobotOnBranch(job, on, branchId);
+    if (microversionId !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
+    if (presentIn(start, places.inserted).size > 0) {
+      const merged = { mergedInto: null, microversionId, unchecked: true };
+      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      return false;
+    }
+    const placedIds = new Set(presentIn(start, earlierPlaces).values());
+    const earlier = places.parts.find(({ placedId }) => placedIds.has(placedId));
+    if (earlier !== undefined) {
+      yield* placedSends.settle({ threadId: job.threadId, on, placedIds });
+      return yield* stopped("already-placed", null, earlier.name);
+    }
+    yield* job.set({ ...job.saved, places: { ...places, start } });
+    return true;
+  });
+
+  /** What to insert for each placed part, with the ids that the branch has for them. */
+  const findInserts = Effect.fn("CadBatches.findInserts")(function* (
+    job: Job,
+    { microversionId, now, modelId }: PlacesOn,
+  ) {
+    const { places, batch } = job.saved;
+    const { source } = batch.plan;
+    const { parts = [], bodies = [] } = places ?? {};
+    const inOnshape: ReadonlyArray<DraftBody> =
+      modelId === null || bodies.length === 0
+        ? []
+        : yield* placedSends.bodiesIn({ modelId, buildOrder: idsOf(now.features) });
+    const listed = new Map<OnshapeElementId, ReadonlyArray<string>>();
+    return yield* Effect.forEach(
+      parts,
+      Effect.fnUntraced(function* ({ part, name, place }) {
+        if (part._tag === "draft") {
+          const found = findBody(part, bodies, inOnshape, batch.featureIds);
+          if ("reason" in found) return yield* stopped(found.reason, null, name);
+          const own = { ...source, microversionId, versionId: null, configuration: "default" };
+          return { source: own, partId: found.partId, place } satisfies Insert;
+        }
+        const { documentId, elementId, versionId } = part.source;
+        // One at a version is there for good.
+        if (versionId === null) {
+          const known =
+            listed.get(elementId) ??
+            (yield* job.onshape.partIds(microversionId, elementId).pipe(rejected("check")));
+          listed.set(elementId, known);
+          if (documentId !== source.documentId || !known.includes(part.partId))
+            return yield* stopped("placed-part-gone", null, name);
+        }
+        return { source: part.source, partId: part.partId, place } satisfies Insert;
+      }),
+    );
+  });
+
+  /** The branch with everything else on it, checked, and the model of its shape. */
+  interface PlacesOn {
+    readonly microversionId: OnshapeMicroversionId;
+    readonly now: BatchOnshape.BranchFeatures;
+    readonly modelId: string | null;
+  }
+
+  /**
+   * Puts the placed parts on the branch's assembly and compares all of it with what it was. Null when there
+   * are none. Cut off after the first save, applying starts over on a new branch, because nobody knows
+   * what is on this one.
+   */
+  const sendPlaces = Effect.fn("CadBatches.sendPlaces")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    branch: PlacesOn,
+  ) {
+    const { places, batch } = job.saved;
+    const { placed, operations } = batch.plan;
+    if (places === undefined || placed === undefined || places.start === null) return null;
+    const { on } = placed;
+    const inserts = yield* findInserts(job, branch);
+    const before = yield* readRobotOnBranch(job, on, branchId);
+    if (before.microversionId !== branch.microversionId) return yield* stopped("branch-changed");
+    const twice = inserts.findIndex((insert) => findPart(before, insert) !== undefined);
+    if (twice !== -1) return yield* stopped("already-placed", null, places.parts[twice]!.name);
+
+    // Not `checking`, because then every change is on the branch.
+    const applying = { _tag: "applying", appliedOperations: operations.length } as const;
+    yield* job.set({ ...withState(job.saved, applying), places: { ...places, isSending: true } });
+    const ids = yield* job.onshape
+      .insertParts(branchId, on.elementId, inserts)
+      .pipe(rejected("place"));
+    const inserted = {
+      ...places.inserted,
+      ...Object.fromEntries(ids.map((id, at) => [id, places.parts[at]!.placedId])),
+    };
+    yield* job.set({ ...job.saved, places: { ...places, isSending: true, inserted } });
+    yield* job.setState({ _tag: "checking" });
+    // Onshape does not say which version came of it, as with tables.
+    const [last] = yield* job.onshape.history(branchId).pipe(rejected("check"));
+    if (last.before !== before.microversionId) return yield* stopped("branch-changed");
+    const { microversionId } = last;
+    yield* job.set({ ...wrote(job.saved, microversionId), firstSeen: microversionId });
+
+    const after = yield* readRobotOnBranch(job, on, branchId);
+    if (after.microversionId !== microversionId) return yield* stopped("branch-changed");
+    const isAllThere = inserts.every(
+      (insert, at) => findPart(after, insert, ids[at]) !== undefined,
+    );
+    const isOnlyThat = changesBetween(before, after).every(
+      ({ change, pieceId }) => change === "added" && ids.includes(pieceId),
+    );
+    if (!isAllThere || !isOnlyThat) return yield* stopped("unexpected-result");
+    return {
+      microversionId,
+      placed: {
+        count: inserts.length,
+        others: countParts(before),
+        changedSinceSync: changesBetween(places.seen, places.start),
+        alsoChanged: changesBetween(places.start, before),
+      },
+    };
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -1484,7 +1712,9 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
-    yield* saveShape(job, branchId, microversionId);
+    const modelId = yield* saveShape(job, branchId, microversionId, now.features);
+    const inserted = yield* sendPlaces(job, branchId, { microversionId, now, modelId });
+    const checkedVersion = inserted?.microversionId ?? microversionId;
     const { accountId, batch } = job.saved;
     // After the shape, because a refusal can stop every later read, and the shape matters more.
     const assemblies = yield* checkAssemblies({
@@ -1492,7 +1722,7 @@ const make = Effect.gen(function* () {
       source: batch.plan.source,
       accountId,
       branchId,
-      microversionId,
+      microversionId: checkedVersion,
       checkedAgainst: batch.checkedAgainst,
     });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
@@ -1500,10 +1730,11 @@ const make = Effect.gen(function* () {
       problems: warnings,
       ...(hasNews && { assemblies }),
       ...(alsoChanges && { alsoChanges }),
+      ...(inserted && { placed: inserted.placed }),
     };
     yield* job.set({
       ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
-      checked: { microversionId, features: now.features, ...found },
+      checked: { microversionId: checkedVersion, features: now.features, ...found },
     });
   });
 
@@ -1656,8 +1887,27 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  /** Which of this batch's copies main's assembly has. `unclear` as for the values. */
+  const placedInMain = (job: Job): Effect.Effect<PlacedInMain> => {
+    const { placed } = job.saved.batch.plan;
+    const inserted = job.saved.places?.inserted ?? {};
+    if (placed === undefined || Object.keys(inserted).length === 0)
+      return Effect.succeed(presentIn({ pieces: [] }, inserted));
+    return readRobot(job, placed.on, job.mainId).pipe(
+      // Without the assembly, none of them is there.
+      Effect.catchTags({ CadRequestError: () => Effect.succeed({ pieces: [] }) }),
+      Effect.map((robot): PlacedInMain => presentIn(robot, inserted)),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not look at the placed parts in main", { error }).pipe(
+          Effect.as("unclear" as const),
+        ),
+      ),
+    );
+  };
+
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
+    if (job.saved.places?.isSending) yield* job.set(startedOver(job.saved));
     if (job.saved.start !== null && job.saved.firstSeen === undefined) {
       const isAllSent = !hasStepsLeft(job.saved);
       // Then only the last move of the bar can still be on its way.
@@ -1695,6 +1945,7 @@ const make = Effect.gen(function* () {
     }
     const { unreadable, hasMissingPick, ...planned } = stepsOf(job.saved, start);
     const startTables = yield* findTables(job, branchId);
+    if (!(yield* findRobot(job, branchId))) return;
     const conflicts = [
       ...findValueConflicts({
         base: job.saved.tables?.base ?? [],
@@ -1767,6 +2018,26 @@ const make = Effect.gen(function* () {
     if ((yield* hasValuesInMain(job)) !== true) {
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
+    }
+    // Those that are there leave the list, or they would be sent again.
+    const { placed } = job.saved.batch.plan;
+    if (placed !== undefined) {
+      const inMain = yield* placedInMain(job);
+      const isMissing =
+        inMain === "unclear" ||
+        inMain.size === 0 ||
+        // Somebody may have removed one since. Right after the merge that cannot be.
+        (!merged.unchecked && inMain.size < placed.count);
+      if (inMain !== "unclear" && inMain.size > 0)
+        yield* placedSends.settle({
+          threadId: job.threadId,
+          on: placed.on,
+          placedIds: new Set(inMain.values()),
+        });
+      if (isMissing) {
+        yield* job.setState({ _tag: "merged-unverified", ...merged });
+        return false;
+      }
     }
     // Otherwise the tables may be of another version than the features.
     if (job.saved.tables !== undefined && !merged.unchecked) {
@@ -1911,11 +2182,17 @@ const make = Effect.gen(function* () {
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
       const hasValues = yield* hasValuesInMain(job);
+      const placed = yield* placedInMain(job);
       // Main may have had the features and the values one after the other, and never together.
       const isOneVersion =
         job.saved.tables === undefined ||
         (yield* job.onshape.microversion(job.mainId)) === main.microversionId;
-      const landed = didLand(job.saved, main.features, isOneVersion ? hasValues : "unclear");
+      const landed = didLand(
+        job.saved,
+        main.features,
+        isOneVersion ? hasValues : "unclear",
+        placed,
+      );
       if (landed === "unclear") {
         // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
         yield* rememberDoubt(job);
@@ -1930,12 +2207,13 @@ const make = Effect.gen(function* () {
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      const { problems = [], assemblies, alsoChanges } = checked ?? {};
+      const { problems = [], assemblies, alsoChanges, placed } = checked ?? {};
       yield* job.setState({
         _tag: "ready-to-merge",
         problems,
         ...(assemblies === undefined ? {} : { assemblies }),
         ...(alsoChanges === undefined ? {} : { alsoChanges }),
+        ...(placed === undefined ? {} : { placed }),
       });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -1944,7 +2222,7 @@ const make = Effect.gen(function* () {
   /** Turns the end of background work into a state the user can act on. */
   const settle = (
     job: Job,
-    work: Effect.Effect<void, OnshapeError | BatchStopped | CadRequestError>,
+    work: Effect.Effect<void, OnshapeError | BatchStopped | CadLocalError>,
   ) => {
     const interrupted = Effect.fnUntraced(function* (during: "applying" | "merging") {
       yield* job.set(cutOff(job.saved, during, yield* Clock.currentTimeMillis));
@@ -1979,7 +2257,7 @@ const make = Effect.gen(function* () {
     return work.pipe(
       Effect.catch((error) => {
         if (error._tag === "BatchStopped") return fail(error.failure);
-        if (error._tag === "CadRequestError") return Effect.fail(error);
+        if (isLocal(error)) return Effect.fail(error);
         // Main has the changes; only reading them back failed.
         if (job.saved.batch.state._tag === "merged-unverified") return Effect.void;
         const isUnknown = merging()
@@ -2177,7 +2455,7 @@ const make = Effect.gen(function* () {
   });
 
   const apply = Effect.fn("CadBatches.apply")(
-    function* ({ threadId, revision }: CadApplyInput) {
+    function* ({ threadId, revision, placing }: CadApplyInput) {
       const ref = yield* open(threadId);
       const draft = yield* mirror.readDraft({ threadId });
       if (draft.revision !== revision) return yield* requestError("draft-changed");
@@ -2188,13 +2466,22 @@ const make = Effect.gen(function* () {
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
+      if (
+        placing !== undefined &&
+        (placing.on.documentId !== source.documentId ||
+          placing.on.workspaceId !== source.workspaceId)
+      )
+        return yield* requestError("assembly-elsewhere");
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { state, plan } = previous.batch;
         const sameSource = isFrom(previous, source);
-        if (isCutOff(state) && sameSource && plan.draftRevision === revision) {
+        const isSamePlacing =
+          plan.placed?.revision === placing?.revision &&
+          sameJson(plan.placed?.on ?? null, placing?.on ?? null);
+        if (isCutOff(state) && sameSource && plan.draftRevision === revision && isSamePlacing) {
           const job = jobFor(threadId, ref, previous);
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           return yield* startApply(job, previous, yield* lateFor(previous.lostAt));
@@ -2232,7 +2519,9 @@ const make = Effect.gen(function* () {
         diffFeatures(now.baseFeatures, now.workingFeatures),
       );
       const { variableChanges, variableStudios } = now;
-      if (operations.length === 0 && variableChanges.length === 0)
+      const taken = placing && (yield* placedSends.take({ threadId, ...placing }));
+      const count = taken?.parts.length ?? 0;
+      if (operations.length === 0 && variableChanges.length === 0 && count === 0)
         return yield* requestError("nothing-to-apply");
       const base = variableStudios.filter((table) =>
         variableChanges.some(({ elementId }) => elementId === table.elementId),
@@ -2246,6 +2535,7 @@ const make = Effect.gen(function* () {
             draftRevision: now.revision,
             operations,
             ...(variableChanges.length > 0 && { variableChanges }),
+            ...(taken && count > 0 && { placed: { ...placing, assembly: taken.assembly, count } }),
           },
           state: { _tag: "draft" },
           branchWorkspaceId: null,
@@ -2260,6 +2550,17 @@ const make = Effect.gen(function* () {
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
         start: null,
         ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
+        ...(taken &&
+          count > 0 && {
+            places: {
+              parts: taken.parts,
+              bodies: taken.bodies,
+              seen: taken.robot,
+              start: null,
+              isSending: false,
+              inserted: {},
+            },
+          }),
         ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
         statuses: now.manifest.featureStatuses,
         movedRollbackBar: false,
@@ -2269,6 +2570,9 @@ const make = Effect.gen(function* () {
         retiredBranches: [],
         createdFeatureIds: [],
         ...earlier,
+        ...(previous && {
+          earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
+        }),
         mergeSentAt: null,
       };
       return yield* startApply(jobFor(threadId, ref, next), next);
@@ -2342,7 +2646,7 @@ const make = Effect.gen(function* () {
         Effect.catch(
           Effect.fnUntraced(function* (error) {
             const { state, checkedAgainst } = job.saved.batch;
-            if (state._tag !== "merging" || error._tag === "CadRequestError") return yield* error;
+            if (state._tag !== "merging" || isLocal(error)) return yield* error;
             if (error._tag !== "BatchStopped" && mayHaveLanded(error)) return yield* error;
             // Refused. A browser may have sent it twice, though, and this may be the answer to the
             // second. Only an unchanged main holds no merge. Otherwise nobody knows, as when the answer
@@ -2388,6 +2692,13 @@ const make = Effect.gen(function* () {
       // An older version of Weaver may have sent it. Discarding it is still possible.
       if (misleadingProblem(job.saved.baseFeatures, job.saved.workingFeatures) !== null)
         return yield* requestError("invalid-edit");
+      const { placed } = job.saved.batch.plan;
+      const { places } = job.saved;
+      // What the user sees on the robot is what goes into main.
+      if (placed !== undefined && places !== undefined) {
+        const sent = { threadId: input.threadId, on: placed.on, parts: places.parts };
+        if (!(yield* placedSends.areAsTaken(sent))) return yield* requestError("places-changed");
+      }
       // Before the first look, because the time may run out while its answer is on the way.
       const mayBeOvertaken =
         job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;

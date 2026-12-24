@@ -218,6 +218,11 @@ live("K2 takes a part of the robot's document, one at a version, and one of the 
     const elsewhere = OnshapeDocumentId.make(id("e"));
     const loose = edit(service, 0, [place(0, "Loose", plate(elsewhere))]);
     expect(yield* reasonOf(loose)).toBe("not-placeable");
+    // Nobody knows how to ask Onshape for one of several configurations.
+    const long = plate();
+    const source = { ...long.source, configuration: "Length=300 mm" };
+    const configured = edit(service, 0, [place(0, "Long", { ...long, source })]);
+    expect(yield* reasonOf(configured)).toBe("not-placeable");
     const placing = yield* edit(service, 0, [
       place(0, "Plate"),
       place(0, "Motor", plate(elsewhere, OnshapeVersionId.make(id("3")))),
@@ -329,6 +334,52 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
     expect([before.length, before.at(-1).length]).toEqual([50, 51]);
     expect(yield* world.files).toHaveLength(1);
   }),
+);
+
+live(
+  "B8 what is in Onshape leaves the list and all of its steps, also with another robot open",
+  (service, world) =>
+    Effect.gen(function* () {
+      const on = onTab("a");
+      const edit = (edits: ReadonlyArray<CadPlacingEdit>) =>
+        Effect.flatMap(service.read({ threadId }), ({ revision }) =>
+          service.edit({ threadId, on, revision, edits }, "agent"),
+        );
+      const step = (which: "undo" | "redo") =>
+        Effect.flatMap(service.read({ threadId }), ({ revision }) =>
+          service.step({ threadId, on, revision, step: which }),
+        );
+      const { parts } = yield* edit([place(0, "Sent"), place(1, "Stays")]);
+      const [sent, stays] = parts;
+      yield* edit([{ _tag: "move", placedId: sent!.placedId, place: at(5) }]);
+      yield* edit([{ _tag: "move", placedId: stays!.placedId, place: at(6) }]);
+      yield* edit([place(2, "Undone")]);
+      yield* step("undo");
+
+      yield* world.open(SECOND);
+      const placedIds = new Set([sent!.placedId]);
+      yield* service.settle({ threadId, on, placedIds });
+      expect((yield* service.read({ threadId })).parts).toEqual([]);
+      expect(namesIn({ parts: yield* service.partsOn({ threadId, on }) })).toEqual(["Stays"]);
+
+      // After a restart as well.
+      yield* world.open(ROBOT);
+      const again = yield* world.start;
+      const now = yield* again.read({ threadId });
+      expect(now.parts).toEqual([{ ...stays, place: at(6) }]);
+      // A second look at the same merge changes nothing, so nobody's edit is refused for it.
+      yield* again.settle({ threadId, on, placedIds });
+      expect((yield* again.read({ threadId })).revision).toBe(now.revision);
+      const redone = yield* step("redo");
+      expect(namesIn(redone)).toEqual(["Stays", "Undone"]);
+      yield* step("undo");
+      // The move of the sent part is no step any more: one back is the place of the other.
+      const moved = yield* step("undo");
+      expect(moved.parts).toEqual([stays]);
+      const first = yield* step("undo");
+      expect(first.parts).toEqual([]);
+      expect(first.canUndo).toBe(false);
+    }),
 );
 
 live("K10 tells of a change once it is saved, and of another robot", (service, world) =>

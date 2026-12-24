@@ -2551,6 +2551,7 @@
   "6e9011b6403c3131": "Onshape hat den temporären Branch nicht erstellt",
   "da36ce2d114e6e91": "Onshape hat einen neuen Wert abgelehnt",
   "c7d49a59ffcb6d97": "Onshape hat eine Änderung abgelehnt",
+  "15eddf3aa254349a": "Onshape hat die neuen Teile nicht auf den Roboter gesetzt",
   "c03f53e1fd69f1af": "Onshape konnte die Änderungen nicht prüfen",
   "e7f3379a0027ad26": "Onshape hat das Zusammenführen abgelehnt",
   "cc16bd014629c258": "Onshape hat den temporären Branch nicht gelöscht",
@@ -2562,6 +2563,10 @@
   "e9a79dddb8b1c0b2": "Eine Auswahl verweist auf nichts mehr",
   "a92649f460e029d7": "Eine andere Version von Weaver hat das begonnen",
   "515c1bbe319fb5f3": "Zu viele neue Features zwischen anderen auf einmal",
+  "4111e93f4e21b9f8": "Der Roboter ist nicht mehr in Onshape",
+  "4287a95bbb84f2e9": "Ein neues Teil ist nicht mehr in Onshape",
+  "137622ae8d785cb9": "Weaver kann nicht erkennen, welches Teil gemeint ist",
+  "38cd7ee87baf54ca": "Ein neues Teil ist schon auf dem Roboter",
   "7683681c6a90a6d1": "Die Änderungen funktionieren in Onshape nicht",
   "1ff880aa9a0aabc3": [["name"], " funktioniert in Onshape nicht"],
   "5140c4d22efd080d": [["count"], " Features funktionieren in Onshape nicht"],
@@ -4249,6 +4254,30 @@
   "9151bed6f7e799cf": "Ein von dir geändertes Feature verwendet eine Fläche oder Kante, die Onshape nicht findet. Geh zurück zu deinem Entwurf und wähle sie erneut aus.",
   "52c3161d5c9dd7b2": "Diese Version kann das nicht fortsetzen. Geh zurück zu deinem Entwurf und wende ihn erneut an.",
   "ef73e1929e61a47a": "Versuche es später noch einmal. Wenn es dann immer noch nicht reicht, sende weniger neue Features zwischen anderen auf einmal.",
+  "7cbb2f88e0b56f46": "Jemand hat ihn gelöscht. Geh zurück zu deinem Entwurf und öffne einen anderen Roboter.",
+  "59e7f01a3a6f7682": [
+    "Onshape hat das Teil nicht mehr, von dem ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " eine Kopie ist. Geh zurück zu deinem Entwurf und nimm sie zurück."
+  ],
+  "246fdc9b85f28ecd": [
+    "Onshape hat mehrere Teile, die ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sein könnten, und Weaver rät nicht. Geh zurück zu deinem Entwurf, sende ihn ohne die neuen Teile auf dem Roboter und platziere sie nach dem Merge erneut."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist in Onshape schon an genau dieser Stelle. Vielleicht kam es mit einem früheren Senden dorthin. Geh zurück zu deinem Entwurf und synchronisiere den Roboter."
+  ],
   "48690f9a3cc87e66": "Behebe diese zuerst. Was ihretwegen defekt ist, funktioniert danach vielleicht wieder.",
   "d31e8bf6d3330003": [
     "Onshape hat keinen Grund genannt (Code ",
@@ -4603,6 +4632,8 @@
   "733d77ccfaca7178": "Die neuen Teile haben sich gerade geändert. Sieh sie dir an und versuche es noch einmal.",
   "f64da5e66dac8533": "Dieses neue Teil gibt es nicht mehr. Es wurde zurückgenommen oder ist inzwischen in Onshape.",
   "5a5fdf7496bc5575": "Dieses Teil kann dort nicht platziert werden.",
+  "c516b7fdeee0d777": "Dein Teil erzeugt eines der neuen Teile auf dem Roboter nicht mehr. Nimm dieses zurück oder mach die Änderung rückgängig.",
+  "7e5779564397cc1f": "Der Roboter ist in einem anderen Onshape-Dokument als dein Teil. Weaver kann beides nur zusammen senden, wenn es im selben ist.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
   "7706c6c8066799f4": "Dieses Teil ist nur auf diesem Computer. Es ist noch nicht in Onshape.",
   "71044d3530edb4e1": "Dieses Teil gehört bereits zu einem Part Studio in Onshape.",

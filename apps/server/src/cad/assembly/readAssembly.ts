@@ -178,35 +178,55 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
   return { sources: Array.from(sources.values(), ({ source }) => source), pieces };
 };
 
-/**
- * Reads an assembly as it is in a workspace now. The answer says which version that is. A piece that
- * cannot be read is in it all the same and says so, because one of them must not cost the whole robot.
- */
-export const readAssembly = Effect.fn("readAssembly")(function* (input: {
+interface AssemblyRead {
   readonly bridge: OnshapeBridge["Service"];
   readonly tab: Omit<CadPartStudioRef, "microversionId">;
   readonly accountId: OnshapeUserId;
-}): Effect.fn.Return<CadAssembly, OnshapeError | CadRequestError> {
-  const { bridge, accountId, tab } = input;
-  const { documentId, workspaceId, elementId } = tab;
-  const get = Effect.fnUntraced(function* (path: string) {
-    const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
-    if (status === 200) return body;
-    // Missing, private and of another kind all mean that the link does not lead to an assembly.
-    if (status >= 400 && status < 500)
-      return yield* new CadRequestError({ reason: "not-an-assembly" });
-    return yield* new OnshapeUnavailableError({ maybeSent: true });
-  });
+}
+const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, path: string) {
+  const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
+  if (status === 200) return body;
+  // Missing, private and of another kind all mean that the link does not lead to an assembly.
+  if (status >= 400 && status < 500)
+    return yield* new CadRequestError({ reason: "not-an-assembly" });
+  return yield* new OnshapeUnavailableError({ maybeSent: true });
+});
+
+/**
+ * What an assembly has as it is in a workspace now, and which version that is. A piece that cannot be read
+ * is in it all the same and says so, because one of them must not cost the whole robot.
+ */
+export const readPieces = Effect.fn("readPieces")(function* (
+  input: AssemblyRead,
+): Effect.fn.Return<
+  Pick<CadAssembly, "sources" | "pieces"> & { readonly microversionId: OnshapeMicroversionId },
+  OnshapeError | CadRequestError
+> {
+  const { documentId, workspaceId, elementId } = input.tab;
   const notUnderstood = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape described an assembly in a way we do not understand.", {
       cause,
     }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
-  const definition = yield* get(`/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`).pipe(
-    Effect.flatMap(decodeDefinition),
-    Effect.catchTags({ SchemaError: notUnderstood }),
-  );
-  const microversionId = definition.rootAssembly.documentMicroversion;
-  const tabs = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`).pipe(
+  const definition = yield* get(
+    input,
+    `/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`,
+  ).pipe(Effect.flatMap(decodeDefinition), Effect.catchTags({ SchemaError: notUnderstood }));
+  return {
+    microversionId: definition.rootAssembly.documentMicroversion,
+    ...piecesOf(definition),
+  };
+});
+
+/** An assembly as it is in a workspace now, with its name. */
+export const readAssembly = Effect.fn("readAssembly")(function* (
+  input: AssemblyRead,
+): Effect.fn.Return<CadAssembly, OnshapeError | CadRequestError> {
+  const { tab } = input;
+  const { microversionId, ...found } = yield* readPieces(input);
+  const tabs = yield* get(
+    input,
+    `/documents/d/${tab.documentId}/m/${microversionId}/elements`,
+  ).pipe(
     Effect.flatMap(decodeTabs),
     // Only for its name, which is not worth losing the robot for.
     Effect.catch((error) =>
@@ -215,8 +235,8 @@ export const readAssembly = Effect.fn("readAssembly")(function* (input: {
   );
   return {
     formatVersion: 1,
-    name: tabs.find(({ id }) => id === elementId)?.name ?? "Assembly",
+    name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
     ref: { ...tab, microversionId },
-    ...piecesOf(definition),
+    ...found,
   };
 });

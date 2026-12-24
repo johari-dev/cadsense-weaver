@@ -22,6 +22,18 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
     case "not-placeable":
       return resolve(msg("This part cannot be placed there."));
+    case "placed-part-gone":
+      return resolve(
+        msg(
+          "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
+        ),
+      );
+    case "assembly-elsewhere":
+      return resolve(
+        msg(
+          "The robot is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
+        ),
+      );
     case "no-local-copy":
       return resolve(msg("Open a Part Studio in this thread first."));
     case "not-in-onshape":

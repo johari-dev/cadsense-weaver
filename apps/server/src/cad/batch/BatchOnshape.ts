@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
 import { decodeOwnTable } from "../mirror/PartStudioReads.ts";
+import { type Insert, rowsOf } from "./placing.ts";
 
 /** Onshape answered a call with a 4xx, so the call did nothing. */
 export class OnshapeRejected extends Schema.TaggedError<OnshapeRejected>()("OnshapeRejected", {
@@ -93,6 +94,17 @@ const decodeVersion = Schema.decodeUnknownOption(
 const unreadVersion = { sourceMicroversion: Schema.optionalKey(Schema.Unknown) };
 const versionIn = (body: unknown) =>
   Option.getOrNull(decodeVersion(body))?.sourceMicroversion ?? null;
+const decodePartIds = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ partId: Schema.String })),
+);
+/** One group for each that was asked for, in that order, each with the ids of its new copies. */
+const InsertAnswer = Schema.Struct({
+  insertInstanceResponses: Schema.Array(
+    Schema.Struct({
+      occurrences: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.String) })),
+    }),
+  ),
+});
 const decodeMessage = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
 
 const sentence = (code: string) => {
@@ -265,6 +277,67 @@ export const make = (input: {
             path: `/variables/d/${documentId}/w/${branchId}/e/${table}/variables`,
             body: rows,
           }).pipe(Effect.asVoid),
+
+    /**
+     * Puts copies on an assembly, all in one call, and gives the id of each. Loose and at the top level,
+     * because nothing else was ever seen to work.
+     */
+    insertParts: (
+      branchId: OnshapeWorkspaceId,
+      assembly: OnshapeElementId,
+      inserts: ReadonlyArray<Insert>,
+    ) =>
+      branchId === mainId
+        ? Effect.die(new Error("A CAD batch tried to place parts in the main workspace."))
+        : sendFor(InsertAnswer, {
+            method: "POST",
+            path: `/assemblies/d/${documentId}/w/${branchId}/e/${assembly}/transformedinstances`,
+            body: {
+              transformGroups: inserts.map(({ source, partId, place }) => ({
+                instances: [
+                  {
+                    documentId: source.documentId,
+                    ...(source.versionId !== null && { versionId: source.versionId }),
+                    elementId: source.elementId,
+                    partId,
+                    isAssembly: false,
+                    isWholePartStudio: false,
+                  },
+                ],
+                transform: rowsOf(place),
+              })),
+            },
+          }).pipe(
+            Effect.flatMap(({ insertInstanceResponses }) => {
+              const ids = insertInstanceResponses.flatMap(({ occurrences }) =>
+                occurrences.flatMap(({ path }) => (path.length === 1 ? path : [])),
+              );
+              return ids.length === inserts.length
+                ? Effect.succeed(ids)
+                : Effect.fail(new OnshapeUnavailableError({ maybeSent: true }));
+            }),
+          ),
+
+    /** The ids of the parts that a Part Studio of this document has in a version, to look for one of them. */
+    partIds: (microversionId: OnshapeMicroversionId, tab: OnshapeElementId) =>
+      input.bridge
+        .call({
+          route: "read",
+          method: "GET",
+          path: `/parts/d/${documentId}/m/${microversionId}/e/${tab}`,
+          accountId: input.accountId,
+        })
+        .pipe(
+          Effect.flatMap(({ status, body }) => {
+            // The whole tab may be gone.
+            if (status === 404) return Effect.succeed([]);
+            const parts = status === 200 ? decodePartIds(body) : Option.none();
+            if (Option.isSome(parts))
+              return Effect.succeed(parts.value.map(({ partId }) => partId));
+            const message = "Weaver cannot list the parts of a Part Studio.";
+            return Effect.fail(new OnshapeRejected({ status, message }));
+          }),
+        ),
 
     /** Succeeds when the branch is already gone. */
     deleteBranch: (branchId: OnshapeWorkspaceId) =>

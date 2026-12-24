@@ -14,6 +14,7 @@ import {
   OnshapeWorkspaceId,
 } from "./cadDocument.ts";
 import { OnshapeError } from "./cadOnshape.ts";
+import { CadPlacedOn } from "./cadPlacing.ts";
 
 /** One change to a feature list. Edits to the draft and the plan sent to Onshape use the same operations. */
 export const CadOperation = Schema.Union([
@@ -102,6 +103,17 @@ export const CadPlan = Schema.Struct({
   operations: Schema.Array(CadOperation),
   /** Sent before the operations, which may need them. Absent when there are none. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
+  /** The parts that go on the assembly, after all else. Absent when there are none. */
+  placed: Schema.optionalKey(
+    Schema.Struct({
+      on: CadPlacedOn,
+      /** The assembly's name. */
+      assembly: Schema.String,
+      /** Of the placed parts as the user saw them. */
+      revision: NonNegativeInt,
+      count: NonNegativeInt,
+    }),
+  ),
 });
 export type CadPlan = typeof CadPlan.Type;
 
@@ -198,7 +210,15 @@ export const CadBatchFailure = Schema.Union([
   }),
   /** Onshape answered, and refused. */
   Schema.TaggedStruct("rejected", {
-    step: Schema.Literals(["create-branch", "variables", "operation", "check", "merge", "discard"]),
+    step: Schema.Literals([
+      "create-branch",
+      "variables",
+      "operation",
+      "place",
+      "check",
+      "merge",
+      "discard",
+    ]),
     /** Set for the `operation` step only. */
     operationIndex: Schema.NullOr(NonNegativeInt),
     status: Schema.Int,
@@ -241,7 +261,17 @@ export const CadBatchFailure = Schema.Union([
        * before any of them is sent. Applying the same draft again counts them anew.
        */
       "too-few-bar-moves",
+      /** The assembly that parts were placed on is gone. */
+      "assembly-missing",
+      /** Onshape does not have a placed part any more, named by `part`. */
+      "placed-part-gone",
+      /** Weaver cannot tell which of Onshape's parts it is. */
+      "placed-part-unclear",
+      /** The assembly has that part at that very place already, such as from an earlier send. */
+      "already-placed",
     ]),
+    /** The name of the placed part it is about. */
+    part: Schema.optionalKey(Schema.String),
     /** For `too-few-bar-moves`: how many trying again takes, and how many Onshape allows. */
     barMoves: Schema.optionalKey(Schema.Struct({ needed: NonNegativeInt, left: NonNegativeInt })),
     /**
@@ -281,6 +311,28 @@ export const CadAssemblyCheck = Schema.Struct({
 });
 export type CadAssemblyCheck = typeof CadAssemblyCheck.Type;
 
+/** One part of an assembly that is not as it was. */
+export const CadPieceChange = Schema.Struct({
+  /** As in `pieceId`. */
+  pieceId: Schema.String,
+  name: Schema.String,
+  /** `replaced` is another part or another version of it at the same place, or none any more. */
+  change: Schema.Literals(["added", "gone", "moved", "replaced"]),
+});
+export type CadPieceChange = typeof CadPieceChange.Type;
+
+/** What became of the placed parts on the branch. Each is the right part at the right place there. */
+export const CadPlacedCheck = Schema.Struct({
+  count: NonNegativeInt,
+  /** How many parts the assembly has besides. */
+  others: NonNegativeInt,
+  /** What others changed on the assembly since the user's last sync. */
+  changedSinceSync: Schema.Array(CadPieceChange),
+  /** What this send does to other parts, such as moving one by its mates. */
+  alsoChanged: Schema.Array(CadPieceChange),
+});
+export type CadPlacedCheck = typeof CadPlacedCheck.Type;
+
 export const CadBatchState = Schema.Union([
   /** Planned; Onshape has received nothing. */
   Schema.TaggedStruct("draft", {}),
@@ -298,6 +350,8 @@ export const CadBatchState = Schema.Union([
     assemblies: Schema.optionalKey(CadAssemblyCheck),
     /** Absent when the send changes nothing outside this Part Studio. */
     alsoChanges: Schema.optionalKey(CadOtherTabs),
+    /** Absent when no parts were placed. */
+    placed: Schema.optionalKey(CadPlacedCheck),
   }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),

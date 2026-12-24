@@ -2,6 +2,7 @@ import {
   type CadAssembly,
   type CadLocalError,
   CadPlacedId,
+  type CadPlacedOn,
   CadPlacedPart,
   type CadPlacing,
   type CadPlacingEdit,
@@ -33,6 +34,8 @@ import { rigidPlace } from "./rigidPlace.ts";
 const MAX_PARTS = 1_000;
 const MAX_STEPS = 50;
 
+interface PlacedOn extends CadThreadInput, Pick<CadPlacing, "on"> {}
+
 /** The list that an edit was made on. */
 interface SeenPlacing extends CadThreadInput, Pick<CadPlacing, "on" | "revision"> {}
 
@@ -60,6 +63,15 @@ export class CadPlacedParts extends Context.Service<
     readonly step: (
       input: SeenPlacing & { readonly step: "undo" | "redo" },
     ) => Effect.Effect<CadPlacing, CadLocalError>;
+    /** What is on one of the thread's assemblies, whichever is open now. */
+    readonly partsOn: (input: PlacedOn) => Effect.Effect<CadPlacing["parts"], CadLocalError>;
+    /**
+     * Takes out parts that are in Onshape by now, also from what undo and redo lead to, or they would come
+     * back and be sent twice. Whichever assembly is open.
+     */
+    readonly settle: (
+      input: PlacedOn & { readonly placedIds: ReadonlySet<CadPlacedId> },
+    ) => Effect.Effect<void, CadLocalError>;
     /** The current state first, null without an assembly, then the newest one after changes. */
     readonly status: (input: CadThreadInput) => Stream.Stream<CadPlacing | null, CadLocalError>;
   }
@@ -91,20 +103,23 @@ const shown = (assembly: CadAssembly, { revision, parts, before, after }: Saved)
   canRedo: after.length > 0,
 });
 
-/** A copy of somebody else's part can only go in at a version, or it would change by itself. */
-const canGoOn = ({ ref }: CadAssembly, { part }: Pick<CadPlacedPart, "part">) =>
+/**
+ * A copy of somebody else's part can only go in at a version, or it would change by itself. How to ask for
+ * one of several configurations is not known.
+ */
+const canGoOn = ({ documentId }: CadPlacedOn, { part }: Pick<CadPlacedPart, "part">) =>
   part._tag === "draft" ||
-  part.source.versionId !== null ||
-  part.source.documentId === ref.documentId;
+  (part.source.configuration === "default" &&
+    (part.source.versionId !== null || part.source.documentId === documentId));
 
 /** Whether edits could have led here. Otherwise undo would bring back what no edit is allowed to make. */
-const isSound = (assembly: CadAssembly, { parts, before, after }: Saved) =>
+const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) =>
   before.length + after.length <= MAX_STEPS &&
   [parts, ...before, ...after].every(
     (list) =>
       list.length <= MAX_PARTS &&
       // An exact place comes back as the same one.
-      list.every((one) => canGoOn(assembly, one) && rigidPlace(one.place) === one.place),
+      list.every((one) => canGoOn(on, one) && rigidPlace(one.place) === one.place),
   );
 
 const make = Effect.gen(function* () {
@@ -122,25 +137,33 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.fail(refuse("storage-failed"))),
     );
   /** The same for every version of an assembly, because a sync does not change what was placed. */
-  const fileOf = (threadId: ThreadId, assembly: CadAssembly) => {
-    const { documentId, workspaceId, elementId } = placeOf(assembly);
+  const fileOf = (threadId: ThreadId, { documentId, workspaceId, elementId }: CadPlacedOn) => {
     const name = JSON.stringify([threadId, documentId, workspaceId, elementId]);
     return digest
       .digestHex(Digest.sha256, new TextEncoder().encode(name))
       .pipe(Effect.map((hash) => path.join(stateDir, "cad-assemblies", "placed", `${hash}.json`)));
   };
   /** Nobody else has them, so a file that cannot be read is an error, never an empty list. */
+  const loadOn = Effect.fnUntraced(function* ({ threadId, on }: PlacedOn) {
+    const file = yield* fileOf(threadId, on);
+    const saved = (yield* fs.exists(file))
+      ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
+      : NOTHING;
+    if (!isSound(on, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
+    return { file, saved };
+  }, Effect.catch(storageFailed));
   const load = Effect.fnUntraced(function* (threadId: ThreadId) {
     const { assembly } = yield* assemblies.read({ threadId });
-    return yield* Effect.gen(function* () {
-      const file = yield* fileOf(threadId, assembly);
-      const saved = (yield* fs.exists(file))
-        ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
-        : NOTHING;
-      if (!isSound(assembly, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
-      return { assembly, file, saved };
-    }).pipe(Effect.catch(storageFailed));
+    return { assembly, ...(yield* loadOn({ threadId, on: placeOf(assembly) })) };
   });
+  const save = (threadId: ThreadId, file: string, changed: Saved) =>
+    encodeSaved(changed).pipe(
+      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.catch(storageFailed),
+      Effect.andThen(PubSub.publish(changes, threadId)),
+    );
 
   /** One change, seen by nobody before it is saved. `next` gives null when it changes nothing. */
   const change = Effect.fn("CadPlacedParts.change")(
@@ -157,13 +180,7 @@ const make = Effect.gen(function* () {
       const wanted = yield* next(saved, assembly);
       if (wanted === null) return shown(assembly, saved);
       const changed: Saved = { ...wanted, formatVersion: 1, revision: revision + 1 };
-      yield* encodeSaved(changed).pipe(
-        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.catch(storageFailed),
-      );
-      yield* PubSub.publish(changes, threadId);
+      yield* save(threadId, file, changed);
       return shown(assembly, changed);
     },
     Effect.uninterruptible,
@@ -181,7 +198,7 @@ const make = Effect.gen(function* () {
           const place = one._tag === "take-back" ? null : rigidPlace(one.place);
           if (one._tag !== "take-back" && place === null) return yield* refuse("not-placeable");
           if (one._tag === "place") {
-            if (!canGoOn(assembly, one) || parts.length === MAX_PARTS)
+            if (!canGoOn(placeOf(assembly), one) || parts.length === MAX_PARTS)
               return yield* refuse("not-placeable");
             // Onshape's ids have no such start.
             const uuid = yield* random.uuidV4().pipe(Effect.orDie);
@@ -223,6 +240,30 @@ const make = Effect.gen(function* () {
       (effect) => lock.withLock(threadId, effect),
     );
 
+  const partsOn: CadPlacedParts["Service"]["partsOn"] = (input) =>
+    loadOn(input).pipe(
+      Effect.map(({ saved }) => saved.parts),
+      (effect) => lock.withLock(input.threadId, effect),
+    );
+
+  const settle: CadPlacedParts["Service"]["settle"] = Effect.fn("CadPlacedParts.settle")(
+    function* ({ threadId, on, placedIds }) {
+      const { file, saved } = yield* loadOn({ threadId, on });
+      const without = (list: Saved["parts"]) =>
+        list.filter(({ placedId }) => !placedIds.has(placedId));
+      const parts = without(saved.parts);
+      /** A step that only differed in those parts is none any more. The last one leads to `parts`. */
+      const steps = (lists: Saved["before"]) =>
+        lists.map(without).filter((list, at, all) => !sameJson(list, all[at + 1] ?? parts));
+      const { revision, formatVersion } = saved;
+      const left = { parts, before: steps(saved.before), after: steps(saved.after) };
+      if (sameJson({ ...saved, ...left }, saved)) return;
+      yield* save(threadId, file, { ...left, formatVersion, revision: revision + 1 });
+    },
+    Effect.uninterruptible,
+    (effect, { threadId }) => lock.withLock(threadId, effect),
+  );
+
   const status: CadPlacedParts["Service"]["status"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.map(PubSub.subscribe(changes), (announced) => {
@@ -247,7 +288,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return CadPlacedParts.of({ read, edit, step, status });
+  return CadPlacedParts.of({ read, edit, step, partsOn, settle, status });
 });
 
 export const layer = Layer.effect(CadPlacedParts, make);

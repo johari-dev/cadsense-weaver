@@ -2529,6 +2529,7 @@
   "6e9011b6403c3131": "Onshape no creó la rama temporal",
   "da36ce2d114e6e91": "Onshape rechazó un valor nuevo",
   "c7d49a59ffcb6d97": "Onshape rechazó un cambio",
+  "15eddf3aa254349a": "Onshape no puso las piezas nuevas en el robot",
   "c03f53e1fd69f1af": "Onshape no pudo comprobar los cambios",
   "e7f3379a0027ad26": "Onshape rechazó la fusión",
   "cc16bd014629c258": "Onshape no eliminó la rama temporal",
@@ -2540,6 +2541,10 @@
   "e9a79dddb8b1c0b2": "Una selección ya no apunta a nada",
   "a92649f460e029d7": "Otra versión de Weaver empezó esto",
   "515c1bbe319fb5f3": "Demasiadas operaciones nuevas entre otras a la vez",
+  "4111e93f4e21b9f8": "El robot ya no está en Onshape",
+  "4287a95bbb84f2e9": "Una pieza nueva ya no está en Onshape",
+  "137622ae8d785cb9": "Weaver no puede saber qué pieza colocar",
+  "38cd7ee87baf54ca": "Una pieza nueva ya está en el robot",
   "7683681c6a90a6d1": "Los cambios no funcionan en Onshape",
   "1ff880aa9a0aabc3": [["name"], " no funciona en Onshape"],
   "5140c4d22efd080d": [["count"], " operaciones no funcionan en Onshape"],
@@ -4214,6 +4219,30 @@
   "9151bed6f7e799cf": "Una operación que cambiaste usa una cara o arista que Onshape no encuentra. Vuelve a tu borrador y selecciónala de nuevo.",
   "52c3161d5c9dd7b2": "Esta versión no puede continuarlo. Vuelve a tu borrador y aplica los cambios de nuevo.",
   "ef73e1929e61a47a": "Inténtalo más tarde. Si sigue sin caber, envía menos operaciones nuevas entre otras a la vez.",
+  "7cbb2f88e0b56f46": "Alguien lo eliminó. Vuelve a tu borrador y abre otro robot.",
+  "59e7f01a3a6f7682": [
+    "Onshape ya no tiene la pieza de la que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " es una copia. Vuelve a tu borrador y retírala."
+  ],
+  "246fdc9b85f28ecd": [
+    "Onshape tiene varias piezas que podrían ser ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", y Weaver no adivina. Vuelve a tu borrador, envíalo sin las piezas nuevas del robot y colócalas de nuevo después de la fusión."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ya está en ese mismo lugar en Onshape. Puede que un envío anterior la haya puesto ahí. Vuelve a tu borrador y sincroniza el robot."
+  ],
   "48690f9a3cc87e66": "Corrige estos primero. Lo que falló por su causa quizá vuelva a funcionar.",
   "d31e8bf6d3330003": [
     "Onshape no dio ningún motivo (código ",
@@ -4562,6 +4591,8 @@
   "733d77ccfaca7178": "Las piezas nuevas acaban de cambiar. Míralas e inténtalo de nuevo.",
   "f64da5e66dac8533": "Esta pieza nueva ya no está. Se retiró o ya está en Onshape.",
   "5a5fdf7496bc5575": "Esta pieza no se puede colocar ahí.",
+  "c516b7fdeee0d777": "Tu pieza ya no genera una de las piezas nuevas del robot. Retira esa o deshaz el cambio.",
+  "7e5779564397cc1f": "El robot está en otro documento de Onshape que tu pieza. Weaver solo puede enviar ambos juntos si están en el mismo.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
   "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",

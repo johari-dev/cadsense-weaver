@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type CadAssemblyStatus,
+  CadBatchId,
   type CadOperation,
   type CadPlaceablePart,
   OnshapeDocumentId,
@@ -39,6 +40,7 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
+import * as CadPlacedSends from "./CadPlacedSends.ts";
 import { draftBodies } from "./draftBodies.ts";
 
 // The failures (S1 to S8) are in the lane's list for drawing placed parts. The draft, the engine that rebuilds
@@ -172,6 +174,11 @@ const makeWorld = Effect.gen(function* () {
         ...rebuilds,
         rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
       }),
+      Effect.provide(services),
+    ),
+    /** What hands placed parts to a send. */
+    startSends: Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
+      Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
       Effect.provide(services),
     ),
     gate,
@@ -349,6 +356,72 @@ live("S10 an older drawing never ends after a newer one", (world) =>
   }),
 );
 
+live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off the list", (world) =>
+  Effect.gen(function* () {
+    const { onshape, placed } = world;
+    const sends = yield* world.startSends;
+    const placedId = yield* world.place("Brace", brace);
+    const { on, revision } = yield* placed.read({ threadId });
+    const take = (revision: number) => sends.take({ threadId, on, revision });
+    const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.map(Effect.flip(effect), (error) => (error as { reason?: string }).reason);
+    expect(yield* reasonOf(take(revision - 1))).toBe("places-changed");
+    // The draft is still empty.
+    expect(yield* reasonOf(take(revision))).toBe("placed-part-gone");
+    yield* world.drawAsUser(threadId, bracket);
+    const taken = yield* take(revision);
+    expect(taken.assembly).toBe("Practice robot");
+    expect(taken.robot.pieces.map(({ name }) => name)).toEqual(["Plate <1>"]);
+    expect(taken.parts.map((part) => part.placedId)).toEqual([placedId]);
+    const [body, ...others] = taken.bodies;
+    expect(others).toEqual([]);
+    expect(body?.part).toEqual(brace);
+
+    // Onshape's shape of the same draft, whose feature has another id there.
+    const [min, max] = [body!.box.min, body!.box.max];
+    const size = max.map((side, axis) => side - min[axis]!) as [number, number, number];
+    const { faces, edges } = syntheticTessellation([
+      { id: "JHD", size, holes: 0, segments: 8, position: [0, 0, 0] },
+    ]);
+    const madeBy = OnshapeFeatureId.make("in-onshape");
+    const all = faces.bodies.flatMap((one) =>
+      one.faces.map((face) => [face.id, [madeBy]] as const),
+    );
+    const model = yield* world.models.save({
+      threadId,
+      source: { _tag: "batch", batchId: CadBatchId.make("batch") },
+      microversionId: OnshapeMicroversionId.make(id("5")),
+      facesGlb: syntheticGlb(faces),
+      edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
+      partColors: new Map(),
+      solidParts: new Map(),
+      faceFeatureIds: new Map(all),
+    });
+    const [there] = yield* sends.bodiesIn({ modelId: model!.modelId, buildOrder: [madeBy] });
+    expect(there).toMatchObject({ partId: "JHD", part: { madeBy, nth: 0 } });
+    const sides = there!.box.max.map((side, axis) => side - there!.box.min[axis]!);
+    expect(sides.map((side) => side.toFixed(4))).toEqual(size.map((side) => side.toFixed(4)));
+
+    const { parts } = taken;
+    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(true);
+    const moved = [{ ...parts[0]!, place: parts[0]!.place.with(12, 0.7) }];
+    expect(yield* sends.areAsTaken({ threadId, on, parts: moved })).toBe(false);
+
+    onshape.now = id("2");
+    const placedIds = new Set([placedId]);
+    const synced = yield* Effect.forkChild(
+      world.assemblies.status({ threadId }).pipe(
+        Stream.filter((status) => status?.ref.microversionId === onshape.now),
+        Stream.runHead,
+      ),
+    );
+    yield* sends.settle({ threadId, on, placedIds });
+    expect((yield* placed.read({ threadId })).parts).toEqual([]);
+    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
+    yield* Fiber.join(synced);
+  }),
+);
+
 it.effect("S11 a model file that is cut off is an error, wherever it ends", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -366,7 +439,9 @@ it("S3 names a body by the earliest feature that made a face of it", () => {
     OnshapeFeatureId.make(name),
   ) as [OnshapeFeatureId, OnshapeFeatureId, OnshapeFeatureId];
   const body = (partId: string, ...faceFeatureIds: ReadonlyArray<Array<OnshapeFeatureId>>) =>
-    ({ partId, name: partId, faceFeatureIds }) as never;
+    ({ partId, name: partId, mesh: 0, transform: still, faceFeatureIds }) as never;
+  const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const meshes = [{ bounds: { min: [0, 0, 0], max: [1, 1, 1] } }] as never;
   const parts = [
     body("B", [cut], [second]),
     body("A", [second, first]),
@@ -375,14 +450,16 @@ it("S3 names a body by the earliest feature that made a face of it", () => {
     body("?", []),
     body("X", [OnshapeFeatureId.make("gone")]),
   ];
-  const names = draftBodies({ parts }, [first, second, cut]).map(({ partId, part }) => [
+  const names = draftBodies({ parts, meshes }, [first, second, cut]).map(({ partId, part }) => [
     partId,
-    part.madeBy,
-    part.nth,
+    part?.madeBy,
+    part?.nth,
   ]);
   expect(names).toEqual([
     ["B", second, 0],
     ["A", first, 0],
     ["C", second, 1],
+    ["?", undefined, undefined],
+    ["X", undefined, undefined],
   ]);
 });

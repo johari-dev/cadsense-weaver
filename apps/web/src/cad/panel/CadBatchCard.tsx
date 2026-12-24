@@ -67,6 +67,8 @@ function useFailureTitle() {
         return gt`Onshape refused a new value`;
       case "operation":
         return gt`Onshape refused a change`;
+      case "place":
+        return gt`Onshape did not put the new parts on the robot`;
       case "check":
         return gt`Onshape could not check the changes`;
       case "merge":
@@ -93,6 +95,14 @@ function useFailureTitle() {
         return gt`Another version of Weaver began this`;
       case "too-few-bar-moves":
         return gt`Too many new features between others at once`;
+      case "assembly-missing":
+        return gt`The robot is gone from Onshape`;
+      case "placed-part-gone":
+        return gt`A new part is gone from Onshape`;
+      case "placed-part-unclear":
+        return gt`Weaver cannot tell which part to place`;
+      case "already-placed":
+        return gt`A new part is on the robot already`;
     }
   };
   return (failure: CadBatchFailure): string => {
@@ -892,6 +902,30 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
             time.
           </T>
         </>
+      );
+    case "assembly-missing":
+      return <T>Somebody deleted it. Go back to your draft and open another robot.</T>;
+    case "placed-part-gone":
+      return (
+        <T>
+          Onshape no longer has the part that <Var>{failure.part}</Var> is a copy of. Go back to
+          your draft and take it back.
+        </T>
+      );
+    case "placed-part-unclear":
+      return (
+        <T>
+          Onshape has several parts that could be <Var>{failure.part}</Var>, and Weaver does not
+          guess. Go back to your draft, send it without the new parts on the robot, and place them
+          again after the merge.
+        </T>
+      );
+    case "already-placed":
+      return (
+        <T>
+          <Var>{failure.part}</Var> is at that very place in Onshape. An earlier send may have put
+          it there. Go back to your draft and sync the robot.
+        </T>
       );
   }
 }

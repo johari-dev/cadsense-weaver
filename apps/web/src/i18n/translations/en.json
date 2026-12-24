@@ -2524,6 +2524,7 @@
   "6e9011b6403c3131": "Onshape did not create the temporary branch",
   "da36ce2d114e6e91": "Onshape refused a new value",
   "c7d49a59ffcb6d97": "Onshape refused a change",
+  "15eddf3aa254349a": "Onshape did not put the new parts on the robot",
   "c03f53e1fd69f1af": "Onshape could not check the changes",
   "e7f3379a0027ad26": "Onshape refused the merge",
   "cc16bd014629c258": "Onshape did not delete the temporary branch",
@@ -2535,6 +2536,10 @@
   "e9a79dddb8b1c0b2": "A pick no longer points to anything",
   "a92649f460e029d7": "Another version of Weaver began this",
   "515c1bbe319fb5f3": "Too many new features between others at once",
+  "4111e93f4e21b9f8": "The robot is gone from Onshape",
+  "4287a95bbb84f2e9": "A new part is gone from Onshape",
+  "137622ae8d785cb9": "Weaver cannot tell which part to place",
+  "38cd7ee87baf54ca": "A new part is on the robot already",
   "7683681c6a90a6d1": "The changes do not work in Onshape",
   "1ff880aa9a0aabc3": [["name"], " does not work in Onshape"],
   "5140c4d22efd080d": [["count"], " features do not work in Onshape"],
@@ -4178,6 +4183,30 @@
   "9151bed6f7e799cf": "A feature you changed uses a face or edge that Onshape cannot find. Go back to your draft and pick it again.",
   "52c3161d5c9dd7b2": "This version cannot continue it. Go back to your draft and apply again.",
   "ef73e1929e61a47a": "Try again later. If it still does not fit, send fewer new features between others at a time.",
+  "7cbb2f88e0b56f46": "Somebody deleted it. Go back to your draft and open another robot.",
+  "59e7f01a3a6f7682": [
+    "Onshape no longer has the part that ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is a copy of. Go back to your draft and take it back."
+  ],
+  "246fdc9b85f28ecd": [
+    "Onshape has several parts that could be ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", and Weaver does not guess. Go back to your draft, send it without the new parts on the robot, and place them again after the merge."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is at that very place in Onshape. An earlier send may have put it there. Go back to your draft and sync the robot."
+  ],
   "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
@@ -4532,6 +4561,8 @@
   "733d77ccfaca7178": "The new parts changed a moment ago. Look at them and try again.",
   "f64da5e66dac8533": "This new part is gone. It was taken back, or it is in Onshape by now.",
   "5a5fdf7496bc5575": "This part cannot be placed there.",
+  "c516b7fdeee0d777": "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
+  "7e5779564397cc1f": "The robot is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
   "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",

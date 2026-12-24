@@ -2550,6 +2550,7 @@
   "6e9011b6403c3131": "O Onshape não criou a ramificação temporária",
   "da36ce2d114e6e91": "O Onshape recusou um valor novo",
   "c7d49a59ffcb6d97": "O Onshape recusou uma alteração",
+  "15eddf3aa254349a": "O Onshape não colocou as peças novas no robô",
   "c03f53e1fd69f1af": "O Onshape não conseguiu verificar as alterações",
   "e7f3379a0027ad26": "O Onshape recusou a mesclagem",
   "cc16bd014629c258": "O Onshape não excluiu a ramificação temporária",
@@ -2561,6 +2562,10 @@
   "e9a79dddb8b1c0b2": "Uma seleção não aponta mais para nada",
   "a92649f460e029d7": "Outra versão do Weaver começou isto",
   "515c1bbe319fb5f3": "Recursos novos demais entre outros de uma vez",
+  "4111e93f4e21b9f8": "O robô não está mais no Onshape",
+  "4287a95bbb84f2e9": "Uma peça nova não está mais no Onshape",
+  "137622ae8d785cb9": "O Weaver não consegue saber qual peça colocar",
+  "38cd7ee87baf54ca": "Uma peça nova já está no robô",
   "7683681c6a90a6d1": "As alterações não funcionam no Onshape",
   "1ff880aa9a0aabc3": [["name"], " não funciona no Onshape"],
   "5140c4d22efd080d": [["count"], " recursos não funcionam no Onshape"],
@@ -4235,6 +4240,30 @@
   "9151bed6f7e799cf": "Um recurso que você alterou usa uma face ou aresta que o Onshape não encontra. Volte ao seu rascunho e selecione-a de novo.",
   "52c3161d5c9dd7b2": "Esta versão não pode continuar. Volte ao seu rascunho e aplique as alterações novamente.",
   "ef73e1929e61a47a": "Tente de novo mais tarde. Se ainda não couber, envie menos recursos novos entre outros de cada vez.",
+  "7cbb2f88e0b56f46": "Alguém o excluiu. Volte ao rascunho e abra outro robô.",
+  "59e7f01a3a6f7682": [
+    "O Onshape não tem mais a peça da qual ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " é uma cópia. Volte ao rascunho e retire-a."
+  ],
+  "246fdc9b85f28ecd": [
+    "O Onshape tem várias peças que poderiam ser ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", e o Weaver não adivinha. Volte ao rascunho, envie-o sem as peças novas do robô e coloque-as de novo depois da mesclagem."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " já está exatamente nesse lugar no Onshape. Um envio anterior pode tê-la colocado ali. Volte ao rascunho e sincronize o robô."
+  ],
   "48690f9a3cc87e66": "Corrija estes primeiro. O que quebrou por causa deles talvez volte a funcionar.",
   "d31e8bf6d3330003": [
     "O Onshape não informou o motivo (código ",
@@ -4583,6 +4612,8 @@
   "733d77ccfaca7178": "As peças novas acabaram de mudar. Veja-as e tente de novo.",
   "f64da5e66dac8533": "Esta peça nova não existe mais. Ela foi retirada ou já está no Onshape.",
   "5a5fdf7496bc5575": "Esta peça não pode ser colocada ali.",
+  "c516b7fdeee0d777": "Sua peça não gera mais uma das peças novas do robô. Retire essa peça ou desfaça a alteração.",
+  "7e5779564397cc1f": "O robô está em outro documento do Onshape, diferente do da sua peça. O Weaver só pode enviar os dois juntos quando estão no mesmo.",
   "26b505531753470b": "Abra primeiro um Part Studio nesta thread.",
   "7706c6c8066799f4": "Esta peça está apenas neste computador. Ela ainda não está no Onshape.",
   "71044d3530edb4e1": "Esta peça já pertence a um Part Studio no Onshape.",

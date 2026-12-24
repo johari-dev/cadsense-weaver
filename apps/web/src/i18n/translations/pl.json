@@ -2707,6 +2707,7 @@
   "6e9011b6403c3131": "Onshape nie utworzył tymczasowej gałęzi",
   "da36ce2d114e6e91": "Onshape odrzucił nową wartość",
   "c7d49a59ffcb6d97": "Onshape odrzucił zmianę",
+  "15eddf3aa254349a": "Onshape nie umieścił nowych części na robocie",
   "c03f53e1fd69f1af": "Onshape nie mógł sprawdzić zmian",
   "e7f3379a0027ad26": "Onshape odrzucił scalenie",
   "cc16bd014629c258": "Onshape nie usunął tymczasowej gałęzi",
@@ -2718,6 +2719,10 @@
   "e9a79dddb8b1c0b2": "Wybór nie wskazuje już na nic",
   "a92649f460e029d7": "Rozpoczęła to inna wersja Weavera",
   "515c1bbe319fb5f3": "Za dużo nowych operacji między innymi naraz",
+  "4111e93f4e21b9f8": "Robota nie ma już w Onshape",
+  "4287a95bbb84f2e9": "Nowej części nie ma już w Onshape",
+  "137622ae8d785cb9": "Weaver nie wie, którą część umieścić",
+  "38cd7ee87baf54ca": "Nowa część jest już na robocie",
   "7683681c6a90a6d1": "Zmiany nie działają w Onshape",
   "1ff880aa9a0aabc3": [["name"], " nie działa w Onshape"],
   "5140c4d22efd080d": ["Niedziałające operacje w Onshape: ", ["count"]],
@@ -4487,6 +4492,30 @@
   "9151bed6f7e799cf": "Zmieniona operacja używa ściany lub krawędzi, której Onshape nie może znaleźć. Wróć do wersji roboczej i wybierz ją ponownie.",
   "52c3161d5c9dd7b2": "Ta wersja nie może tego kontynuować. Wróć do wersji roboczej i zastosuj ponownie.",
   "ef73e1929e61a47a": "Spróbuj ponownie później. Jeśli nadal się nie zmieści, wysyłaj naraz mniej nowych operacji między innymi.",
+  "7cbb2f88e0b56f46": "Ktoś go usunął. Wróć do szkicu i otwórz innego robota.",
+  "59e7f01a3a6f7682": [
+    "W Onshape nie ma już części, której kopią jest ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wróć do szkicu i wycofaj tę kopię."
+  ],
+  "246fdc9b85f28ecd": [
+    "W Onshape jest kilka części, które mogą być częścią ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", a Weaver nie zgaduje. Wróć do szkicu, wyślij go bez nowych części na robocie i umieść je ponownie po scaleniu."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest już w Onshape dokładnie w tym miejscu. Mogło tam trafić przy wcześniejszym wysłaniu. Wróć do szkicu i zsynchronizuj robota."
+  ],
   "48690f9a3cc87e66": "Najpierw napraw te. To, co się przez nie zepsuło, może wtedy znów zadziałać.",
   "d31e8bf6d3330003": [
     "Onshape nie podał przyczyny (kod ",
@@ -4861,6 +4890,8 @@
   "733d77ccfaca7178": "Nowe części właśnie się zmieniły. Obejrzyj je i spróbuj ponownie.",
   "f64da5e66dac8533": "Tej nowej części już nie ma. Została cofnięta albo jest już w Onshape.",
   "5a5fdf7496bc5575": "Tej części nie można tam umieścić.",
+  "c516b7fdeee0d777": "Twoja część nie tworzy już jednej z nowych części na robocie. Wycofaj tę część albo cofnij zmianę.",
+  "7e5779564397cc1f": "Robot jest w innym dokumencie Onshape niż Twoja część. Weaver może wysłać je razem tylko wtedy, gdy są w tym samym.",
   "26b505531753470b": "Najpierw otwórz Part Studio w tym wątku.",
   "7706c6c8066799f4": "Ta część jest tylko na tym komputerze. Nie ma jej jeszcze w Onshape.",
   "71044d3530edb4e1": "Ta część należy już do Part Studio w Onshape.",

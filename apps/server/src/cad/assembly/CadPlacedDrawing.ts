@@ -28,7 +28,7 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
-import { draftBodies } from "./draftBodies.ts";
+import { type Box, boxAt, type DraftBody, draftBodies } from "./draftBodies.ts";
 import { combined } from "./writeRobotFile.ts";
 
 /**
@@ -39,13 +39,13 @@ import { combined } from "./writeRobotFile.ts";
 export class CadPlacedDrawing extends Context.Service<
   CadPlacedDrawing,
   {
-    /** What the draft has to place, rebuilt as it is now. Empty without an open part. */
-    readonly placeable: (
+    /**
+     * The bodies of the draft, rebuilt as it is now. One without `part` cannot be placed. Empty without an open
+     * part.
+     */
+    readonly bodies: (
       input: CadThreadInput,
-    ) => Effect.Effect<
-      ReadonlyArray<Pick<ReturnType<typeof draftBodies>[number], "name" | "part">>,
-      CadLocalError
-    >;
+    ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /**
      * Where pieces of the robot and placed parts are: their place, and the box around them in meters, which
      * is too large for one that is turned. Those that are not drawn are left out.
@@ -60,12 +60,10 @@ export class CadPlacedDrawing extends Context.Service<
   }
 >()("t3/cad/assembly/CadPlacedDrawing") {}
 
-export interface Whereabouts {
+export interface Whereabouts extends Box {
   readonly id: string;
   readonly name: string;
   readonly place: CadPlace;
-  readonly min: ReadonlyArray<number>;
-  readonly max: ReadonlyArray<number>;
 }
 
 const isOfDraft = ({ part }: CadPlacedPart) => part._tag === "draft";
@@ -181,20 +179,7 @@ const make = Effect.gen(function* () {
       const place = places.get(id);
       if (!place || !ids.includes(id)) return [];
       const lies = own.has(id) ? combined(place, own.get(id)!) : transform;
-      const { min, max } = meshes[mesh]!.bounds;
-      const corners = [min[0], max[0]].flatMap((x) =>
-        [min[1], max[1]].flatMap((y) =>
-          [min[2], max[2]].map((z) =>
-            [0, 1, 2].map(
-              (axis) =>
-                lies[axis]! * x + lies[4 + axis]! * y + lies[8 + axis]! * z + lies[12 + axis]!,
-            ),
-          ),
-        ),
-      );
-      const reach = (pick: (...values: Array<number>) => number) =>
-        [0, 1, 2].map((axis) => pick(...corners.map((corner) => corner[axis]!)));
-      return [{ id, name, place, min: reach(Math.min), max: reach(Math.max) }];
+      return [{ id, name, place, ...boxAt(lies, meshes[mesh]!.bounds) }];
     });
   });
 
@@ -209,11 +194,11 @@ const make = Effect.gen(function* () {
     yield* drawAs(threadId, parts.some(isOfDraft) ? yield* rebuilt(threadId) : null);
   });
 
-  const placeable: CadPlacedDrawing["Service"]["placeable"] = Effect.fn(
-    "CadPlacedDrawing.placeable",
-  )(function* ({ threadId }) {
-    return (yield* bodiesOf(threadId, yield* rebuilt(threadId)))?.bodies ?? [];
-  });
+  const bodies: CadPlacedDrawing["Service"]["bodies"] = Effect.fn("CadPlacedDrawing.bodies")(
+    function* ({ threadId }) {
+      return (yield* bodiesOf(threadId, yield* rebuilt(threadId)))?.bodies ?? [];
+    },
+  );
 
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
     // A full disk passes, for example. Until then nobody else would try again.
@@ -255,7 +240,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ placeable, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({ bodies, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);
