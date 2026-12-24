@@ -4455,6 +4455,8 @@
   "97e1337fc23efa5f": "Ajustar al panel",
   "00e7a3687b3727c2": "Abrir Onshape",
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
+  "245673e9d8a871e6": "Este enlace no abre un ensamblaje de Onshape.",
+  "ccd611791205bfdd": "Abre primero un ensamblaje en este hilo.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
   "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",

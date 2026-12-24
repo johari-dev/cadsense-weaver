@@ -4483,6 +4483,8 @@
   "97e1337fc23efa5f": "Ajuster au panneau",
   "00e7a3687b3727c2": "Ouvrir Onshape",
   "62fdf315821def87": "Ce lien n'ouvre pas un Part Studio Onshape.",
+  "245673e9d8a871e6": "Ce lien n'ouvre pas un assemblage Onshape.",
+  "ccd611791205bfdd": "Ouvrez d'abord un assemblage dans ce fil.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",
   "71044d3530edb4e1": "Cette pièce appartient déjà à un Part Studio dans Onshape.",

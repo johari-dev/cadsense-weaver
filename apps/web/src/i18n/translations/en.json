@@ -4425,6 +4425,8 @@
   "97e1337fc23efa5f": "Fit to panel",
   "00e7a3687b3727c2": "Open Onshape",
   "62fdf315821def87": "This link does not open an Onshape Part Studio.",
+  "245673e9d8a871e6": "This link does not open an Onshape assembly.",
+  "ccd611791205bfdd": "Open an assembly in this thread first.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
   "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",
