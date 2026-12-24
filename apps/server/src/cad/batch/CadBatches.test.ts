@@ -3185,8 +3185,12 @@ scenario("GO the last move of the bar gets lost and arrives while the user tries
       yield* world.apply;
       assert.strictEqual((yield* world.settled).state._tag, "interrupted");
       const request = onshape.calls.findLast(isBarMove)!;
+      const calls = onshape.calls.length;
       yield* world.applyAtOnce;
       yield* TestClock.adjust("29 seconds");
+      // Real time, in which Weaver would look at the branch if it did not wait.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      assert.strictEqual(onshape.calls.length, calls, "looked too early");
       onshape.arriveLate(request);
       yield* TestClock.adjust("1 second");
     }).pipe(Effect.provide(TestClock.layer()));
