@@ -783,6 +783,8 @@ it.each([
   [{ wide: 0.6, deep: 0.07, height: 0.003 }, 0.0018, 0.0025],
   [{ wide: 0.5, deep: 0.06, height: 0.003 }, 0.0015, 0.0021],
   [{ wide: 0.25, deep: 0.03, height: 0.002 }, 0.0008, 0.0011],
+  [{ wide: 1.2, deep: 0.11, height: 0.003 }, 0.00325, 0.0035],
+  [{ wide: 1, deep: 0.2, height: 0.008 }, 0.029, 0.03],
 ])(
   "tells how far a side bends, though it is one chord either way: %o, by %d or %d m",
   (size, rise, other) => {
@@ -822,6 +824,19 @@ it("accepts a narrow ring whose rims are rounded, and notices one that is wider 
   const disk = (radius: number, sides: number) =>
     solidOf({ height: 0.01, outer: oval(radius, radius) }, sides);
   assert.isString(shapeDifference(disk(0.02, 96), disk(0.019875, 24)));
+});
+
+it("accepts the small shoulder of a flat on a shaft, of which our own mesh cuts something off as well", () => {
+  const size = { wide: 0.00392, deep: 0, height: 0.01, rise: 0.0004 };
+  assert.isNull(shapeDifference(archedFile(size, 5), archedFile(size, 4)));
+});
+
+it("notices a cone that is 0.4 mm too high, though the normal at its tip says nothing", () => {
+  const cone = (height: number, sides: number) =>
+    solidOf({ height, outer: oval(0.03, 0.03), upper: oval(1e-9, 1e-9) }, sides);
+  assert.isNull(shapeDifference(cone(0.025, 96), cone(0.025, 24)));
+  assert.isString(shapeDifference(cone(0.0254, 96), cone(0.025, 24)));
+  assert.isString(shapeDifference(cone(0.025, 96), cone(0.0254, 24)));
 });
 
 it("notices a thin disk that is twice as thick, whatever its round edges cut off", () => {

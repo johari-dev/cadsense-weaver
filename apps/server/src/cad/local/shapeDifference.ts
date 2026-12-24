@@ -18,12 +18,13 @@ const ARC_PARTS = 8;
 /** and by this share of its height a curve that is no circle, such as an oval, can differ from one. */
 const ARC_TOLERANCE_SHARE = 0.25;
 /** The normals at both ends of a chord tell the height of an arc much better, by this share of it. */
-const HEIGHT_TOLERANCE_SHARE = 0.05;
+const HEIGHT_TOLERANCE_SHARE = 0.02;
 /** The normals of a flat face are as good as the same. */
 const FLAT_METERS = 1e-7;
 /**
  * Our own meshes are fine. Their edges stay within half of `LENGTH_METERS`, but the triangles on a narrow
- * round face stray by this much more. Their normals are averages, so nothing is concluded from those.
+ * round face stray by this much more, and by what their normals show on a large one. Those are averages,
+ * so nothing else is concluded from them.
  */
 const OUR_HEIGHT_METERS = 1e-4;
 /** So many pieces are looked at one by one. */
@@ -156,10 +157,14 @@ const turnAt = (before: Vector, at: Vector, after: Vector) => {
 };
 
 /** These faces with what they are as a whole. */
-const withWhole = (faces: ReadonlyArray<Face>, borders: ReadonlyArray<Border>) => {
+const withWhole = (
+  faces: ReadonlyArray<Face>,
+  borders: ReadonlyArray<Border>,
+  overOf: (border: Border) => Vector | null,
+) => {
   const added = faces.map(() => ({ area: 0, sum: [0, 0, 0] as [number, number, number] }));
   for (const border of borders) {
-    const over = arcOver(border);
+    const over = overOf(border);
     if (over === null) continue;
     const { from, to } = border;
     const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
@@ -245,9 +250,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
     return chords;
   });
   const facesOf = meshes.map((mesh, index) => {
-    const chordsAt = isOurs
-      ? new Map<string, never>()
-      : Map.groupBy(chordsOf[index]!, ({ from, to }) => keyOf(from, to));
+    const chordsAt = Map.groupBy(chordsOf[index]!, ({ from, to }) => keyOf(from, to));
     const drawn = Array.from({ length: mesh.faces.count }, (_, face): Face => {
       const at = (corner: number, axis: 0 | 1 | 2) =>
         points[mesh.positions.start + corners[mesh.indices.start + corner]! * 3 + axis]!;
@@ -311,7 +314,8 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
         height: isOurs ? OUR_HEIGHT_METERS : height,
       };
     });
-    return isOurs ? drawn : withWhole(drawn, chordsOf[index]!);
+    // Our edges are drawn with many chords, and our normals are not exact.
+    return withWhole(drawn, chordsOf[index]!, isOurs ? ({ over }) => over : arcOver);
   });
   const drawPart = ({ mesh, transform: t }: CadModelHeader["parts"][number]) => {
     const own = meshes[mesh]!;
@@ -338,18 +342,18 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       const vertices = [0, 1, 2].map((corner) => corners[own.indices.start + at + corner]!);
       const three = vertices.map((vertex) => vectorAt(points, own.positions.start + vertex * 3));
       const normalsHere = vertices.map((vertex) => normalAt(own.positions.start / 3 + vertex));
-      let highest = 0;
-      for (const [one, other] of SIDES) {
-        const height = heightOver(
-          three[one]!,
-          three[other]!,
-          normalsHere[one]!,
-          normalsHere[other]!,
-        );
-        highest = Math.max(highest, Math.abs(height));
-      }
+      const highest = Math.max(
+        ...SIDES.map(([one, other]) => {
+          const [from, to] = [three[one]!, three[other]!];
+          const pair = [normalsHere[one]!, normalsHere[other]!] as const;
+          if (!isOurs) return Math.abs(heightOver(from, to, ...pair));
+          // Of ours, only what both ends say: at the tip of a cone, one of them is far off.
+          const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+          return Math.min(...heightsBy(along, pair).map(Math.abs));
+        }),
+      );
       // In the middle of a triangle the surface is at most a third higher than over its sides.
-      const slack = isOurs ? OUR_HEIGHT_METERS : CURVE_MARGIN * (4 / 3) * highest;
+      const slack = (isOurs ? OUR_HEIGHT_METERS : 0) + CURVE_MARGIN * (4 / 3) * highest;
       surface.pieces.push(...three.flatMap(place), slack);
       surface.places.push(...place(middleOf(three)), slack);
       for (const [corner, vertex] of vertices.entries()) {
@@ -403,21 +407,28 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
   return (one: A) => place(one, new Set());
 };
 
-const areaOf = ({ area }: Whole) => area;
 /** Whether two faces are as large and in the same place, as far as their meshes can tell. */
 const isSameFace = (ours: Face, theirs: Face) => {
   // One mesh can have a triangle for a sliver where the other has none.
   const [tiny, sliver] = [AREA_SQUARE_METERS, 10 * AREA_SQUARE_METERS];
   if (theirs.area <= tiny) return ours.area <= sliver;
   if (ours.area === 0) return theirs.area <= sliver;
+  const isClose = (one: Whole, other: Whole) =>
+    distance(one.middle, other.middle) <=
+    LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height;
+  const isAsLarge = (area: number, least: number, most: number) =>
+    area >= least * (1 - AREA_SHARE) - AREA_SQUARE_METERS &&
+    area <= most * (1 + AREA_SHARE) + AREA_SQUARE_METERS;
+  if (theirs.height <= FLAT_METERS)
+    return (
+      isAsLarge(ours.whole.area, theirs.whole.area, theirs.whole.area) &&
+      isClose(ours.whole, theirs.whole)
+    );
   // On a round face, triangles can make up for what its edges cut off, so it can be either of the two.
-  const drawn = theirs.height <= FLAT_METERS ? [theirs.whole] : [theirs, theirs.whole];
-  const [least, most] = [Math.min(...drawn.map(areaOf)), Math.max(...drawn.map(areaOf))];
+  const areas = [theirs.area, theirs.whole.area];
   return (
-    ours.area >= least * (1 - AREA_SHARE) - AREA_SQUARE_METERS &&
-    ours.area <= most * (1 + AREA_SHARE) + AREA_SQUARE_METERS &&
-    Math.min(...drawn.map(({ middle }) => distance(ours.middle, middle))) <=
-      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height
+    isAsLarge(ours.area, Math.min(...areas), Math.max(...areas)) &&
+    (isClose(ours, theirs) || isClose(ours, theirs.whole))
   );
 };
 
@@ -582,8 +593,8 @@ const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * heig
 
 /**
  * Whether an edge that goes this far over the middle of its chord can lie in Onshape's faces beside it. It
- * has to leave each end at a right angle to their normals. The two ends together tell the height, unless
- * they say something else each: where a face comes to a point, one of them says nothing.
+ * has to leave each end at a right angle to their normals. One end is enough, since where a face comes
+ * to a point, the other one says nothing. For a curve that is no circle, only both together tell the height.
  */
 const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
@@ -595,9 +606,8 @@ const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
     ) as [number, number];
     const isAlike =
       Math.abs(first - second) / 2 <= 2 * LENGTH_METERS + ARC_TOLERANCE_SHARE * height;
-    const off = isAlike
-      ? Math.abs(first + second) / 2
-      : Math.min(Math.abs(first), Math.abs(second));
+    const ends = Math.min(Math.abs(first), Math.abs(second));
+    const off = isAlike ? Math.min(ends, Math.abs(first + second) / 2) : ends;
     return off <= allowed;
   });
 };
