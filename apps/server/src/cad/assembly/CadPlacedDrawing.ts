@@ -8,7 +8,7 @@ import {
   type CadThreadInput,
   type ThreadId,
 } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
+import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,7 +29,6 @@ import { readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import { type Box, boxAt, type DraftBody, draftBodies } from "./draftBodies.ts";
-import { combined } from "./writeRobotFile.ts";
 
 /**
  * Has the parts that were placed on a thread's assembly drawn with it, each in the shape it has now.

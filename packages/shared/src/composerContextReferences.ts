@@ -373,11 +373,12 @@ function localShapeLines({ localShape }: CadContextRecord): ReadonlyArray<string
 
 function robotPartLines({ source, robotPart }: CadContextRecord): ReadonlyArray<string> {
   if (robotPart === undefined) return [];
-  const { robot, group, partStudio, isLinked, count, pieceIds } = robotPart;
+  const { robot, group, partStudio, isLinked, count, pieceIds, isNew } = robotPart;
   const others = count - pieceIds.length;
   return [
     `robot: ${quotedName(robot)}, assembly ${source?.elementId}, microversion ${source?.microversionId}`,
     ...(count > 1 ? [`picked: ${count} of the same part`] : []),
+    ...(isNew ? ["placed here and not in Onshape, so cad_place can move it or take it back"] : []),
     ...(group === null ? [] : [`in the group: ${quotedName(group)}`]),
     ...(partStudio === null ? [] : [`the user's own, from Part Studio ${partStudio}`]),
     ...(isLinked

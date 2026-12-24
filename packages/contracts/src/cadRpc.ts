@@ -25,7 +25,7 @@ import {
 import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
 import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
-import { CadPlacing } from "./cadPlacing.ts";
+import { CadPlacing, CadPlacingEdit } from "./cadPlacing.ts";
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
@@ -55,6 +55,9 @@ export const CAD_WS_METHODS = {
   readAssembly: "cad.readAssembly",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
+  updatePlacing: "cad.updatePlacing",
+  stepPlacing: "cad.stepPlacing",
+  subscribePlacing: "cad.subscribePlacing",
 } as const;
 
 /** This build has the method but not the feature behind it. */
@@ -576,13 +579,47 @@ const CadSubscribeAssemblyRpc = Rpc.make(CAD_WS_METHODS.subscribeAssembly, {
   stream: true,
 });
 
-/** An assembly to look at. Served by `apps/server/src/cad/assembly`. */
+/** The list that the client saw. Fails with `places-changed` when it is another one by now. */
+const SeenPlacing = {
+  ...CadThreadInput.fields,
+  on: CadPlacing.fields.on,
+  revision: CadPlacing.fields.revision,
+};
+/** Places, moves and takes back parts on this computer only: all of the edits, or none. */
+const CadUpdatePlacingRpc = Rpc.make(CAD_WS_METHODS.updatePlacing, {
+  payload: Schema.Struct({ ...SeenPlacing, edits: Schema.Array(CadPlacingEdit) }),
+  success: CadPlacing,
+  error: localError,
+});
+
+/** One step for all who place parts there, whoever made it. */
+const CadStepPlacingRpc = Rpc.make(CAD_WS_METHODS.stepPlacing, {
+  payload: Schema.Struct({ ...SeenPlacing, step: Schema.Literals(["undo", "redo"]) }),
+  success: CadPlacing,
+  error: localError,
+});
+
+/**
+ * Sends the current state first, null without an assembly, then every change. While someone is subscribed,
+ * the placed parts are drawn with the assembly, also after an edit of the draft. Never contacts Onshape.
+ */
+const CadSubscribePlacingRpc = Rpc.make(CAD_WS_METHODS.subscribePlacing, {
+  payload: CadThreadInput,
+  success: Schema.NullOr(CadPlacing),
+  error: localError,
+  stream: true,
+});
+
+/** An assembly to look at, and the parts placed on it here. Served by `apps/server/src/cad/assembly`. */
 export const CadAssemblyRpcGroup = RpcGroup.make(
   CadOpenAssemblyRpc,
   CadSyncAssemblyRpc,
   CadReadAssemblyRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
+  CadUpdatePlacingRpc,
+  CadStepPlacingRpc,
+  CadSubscribePlacingRpc,
 );
 
 /**

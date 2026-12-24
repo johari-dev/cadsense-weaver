@@ -1,0 +1,128 @@
+import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
+import { part, plural, T, useGT } from "gt-react";
+import { EyeIcon, LaptopIcon, MessageSquareIcon, Redo2Icon, Undo2Icon } from "lucide-react";
+
+import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
+import { IconButton } from "../edit/CadFeatureCard";
+import { newPartContextRecord } from "../edit/cadSelection";
+import { useAskInChat } from "../edit/useAskInChat";
+import type { drawnParts, NewParts } from "./newParts";
+import { nameAmong, withoutNumber } from "./robotRows";
+import { CAD_SURFACE_CLASS } from "./surface";
+
+/** Says that some of the robot is only here, and lets the user judge the new parts with or without the rest. */
+export function NewPartsTag(props: {
+  readonly count: number;
+  readonly showsRobot: boolean;
+  /** None of them is on screen, so there is nothing to fade the robot for. */
+  readonly isNoneDrawn: boolean;
+  readonly onShowRobot: (isShown: boolean) => void;
+}) {
+  const { count, showsRobot } = props;
+  const gt = useGT();
+  return (
+    <div
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 border-dashed py-1 pr-1 pl-2.5",
+      )}
+    >
+      <LaptopIcon aria-hidden className="size-3.5" />
+      <p role="status" className="py-0.5">
+        <span className="font-medium">
+          {gt`${plural(
+            { count },
+            {
+              one: part`${{ count }} new part, not in Onshape.`,
+              other: part`${{ count }} new parts, not in Onshape.`,
+            },
+          )}`}
+        </span>{" "}
+        <span className="text-muted-foreground">
+          <T>Nothing checks if they fit.</T>
+        </span>
+      </p>
+      {props.isNoneDrawn ? null : (
+        <Button size="xs" variant="outline" onClick={() => props.onShowRobot(!showsRobot)}>
+          <EyeIcon aria-hidden />
+          {showsRobot ? <T>Fade the robot</T> : <T>Show the robot</T>}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** One picked new part, or several copies of it. */
+export function NewPartCard(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly assembly: CadAssembly;
+  /** All of the new parts as pieces, for their names. */
+  readonly pieces: ReadonlyArray<CadAssemblyPiece>;
+  readonly picked: NewParts["parts"];
+  readonly drawn: ReturnType<typeof drawnParts>;
+  readonly onTakeBack: () => void;
+}) {
+  const { picked, pieces, drawn, assembly } = props;
+  const gt = useGT();
+  const ask = useAskInChat(props.threadRef);
+  const ids = picked.map(({ placedId }) => placedId);
+  const count = ids.length;
+  const piece = pieces.find(({ path }) => path[0] === ids[0]);
+  if (piece === undefined) return null;
+  const title =
+    count === 1
+      ? nameAmong(pieces, piece)
+      : gt`${{ count }} × ${{ name: withoutNumber(piece.name) }}`;
+  const isByAgent = picked.every(({ placedBy }) => placedBy === "agent");
+  return (
+    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+      <div role="status" className="min-w-0">
+        <p className="font-medium wrap-anywhere">{title}</p>
+        <p className="text-muted-foreground">
+          <T>New, not sent.</T> {isByAgent ? <T>Placed by the agent.</T> : null}
+        </p>
+        {ids.some((id) => drawn.has(id)) ? null : (
+          <p className="text-warning-foreground">
+            <T>Your part does not make it at the moment, so it cannot be shown.</T>
+          </p>
+        )}
+      </div>
+      {ask === null ? null : (
+        <IconButton
+          icon={MessageSquareIcon}
+          label={gt`Ask about this`}
+          onClick={() => ask(newPartContextRecord(ids, assembly, title))}
+        />
+      )}
+      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onTakeBack}>
+        <Undo2Icon aria-hidden />
+        {gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
+      </Button>
+    </div>
+  );
+}
+
+/** One history for the user and the agent, apart from that of the part. */
+export function NewPartsHistory({ newParts }: { readonly newParts: NewParts }) {
+  const gt = useGT();
+  const { canUndo, canRedo } = newParts;
+  if (!canUndo && !canRedo) return null;
+  return (
+    <>
+      <IconButton
+        icon={Undo2Icon}
+        label={gt`Undo placing`}
+        disabled={!canUndo}
+        onClick={() => void newParts.step("undo")}
+      />
+      <IconButton
+        icon={Redo2Icon}
+        label={gt`Redo placing`}
+        disabled={!canRedo}
+        onClick={() => void newParts.step("redo")}
+      />
+      <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+    </>
+  );
+}
