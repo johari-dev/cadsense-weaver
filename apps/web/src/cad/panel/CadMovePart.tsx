@@ -208,7 +208,7 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
               move.setDirection(at);
             }}
             className={cn(
-              "h-5.5 rounded px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "h-5.5 rounded px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               at === move.direction ? "bg-accent font-medium" : "text-muted-foreground",
             )}
           >
@@ -236,7 +236,7 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
             event.stopPropagation();
             setText(null);
           }}
-          className="h-6.5 w-16 rounded-md border bg-transparent px-1.5 text-right tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+          className="h-6.5 w-16 rounded-md border bg-transparent px-1.5 text-right tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-invalid:border-destructive"
         />
         <span className="text-muted-foreground">mm</span>
       </span>
