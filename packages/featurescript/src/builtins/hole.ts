@@ -1,6 +1,5 @@
 import {
   addBodies,
-  historyOf,
   nameTopology,
   mayHaveMade,
   replaceBodies,
@@ -24,6 +23,7 @@ import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { cutEach } from "./cuts.ts";
+import { tidied } from "./faceEdit.ts";
 import {
   idOf,
   kernel,
@@ -659,11 +659,11 @@ export const HOLE_BUILTINS = {
       "Cut",
       cutTargets,
       tools.map(({ tool }) => tool.solid),
-      (algorithm) => {
+      (algorithm, inputs) => {
         runOn(oc, algorithm);
-        return algorithm.HasErrors()
-          ? null
-          : { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
+        if (algorithm.HasErrors()) return null;
+        // As after any cut: a hole across an edge leaves part of a cylinder, without a seam.
+        return tidied(oc, algorithm, inputs);
       },
     );
     if (!cut) return regenError(call, "HOLE_CUT_FAIL");

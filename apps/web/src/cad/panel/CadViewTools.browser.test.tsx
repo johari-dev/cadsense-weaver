@@ -460,9 +460,10 @@ it.each([
   await app.clickModel();
   await button("Ask about this").click(REACH);
   await expect.poll(() => app.chat()?.threadContexts.length).toBe(1);
-  // Whatever is typed next goes where the user sees it.
+  // Whatever is typed next goes where the user sees it. The chat box takes the focus on the next
+  // frame, which comes late while the model is drawn again for the smaller panel.
   await expect
-    .poll(() => document.activeElement?.closest("[data-chat-column]") !== null)
+    .poll(() => document.activeElement?.closest("[data-chat-column]") !== null, SLOW)
     .toBe(true);
   await userEvent.keyboard("Thinner");
   await expect.poll(() => app.chat()?.prompt).toMatch(/Thinner/);
