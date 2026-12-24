@@ -7568,6 +7568,9 @@ const plainInputs = [
   { ...ofKind("Quantity-147"), expression: "5 mm" },
   { ...ofKind("Enum-145"), namespace: "", value: "BLIND" },
   { ...ofKind("QueryList-148"), queries: [] },
+  { ...ofKind("String-149"), value: "width" },
+  { ...ofKind("LookupTablePath-1419"), value: { standard: "ISO" } },
+  { ...ofKind("FeatureList-1749"), featureIds: ["Other"] },
   { ...ofKind("Array-2025"), items: [{ parameters: [ofKind("Boolean-144")] }] },
 ];
 const saying = (expression: string) => ({ parameters: [{ parameterId: "depth", expression }] });
