@@ -134,8 +134,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const milestone = /save the milestone (.+)/i.exec(prompt);
     // "Look at Arm plate on the robot". The picture goes into the project's folder.
     const look = /look at (.+) on the robot/i.exec(prompt);
-    // "Place Part 1 on the robot at 140, 80, 350 and -140, 80, 350".
-    const place = /place (.+) on the robot at (.+)/i.exec(prompt);
+    // "Place the part on the robot at 140, 80, 350 and -140, 80, 350": the first one that Weaver offers.
+    const place = /place the part on the robot at (.+)/i.exec(prompt);
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
@@ -190,11 +190,10 @@ const runTurn = async (threadId, turnId, prompt) => {
       await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
       await say(["I looked at the robot.", ...parts, ...notes].join("\n\n"));
     } else if (place) {
-      const [, name, places] = place;
-      const { placed } = await use("cad_read_robot", {});
-      const edits = places.split(" and ").map((at) => ({
+      const { placed, canPlace } = await use("cad_read_robot", {});
+      const edits = place[1].split(" and ").map((at) => ({
         action: "place",
-        part: name,
+        part: JSON.parse(canPlace[0]),
         name: "Tower brace",
         at: at.split(",").map(Number),
         turn: [{ axis: "X", degrees: 90 }],

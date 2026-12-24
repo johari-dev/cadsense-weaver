@@ -1693,7 +1693,7 @@ chapter("New parts on the robot", async () => {
     await sees(/built on this computer|On this computer/);
     await button("Back to Practice robot").click();
     const before = onshape.asked();
-    await sendMessage("Place Part 1 on the robot at 60, 60, 350 and -140, 60, 350");
+    await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // It draws in software, for which a tool has 55 seconds.
     await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
     NodeFS.copyFileSync(
@@ -1747,6 +1747,8 @@ chapter("New parts on the robot", async () => {
     await apply();
     await ready().waitFor();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
+    // The panel is too narrow here for the card and the list side by side.
+    await parts().waitFor({ state: "hidden" });
     await ready().getByText("The new parts are loose. Hold them with mates in Onshape.").waitFor();
     return [
       check("On the robot in main before the merge", before.concat(robot.placed()).length, 0),

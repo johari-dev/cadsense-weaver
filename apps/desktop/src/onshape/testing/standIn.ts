@@ -56,6 +56,9 @@ const EXPLORER_SPEC = {
       post: operation("updatePartStudioFeature", true),
       delete: operation("deletePartStudioFeature"),
     },
+    "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances": {
+      post: operation("insertTransformedInstances", true),
+    },
     "/variables/d/{did}/w/{wid}/e/{eid}/variables": { post: operation("setVariables", true) },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
       post: operation("evalFeatureScript", true),
