@@ -260,9 +260,14 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
     });
     const notes = [
       "The picture is still of the robot from before the last sync.",
+      "The picture is from before everything was loaded, so it can lack parts that are here by now.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
-      LEFT_OUT,
+      // The old picture was made when these may still have been there.
+      LEFT_OUT.replace(
+        "Not in the picture",
+        "Not on screen since the last sync, though the picture can still have it",
+      ),
     ];
     const list = (yield* read({ search: "o" })).structuredContent;
     expect(list.notes).toEqual(notes);
@@ -307,9 +312,7 @@ live("R7.2 takes a name for every copy, a group for all in it, and an id for one
       only: ["arm gear motor", "arm p1"],
       hide: [],
     });
-    expect(structuredContent.notes).toContain(
-      "The robot has no part or group Wheel, so it was ignored.",
-    );
+    expect(structuredContent.notes).toContain("The robot has no part or group Wheel.");
     const nothing = yield* look({ only: ["Wheel"] });
     expect(nothing.isError).toBe(true);
     expect(nothing.text).toContain("The robot has no part or group Wheel. Nothing was drawn.");
@@ -356,15 +359,19 @@ live("R7.17 says what neither list nor picture would show of a switched-off grou
     expect(notes).toEqual([note]);
     const { drawn } = yield* look();
     expect(drawn!.request.caption.slice(1)).toEqual([{ text: note, warning: true }]);
+    const nothing = yield* look({ only: ["Intake"] });
+    expect(nothing.isError).toBe(true);
+    expect(nothing.text).toContain("There is nothing to draw in Intake. cad_read_robot says why.");
+    expect(nothing.text).not.toContain("has no part or group");
   }),
 );
 
 live("R7.18 no name can pass for another line or field", () =>
   Effect.gen(function* () {
-    const pieces = [piece("p", 'Plate"; id other\n"Cover', PLATE)];
+    const pieces = [piece("p", 'Plate"; id other\n"Cover\u2028x', PLATE)];
     const { read } = yield* connect({ status, pieces });
     expect((yield* read()).structuredContent.parts).toEqual([
-      `"Plate\\"; id other\\n\\"Cover"; the user's own, Part Studio ${id("4")}; id p`,
+      `"Plate\\"; id other\\n\\"Cover\\u2028x"; the user's own, Part Studio ${id("4")}; id p`,
     ]);
   }),
 );

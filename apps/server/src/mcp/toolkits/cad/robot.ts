@@ -109,7 +109,10 @@ const quoted = (name: string) =>
     name.length > MAX_NAME
       ? `${name.slice(0, MAX_NAME - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
       : name,
-  );
+  )
+    // Line breaks too, and JSON leaves them as they are.
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 const firstOf = (all: ReadonlyArray<string>, most: number, between: string) =>
   `${all.slice(0, most).join(between)}${all.length > most ? `, and ${all.length - most} more` : ""}`;
@@ -250,17 +253,17 @@ const titleOf = ({ assembly, status }: Robot) =>
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
   const { status } = robot;
-  const missing = leftOut(robot);
+  const missing = leftOut(robot).join(", ");
+  const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   const waiting = status.shapes.filter((state) => state === "waiting").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
   return [
-    ...(status.robot !== null && status.robot.revision !== status.revision
-      ? ["The picture is still of the robot from before the last sync."]
-      : status.robot?.isWhole === false
-        ? [
-            "The picture is from before everything was loaded, so it can lack parts that are here by now.",
-          ]
-        : []),
+    ...(isBefore ? ["The picture is still of the robot from before the last sync."] : []),
+    ...(status.robot?.isWhole === false
+      ? [
+          "The picture is from before everything was loaded, so it can lack parts that are here by now.",
+        ]
+      : []),
     ...(waiting === 0
       ? []
       : [
@@ -269,7 +272,13 @@ const warningsOf = (robot: Robot) => {
           }`,
         ]),
     ...(failed === 0 ? [] : [`${count(failed, "kind")} of parts could not be loaded.`]),
-    ...(missing.length === 0 ? [] : [`Not in the picture: ${missing.join(", ")}.`]),
+    ...(missing === ""
+      ? []
+      : [
+          isBefore
+            ? `Not on screen since the last sync, though the picture can still have it: ${missing}.`
+            : `Not in the picture: ${missing}.`,
+        ]),
     ...(status.isDrawingBroken ? ["The newest parts could not be put together here."] : []),
   ];
 };
@@ -277,21 +286,38 @@ const warningsOf = (robot: Robot) => {
 /** The parts meant by ids and names. A name without its number means every copy, and a group all in it. */
 const piecesNamed = ({ pieces }: CadAssembly, items: ReadonlyArray<string>) => {
   const unknown: Array<string> = [];
+  /** Groups that are there and have nothing in them, such as one that is switched off. */
+  const empty: Array<string> = [];
   const ids = new Set<string>();
   for (const item of items) {
     const found = pieces.filter(
       ({ path, name }) => pieceId(path) === item || name === item || withoutNumber(name) === item,
     );
     if (found.length === 0) unknown.push(item);
-    for (const { path } of found)
-      for (const other of pieces)
-        if (other.kind === "part" && path.every((id, at) => other.path[at] === id))
-          ids.add(pieceId(other.path));
+    const inside = pieces.filter(
+      (other) =>
+        other.kind === "part" &&
+        found.some(({ path }) => path.every((id, at) => other.path[at] === id)),
+    );
+    if (found.length > 0 && inside.length === 0) empty.push(item);
+    for (const { path } of inside) ids.add(pieceId(path));
   }
-  return { ids: [...ids], unknown };
+  return { ids: [...ids], unknown, empty };
 };
 
 type Named = ReturnType<typeof piecesNamed>;
+
+/** What was asked for and does nothing, and why. */
+const aboutNames = (named: ReadonlyArray<Named>) => {
+  const unknown = named.flatMap((one) => one.unknown);
+  const empty = named.flatMap((one) => one.empty);
+  return [
+    ...(unknown.length === 0 ? [] : [`The robot has no part or group ${unknown.join(", ")}.`]),
+    ...(empty.length === 0
+      ? []
+      : [`There is nothing to draw in ${empty.join(", ")}. cad_read_robot says why.`]),
+  ];
+};
 
 export const layer = McpToolAccess.toLayer(CadRobotToolkit, {
   cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0 }) =>
@@ -325,9 +351,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         ) as [Named, Named, Named, Named];
         // Without any, everything would be drawn, as if nothing had been asked for.
         if (only.length > 0 && toShow.ids.length === 0)
-          return yield* invalid(
-            `The robot has no part or group ${only.join(", ")}. Nothing was drawn.`,
-          );
+          return yield* invalid([...aboutNames([toShow]), "Nothing was drawn."].join(" "));
         const title = `The robot ${titleOf(robot)}`;
         const picture = yield* pictures
           .draw(
@@ -353,7 +377,6 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
                 new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
             ),
           );
-        const unknown = [toFit, toShow, toHide, toMark].flatMap((one) => one.unknown);
         const notDrawn = picture.unknown.length + picture.leftOut.length;
         return {
           robot: titleOf(robot),
@@ -362,9 +385,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
             ...(picture.parts.length < picture.partsInShape
               ? [`Only ${picture.parts.length} of ${picture.partsInShape} parts are drawn.`]
               : []),
-            ...(unknown.length === 0
-              ? []
-              : [`The robot has no part or group ${unknown.join(", ")}, so it was ignored.`]),
+            ...aboutNames([toFit, toShow, toHide, toMark]),
             ...(notDrawn === 0
               ? []
               : [
