@@ -2353,9 +2353,13 @@ it("P15 P16 shows the new value beside a long formula, and a size that is gone",
   );
   const [first, second] = screen.getByRole("listitem").elements();
   const next = screen.getByText("2 mm", { exact: true }).element();
-  const [value, room] = [next, first!].map((one) => one.getBoundingClientRect());
-  expect(value!.right).toBeLessThanOrEqual(room!.right);
-  expect(value!.bottom).toBeLessThanOrEqual(room!.bottom);
+  // A row gets its height only once it is drawn.
+  await expect
+    .poll(() => {
+      const [value, room] = [next, first!].map((one) => one.getBoundingClientRect());
+      return value!.right <= room!.right && value!.bottom <= room!.bottom;
+    })
+    .toBe(true);
   expect(second?.textContent).toMatch(/#rib.*3 mm.*Deleted/);
 });
 
