@@ -103,6 +103,10 @@ function useFailureTitle() {
         return gt`Weaver cannot tell which part to place`;
       case "already-placed":
         return gt`A new part is on the robot already`;
+      case "maybe-placed":
+        return gt`A new part may be on the robot already`;
+      case "placed-twice":
+        return gt`Two new parts are in the same place`;
     }
   };
   return (failure: CadBatchFailure): string => {
@@ -925,6 +929,21 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
         <T>
           <Var>{failure.part}</Var> is at that very place in Onshape. An earlier send may have put
           it there. Go back to your draft and sync the robot.
+        </T>
+      );
+    case "maybe-placed":
+      return (
+        <T>
+          Onshape did not answer when Weaver placed <Var>{failure.part}</Var>, and the robot has one
+          more of it since. Go back to your draft and sync the robot. If it is yours, take the new
+          part back. If not, apply again.
+        </T>
+      );
+    case "placed-twice":
+      return (
+        <T>
+          <Var>{failure.part}</Var> is there twice at the same spot. Go back to your draft and take
+          one back.
         </T>
       );
   }

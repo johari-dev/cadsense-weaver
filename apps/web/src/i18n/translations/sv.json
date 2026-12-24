@@ -2545,6 +2545,8 @@
   "4287a95bbb84f2e9": "En ny del finns inte längre i Onshape",
   "137622ae8d785cb9": "Weaver kan inte avgöra vilken del som ska placeras",
   "38cd7ee87baf54ca": "En ny del finns redan på roboten",
+  "c6ce41211c74dafa": "En ny del kan redan finnas på roboten",
+  "c2a1166831515867": "Två nya delar är på samma plats",
   "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
   "1ff880aa9a0aabc3": [["name"], " fungerar inte i Onshape"],
   "5140c4d22efd080d": [["count"], " funktioner fungerar inte i Onshape"],
@@ -4239,6 +4241,21 @@
     },
     " finns redan på exakt den platsen i Onshape. En tidigare sändning kan ha satt den där. Gå tillbaka till ditt utkast och synkronisera roboten."
   ],
+  "a76938e7696dfa9d": [
+    "Onshape svarade inte när Weaver placerade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", och roboten har sedan dess en till av den. Gå tillbaka till ditt utkast och synkronisera roboten. Om den är din tar du tillbaka den nya delen. Annars tillämpar du igen."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finns två gånger på samma ställe. Gå tillbaka till ditt utkast och ta tillbaka en."
+  ],
   "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
@@ -4588,6 +4605,7 @@
   "f64da5e66dac8533": "Den nya delen är borta. Den togs tillbaka eller finns redan i Onshape.",
   "5a5fdf7496bc5575": "Den här delen kan inte placeras där.",
   "c516b7fdeee0d777": "Din del skapar inte längre en av de nya delarna på roboten. Ta tillbaka den eller ångra ändringen.",
+  "5010c8a47492cdca": "Den här delen slås samman i Onshape just nu, så den kan inte ändras här. Vänta på sammanslagningen eller kontrollera vad som hände med den.",
   "7e5779564397cc1f": "Roboten finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",

@@ -230,6 +230,8 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "placed-part-gone": "Onshape no longer has the part that",
   "placed-part-unclear": "Weaver does not guess",
   "already-placed": "An earlier send may have put it there",
+  "maybe-placed": "the robot has one more of it since",
+  "placed-twice": "twice at the same spot",
 };
 const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves"];
 

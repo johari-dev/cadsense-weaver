@@ -72,7 +72,16 @@ import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
-import { changesBetween, countParts, findBody, findPart, type Insert } from "./placing.ts";
+import {
+  changesBetween,
+  countParts,
+  findBody,
+  findPart,
+  findTwice,
+  type Insert,
+  mayHaveLanded as mayHaveBeenPlaced,
+  unsureInsert,
+} from "./placing.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
   afterSteps,
@@ -147,6 +156,10 @@ const Robot = Schema.Struct({
   pieces: CadAssembly.fields.pieces,
 });
 const Corner = Schema.Array(Schema.Finite);
+const UnsureInsert = Schema.Struct({
+  before: Schema.Array(Schema.String),
+  parts: Schema.Array(Schema.Struct({ what: Schema.String, placedId: CadPlacedId })),
+});
 
 /** A batch with all it needs to go on after a restart, saved before every call that writes. */
 const SavedBatch = Schema.Struct({
@@ -205,6 +218,8 @@ const SavedBatch = Schema.Struct({
       inserted: Schema.Record(Schema.String, CadPlacedId),
     }),
   ),
+  /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
+  unsureInserts: Schema.optionalKey(Schema.Array(UnsureInsert)),
   /** The same of all earlier batches. */
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedId)),
   /** The manifest's, when the user clicked Apply. */
@@ -555,6 +570,12 @@ const isMerged = (state: CadBatchState) =>
   state._tag === "merged" || state._tag === "merged-broken";
 
 const hasLanded = (state: CadBatchState) => isMerged(state) || state._tag === "merged-unverified";
+
+/** A merge that was sent may be in main, or get there. Until that is settled, its parts must not move. */
+const mayStillLand = (state: CadBatchState) =>
+  state._tag === "merging" ||
+  state._tag === "merged-unverified" ||
+  (state._tag === "interrupted" && state.during === "merging");
 
 const isBroken = (status: OnshapeFeatureStatus) => status === "ERROR" || status === "UNKNOWN";
 
@@ -919,6 +940,12 @@ const make = Effect.gen(function* () {
       Effect.as(saved),
     );
 
+  /** The user can move the parts again. If this fails, the next merge or settling of one frees them. */
+  const release = (threadId: ThreadId, on: CadPlacedOn) =>
+    placedSends
+      .release({ threadId, on })
+      .pipe(logOnly("Could not free placed parts after a CAD merge"));
+
   /** One thread's saved batch, and the calls it may make. */
   const jobFor = (threadId: ThreadId, ref: Ref, first: SavedBatch) => {
     const onshape = BatchOnshape.make({
@@ -935,8 +962,14 @@ const make = Effect.gen(function* () {
       shownAt = now;
       yield* SubscriptionRef.set(ref, current);
     });
-    const set = (next: SavedBatch) =>
-      save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
+    const set = Effect.fnUntraced(function* (next: SavedBatch) {
+      const { placed } = next.batch.plan;
+      const isOver = mayStillLand(current.batch.state) && !mayStillLand(next.batch.state);
+      yield* save(threadId, ref, next);
+      current = next;
+      if (placed !== undefined && isOver) yield* release(threadId, placed.on);
+      return next;
+    });
     return {
       threadId,
       ref,
@@ -1567,6 +1600,15 @@ const make = Effect.gen(function* () {
       yield* placedSends.settle({ threadId: job.threadId, on, placedIds });
       return yield* stopped("already-placed", null, earlier.name);
     }
+    // Nobody can tell a part that came by a lost insert from one that a teammate added. So the user looks.
+    const { unsureInserts = [] } = job.saved;
+    const doubtful = new Set(unsureInserts.flatMap((one) => mayHaveBeenPlaced(start, one)));
+    const doubt = places.parts.find(({ placedId }) => doubtful.has(placedId));
+    if (doubt !== undefined) {
+      // Asked once. Whoever sends them again after that has looked.
+      yield* job.set({ ...job.saved, unsureInserts: [] });
+      return yield* stopped("maybe-placed", null, doubt.name);
+    }
     yield* job.set({ ...job.saved, places: { ...places, start } });
     return true;
   });
@@ -1593,7 +1635,9 @@ const make = Effect.gen(function* () {
           const own = { ...source, microversionId, versionId: null, configuration: "default" };
           return { source: own, partId: found.partId, place } satisfies Insert;
         }
-        const { documentId, elementId, versionId } = part.source;
+        const { documentId, elementId, versionId, configuration } = part.source;
+        // How to ask for one is not known, and it would come in as the usual one.
+        if (configuration !== "default") return yield* stopped("placed-part-unclear", null, name);
         // One at a version is there for good.
         if (versionId === null) {
           const known =
@@ -1630,6 +1674,8 @@ const make = Effect.gen(function* () {
     if (places === undefined || placed === undefined || places.start === null) return null;
     const { on } = placed;
     const inserts = yield* findInserts(job, branch);
+    const double = findTwice(inserts);
+    if (double !== -1) return yield* stopped("placed-twice", null, places.parts[double]!.name);
     const before = yield* readRobotOnBranch(job, on, branchId);
     if (before.microversionId !== branch.microversionId) return yield* stopped("branch-changed");
     const twice = inserts.findIndex((insert) => findPart(before, insert) !== undefined);
@@ -1637,15 +1683,25 @@ const make = Effect.gen(function* () {
 
     // Not `checking`, because then every change is on the branch.
     const applying = { _tag: "applying", appliedOperations: operations.length } as const;
-    yield* job.set({ ...withState(job.saved, applying), places: { ...places, isSending: true } });
+    const placedIds = places.parts.map(({ placedId }) => placedId);
+    const { unsureInserts = [] } = job.saved;
+    yield* job.set({
+      ...withState(job.saved, applying),
+      places: { ...places, isSending: true },
+      unsureInserts: [...unsureInserts, unsureInsert(before, inserts, placedIds)],
+    });
     const ids = yield* job.onshape
       .insertParts(branchId, on.elementId, inserts)
       .pipe(rejected("place"));
     const inserted = {
       ...places.inserted,
-      ...Object.fromEntries(ids.map((id, at) => [id, places.parts[at]!.placedId])),
+      ...Object.fromEntries(ids.map((id, at) => [id, placedIds[at]!])),
     };
-    yield* job.set({ ...job.saved, places: { ...places, isSending: true, inserted } });
+    yield* job.set({
+      ...job.saved,
+      places: { ...places, isSending: true, inserted },
+      unsureInserts,
+    });
     yield* job.setState({ _tag: "checking" });
     // Onshape does not say which version came of it, as with tables.
     const [last] = yield* job.onshape.history(branchId).pipe(rejected("check"));
@@ -2572,6 +2628,7 @@ const make = Effect.gen(function* () {
         ...earlier,
         ...(previous && {
           earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
+          unsureInserts: previous.unsureInserts ?? [],
         }),
         mergeSentAt: null,
       };
@@ -2697,7 +2754,7 @@ const make = Effect.gen(function* () {
       // What the user sees on the robot is what goes into main.
       if (placed !== undefined && places !== undefined) {
         const sent = { threadId: input.threadId, on: placed.on, parts: places.parts };
-        if (!(yield* placedSends.areAsTaken(sent))) return yield* requestError("places-changed");
+        if (!(yield* placedSends.hold(sent))) return yield* requestError("places-changed");
       }
       // Before the first look, because the time may run out while its answer is on the way.
       const mayBeOvertaken =

@@ -77,6 +77,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "unknown-placed-part",
     "not-placeable",
     "placed-part-gone",
+    "part-is-merging",
     "assembly-elsewhere",
     "no-local-copy",
     "not-in-onshape",
@@ -118,6 +119,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This cannot be placed. A part is of the assembly's own document or at a fixed version, and a place only turns and moves it.";
       case "placed-part-gone":
         return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
+      case "part-is-merging":
+        return "This part is being merged into Onshape, so it cannot be moved or taken back now. Nothing was changed.";
       case "assembly-elsewhere":
         return "The open part and the assembly are not in the same Onshape document.";
       case "no-local-copy":

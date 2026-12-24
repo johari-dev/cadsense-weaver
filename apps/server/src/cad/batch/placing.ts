@@ -2,6 +2,7 @@ import type {
   CadAssembly,
   CadPieceChange,
   CadPlace,
+  CadPlacedId,
   CadPlaceablePart,
   CadShapeSource,
   OnshapeFeatureId,
@@ -21,6 +22,9 @@ const areClose = (one: ReadonlyArray<number>, other: ReadonlyArray<number>, by: 
   one.every((value, at) => Math.abs(value - other[at]!) <= by);
 const isSamePlace = (one: CadPlace | null, other: CadPlace | null) =>
   one === null || other === null ? one === other : areClose(one, other, SAME_PLACE);
+
+const isSameBox = (one: Box, other: Box) =>
+  areClose(one.min, other.min, SAME_BOX) && areClose(one.max, other.max, SAME_BOX);
 
 /** Which part it is. Of the document's own, whichever version, because that one changes with every write. */
 const whatIs = ({ documentId, elementId, versionId, configuration }: CadShapeSource, id: string) =>
@@ -79,6 +83,45 @@ export const findPart = (robot: Robot, { source, partId, place }: Insert, id?: s
   );
 };
 
+/** Two of them that are the same part at the same place, as the place of the second one. */
+export const findTwice = (inserts: ReadonlyArray<Insert>) =>
+  inserts.findIndex((one, at) =>
+    inserts
+      .slice(0, at)
+      .some(
+        (other) =>
+          whatIs(one.source, one.partId) === whatIs(other.source, other.partId) &&
+          isSamePlace(one.place, other.place),
+      ),
+  );
+
+/** An insert whose answer never came. It may be on its branch, and by somebody's own merge in main. */
+export interface UnsureInsert {
+  /** All that the assembly had before, by id. */
+  readonly before: ReadonlyArray<string>;
+  /** What was to go in, as `whatIs` says it, and for which placed part. */
+  readonly parts: ReadonlyArray<{ readonly what: string; readonly placedId: CadPlacedId }>;
+}
+export const unsureInsert = (
+  before: Robot,
+  inserts: ReadonlyArray<Insert>,
+  placedIds: ReadonlyArray<CadPlacedId>,
+): UnsureInsert => ({
+  before: [...partsOf(before).keys()],
+  parts: inserts.map(({ source, partId }, at) => ({
+    what: whatIs(source, partId),
+    placedId: placedIds[at]!,
+  })),
+});
+/** The placed parts that the assembly may have got that way, wherever somebody moved them since. */
+export const mayHaveLanded = (robot: Robot, { before, parts }: UnsureInsert) => {
+  const known = new Set(before);
+  const added = [...partsOf(robot)].flatMap(([id, { path, what }]) =>
+    path.length === 1 && !known.has(id) && what !== null ? what : [],
+  );
+  return parts.flatMap(({ what, placedId }) => (added.includes(what) ? placedId : []));
+};
+
 /** Onshape writes a place row by row. */
 export const rowsOf = (place: CadPlace) =>
   [0, 1, 2, 3].flatMap((row) => [0, 4, 8, 12].map((column) => place[column + row]!));
@@ -90,9 +133,9 @@ interface Body {
 }
 
 /**
- * Which of Onshape's bodies a part of the draft is. `drafted` are the bodies as they are here. Both sides
- * number the bodies of one feature in an order of their own, so with several only their boxes tell. Says
- * why not instead of guessing.
+ * Which of Onshape's bodies a part of the draft is. `drafted` are the bodies as they are here. The feature
+ * that made it tells, and both sides number the bodies of one feature in an order of their own, so with
+ * several only their boxes do. Says why not instead of guessing.
  */
 export const findBody = (
   { madeBy, nth }: Extract<CadPlaceablePart, { readonly _tag: "draft" }>,
@@ -106,23 +149,23 @@ export const findBody = (
   const madeIn = (bodies: ReadonlyArray<Body>, featureId: OnshapeFeatureId) =>
     bodies.filter(({ part }) => part?._tag === "draft" && part.madeBy === featureId);
   const unclear = { reason: "placed-part-unclear" } as const;
-  if (drafted.length === 1 && inOnshape.length === 1) return inOnshape[0]!;
   const here = madeIn(drafted, madeBy);
   const there = madeIn(inOnshape, featureIds[madeBy] ?? madeBy);
+  const wanted = here.find(({ part }) => part?._tag === "draft" && part.nth === nth);
+  if (wanted === undefined) return unclear;
+  const [only, ...rest] = inOnshape;
   if (there.length === 0) {
     // Onshape did not say what made each of them.
-    const isUnknown = inOnshape.length === 0 || inOnshape.some(({ part }) => part === null);
-    return isUnknown ? unclear : { reason: "placed-part-gone" };
+    const isUnknown = only === undefined || inOnshape.some(({ part }) => part === null);
+    if (!isUnknown) return { reason: "placed-part-gone" };
+    // With one body on both sides, its size has to do.
+    const isOnlyOne = only !== undefined && rest.length === 0 && drafted.length === 1;
+    return isOnlyOne && isSameBox(only.box, wanted.box) ? only : unclear;
   }
-  const wanted = here.find(({ part }) => part?._tag === "draft" && part.nth === nth);
-  if (wanted === undefined || there.length !== here.length) return unclear;
-  const [first, ...others] =
-    there.length === 1
-      ? there
-      : there.filter(
-          ({ box }) =>
-            areClose(box.min, wanted.box.min, SAME_BOX) &&
-            areClose(box.max, wanted.box.max, SAME_BOX),
-        );
-  return first === undefined || others.length > 0 ? unclear : first;
+  if (there.length !== here.length) return unclear;
+  if (there.length === 1) return there[0]!;
+  const [first, ...others] = there.filter(({ box }) => isSameBox(box, wanted.box));
+  // Another one from here that fits it as well may be the one it is.
+  const isShared = here.some((one) => one !== wanted && first && isSameBox(first.box, one.box));
+  return first === undefined || others.length > 0 || isShared ? unclear : first;
 };

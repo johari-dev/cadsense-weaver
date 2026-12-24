@@ -336,6 +336,63 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
   }),
 );
 
+live("B7 while a merge takes a part, nobody moves it, also after a restart", (service, world) =>
+  Effect.gen(function* () {
+    const on = onTab("a");
+    const { parts } = yield* edit(service, 0, [place(0, "Sent"), place(1, "Other")]);
+    const [sent, other_] = parts;
+    const move = (one: Service, placedId: typeof sent, x: number) =>
+      Effect.flatMap(one.read({ threadId }), ({ revision }) =>
+        one.edit(
+          {
+            threadId,
+            on,
+            revision,
+            edits: [{ _tag: "move", placedId: placedId!.placedId, place: at(x) }],
+          },
+          "agent",
+        ),
+      );
+    const undo = (one: Service) =>
+      Effect.flatMap(one.read({ threadId }), ({ revision }) =>
+        one.step({ threadId, on, revision, step: "undo" }),
+      );
+    // Not as it was sent.
+    const moved = [{ ...sent!, place: at(9) }];
+    expect(yield* service.hold({ threadId, on, parts: moved })).toBe(false);
+    yield* move(service, other_, 2);
+    expect(yield* service.hold({ threadId, on, parts: [sent!] })).toBe(true);
+
+    const again = yield* world.start;
+    expect(yield* reasonOf(move(again, sent, 5))).toBe("part-is-merging");
+    // The rest goes on, and undo only as far as the held one is not touched.
+    yield* move(again, other_, 3);
+    yield* undo(again);
+    yield* undo(again);
+    expect(yield* reasonOf(undo(again))).toBe("part-is-merging");
+    expect((yield* again.read({ threadId })).parts).toEqual(parts);
+
+    yield* again.release({ threadId, on });
+    expect((yield* move(again, sent, 5)).parts[0]?.place).toEqual(at(5));
+  }),
+);
+
+live("K5 a configured part from an older list can still be read and taken back", (service, world) =>
+  Effect.gen(function* () {
+    const { parts } = yield* edit(service, 0, [place(0, "Long")]);
+    const [file] = yield* world.files;
+    const text = yield* world.fs.readFileString(file!);
+    yield* world.fs.writeFileString(
+      file!,
+      text.replaceAll('"configuration":"default"', '"configuration":"Length=300 mm"'),
+    );
+    const again = yield* world.start;
+    expect(namesIn(yield* again.read({ threadId }))).toEqual(["Long"]);
+    const takeBack = [{ _tag: "take-back", placedId: parts[0]!.placedId }] as const;
+    expect((yield* edit(again, 1, takeBack)).parts).toEqual([]);
+  }),
+);
+
 live(
   "B8 what is in Onshape leaves the list and all of its steps, also with another robot open",
   (service, world) =>
@@ -360,7 +417,6 @@ live(
       const placedIds = new Set([sent!.placedId]);
       yield* service.settle({ threadId, on, placedIds });
       expect((yield* service.read({ threadId })).parts).toEqual([]);
-      expect(namesIn({ parts: yield* service.partsOn({ threadId, on }) })).toEqual(["Stays"]);
 
       // After a restart as well.
       yield* world.open(ROBOT);

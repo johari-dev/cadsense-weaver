@@ -756,7 +756,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           if (before !== undefined && after === undefined) return [];
           return after !== undefined && after !== before ? [after] : [one];
         });
-        return [...kept, ...theirs.filter(({ id }) => !origin.has(id))];
+        const isThere = new Set(ours.map(({ id }) => id));
+        return [...kept, ...theirs.filter(({ id }) => !origin.has(id) && !isThere.has(id))];
       };
       const robots = mergesRobots
         ? Object.fromEntries(

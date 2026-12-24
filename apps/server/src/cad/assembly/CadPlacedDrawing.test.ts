@@ -403,9 +403,7 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect(sides.map((side) => side.toFixed(4))).toEqual(size.map((side) => side.toFixed(4)));
 
     const { parts } = taken;
-    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(true);
-    const moved = [{ ...parts[0]!, place: parts[0]!.place.with(12, 0.7) }];
-    expect(yield* sends.areAsTaken({ threadId, on, parts: moved })).toBe(false);
+    expect(yield* sends.hold({ threadId, on, parts })).toBe(true);
 
     onshape.now = id("2");
     const placedIds = new Set([placedId]);
@@ -417,7 +415,7 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     );
     yield* sends.settle({ threadId, on, placedIds });
     expect((yield* placed.read({ threadId })).parts).toEqual([]);
-    expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
+    expect(yield* sends.hold({ threadId, on, parts })).toBe(false);
     yield* Fiber.join(synced);
   }),
 );
