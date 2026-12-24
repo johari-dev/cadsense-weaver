@@ -8,7 +8,6 @@ import {
   type CadPlacingEdit,
   CadRequestError,
   NonNegativeInt,
-  OnshapeFeatureId,
   type ThreadId,
   type CadThreadInput,
 } from "@t3tools/contracts";
@@ -29,6 +28,7 @@ import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import { placeOf } from "./readAssembly.ts";
+import { NewId } from "./draftBodies.ts";
 import { rigidPlace } from "./rigidPlace.ts";
 
 /** More would be a mistake, and every one is drawn. */
@@ -74,38 +74,23 @@ export class CadPlacedParts extends Context.Service<
       input: PlacedOn & { readonly sent: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<void, CadLocalError>;
     /**
-     * The ids that Onshape has for features of the thread's draft. They count once `adoptIds` finds them in the
-     * draft, which gets them with the sync after a merge. So this may come before anybody knows of a merge.
+     * The ids that Onshape gave to features of the thread's draft. It does not matter when this comes, or that
+     * nobody merged them: `asInDraft` takes those that the draft has by then.
      */
     readonly rename: (
-      input: CadThreadInput & { readonly pairs: ReadonlyArray<NewId> },
+      input: CadThreadInput & { readonly newIds: ReadonlyArray<NewId> },
     ) => Effect.Effect<void, CadLocalError>;
-    /**
-     * Parts of the draft follow its features to their new ids, on every assembly of the thread and in every step,
-     * or they would be of nothing. For good, because somebody may give a new feature the old id. Call it
-     * whenever the draft may have got them. The revisions stay.
-     */
-    readonly adoptIds: (
-      input: CadThreadInput & { readonly inDraft: ReadonlySet<OnshapeFeatureId> },
-    ) => Effect.Effect<void, CadLocalError>;
+    readonly newIds: (input: CadThreadInput) => Effect.Effect<ReadonlyArray<NewId>, CadLocalError>;
     /** The current state first, null without an assembly, then the newest one after changes. */
     readonly status: (input: CadThreadInput) => Stream.Stream<CadPlacing | null, CadLocalError>;
   }
 >()("t3/cad/assembly/CadPlacedParts") {}
 
 const Parts = Schema.Array(CadPlacedPart);
-const NewId = Schema.Struct({ from: OnshapeFeatureId, to: OnshapeFeatureId });
-export type NewId = typeof NewId.Type;
-/** One file for the thread, because a list is only read again when its assembly is opened. */
+/** All that a merge can have made of the feature `from`, in the history that began at `since`. */
 const NewIds = Schema.fromJsonString(
-  Schema.Struct({
-    formatVersion: Schema.Literal(1),
-    expected: Schema.Array(NewId),
-    /** In the order in which the draft got them. An old id can be in it twice, for two features. */
-    adopted: Schema.Array(NewId),
-  }),
+  Schema.Struct({ formatVersion: Schema.Literal(1), newIds: Schema.Array(NewId) }),
 );
-type NewIds = typeof NewIds.Type;
 const decodeNewIds = Schema.decodeUnknownEffect(NewIds);
 const encodeNewIds = Schema.encodeEffect(NewIds);
 const Saved = Schema.fromJsonString(
@@ -117,33 +102,12 @@ const Saved = Schema.fromJsonString(
     before: Schema.Array(Parts),
     after: Schema.Array(Parts),
     movedTooLate: Schema.optionalKey(Parts),
-    /** How many of the thread's `adopted` ids these parts have followed. */
-    adoptedUpTo: Schema.optionalKey(NonNegativeInt),
   }),
 );
 type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeUnknownEffect(Saved);
 const encodeSaved = Schema.encodeEffect(Saved);
 const NOTHING: Saved = { formatVersion: 1, revision: 0, parts: [], before: [], after: [] };
-
-/** The list with each part named as the draft names it by now. */
-const followed = (saved: Saved, { adopted }: NewIds): Saved => {
-  const news = adopted.slice(saved.adoptedUpTo ?? 0);
-  if (news.length === 0) return saved;
-  const renamed = (list: Saved["parts"]) =>
-    list.map((one) => {
-      if (one.part._tag !== "draft") return one;
-      const madeBy = news.reduce((id, { from, to }) => (id === from ? to : id), one.part.madeBy);
-      return { ...one, part: { ...one.part, madeBy } };
-    });
-  return {
-    ...saved,
-    parts: renamed(saved.parts),
-    before: saved.before.map(renamed),
-    after: saved.after.map(renamed),
-    adoptedUpTo: adopted.length,
-  };
-};
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -205,21 +169,19 @@ const make = Effect.gen(function* () {
       );
   const loadIds = Effect.fnUntraced(function* (threadId: ThreadId) {
     const file = yield* idsFileOf(threadId);
-    const none: NewIds = { formatVersion: 1, expected: [], adopted: [] };
-    const ids = (yield* fs.exists(file))
-      ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeNewIds))
-      : none;
-    return { file, ids };
-  });
+    const known = (yield* fs.exists(file))
+      ? (yield* fs.readFileString(file).pipe(Effect.flatMap(decodeNewIds))).newIds
+      : [];
+    return { file, known };
+  }, Effect.catch(storageFailed));
   /** Nobody else has them, so a file that cannot be read is an error, never an empty list. */
   const loadOn = Effect.fnUntraced(function* ({ threadId, on }: PlacedOn) {
     const file = yield* fileOf(threadId, on);
-    const { ids } = yield* loadIds(threadId);
     const saved = (yield* fs.exists(file))
       ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
-      : { ...NOTHING, adoptedUpTo: ids.adopted.length };
+      : NOTHING;
     if (!isSound(on, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
-    return { file, saved: followed(saved, ids) };
+    return { file, saved };
   }, Effect.catch(storageFailed));
   const load = Effect.fnUntraced(function* (threadId: ThreadId) {
     const { assembly } = yield* assemblies.read({ threadId });
@@ -357,39 +319,22 @@ const make = Effect.gen(function* () {
   );
 
   const rename: CadPlacedParts["Service"]["rename"] = Effect.fn("CadPlacedParts.rename")(
-    function* ({ threadId, pairs }) {
-      const { file, ids } = yield* loadIds(threadId).pipe(Effect.catch(storageFailed));
-      const known = [...ids.expected, ...ids.adopted];
-      const news = pairs.filter((pair) => !known.some((one) => sameJson(one, pair)));
+    function* ({ threadId, newIds }) {
+      const { file, known } = yield* loadIds(threadId);
+      const news = newIds.filter((one) => !known.some((other) => sameJson(one, other)));
       if (news.length === 0) return;
-      const expected = [...ids.expected, ...news];
-      yield* write(threadId, file, encodeNewIds({ ...ids, expected }));
+      const encoded = encodeNewIds({ formatVersion: 1, newIds: [...known, ...news] });
+      yield* write(threadId, file, encoded);
     },
     Effect.uninterruptible,
     (effect, { threadId }) => lock.withLock(threadId, effect),
   );
 
-  const adoptIds: CadPlacedParts["Service"]["adoptIds"] = Effect.fn("CadPlacedParts.adoptIds")(
-    function* ({ threadId, inDraft }) {
-      const { file, ids } = yield* loadIds(threadId).pipe(Effect.catch(storageFailed));
-      const isThere = ({ from, to }: NewId) => !inDraft.has(from) && inDraft.has(to);
-      const found = ids.expected.filter(isThere);
-      if (found.length === 0) return;
-      // One feature that got into main twice. Which of them was meant, nobody knows.
-      const isClear = ({ from }: NewId) => found.filter((one) => one.from === from).length === 1;
-      yield* write(
-        threadId,
-        file,
-        encodeNewIds({
-          ...ids,
-          expected: ids.expected.filter((one) => !isThere(one)),
-          adopted: [...ids.adopted, ...found.filter(isClear)],
-        }),
-      );
-    },
-    Effect.uninterruptible,
-    (effect, { threadId }) => lock.withLock(threadId, effect),
-  );
+  const newIds: CadPlacedParts["Service"]["newIds"] = ({ threadId }) =>
+    loadIds(threadId).pipe(
+      Effect.map(({ known }) => known),
+      (effect) => lock.withLock(threadId, effect),
+    );
 
   const status: CadPlacedParts["Service"]["status"] = ({ threadId }) =>
     Stream.unwrap(
@@ -403,19 +348,25 @@ const make = Effect.gen(function* () {
           Stream.changesWith(sameJson),
           Stream.merge(edits),
           Stream.mapEffect(() =>
-            read({ threadId }).pipe(
-              Effect.catchIf(
-                (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
-                () => Effect.succeed(null),
-              ),
-            ),
+            Effect.gen(function* () {
+              const known = yield* newIds({ threadId });
+              const placing = yield* read({ threadId }).pipe(
+                Effect.catchIf(
+                  (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
+                  () => Effect.succeed(null),
+                ),
+              );
+              return { placing, known };
+            }),
           ),
-          Stream.changesWith<CadPlacing | null>(sameJson),
+          // Also when only an id became known, with which a part may be found again.
+          Stream.changesWith((one, next) => sameJson(one, next)),
+          Stream.map(({ placing }) => placing),
         );
       }),
     );
 
-  return CadPlacedParts.of({ read, edit, step, partsOn, settle, rename, adoptIds, status });
+  return CadPlacedParts.of({ read, edit, step, partsOn, settle, rename, newIds, status });
 });
 
 export const layer = Layer.effect(CadPlacedParts, make);

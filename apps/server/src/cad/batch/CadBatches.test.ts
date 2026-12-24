@@ -52,7 +52,7 @@ import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
-import type { DraftBody } from "../assembly/draftBodies.ts";
+import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -319,7 +319,10 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
+  /** The revision that the draft's history began with. */
+  let historySince = 0;
   const importMain = (revision: number) => {
+    historySince = revision;
     const { onshape: target, documentId, elementId } = places[place];
     const main = target.main();
     const features = target.readMain();
@@ -394,33 +397,23 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
-    newIds: [] as ReadonlyArray<{ readonly from: string; readonly to: OnshapeFeatureId }>,
+    /** New ids of features cannot be noted. */
+    isDiskFull: false,
+    newIds: [] as ReadonlyArray<NewId>,
   };
-  /** As the real list: a part of the draft follows its feature once the draft has the new id. */
-  const adoptIds = Effect.sync(() => {
-    const inDraft = new Set<string>(draft.workingFeatures.map(({ featureId }) => featureId));
-    placing.parts = placing.parts.map((one) => {
-      const { part } = one;
-      if (part._tag !== "draft" || inDraft.has(part.madeBy)) return one;
-      const [found] = placing.newIds.filter(
-        ({ from, to }) => from === part.madeBy && inDraft.has(to),
-      );
-      return found === undefined ? one : { ...one, part: { ...part, madeBy: found.to } };
-    });
-  });
   const bodiesOf = (ids: ReadonlyArray<OnshapeFeatureId>, prefix = "") =>
     ids.map((madeBy): DraftBody => ({
       partId: `${prefix}${madeBy}`,
       name: madeBy,
       box: { min: [0, 0, 0], max: [1, 1, 1] },
-      part: { _tag: "draft", madeBy, nth: 0 },
+      part: { _tag: "draft", madeBy, nth: 0, since: historySince },
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
   const layerWorld = CadBatches.layer.pipe(
     Layer.provide(
       Layer.succeed(CadPlacedSends.CadPlacedSends)({
         take: ({ revision }) =>
-          Effect.flatMap(adoptIds, () => {
+          Effect.suspend(() => {
             const { parts, robot, here } = placing;
             if (revision !== placing.revision)
               return Effect.fail(new CadRequestError({ reason: "places-changed" }));
@@ -429,19 +422,36 @@ const startWorld = Effect.fn("startWorld")(function* (
               extrudes.map(({ featureId }) => featureId),
               "here ",
             );
-            const isMade = ({ part }: CadPlacedPart) =>
-              part._tag === "known" || (here ?? own).some((body) => sameJson(body.part, part));
-            if (!parts.every(isMade))
+            const fromOnshape = new Set(draft.baseFeatures.map(({ featureId }) => featureId));
+            const inDraft = parts.flatMap((one) => {
+              const { part } = one;
+              if (part._tag === "known") return [one];
+              const now = asInDraft(part, { since: historySince, fromOnshape }, placing.newIds);
+              const isMade = (here ?? own).some((body) => sameJson(body.part, now));
+              return now && isMade ? [{ ...one, part: now }] : [];
+            });
+            if (inDraft.length < parts.length)
               return Effect.fail(new CadRequestError({ reason: "placed-part-gone" }));
-            return Effect.succeed({ assembly: "Robot", parts, robot, bodies: here ?? own });
+            return Effect.succeed({
+              assembly: "Robot",
+              parts: inDraft,
+              robot,
+              bodies: here ?? own,
+            });
           }),
-        rename: ({ pairs }) =>
-          Effect.sync(() => void (placing.newIds = [...placing.newIds, ...pairs])),
-        adoptIds: () => adoptIds,
+        rename: ({ newIds }) =>
+          Effect.suspend(() => {
+            if (placing.isDiskFull)
+              return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
+            placing.newIds = [...placing.newIds, ...newIds];
+            return Effect.void;
+          }),
         areAsTaken: ({ parts }) =>
           Effect.sync(() =>
             // A restart reads them from the disk.
-            parts.every((one) => placing.parts.some((now) => sameJson(now, one))),
+            parts.every(({ placedId, place }) =>
+              placing.parts.some((now) => now.placedId === placedId && sameJson(now.place, place)),
+            ),
           ),
         bodiesIn: ({ buildOrder }) =>
           Effect.sync(() => {
@@ -455,7 +465,8 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.sync(() => {
             const isSent = (one: CadPlacedPart) =>
               sent.some(({ placedId }) => placedId === one.placedId);
-            const isAsSent = (one: CadPlacedPart) => sent.some((other) => sameJson(other, one));
+            const isAsSent = (one: CadPlacedPart) =>
+              sent.some((other) => sameJson(other.place, one.place));
             const moved = placing.parts.filter((one) => isSent(one) && !isAsSent(one));
             placing.movedTooLate = [...placing.movedTooLate, ...moved];
             placing.parts = placing.parts.filter((one) => !isSent(one));
@@ -488,7 +499,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
         status: () => Stream.empty,
-        readHistory: () => Effect.succeed([]),
+        readHistory: () => Effect.sync(() => [{ revision: historySince } as never]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
         saveMilestone: () => Effect.die("A batch saves no milestone."),
         milestoneDraft: () => Effect.die("unused"),
@@ -623,7 +634,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     place: Effect.fn("place")(function* (...parts: ReadonlyArray<CadPlacedPart>) {
       const { workspaceId, ...tab } = on;
       placing.robot = yield* readPieces({ bridge, accountId, tab: { ...tab, workspaceId } });
-      placing.parts = [...placing.parts, ...parts];
+      const news = parts.map((one) =>
+        one.part._tag === "draft" ? { ...one, part: { ...one.part, since: historySince } } : one,
+      );
+      placing.parts = [...placing.parts, ...news];
       placing.revision += 1;
     }),
     /** The copies on the robot in main that somebody placed, by the part, with how far along X they are. */
@@ -9623,7 +9637,7 @@ for (const isNew of [true, false]) {
 
 const BOUGHT = { documentId: "7".repeat(24), elementId: "6".repeat(24), versionId: "8".repeat(24) };
 const extrudeOf = OnshapeFeatureId.make("new-brace");
-const ofDraft = { _tag: "draft", madeBy: extrudeOf, nth: 0 } satisfies CadPlaceablePart;
+const ofDraft = { _tag: "draft", madeBy: extrudeOf, nth: 0, since: 0 } satisfies CadPlaceablePart;
 const known = (
   partId: string,
   source: { documentId: string; elementId: string; versionId?: string } = {
@@ -9896,7 +9910,10 @@ const body = (partId: string, madeBy: string | null, nth: number, from: number):
   partId,
   name: partId,
   box: { min: [from, 0, 0], max: [from + 0.05, 0.01, 0.01] },
-  part: madeBy === null ? null : { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth },
+  part:
+    madeBy === null
+      ? null
+      : { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth, since: 2 },
 });
 for (const [title, here, inOnshape, expected] of [
   // Somebody replaced the feature in Onshape by another one, which also makes one body.
@@ -10169,6 +10186,47 @@ placing(
       yield* applyAndMerge(world);
       const brace = braceIn(world);
       assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing(
+  "B8 the insert never arrives, somebody merges the branch as it is, and the user only syncs",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addBrace);
+      yield* world.place(...twoBraces);
+      onshape.interfere({ on: isInsert, lose: "request" });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      onshape.mergeByHand(onshape.branches()[0]!.id);
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+      world.sync();
+      yield* world.discard;
+      yield* applyAndMerge(world);
+      const brace = braceIn(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing(
+  "B13 a new id that cannot be noted stops no send, and is noted with the next one",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      world.placing.isDiskFull = true;
+      yield* world.apply;
+      yield* world.settled;
+      // Placed later, so this send knows nothing of it.
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      assert.deepEqual(world.placing.newIds, []);
+      world.placing.isDiskFull = false;
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
     }),
 );
 

@@ -1906,6 +1906,43 @@ it("draws only a soft black shadow around the model, and nothing else", async ()
   expect(Math.max(...shadow)).toBeGreaterThan(20);
 });
 
+it("draws whole lines on the edges in sight", async () => {
+  const [cube] = THREE_CUBES as [TestPart];
+  using opened = await openCubes([cube]);
+  const { viewer } = opened;
+  for (const turn of [0.35, 0.8, 1.2])
+    for (const elevation of [0.3, 0.7]) {
+      const azimuth = FRONT_CAMERA.azimuth + turn;
+      await viewer.show("cubes", { target: cube.at, azimuth, elevation, distance: 0.06 });
+      const { width, height } = viewer.canvas;
+      const data = pixels(viewer.canvas, width, height);
+      const ratio = width / 400;
+      const isDark = (x: number, y: number) =>
+        [-1, 0, 1].some((down) =>
+          [-1, 0, 1].some((right) => {
+            const row = Math.floor(y * ratio) + down;
+            const at = (row * width + Math.floor(x * ratio) + right) * 4;
+            return data[at + 3]! > 100 && data[at]! < 110;
+          }),
+        );
+      // Around the top, beside the brightest faces.
+      for (const [from, to] of [
+        [4, 5],
+        [5, 7],
+        [1, 5],
+      ] as const) {
+        const spots = Array.from({ length: 60 }, (_, i) => {
+          const at = (axis: 0 | 1 | 2) => {
+            const [start, end] = [CORNERS[from]![axis], CORNERS[to]![axis]];
+            return (start + ((end - start) * (i + 2)) / 64 - 0.5) * 0.01;
+          };
+          return viewer.project([at(0), at(1), at(2)])!;
+        });
+        expect(spots.filter(({ x, y }) => isDark(x, y)).length).toBeGreaterThan(55);
+      }
+    }
+});
+
 it("outlines a black part, which a dark panel would swallow, and no other", async () => {
   /** How many pixels at the border of a cube are light gray, as only the outline is there. */
   const outlined = async (color: CadColor, camera: CadCamera) => {

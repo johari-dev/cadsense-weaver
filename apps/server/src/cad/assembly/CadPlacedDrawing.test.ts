@@ -41,7 +41,7 @@ import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import * as CadPlacedSends from "./CadPlacedSends.ts";
-import { draftBodies } from "./draftBodies.ts";
+import { asInDraft, draftBodies } from "./draftBodies.ts";
 
 // The failures (S1 to S8) are in the lane's list for drawing placed parts. The draft, the engine that rebuilds
 // it and the robot's file are real. Onshape is stood in for, with a robot of one plate.
@@ -61,7 +61,7 @@ const thickness = (expression: string): CadOperation => {
   };
 };
 
-const brace = { _tag: "draft", madeBy: BASE, nth: 0 } satisfies CadPlaceablePart;
+const brace = { _tag: "draft", madeBy: BASE, nth: 0, since: 0 } satisfies CadPlaceablePart;
 const plate = (partId = "PART") =>
   ({
     _tag: "known",
@@ -77,7 +77,9 @@ const plate = (partId = "PART") =>
   }) satisfies CadPlaceablePart;
 
 const makeWorld = Effect.gen(function* () {
-  const { mirror, editAsUser, drawAsUser } = yield* importParts(new Map([[threadId, []]]));
+  const { mirror, editAsUser, drawAsUser, syncFeatures } = yield* importParts(
+    new Map([[threadId, []]]),
+  );
   const onshape = { now: id("1"), length: 0.2, isEmpty: false, calls: 0 };
   const shape = () =>
     syntheticTessellation([
@@ -164,6 +166,7 @@ const makeWorld = Effect.gen(function* () {
     models: Context.get(services, CadModels.CadModels),
     editAsUser,
     drawAsUser,
+    syncFeatures,
     robotWhen,
     /** Starts the service. A second time is as after a restart. */
     start: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
@@ -188,6 +191,24 @@ const makeWorld = Effect.gen(function* () {
       }),
       Effect.provide(services),
     ),
+    /** Onshape's shape of the part at the last sync: one body, with all of its faces made by this feature. */
+    saveSynced: Effect.fn("saveSynced")(function* (madeBy: OnshapeFeatureId) {
+      const { source } = (yield* mirror.readDraft({ threadId })).manifest!;
+      const { faces, edges } = syntheticTessellation([
+        { id: "OLD", size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
+      ]);
+      const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
+      yield* Context.get(services, CadModels.CadModels).save({
+        threadId,
+        source: { _tag: "synced", base: source },
+        microversionId: source.microversionId,
+        facesGlb: syntheticGlb(faces),
+        edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
+        partColors: new Map(),
+        solidParts: new Map(),
+        faceFeatureIds: new Map(ofOld.map((face) => [face, [madeBy]])),
+      });
+    }),
     /** What hands placed parts to a send. */
     startSends: Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
       Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
@@ -197,7 +218,9 @@ const makeWorld = Effect.gen(function* () {
     place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
       const { on, revision } = yield* placed.read({ threadId });
       const at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 1];
-      const edits = [{ _tag: "place", name, part, place: at }] as const;
+      const since = (yield* mirror.readHistory({ threadId })).at(-1)!.revision;
+      const now = part._tag === "draft" ? { ...part, since } : part;
+      const edits = [{ _tag: "place", name, part: now, place: at }] as const;
       const { parts } = yield* placed.edit({ threadId, on, revision, edits }, "agent");
       return parts.at(-1)!.placedId;
     }),
@@ -319,21 +342,7 @@ live("S9 a draft without a body has none, whatever Onshape had at the last sync"
   Effect.gen(function* () {
     yield* world.drawAsUser(threadId, bracket);
     const placedId = yield* world.place("Brace", brace);
-    const { source } = (yield* world.mirror.readDraft({ threadId })).manifest!;
-    const { faces, edges } = syntheticTessellation([
-      { id: "OLD", size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
-    ]);
-    const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
-    yield* world.models.save({
-      threadId,
-      source: { _tag: "synced", base: source },
-      microversionId: source.microversionId,
-      facesGlb: syntheticGlb(faces),
-      edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
-      partColors: new Map(),
-      solidParts: new Map(),
-      faceFeatureIds: new Map(ofOld.map((face) => [face, [BASE]])),
-    });
+    yield* world.saveSynced(BASE);
     const drawing = yield* world.start;
     const built = { draftRevision: 3, features: [], stop: null, leftOut: [], modelId: null };
     const at = { featureId: BASE, message: "Not here." };
@@ -372,57 +381,72 @@ live("B8 a part of the draft follows its feature to the id that a merge gave it"
   Effect.gen(function* () {
     const { placed } = world;
     const sends = yield* world.startSends;
+    const drawing = yield* world.start;
     yield* world.drawAsUser(threadId, bracket);
     const placedId = yield* world.place("Brace", brace);
     yield* world.place("Second", brace);
-    const { on, revision } = yield* placed.read({ threadId });
-    const inOnshape = OnshapeFeatureId.make("in-onshape");
-    yield* sends.rename({
-      threadId,
-      // On two branches. The draft gets the one that was merged.
-      pairs: [OnshapeFeatureId.make("on-the-other-branch"), inOnshape].map((to) => ({
-        from: BASE,
-        to,
-      })),
-    });
-    const madeBy = Effect.map(placed.read({ threadId }), ({ parts }) =>
-      parts.map(({ part }) => part._tag === "draft" && part.madeBy),
+    yield* Effect.forkScoped(Stream.runDrain(drawing.follow({ threadId })));
+    const { on, revision, parts } = yield* placed.read({ threadId });
+    yield* world.robotWhen(has(...parts.map((part) => part.placedId)));
+    const since = parts[0]!.part._tag === "draft" ? parts[0]!.part.since : 0;
+    const [inOnshape, onOtherBranch] = ["in-onshape", "on-the-other-branch"].map((name) =>
+      OnshapeFeatureId.make(name),
+    ) as [OnshapeFeatureId, OnshapeFeatureId];
+    const makers = Effect.map(sends.take({ threadId, on, revision }), (taken) =>
+      taken.parts.map(({ part }) => part._tag === "draft" && part.madeBy),
     );
-    // The draft still has the old one, as when it was edited since and does not sync.
-    yield* sends.adoptIds({ threadId });
-    expect(yield* madeBy).toEqual([BASE, BASE]);
-    expect((yield* sends.take({ threadId, on, revision })).parts).toHaveLength(2);
 
-    // The sync brings the features with the ids that Onshape gave them.
-    yield* world.editAsUser(
-      threadId,
-      bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
-    );
+    // The sync brings the features with the ids that Onshape gave them, and nobody has noted those yet.
     const synced = bracket.map((feature) =>
       decodeFeature(JSON.stringify(feature).replaceAll(`"${BASE}"`, `"${inOnshape}"`)),
     );
-    yield* world.drawAsUser(threadId, synced);
-    // Nobody is refused for it: the list is the one that the user saw.
-    const taken = yield* sends.take({ threadId, on, revision });
-    expect(yield* madeBy).toEqual([inOnshape, inOnshape]);
-    expect(taken.bodies.map(({ part }) => part)).toContainEqual(taken.parts[0]!.part);
-    // Undo and redo too.
-    yield* placed.step({ threadId, on, revision, step: "undo" });
-    expect(yield* madeBy).toEqual([inOnshape]);
-    // An agent may give a new feature the old id. That one is another part.
+    yield* world.syncFeatures(threadId, synced);
+    yield* world.saveSynced(inOnshape);
+    yield* world.robotWhen(has());
+    // An agent uses the old id again, for another part. It is not the one that was placed.
     const { featureId } = bracket.at(-1)!;
-    const again = decodeFeature(
-      JSON.stringify(synced.find((one) => one.featureId === featureId)).replaceAll(featureId, BASE),
-    );
+    const other = { ...bracket.find((one) => one.featureId === BASE)!, name: "Other" };
     yield* world.editAsUser(threadId, [
-      { _tag: "add-feature", feature: { ...again, suppressed: true }, afterFeatureId: featureId },
+      { _tag: "add-feature", feature: other, afterFeatureId: featureId },
     ]);
-    yield* sends.adoptIds({ threadId });
-    expect((yield* placed.read({ threadId })).parts).toMatchObject([
-      { placedId, part: { madeBy: inOnshape } },
-    ]);
+    expect(yield* Effect.isFailure(makers)).toBe(true);
+
+    // It was sent twice, on two branches, and one of them was merged. Late, but in time.
+    const newIds = [onOtherBranch, inOnshape].map((to) => ({ since, from: BASE, to }));
+    yield* sends.rename({ threadId, newIds });
+    yield* world.robotWhen(has(...parts.map((part) => part.placedId)));
+    expect(yield* makers).toEqual([inOnshape, inOnshape]);
+    // The list is the one that the user saw, with the same steps.
+    const undone = yield* placed.step({ threadId, on, revision, step: "undo" });
+    expect(undone.parts.map((part) => part.placedId)).toEqual([placedId]);
   }),
 );
+
+it("B8 an id means the feature that had it when the part was placed, or none", () => {
+  const [brace_, first, second] = ["brace", "F1", "F2"].map((name) =>
+    OnshapeFeatureId.make(name),
+  ) as [OnshapeFeatureId, OnshapeFeatureId, OnshapeFeatureId];
+  const placed = (since: number, madeBy = brace_) => ({ ...brace, madeBy, since });
+  const newIds = [
+    { since: 1, from: brace_, to: first },
+    { since: 5, from: brace_, to: second },
+  ];
+  const nameIn = (part: ReturnType<typeof placed>, since: number, ...ids: (typeof brace_)[]) =>
+    asInDraft(part, { since, fromOnshape: new Set(ids) }, newIds)?.madeBy ?? null;
+  // Placed in the history that still goes on, whatever has the id in Onshape.
+  expect(nameIn(placed(5), 5, first)).toBe(brace_);
+  // The same id in two histories, each merged once.
+  expect(nameIn(placed(1), 9, first, second)).toBe(first);
+  expect(nameIn(placed(5), 9, first, second)).toBe(second);
+  // Dropped with the draft, or deleted in Onshape since.
+  expect(nameIn(placed(3), 9, first, second)).toBeNull();
+  expect(nameIn(placed(1), 9, second)).toBeNull();
+  // One that came from Onshape keeps its id.
+  expect(nameIn(placed(1, first), 9, first)).toBe(first);
+  // Merged twice, it could be either.
+  newIds.push({ since: 1, from: brace_, to: second });
+  expect(nameIn(placed(1), 9, first, second)).toBeNull();
+});
 
 live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off the list", (world) =>
   Effect.gen(function* () {
@@ -443,7 +467,7 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect(taken.parts.map((part) => part.placedId)).toEqual([placedId]);
     const [body, ...others] = taken.bodies;
     expect(others).toEqual([]);
-    expect(body?.part).toEqual(brace);
+    expect(body?.part).toEqual(taken.parts[0]!.part);
 
     // Onshape's shape of the same draft, whose feature has another id there.
     const [min, max] = [body!.box.min, body!.box.max];
@@ -528,7 +552,7 @@ it("S3 names a body by the earliest feature that made a face of it", () => {
     body("?", []),
     body("X", [OnshapeFeatureId.make("gone")]),
   ];
-  const names = draftBodies({ parts, meshes }, [first, second, cut]).map(({ partId, part }) => [
+  const names = draftBodies({ parts, meshes }, [first, second, cut], 1).map(({ partId, part }) => [
     partId,
     part?.madeBy,
     part?.nth,

@@ -31,7 +31,7 @@ export class CadPlacedSends extends Context.Service<
   CadPlacedSends,
   {
     /**
-     * The parts to send, which are those that the user saw or `places-changed`. `robot` is the assembly as the
+     * The parts to send, each as the draft names it now, which are those that the user saw or `places-changed`. `robot` is the assembly as the
      * user knows it, and `bodies` are those of the
      * draft if any of its parts is placed, as they are here. Fails with `placed-part-gone` without its part.
      */
@@ -54,9 +54,8 @@ export class CadPlacedSends extends Context.Service<
       readonly modelId: string;
       readonly buildOrder: ReadonlyArray<OnshapeFeatureId>;
     }) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
-    /** As in `CadPlacedParts`, and with the draft as it is now. */
+    /** As in `CadPlacedParts`. */
     readonly rename: CadPlacedParts.CadPlacedParts["Service"]["rename"];
-    readonly adoptIds: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** As in `CadPlacedParts`, and reads the assembly again, which has them now. */
     readonly settle: CadPlacedParts.CadPlacedParts["Service"]["settle"];
   }
@@ -76,15 +75,12 @@ const make = Effect.gen(function* () {
     on,
     revision,
   }) {
-    yield* drawing.adoptIds({ threadId });
     const now = yield* placed.read({ threadId });
     if (now.revision !== revision || !sameJson(now.on, on))
       return yield* new CadRequestError({ reason: "places-changed" });
     const { assembly } = yield* assemblies.read({ threadId });
-    const { parts } = now;
-    const ofDraft = parts.filter(({ part }) => part._tag === "draft");
-    const bodies = ofDraft.length === 0 ? [] : yield* drawing.bodies({ threadId });
-    if (ofDraft.some(({ part }) => !bodies.some((body) => sameJson(body.part, part))))
+    const { parts, bodies } = yield* drawing.inDraft({ threadId, parts: now.parts });
+    if (parts.length < now.parts.length)
       return yield* new CadRequestError({ reason: "placed-part-gone" });
     const { name, sources, pieces } = assembly;
     return { assembly: name, robot: { sources, pieces }, parts, bodies };
@@ -96,12 +92,12 @@ const make = Effect.gen(function* () {
     const now = new Map(
       (yield* placed.partsOn(onRobot)).map((part) => [part.placedId, part] as const),
     );
-    return parts.every((part) => sameJson(now.get(part.placedId) ?? null, part));
+    return parts.every(({ placedId, place }) => sameJson(now.get(placedId)?.place ?? null, place));
   });
 
   const bodiesIn: CadPlacedSends["Service"]["bodiesIn"] = ({ modelId, buildOrder }) =>
     readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
-      Effect.map((header) => draftBodies(header, buildOrder)),
+      Effect.map((header) => draftBodies(header, buildOrder, 0)),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.catch((cause) =>
         Effect.logError("Could not read the shape of a CAD batch.", { cause }).pipe(
@@ -130,7 +126,6 @@ const make = Effect.gen(function* () {
     take,
     areAsTaken,
     rename: placed.rename,
-    adoptIds: drawing.adoptIds,
     bodiesIn,
     settle,
   });

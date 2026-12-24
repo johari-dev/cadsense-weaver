@@ -1056,7 +1056,7 @@ export const cadRobotToolkitWith = (options: Parameters<typeof CadRobot.layerWit
     servedToolkitRegistration(CadRobot.CadRobotToolkit, CadRobot.layerWith(options)),
     imageToolRegistration(registerCadViewRobot(), CadRobot.layerView),
   );
-export const layerCadRobotToolkit = cadRobotToolkitWith({ canPlace: CAD_PLACING_ENABLED });
+const layerCadRobotToolkit = cadRobotToolkitWith({ canPlace: CAD_PLACING_ENABLED });
 
 export const layerCadPlaceToolkit = servedToolkitRegistration(
   CadPlace.CadPlaceToolkit,

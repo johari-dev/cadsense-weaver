@@ -5,6 +5,7 @@ import {
   type CadLocalError,
   type CadPlace,
   type CadPlaceablePart,
+  type CadPlacing,
   type CadPlacingEdit,
   CadPlacedId,
   OnshapeDocumentId,
@@ -64,6 +65,7 @@ const brace = {
   _tag: "draft",
   madeBy: OnshapeFeatureId.make("own-1"),
   nth: 0,
+  since: 1,
 } satisfies CadPlaceablePart;
 const at = (x: number, y = 0, z = 0): CadPlace => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 const place = (x: number, name = "Plate", part: CadPlaceablePart = plate()) =>
@@ -338,42 +340,26 @@ live("K9 has a limit for parts, and keeps only the last steps", (service, world)
 );
 
 live(
-  "B8 a robot that is opened later follows each new id in turn, and no other",
+  "B8 notes each new id of a feature once, for the whole thread, and tells who draws",
   (service, world) =>
     Effect.gen(function* () {
-      const [first, second] = ["in-onshape-1", "in-onshape-2"].map((name) =>
-        OnshapeFeatureId.make(name),
-      ) as [OnshapeFeatureId, OnshapeFeatureId];
-      const from = brace.madeBy;
-      const adopt = (...inDraft: ReadonlyArray<OnshapeFeatureId>) =>
-        service.adoptIds({ threadId, inDraft: new Set(inDraft) });
-      const makers = Effect.map(service.read({ threadId }), ({ parts }) =>
-        parts.map(({ part }) => part._tag === "draft" && part.madeBy),
+      yield* edit(service, 0, [place(0, "Brace", brace)]);
+      const heard = yield* Queue.unbounded<CadPlacing | null>();
+      yield* service.status({ threadId }).pipe(
+        Stream.runForEach((placing) => Queue.offer(heard, placing)),
+        Effect.forkScoped,
       );
-      yield* edit(service, 0, [place(0, "On the first robot", brace)]);
+      const first = yield* Queue.take(heard);
+      const one = { since: 1, from: brace.madeBy, to: OnshapeFeatureId.make("in-onshape") };
+      yield* service.rename({ threadId, newIds: [one] });
+      // The list is the same. Only what its part is can be another thing by now.
+      expect(yield* Queue.take(heard)).toEqual(first);
+      yield* service.rename({ threadId, newIds: [one] });
       yield* world.open(SECOND);
-      yield* service.rename({ threadId, pairs: [{ from, to: first }] });
-      yield* adopt(from);
-      yield* adopt(first);
-
-      // An agent gives another feature the old id, which is placed on the second robot and merged too.
-      const on = onTab("b");
-      const edits = [place(0, "On the second", brace)];
-      yield* service.edit({ threadId, on, revision: 0, edits }, "agent");
-      yield* service.rename({ threadId, pairs: [{ from, to: second }] });
-      yield* adopt(first, from);
-      expect(yield* makers).toEqual([from]);
-      yield* adopt(first, second);
-      expect(yield* makers).toEqual([second]);
-      yield* world.open(ROBOT);
-      expect(yield* makers).toEqual([first]);
-
-      // The same feature landed twice. Nobody knows which one was meant, so it follows neither.
-      yield* edit(service, 1, [place(1, "Twice", brace)]);
-      const twins = ["twin-1", "twin-2"].map((name) => OnshapeFeatureId.make(name));
-      yield* service.rename({ threadId, pairs: twins.map((to) => ({ from, to })) });
-      yield* adopt(first, second, ...twins);
-      expect(yield* makers).toEqual([first, from]);
+      yield* Queue.take(heard);
+      const again = yield* world.start;
+      expect(yield* again.newIds({ threadId })).toEqual([one]);
+      expect(yield* again.newIds({ threadId: other })).toEqual([]);
     }),
 );
 
