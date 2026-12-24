@@ -2268,8 +2268,9 @@ it("P11 lists a part without tables as before", async () => {
   expect(screen.getByRole("heading").query()).toBeNull();
 });
 
-for (const title of ["Undo", "Restore"] as const)
-  it(`P12 does not ${title.toLowerCase()} over an edit that is not on screen yet`, async () => {
+it.each(["Undo", "Restore"] as const)(
+  "P12 %s does not go over an edit that is not on screen yet",
+  async (title) => {
     await using panel = await openVariables();
     const { screen, server } = panel;
     const bored = change(bracket, BORE, "holeDiameterV3", "9 mm");
@@ -2289,7 +2290,8 @@ for (const title of ["Undo", "Restore"] as const)
       .toMatchTextContent(/The draft just changed somewhere else/);
     expect(server.values).toEqual([span("95 mm")]);
     expect(server.features).toEqual(bored);
-  });
+  },
+);
 
 it("P12 undoes an edit of one's own that is not on screen yet", async () => {
   await using panel = await openVariables();
