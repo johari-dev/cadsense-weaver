@@ -2734,6 +2734,8 @@
   "c3fd6c7544ce614e": [["name"], " nie działa w Onshape, ", ["more"]],
   "046c1c0ccfd70e39": ["Problemy: ", ["count"], ", ", ["more"]],
   "f61eb3c3e9e442a9": "Part Studio nie jest już puste",
+  "e94e9d42c51707e0": ["Weaver nie mógł sprawdzić: ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " przestałoby działać w Onshape"],
   "3b875e4979a798c4": "Zmiany nie zostały zastosowane",
   "e611e51dc36f7a0d": "Nie udało się sprawdzić zmian",
   "e02a11db9a4f23d0": "To scalenie się nie powiodło",
@@ -2819,6 +2821,13 @@
   ],
   "aeab7d9dfc90cf04": "Onshape może też mieć nowsze zmiany, których wersja robocza jeszcze nie zawiera.",
   "54aa046892677e0e": "Spróbuj ponownie",
+  "c3f2828f6799851e": [
+    "Nowe wartości szkicu w Variable Studio psują te operacje w innym Part Studio, ",
+    ["name"],
+    ": ",
+    ["names"],
+    ". Znajdź wartości, które pasują do obu."
+  ],
   "28c1a7d3e60f91d2": "Użyj innego linku",
   "2c0ba99068606e4d": [
     "Wersja robocza jest w konflikcie z nowszymi zmianami w Onshape w tych operacjach: ",
@@ -2827,6 +2836,8 @@
   ],
   "e1609479ef833e4e": "Konflikty",
   "8da2cb2319c96a81": "Odrzuć",
+  "8596753f9284469c": ["Zmienia też: ", ["names"], "."],
+  "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " traci część."],
   "e992fe44772d3680": "Te zmiany pozostawiają w złożeniach kopie bez części.",
   "10b3aab1494055a6": "część bez nazwy",
@@ -4483,6 +4494,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Może używać wartości, które zmieniono, a Onshape nie pokazał go Weaverowi.",
+  "165dab9b44491be9": "Używa wartości, które zmieniono.",
   "726c6f21572a3e44": "Zawiera już operacje, a Weaver dodaje nową część tylko do pustego Part Studio. Twoja część jest tu bezpieczna.",
   "6be0ba08a9c11595": "Wszystkie zmiany są na tymczasowej gałęzi, a ponowna próba zacznie od tego miejsca.",
   "b17654c8ef0d2da0": "Nie można ich scalić stąd.",
@@ -4495,6 +4508,7 @@
   "3fb9aa59d0f30584": "Twoje zmiany nie spowodowały nowych błędów w tym Part Studio.",
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
+  "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",

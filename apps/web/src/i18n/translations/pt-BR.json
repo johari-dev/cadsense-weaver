@@ -2575,6 +2575,8 @@
   "c3fd6c7544ce614e": [["name"], " não funciona no Onshape, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " problemas, ", ["more"]],
   "f61eb3c3e9e442a9": "O Part Studio não está mais vazio",
+  "e94e9d42c51707e0": ["O Weaver não conseguiu verificar ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " deixaria de funcionar no Onshape"],
   "3b875e4979a798c4": "As alterações não foram aplicadas",
   "e611e51dc36f7a0d": "Não foi possível verificar as alterações",
   "e02a11db9a4f23d0": "Esta mesclagem não foi concluída",
@@ -2654,6 +2656,13 @@
   ],
   "aeab7d9dfc90cf04": "O Onshape também pode ter edições mais recentes que o rascunho ainda não tem.",
   "54aa046892677e0e": "Tentar novamente",
+  "c3f2828f6799851e": [
+    "Os valores novos do rascunho em um Variable Studio quebram estes recursos de outro Part Studio, ",
+    ["name"],
+    ": ",
+    ["names"],
+    ". Encontre valores que sirvam para os dois."
+  ],
   "28c1a7d3e60f91d2": "Usar outro link",
   "2c0ba99068606e4d": [
     "O rascunho está em conflito com edições mais recentes no Onshape nestes recursos: ",
@@ -2662,6 +2671,8 @@
   ],
   "e1609479ef833e4e": "Conflitos",
   "8da2cb2319c96a81": "Descartar",
+  "8596753f9284469c": ["Também altera ", ["names"], "."],
+  "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " perde uma peça."],
   "e992fe44772d3680": "Estas alterações deixam cópias sem peça nas montagens.",
   "10b3aab1494055a6": "uma peça sem nome",
@@ -4231,6 +4242,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Ele pode usar os valores que você alterou, e o Onshape não o mostrou ao Weaver.",
+  "165dab9b44491be9": "Ele usa os valores que você alterou.",
   "726c6f21572a3e44": "Ele já contém recursos, e o Weaver só adiciona uma peça nova a um Part Studio vazio. Sua peça está segura aqui.",
   "6be0ba08a9c11595": "Todas as alterações estão na ramificação temporária, e tentar novamente continua a partir daí.",
   "b17654c8ef0d2da0": "Elas não podem ser mescladas daqui.",
@@ -4243,6 +4256,7 @@
   "3fb9aa59d0f30584": "Suas alterações não causaram novos erros neste Part Studio.",
   "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
+  "2926ff17aaf8f56a": "Isso não causou erros novos lá, mas o Weaver não mostra.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "a9a190b01e92c420": "A mesclagem chegou ao seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",

@@ -2554,6 +2554,8 @@
   "c3fd6c7544ce614e": [["name"], " no funciona en Onshape, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " problemas, ", ["more"]],
   "f61eb3c3e9e442a9": "El Part Studio ya no está vacío",
+  "e94e9d42c51707e0": ["Weaver no pudo comprobar ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " dejaría de funcionar en Onshape"],
   "3b875e4979a798c4": "Los cambios no se aplicaron",
   "e611e51dc36f7a0d": "No se pudieron comprobar los cambios",
   "e02a11db9a4f23d0": "Esta fusión no se completó",
@@ -2633,6 +2635,13 @@
   ],
   "aeab7d9dfc90cf04": "Puede que Onshape también tenga ediciones más recientes que el borrador aún no tiene.",
   "54aa046892677e0e": "Reintentar",
+  "c3f2828f6799851e": [
+    "Los valores nuevos del borrador en un Variable Studio rompen estas operaciones de otro Part Studio, ",
+    ["name"],
+    ": ",
+    ["names"],
+    ". Busca valores que sirvan para ambos."
+  ],
   "28c1a7d3e60f91d2": "Usar otro enlace",
   "2c0ba99068606e4d": [
     "El borrador entra en conflicto con ediciones más recientes de Onshape en estas operaciones: ",
@@ -2641,6 +2650,8 @@
   ],
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
+  "8596753f9284469c": ["También cambia ", ["names"], "."],
+  "b602abfc34b8c215": ["Sin comprobar: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " pierde una pieza."],
   "e992fe44772d3680": "Estos cambios dejan copias sin pieza en los ensamblajes.",
   "10b3aab1494055a6": "una pieza sin nombre",
@@ -4210,6 +4221,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Puede que use los valores que cambiaste, y Onshape no se lo mostró a Weaver.",
+  "165dab9b44491be9": "Usa los valores que cambiaste.",
   "726c6f21572a3e44": "Ahora contiene operaciones, y Weaver solo añade una pieza nueva a un Part Studio vacío. Tu pieza está a salvo aquí.",
   "6be0ba08a9c11595": "Todos los cambios están en la rama temporal, y al reintentar se continúa desde ahí.",
   "b17654c8ef0d2da0": "No se pueden fusionar desde aquí.",
@@ -4222,6 +4235,7 @@
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
+  "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",

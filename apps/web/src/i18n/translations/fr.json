@@ -2559,6 +2559,8 @@
   "c3fd6c7544ce614e": [["name"], " ne fonctionne pas dans Onshape, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " problèmes, ", ["more"]],
   "f61eb3c3e9e442a9": "Le Part Studio n'est plus vide",
+  "e94e9d42c51707e0": ["Weaver n'a pas pu vérifier ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " ne fonctionnerait plus dans Onshape"],
   "3b875e4979a798c4": "Les modifications n'ont pas été appliquées",
   "e611e51dc36f7a0d": "Les modifications n'ont pas pu être vérifiées",
   "e02a11db9a4f23d0": "Cette fusion n'a pas abouti",
@@ -2638,6 +2640,13 @@
   ],
   "aeab7d9dfc90cf04": "Onshape contient peut-être aussi des modifications plus récentes que le brouillon n'a pas encore.",
   "54aa046892677e0e": "Réessayer",
+  "c3f2828f6799851e": [
+    "Les nouvelles valeurs du brouillon dans un Variable Studio cassent ces fonctions d'un autre Part Studio, ",
+    ["name"],
+    " : ",
+    ["names"],
+    ". Trouve des valeurs qui conviennent aux deux."
+  ],
   "28c1a7d3e60f91d2": "Utiliser un autre lien",
   "2c0ba99068606e4d": [
     "Le brouillon est en conflit avec des modifications plus récentes dans Onshape sur ces fonctions : ",
@@ -2646,6 +2655,8 @@
   ],
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
+  "8596753f9284469c": ["Modifie aussi ", ["names"], "."],
+  "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
   "e992fe44772d3680": "Ces modifications laissent des copies sans pièce dans des assemblages.",
   "10b3aab1494055a6": "une pièce sans nom",
@@ -4232,6 +4243,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Il utilise peut-être les valeurs que vous avez modifiées, et Onshape ne l'a pas montré à Weaver.",
+  "165dab9b44491be9": "Il utilise les valeurs que vous avez modifiées.",
   "726c6f21572a3e44": "Il contient désormais des fonctions, et Weaver n'ajoute une nouvelle pièce qu'à un Part Studio vide. Votre pièce est en sécurité ici.",
   "6be0ba08a9c11595": "Toutes les modifications sont sur la branche temporaire, et réessayer reprend à partir de là.",
   "b17654c8ef0d2da0": "Elles ne peuvent pas être fusionnées d'ici.",
@@ -4244,6 +4257,7 @@
   "3fb9aa59d0f30584": "Vos modifications n'ont causé aucune nouvelle erreur dans ce Part Studio.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
+  "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",

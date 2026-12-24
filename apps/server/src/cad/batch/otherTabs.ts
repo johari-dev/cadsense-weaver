@@ -53,7 +53,9 @@ export const findUsers = Effect.fn("findUsers")(function* (input: {
 
   const listed = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`);
   const tabs = yield* decodeTabs(listed.body).pipe(
-    Effect.catch(() => Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+    Effect.catchTags({
+      SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+    }),
   );
   const others = tabs.filter(
     ({ id, elementType }) =>

@@ -2554,6 +2554,8 @@
   "c3fd6c7544ce614e": [["name"], " fungerar inte i Onshape, ", ["more"]],
   "046c1c0ccfd70e39": [["count"], " problem, ", ["more"]],
   "f61eb3c3e9e442a9": "Part Studion är inte längre tom",
+  "e94e9d42c51707e0": ["Weaver kunde inte kontrollera ", ["name"]],
+  "c83fb0deeb0f277a": [["name"], " skulle sluta fungera i Onshape"],
   "3b875e4979a798c4": "Ändringarna tillämpades inte",
   "e611e51dc36f7a0d": "Ändringarna kunde inte kontrolleras",
   "e02a11db9a4f23d0": "Den här sammanslagningen gick inte igenom",
@@ -2633,6 +2635,13 @@
   ],
   "aeab7d9dfc90cf04": "Onshape kan också ha nyare ändringar som utkastet ännu inte har.",
   "54aa046892677e0e": "Försök igen",
+  "c3f2828f6799851e": [
+    "Utkastets nya värden i en Variable Studio gör att de här funktionerna i en annan Part Studio, ",
+    ["name"],
+    ", slutar fungera: ",
+    ["names"],
+    ". Hitta värden som passar båda."
+  ],
   "28c1a7d3e60f91d2": "Använd en annan länk",
   "2c0ba99068606e4d": [
     "Utkastet är i konflikt med nyare ändringar i Onshape för de här funktionerna: ",
@@ -2641,6 +2650,8 @@
   ],
   "e1609479ef833e4e": "Konflikter",
   "8da2cb2319c96a81": "Kassera",
+  "8596753f9284469c": ["Ändrar också ", ["names"], "."],
+  "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " förlorar en del."],
   "e992fe44772d3680": "De här ändringarna lämnar kopior utan del i sammanställningar.",
   "10b3aab1494055a6": "en del utan namn",
@@ -4206,6 +4217,8 @@
     },
     ")."
   ],
+  "69bbb907a93784ab": "Den kan använda värdena du ändrade, och Onshape visade den inte för Weaver.",
+  "165dab9b44491be9": "Den använder värdena du ändrade.",
   "726c6f21572a3e44": "Den innehåller nu funktioner, och Weaver lägger bara till en ny del i en tom Part Studio. Din del är säker här.",
   "6be0ba08a9c11595": "Alla ändringar finns på den tillfälliga grenen, och ett nytt försök fortsätter därifrån.",
   "b17654c8ef0d2da0": "De kan inte slås samman härifrån.",
@@ -4218,6 +4231,7 @@
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
+  "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
