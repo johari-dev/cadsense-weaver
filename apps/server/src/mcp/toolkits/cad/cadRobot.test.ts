@@ -570,7 +570,7 @@ live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
       const fine = { action: "place", part: "arm p1", at: [0, 0, 0] };
       const { isError, text } = yield* place(0, fine, edit);
       expect(isError).toBe(true);
-      expect(text).toContain(answer);
+      expect(JSON.parse(text).message).toContain(answer);
     }
     expect((yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] })).isError).toBe(
       false,

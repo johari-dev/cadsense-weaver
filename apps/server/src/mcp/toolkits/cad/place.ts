@@ -98,8 +98,9 @@ export function placeOfWords({
     const [a, b] = AXES[axis];
     const turned = (vector: Vector): Vector => {
       const next: [number, number, number] = [...vector];
-      next[a] = cos * vector[a] - sin * vector[b];
-      next[b] = sin * vector[a] + cos * vector[b];
+      // Plus zero, or there would be a minus zero, which is not the same place to compare.
+      next[a] = cos * vector[a] - sin * vector[b] + 0;
+      next[b] = sin * vector[a] + cos * vector[b] + 0;
       return next;
     };
     columns = [turned(columns[0]), turned(columns[1]), turned(columns[2])];
