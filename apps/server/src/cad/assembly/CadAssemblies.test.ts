@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -576,9 +577,18 @@ robotTest("R4.10 a load that is cut off while it draws draws in the end what is 
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* held.reached;
     // Its shape is here, and the drawing has only begun.
-    yield* assemblies.status({ threadId }).pipe(
-      Stream.filter((status) => status?.shapes[0] === "ready"),
-      Stream.runHead,
+    const folder = world.fileOf("").replace(/\/[^/]*$/, "");
+    const isDrawing = world.fs.readDirectory(folder, { recursive: true }).pipe(
+      Effect.map((names) => names.some((name) => name.endsWith("robot.json"))),
+      // Not even the folder is there at first.
+      Effect.orElseSucceed(() => false),
+    );
+    yield* isDrawing.pipe(
+      Effect.repeat({
+        until: (isIt) => isIt,
+        schedule: Schedule.spaced("5 millis"),
+      }),
+      TestClock.withLive,
     );
     yield* held.release;
     const status = yield* settled(assemblies);
