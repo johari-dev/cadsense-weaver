@@ -72,11 +72,9 @@ export class CadAssemblies extends Context.Service<
       CadLocalError
     >;
     /**
-     * Draws these pieces too from now on, until the server restarts or they are replaced. They are none of
-     * the assembly's own, so `read` never has them, and `CadAssemblyStatus.robot` says which of them are in
-     * its file. Makes a new file when others come or go, or have another shape, and not when one only moves.
-     * While a sync still shows the assembly from before, they follow with the new one. Fails with
-     * `places-changed` when another assembly is open than the one they are `on`.
+     * Draws these pieces too, until they are replaced or the server restarts. `read` never has them, and
+     * `CadAssemblyStatus.robot` says which are in its file. One that only moves makes no new file. Fails
+     * with `places-changed` when another assembly is open than the one they are `on`.
      */
     readonly drawWith: (
       input: CadThreadInput & { readonly on: CadPlacedOn; readonly extra: ExtraPieces },

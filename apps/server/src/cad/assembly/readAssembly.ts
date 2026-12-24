@@ -1,6 +1,7 @@
 import {
   type CadAssembly,
   type CadAssemblyPiece,
+  type CadPlacedOn,
   type CadPartStudioRef,
   type CadShapeSource,
   OnshapeDocumentId,
