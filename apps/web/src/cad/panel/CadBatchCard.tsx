@@ -4,6 +4,8 @@ import type {
   CadBatchFailure,
   CadConflict,
   CadOtherTabs,
+  CadPlacedCheck,
+  CadPlacing,
   CadDraft,
   CadFeatureProblem,
 } from "@t3tools/contracts";
@@ -51,6 +53,8 @@ interface BatchCardProps {
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
   readonly rebuiltModel: RebuiltModel;
+  /** The new parts on the robot as they are now, where the card is beside the robot. */
+  readonly placing?: CadPlacing | null;
 }
 
 type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
@@ -324,9 +328,20 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
           ) : null
         }
       >
-        {gt`Send changes, ${{ sent }} of ${{ total }}`}
+        {total === 0 ? gt`Send changes` : gt`Send changes, ${{ sent }} of ${{ total }}`}
       </Step>
       <Step done={false} now={checking}>{gt`Rebuild every feature`}</Step>
+      {plan.placed === undefined ? null : (
+        <Step done={false} now={false}>
+          {gt`${plural(
+            { count: plan.placed.count },
+            {
+              one: part`Put ${{ count: plan.placed.count }} new part on the robot`,
+              other: part`Put ${{ count: plan.placed.count }} new parts on the robot`,
+            },
+          )}`}
+        </Step>
+      )}
     </ol>
   );
 }
@@ -615,6 +630,7 @@ function ReadyToMerge(
     readonly problems: ReadonlyArray<CadFeatureProblem>;
     readonly assemblies: CadAssemblyCheck | undefined;
     readonly alsoChanges: CadOtherTabs | undefined;
+    readonly placed: CadPlacedCheck | undefined;
   },
 ) {
   const { batch, draft, problems } = props;
@@ -655,6 +671,17 @@ function ReadyToMerge(
       {warning}
       {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
+      {props.placed ? <PlacedCheck {...props.placed} /> : null}
+      {batch.plan.placed &&
+      props.placing &&
+      props.placing.revision !== batch.plan.placed.revision ? (
+        <p className="text-warning-foreground">
+          <T>
+            The new parts changed after this check. Merging sends them as they were, and only while
+            those are still in their places. To send them as they are now, discard and apply again.
+          </T>
+        </p>
+      ) : null}
       <ProblemList problems={problems} />
       {hasNewerChanges(batch, draft) ? (
         <p className="text-warning-foreground">
@@ -668,17 +695,73 @@ function ReadyToMerge(
   );
 }
 
+/** What a merge does to the robot. Each of the new parts was compared, and so was everything else on it. */
+function PlacedCheck({ count, others, changedSinceSync, alsoChanged, otherSize }: CadPlacedCheck) {
+  const gt = useGT();
+  const listed = useListed();
+  const since = changedSinceSync.length;
+  return (
+    <>
+      <p>
+        <span className="font-medium text-foreground">
+          {gt`${plural(
+            { count },
+            {
+              one: part`The new part is where you placed it.`,
+              other: part`The ${{ count }} new parts are where you placed them.`,
+            },
+          )}`}
+        </span>{" "}
+        {alsoChanged.length === 0
+          ? gt`${plural(
+              { count: others },
+              {
+                one: part`The other part is as in main.`,
+                other: part`The other ${{ count: others }} parts are as in main.`,
+              },
+            )}`
+          : gt`Your change also moves or replaces ${{ names: listed(alsoChanged.map(({ name }) => name)) }}.`}
+      </p>
+      {otherSize.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`In Onshape ${{ names: listed(otherSize) }} came out in another size than you see on the robot here. Look at the rebuilt part before you merge.`}
+        </p>
+      )}
+      {since === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`${plural(
+            { count: since },
+            {
+              one: part`Somebody changed ${{ count: since }} part of the robot since your last sync. It is orange now. Look if yours still fit.`,
+              other: part`Somebody changed ${{ count: since }} parts of the robot since your last sync. They are orange now. Look if yours still fit.`,
+            },
+          )}`}
+        </p>
+      )}
+      <p>
+        <LooseParts />
+      </p>
+    </>
+  );
+}
+
+const LooseParts = () => <T>The new parts are loose. Hold them with mates in Onshape.</T>;
+
 /** A shared table can reach every tab of the document. */
 const MOST_NAMES = 4;
-
-/** The other Part Studios that change with the merge, because they use the same Variable Studio. */
-function AlsoChanges({ partStudios, notChecked }: CadOtherTabs) {
+function useListed() {
   const gt = useGT();
-  const listed = (names: ReadonlyArray<string>) => {
+  return (names: ReadonlyArray<string>) => {
     const shown = names.slice(0, MOST_NAMES).join(", ");
     const more = names.length - MOST_NAMES;
     return more <= 0 ? shown : gt`${{ names: shown }} and ${{ count: more }} more`;
   };
+}
+
+/** The other Part Studios that change with the merge, because they use the same Variable Studio. */
+function AlsoChanges({ partStudios, notChecked }: CadOtherTabs) {
+  const gt = useGT();
+  const listed = useListed();
   return (
     <p>
       <span className="font-medium text-foreground">
@@ -743,13 +826,25 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   const [open, setOpen] = useState(false);
   const { operations, variableChanges = [] } = batch.plan;
   const count = changeCount(batch.plan);
-  const label = gt`${plural(
-    { count },
-    {
-      one: part`Merge ${{ count }} change`,
-      other: part`Merge ${{ count }} changes`,
-    },
-  )}`;
+  const placed = batch.plan.placed?.count ?? 0;
+  const label =
+    placed === 0
+      ? gt`${plural(
+          { count },
+          {
+            one: part`Merge ${{ count }} change`,
+            other: part`Merge ${{ count }} changes`,
+          },
+        )}`
+      : count === 0
+        ? gt`${plural(
+            { count: placed },
+            {
+              one: part`Merge ${{ count: placed }} new part`,
+              other: part`Merge ${{ count: placed }} new parts`,
+            },
+          )}`
+        : gt`Merge all`;
   return (
     <>
       <Button
@@ -780,6 +875,17 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
           baseFeatures={draft?.baseFeatures ?? []}
           values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
         />
+        {batch.plan.placed === undefined ? null : (
+          <p>
+            {gt`${plural(
+              { count: placed },
+              {
+                one: part`${{ count: placed }} new part goes on ${{ robot: batch.plan.placed.assembly }}.`,
+                other: part`${{ count: placed }} new parts go on ${{ robot: batch.plan.placed.assembly }}.`,
+              },
+            )}`}
+          </p>
+        )}
       </CadConfirm>
     </>
   );
@@ -793,7 +899,7 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.apply(batch.plan.draftRevision)}
+      onClick={() => void actions.apply(batch.plan.draftRevision, batch.plan.placed)}
     >
       {props.label}
     </Button>
@@ -1269,6 +1375,7 @@ export function CadBatchCard(props: BatchCardProps) {
           problems={state.problems}
           assemblies={state.assemblies}
           alsoChanges={state.alsoChanges}
+          placed={state.placed}
         />
       );
     case "merging":
@@ -1324,6 +1431,11 @@ export function CadBatchCard(props: BatchCardProps) {
               </T>
             )}
           </p>
+          {batch.plan.placed === undefined ? null : (
+            <p>
+              <LooseParts />
+            </p>
+          )}
           <MixedMerge batch={batch} />
           <LeftToDo batch={batch} draft={draft} />
           {notices}

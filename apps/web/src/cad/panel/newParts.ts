@@ -74,6 +74,8 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
   };
   return {
     isKnown: placing !== null,
+    /** The list as it is on screen, to send. */
+    placing,
     parts: placing?.parts ?? NONE,
     movedTooLate: placing?.movedTooLate ?? NONE,
     canUndo: placing?.canUndo ?? false,

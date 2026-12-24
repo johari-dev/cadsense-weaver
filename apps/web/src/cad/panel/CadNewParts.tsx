@@ -19,6 +19,8 @@ export function NewPartsTag(props: {
   /** None of them is on screen, so there is nothing to fade the robot for. */
   readonly isNoneDrawn: boolean;
   readonly onShowRobot: (isShown: boolean) => void;
+  /** Why they cannot be sent, null when they can. */
+  readonly hint: ReactNode;
 }) {
   const { count, showsRobot } = props;
   const gt = useGT();
@@ -41,7 +43,7 @@ export function NewPartsTag(props: {
           )}`}
         </span>{" "}
         <span className="text-muted-foreground">
-          <T>Nothing checks if they fit.</T>
+          <T>Nothing checks if they fit.</T> {props.hint}
         </span>
       </p>
       {props.isNoneDrawn ? null : (

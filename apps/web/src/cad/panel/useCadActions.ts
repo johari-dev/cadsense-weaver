@@ -6,6 +6,7 @@ import {
 import {
   type CadBatch,
   type CadBatchId,
+  type CadPlacing,
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -151,8 +152,19 @@ export function useCadActions(
         }),
         (result) => discardRevision === undefined && wouldDropWork(result),
       ),
-    apply: (revision: number) =>
-      run("apply", apply({ environmentId, input: { threadId, revision } })),
+    /** With the new parts on the robot as they were on screen, if any. */
+    apply: (revision: number, placing?: Pick<CadPlacing, "on" | "revision">) =>
+      run(
+        "apply",
+        apply({
+          environmentId,
+          input: {
+            threadId,
+            revision,
+            ...(placing && { placing: { on: placing.on, revision: placing.revision } }),
+          },
+        }),
+      ),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null
