@@ -133,7 +133,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   cad_start: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
-      yield* mirror
+      return yield* mirror
         .startPart({ threadId: yield* threadId }, "agent")
         .pipe(
           Effect.mapError((error) =>
@@ -144,8 +144,6 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
               : toFailure(error),
           ),
         );
-      const { revision } = yield* readDraft;
-      return { revision };
     }),
   ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>

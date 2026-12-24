@@ -20,6 +20,8 @@ const EXTRA_OWNERS = [
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/web", "t3"]],
   // The Build job launches the desktop app with these.
   [/^scripts\/(smoke-desktop-app\.ts$|fixtures\/desktop-launch\/)/, ["@t3tools/desktop"]],
+  // The CAD Scenario job plays these in it.
+  [/^scripts\/(e2e\.config\.ts$|scenarios\/((app|shell)\.ts$|cad-panel\/))/, ["@t3tools/desktop"]],
 ];
 const RUST = /^native\/resource-monitor\//;
 

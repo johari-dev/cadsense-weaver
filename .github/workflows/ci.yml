@@ -200,6 +200,56 @@ jobs:
           T3CODE_TEST_HEADLESS_SHELL=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit) \
             vp test run src/cad/pictures
 
+  # Plays the CAD panel in the built desktop app against a stand-in for Onshape. It builds the app
+  # itself, because that takes 20 s and waiting for the Build job would end the run minutes later.
+  cad_scenario:
+    name: CAD Scenario
+    needs: changes
+    if: needs.changes.outputs.build != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: ./.github/actions/setup-apt-mirrors
+
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      # Other jobs save this one.
+      - name: Restore Electron download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Build desktop pipeline
+        run: vp run build:desktop
+
+      - name: Play the CAD panel
+        id: play
+        timeout-minutes: 10
+        run: xvfb-run -a node scripts/scenarios/cad-panel/run.ts --out="$RUNNER_TEMP/cad-scenario"
+
+      # Nothing private is in it: the app runs in an empty home, with a made-up user and no secrets.
+      - name: Upload the pictures and the log
+        if: ${{ failure() && steps.play.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cad-scenario
+          path: ${{ runner.temp }}/cad-scenario
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The affected packages except `t3` (apps/server) and the web app, which have their
   # own jobs below. `--parallel` drops the package dependency ordering that `vp run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
@@ -473,7 +523,7 @@ jobs:
   # said it is not needed.
   all_checks:
     name: All checks
-    needs: [changes, lint, build, test, test_web, test_server, rust]
+    needs: [changes, lint, build, cad_scenario, test, test_web, test_server, rust]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
