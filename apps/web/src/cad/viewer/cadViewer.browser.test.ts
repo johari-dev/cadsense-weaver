@@ -17,6 +17,9 @@ import type {
   Vec3,
 } from "./cadViewerTypes";
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws in software, where a test that draws and clicks several views took over 15 s. What it checks through `until` still has 10 s.
+vi.setConfig({ testTimeout: 60_000 });
+
 const RED: CadColor = [220, 30, 30, 255];
 const GREEN: CadColor = [30, 200, 30, 255];
 const BLUE: CadColor = [30, 60, 220, 255];
