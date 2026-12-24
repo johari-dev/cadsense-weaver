@@ -1613,9 +1613,10 @@ chapter("The whole robot", async () => {
     await until("a part under the pointer", async () => {
       await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
       await page.waitForTimeout(150);
-      return (await lit().count()) === 1;
+      // Its group is lit up as well when there is nothing else in it.
+      return (await lit().count()) > 0;
     });
-    return [`It is ${await lit().textContent()}`];
+    return [`It is ${await lit().last().textContent()}`];
   });
   await step("The search finds the motors", async () => {
     await parts().getByRole("searchbox").fill("motor");
