@@ -60,6 +60,7 @@ import * as BatchOnshape from "./BatchOnshape.ts";
 import { findFirstCauses, findNeeded } from "./firstCauses.ts";
 import {
   afterSteps,
+  changesOnlyParameters,
   type BatchStep,
   countMoves,
   diffFeatures,
@@ -1125,7 +1126,9 @@ const make = Effect.gen(function* () {
         const updated = yield* unlessRefused(
           index,
           step,
-          job.onshape.updateFeature(branchId, toSend(step.to, featureIds)),
+          (changesOnlyParameters(step.from, step.to)
+            ? job.onshape.updateParameters
+            : job.onshape.replaceFeature)(branchId, toSend(step.to, featureIds)),
         );
         if (updated === null) continue;
         const { answer, version } = updated;

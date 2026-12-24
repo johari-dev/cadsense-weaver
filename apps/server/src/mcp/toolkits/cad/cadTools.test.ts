@@ -1089,6 +1089,18 @@ live("refuses inputs that are there but hold nothing, and a cut without a scope"
         withInputs({ btType: "BTMParameterQueryList-148", parameterId: "entities", queries: [] }),
       ),
     ).toContain("entities: Nothing is selected.");
+    // The choice is right, but Onshape refuses the feature over the enum's name.
+    const wrongName = yield* agent.refusal(
+      "cad_edit",
+      withInputs({
+        btType: "BTMParameterEnum-145",
+        parameterId: "endBound",
+        enumName: "EndBoundingType",
+        value: "BLIND",
+      }),
+    );
+    expect(wrongName).toContain('endBound: enumName is "EndBoundingType", not "BoundingType".');
+    expect(wrongName).toContain('"enumName":"BoundingType"');
     const entities = { btType: "BTMParameterQueryList-148", parameterId: "entities" };
     const individual = { btType: "BTMIndividualQuery-138" };
     for (const [pick, reason] of [

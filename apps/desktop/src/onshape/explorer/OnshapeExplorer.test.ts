@@ -64,6 +64,7 @@ describe("OnshapeExplorer", () => {
       ADD,
       `POST ${STUDIO}/features/updates`,
       `POST ${STUDIO}/features/rollback`,
+      `POST ${STUDIO}/features/featureid/Fa%2Fb%2Bc_0`,
       `DELETE ${STUDIO}/features/featureid/Fa%2Fb%2Bc_0`,
       `POST ${STUDIO}/featurescript`,
       `POST /api/v17/documents/${"d".repeat(24)}/workspaces/${"a".repeat(24)}/merge`,

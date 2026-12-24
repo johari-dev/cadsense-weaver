@@ -128,6 +128,10 @@ const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): 
 const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
   fieldsOf(base, working).filter((field) => isEdited(read(base, field), read(working, field)));
 
+/** Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters. */
+export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) =>
+  editedFields(from, to).every((field) => field.in === "parameters");
+
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
 export type BatchStep = { readonly operationIndex: number } & (
   | { readonly _tag: "add"; readonly feature: OnshapeFeature }
@@ -305,7 +309,10 @@ export const planSteps = (input: {
       conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "main" });
       return;
     }
-    const local = operation.feature;
+    const { feature } = operation;
+    // Left out, Onshape would keep a feature suppressed, but the draft shows it as active.
+    const isLeftOut = base.suppressed === true && feature.suppressed === undefined;
+    const local = isLeftOut ? { ...feature, suppressed: false } : feature;
     let to = main;
     let hidesReferences = false;
     for (const field of editedFields(base, local)) {
@@ -437,6 +444,20 @@ export const countMoves = (moves: ReadonlyArray<BarMoves>) =>
 const isConstraint = ({ btType }: JsonObject) => btType === "BTMSketchConstraint-2";
 
 /**
+ * The lines of a sketch, numbered by their order. Nobody has seen which of the two Onshape follows when they
+ * differ, as after a line was put between others.
+ */
+const withNumbers = (feature: OnshapeFeature): OnshapeFeature => {
+  const { entities } = feature;
+  if (!Array.isArray(entities)) return feature;
+  const lines: ReadonlyArray<Json> = entities;
+  // Some sketches have no numbers at all.
+  if (!lines.some((one) => isJsonObject(one) && one.index)) return feature;
+  const numbered = lines.map((one, at) => (isJsonObject(one) ? { ...one, index: at + 1 } : one));
+  return { ...feature, entities: numbered };
+};
+
+/**
  * A feature ready to send. Placeholders become the ids Onshape chose. A readable query goes without
  * the ids Onshape filled in, because sending those back freezes the pick. A compressed pick keeps them,
  * unless its list came back empty: then its text alone says what it picks.
@@ -447,8 +468,8 @@ export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): Onshape
   const visit = (value: Json, key: string): Json => {
     if (typeof value === "string") {
       if (key === "featureId" || key === "featureIds") return chosen.get(value) ?? value;
-      // Most texts name no feature, and there can be hundreds of ids to look for.
-      if (!value.includes('"')) return value;
+      // Only queries name a feature in their text. The same words in a name are the user's.
+      if (key !== "queryString" && key !== "queryStatement") return value;
       return placeholders.reduce(
         (text, [placeholder, id]) => text.replaceAll(`"${placeholder}"`, () => `"${id}"`),
         value,
@@ -466,7 +487,7 @@ export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): Onshape
         .map(([name, item]) => [name, visit(item, name)]),
     );
   };
-  return visit(feature, "") as OnshapeFeature;
+  return withNumbers(visit(feature, "") as OnshapeFeature);
 };
 
 interface Difference {

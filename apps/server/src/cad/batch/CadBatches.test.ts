@@ -65,6 +65,7 @@ import {
   isShapeRead,
   isUpdate,
   makeFakeOnshape,
+  updateAnswer,
   valueOf,
   withParameter,
 } from "./FakeOnshape.testkit.ts";
@@ -798,10 +799,7 @@ const scenario = <E>(
   );
 
 /** Onshape says 200, changes nothing, and shows its features as they were. */
-const answersUnchanged = ({ onshape }: World) => ({
-  status: 200,
-  body: { features: onshape.main().studio.features },
-});
+const answersUnchanged = ({ onshape }: World) => updateAnswer(onshape.main().studio.features);
 
 const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.flip(effect).pipe(
@@ -1515,6 +1513,145 @@ scenario(
       assert.strictEqual(onshape.calls.filter(isUpdate).length, 1);
     }),
   [...plate, outline([a, b, c, d])],
+);
+
+const suppress =
+  (id: string, suppressed: boolean | undefined): Change =>
+  (features) =>
+    features.map((one) => {
+      const { suppressed: _, ...rest } = one;
+      if (one.featureId !== id) return one;
+      return suppressed === undefined ? rest : { ...rest, suppressed };
+    });
+const renameFeature =
+  (id: string, name: string): Change =>
+  (features) =>
+    features.map((one) => (one.featureId === id ? { ...one, name } : one));
+const nameAndState = (features: ReadonlyArray<OnshapeFeature>, id: string) => {
+  const found = features.find(({ featureId }) => featureId === id);
+  return { name: found?.name, suppressed: found?.suppressed ?? false };
+};
+
+for (const [title, change, wanted] of [
+  ["renames it", renameFeature("Fillet", "Rounded"), { name: "Rounded", suppressed: false }],
+  ["suppresses it", suppress("Fillet", true), { name: "Fillet 1", suppressed: true }],
+  [
+    "renames it and changes a size",
+    all(renameFeature("Fillet", "Rounded"), setValue("Fillet", "radius", "4 mm")),
+    { name: "Rounded", suppressed: false },
+  ],
+  [
+    "suppresses it and changes a size",
+    all(suppress("Fillet", true), setValue("Fillet", "radius", "4 mm")),
+    { name: "Fillet 1", suppressed: true },
+  ],
+] as const) {
+  scenario(`R1 the draft has a feature that is in main already, and ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(change);
+      const { state } = yield* applyAndMerge(world);
+      assert.strictEqual(state._tag, "merged");
+      assert.deepEqual(nameAndState(onshape.main().studio.features, "Fillet"), wanted);
+      assert.deepEqual(nameAndState(world.draft().workingFeatures, "Fillet"), wanted);
+      assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+    }),
+  );
+}
+
+for (const suppressed of [false, undefined]) {
+  scenario(
+    `R1 the draft turns a feature on again${suppressed === undefined ? " by leaving the field out" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(suppress("Fillet", suppressed));
+        yield* applyAndMerge(world);
+        const main = world.onshape.main().studio.features;
+        assert.deepEqual(nameAndState(main, "Fillet"), { name: "Fillet 1", suppressed: false });
+      }),
+    suppress("Fillet", true)(plate),
+  );
+}
+
+scenario(
+  "R1 the draft moves a line of a sketch that is in main already",
+  (world) =>
+    Effect.gen(function* () {
+      const moved = { ...b, geometry: { ...b.geometry, pntX: 0.5 } };
+      world.change(draw(a, moved, c, d));
+      yield* applyAndMerge(world);
+      const main = JSON.stringify(world.onshape.main().studio.features);
+      assert.include(main, '"pntX":0.5');
+    }),
+  [...plate, outline([a, b, c, d])],
+);
+
+scenario("M10 main's bar is before the last feature, and the draft deletes one above it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.setRollback(onshape.mainId, plate.length - 1);
+    world.sync();
+    world.change(remove("Fillet"));
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "rolled-back" },
+    });
+  }),
+);
+
+scenario("L6 a name that quotes a placeholder stays as the user wrote it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const name = 'Round "new-pocket"';
+    world.change(
+      all(
+        addAfter("Sketch", extrude("new-pocket", "Pocket", "Sketch", "2 mm")),
+        suppress("Fillet", true),
+        renameFeature("Boss", name),
+      ),
+    );
+    yield* applyAndMerge(world);
+    const main = onshape.main().studio.features;
+    assert.deepEqual(nameAndState(main, "Fillet"), { name: "Fillet 1", suppressed: true });
+    assert.deepEqual(nameAndState(main, "Boss"), { name, suppressed: false });
+  }),
+);
+
+scenario(
+  "L1 U1 the draft and someone in main turn the same feature on again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(suppress("Fillet", undefined), renameFeature("Boss", "Raised")));
+      onshape.edit(onshape.mainId, "turns the fillet on", suppress("Fillet", false));
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
+  suppress("Fillet", true)(plate),
+);
+
+scenario("R9 the answer to a new name shows another feature, so it counts as lost", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(renameFeature("Fillet", "Rounded"));
+    const feature = onshape.main().studio.features.find(({ featureId }) => featureId === "Boss");
+    onshape.interfere({ on: isUpdate, answer: { status: 200, body: { feature } } });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  }),
+);
+
+scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
+  Effect.gen(function* () {
+    world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));
+    yield* applyAndMerge(world);
+    const paths = world.onshape.calls
+      .filter(isUpdate)
+      .map(({ path }) => path.split("/features/")[1]);
+    assert.deepEqual(paths, ["updates", "featureid/Boss"]);
+  }),
 );
 
 /** A sketch with references by id alone, as Onshape keeps them in constraints. */
@@ -7580,7 +7717,7 @@ scenario(
       world.change(all(redirect, otherSize));
       onshape.interfere({
         on: isSketchUpdate,
-        answer: { status: 200, body: { features: otherSize(before) } },
+        answer: updateAnswer(otherSize(before)),
         before: Effect.sync(() =>
           onshape
             .branches()

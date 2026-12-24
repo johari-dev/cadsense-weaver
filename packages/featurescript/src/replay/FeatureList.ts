@@ -1,4 +1,4 @@
-import type { SinglePick } from "./SinglePicks.ts";
+import type { Dialog, SinglePick } from "./SinglePicks.ts";
 import type { Expression } from "../syntax/Ast.ts";
 import { parseExpression, parseModule } from "../syntax/Parser.ts";
 import { sourceFile } from "../syntax/Source.ts";
@@ -299,7 +299,27 @@ type AsksOf = (parameterId: string) => Asks | undefined;
 /** What the replay asks std about its features (see `FeatureScriptRuntime.readFeatureList`). */
 export interface StdFeatures {
   readonly isEnum: (name: string) => boolean;
-  readonly singlePicks: (featureType: string) => ReadonlyMap<string, SinglePick>;
+  readonly dialog: (featureType: string) => Dialog;
+}
+/**
+ * Stops at a choice written with another enum's name than its input has. Onshape refuses the whole
+ * feature then ("does not match its feature spec"). Inputs std has since dropped aren't in its dialog.
+ */
+function checkEnums(std: StdFeatures, { featureType, parameters }: FeatureJson): void {
+  const { types } = std.dialog(featureType);
+  const check = (parameter: ParameterJson): void => {
+    for (const item of parameter.items ?? []) item.parameters.forEach(check);
+    if (kindOf(parameter) !== "ParameterEnum") return;
+    const wanted = [...(types.get(parameter.parameterId) ?? [])].filter(std.isEnum);
+    if (wanted.length === 0 || wanted.includes(parameter.enumName ?? "")) return;
+    const right = wanted.map(literal).join(" or ");
+    throw new UnreplayableError(
+      parameter.enumName
+        ? `Input "${parameter.parameterId}" says its enumName is ${literal(parameter.enumName)}, but it's ${right}. Onshape refuses the feature like this.`
+        : `Input "${parameter.parameterId}" has no enumName. It's ${right}.`,
+    );
+  };
+  parameters.forEach(check);
 }
 /** Inputs of several picks that std reads one by one, so one pick may only find one thing. */
 const ONE_BY_ONE: Readonly<Record<string, Readonly<Record<string, SinglePick>>>> = {
@@ -310,7 +330,7 @@ const ONE_BY_ONE: Readonly<Record<string, Readonly<Record<string, SinglePick>>>>
 const asksOf =
   (std: StdFeatures, { featureType, parameters }: FeatureJson): AsksOf =>
   (parameterId) => {
-    const single = std.singlePicks(featureType).get(parameterId);
+    const single = std.dialog(featureType).singlePicks.get(parameterId);
     if (single) return { as: single, each: false };
     const each = ONE_BY_ONE[featureType]?.[parameterId];
     // An offset plane goes by one plane; std raises its own error for more.
@@ -514,13 +534,15 @@ export function featureListModule(
       // Neither function could be called, and which one others mean isn't certain.
       if (named.get(functionName(featureId))! > 1)
         unreplayable(`An id two features have (${literal(featureId)})`);
-      const run = (one: FeatureJson): string =>
-        [
+      const run = (one: FeatureJson): string => {
+        checkEnums(std, one);
+        return [
           ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
           kindOf(one) === "Sketch"
             ? sketchBody(one, references)
             : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId, undefined, [], asksOf(std, one))});`,
         ].join("\n    ");
+      };
       body = run(feature);
       // A syntax error stops this feature; in the module it would stop them all.
       const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));

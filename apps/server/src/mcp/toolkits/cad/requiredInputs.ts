@@ -203,6 +203,7 @@ const isPick = ({ queryString, featureId, deterministicIds }: JsonObject) =>
 const valueProblem = (
   parameter: JsonObject,
   kind: InputKind,
+  enumName: string | undefined,
   choices: ReadonlyArray<string>,
 ): string | null => {
   const { btType, value } = parameter;
@@ -218,6 +219,14 @@ const valueProblem = (
     !parameter.items.every((item: Json) => isObject(item) && item.btType === LIST_ITEM)
   )
     return `Every item must be a ${LIST_ITEM}.`;
+  // Onshape refuses the whole feature over another name, even when the choice itself is right.
+  if (
+    kind === "enum" &&
+    enumName !== undefined &&
+    typeof parameter.enumName === "string" &&
+    parameter.enumName !== enumName
+  )
+    return `enumName is "${parameter.enumName}", not "${enumName}".`;
   return kind === "enum" && !choices.includes(String(value))
     ? `"${String(value)}" is not a choice here.`
     : null;
@@ -257,7 +266,7 @@ const incompleteIn = (
               fix: `Add ${write} to parameters.${choose}`,
             },
           ];
-    const problem = valueProblem(parameter, kind, choices);
+    const problem = valueProblem(parameter, kind, enumName, choices);
     if (problem !== null) return [{ input, problem, fix: `Write it as ${write}.${choose}` }];
     const isEmpty =
       kind === "query"
