@@ -71,6 +71,12 @@ const added = (featureId: string): OnshapeFeature => ({
   parameters: [],
 });
 
+/** Its first parameter twice, as when an edit is written below the old value. */
+const twice = (feature: OnshapeFeature): OnshapeFeature => {
+  const parameters = feature.parameters as ReadonlyArray<Schema.Json>;
+  return { ...feature, parameters: [...parameters, parameters[0]!] };
+};
+
 const withoutIds = <A>(value: A): A =>
   JSON.parse(JSON.stringify(value, (key, item) => (key === "deterministicIds" ? [] : item)));
 /** A feature that picks an edge by id alone, as the app does when someone clicks one. */
@@ -1844,6 +1850,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           [file([variable, sketch, extrude, unnamed]), /\["features"\]\[3\]\["name"\]/],
           [file([variable, sketch, extrude, renamed(extrude, "Copy")]), /share the id/],
           [file([sketch, variable, extrude, fillet]), /order/],
+          // The card would show one of the two, and the other would be sent.
+          [file([variable, sketch, twice(extrude), fillet]), /more than once/],
+          // The sketch on Onshape's Top plane would move onto this one.
+          [file([{ ...added("Tooling plane"), featureId: "Top" }, ...base]), /id Top/],
         ] as const) {
           yield* world.fs.writeFileString(world.workingPath, text);
           const draft = yield* world.draft;
