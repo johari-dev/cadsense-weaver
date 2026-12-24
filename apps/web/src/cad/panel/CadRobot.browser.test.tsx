@@ -150,6 +150,10 @@ const makeViewer = () => {
       onSelect = listener;
       return () => (onSelect = null);
     },
+    // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
+    project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
+    model: () => ({ min: [0, 0, 0], max: [1, 1, 1], hasUnknownBodies: false }),
+    onViewChange: () => () => {},
     setMeasuring: () => {},
     onMeasure: () => () => {},
   } as Partial<CadViewer> as CadViewer;
@@ -904,4 +908,97 @@ it("asks the agent about a new part by the id that it can move", async () => {
   const [line] = asked();
   expect(line).toContain("so cad_place can move it or take it back");
   expect(line).toContain("ids: placed-2");
+});
+
+const slider = (name: string) => page.getByRole("slider", { name: `Move ${name}`, exact: true });
+const placeOf = (app: { readonly asked: { readonly places: CadPlaces | null } }, partId: string) =>
+  app.asked.places
+    ?.get(partId)
+    ?.slice(12, 15)
+    .map((side) => Math.round(side * 1_000));
+/** Drags with the mouse in two steps, and hands over before it lets go. */
+const drag = async (arrow: Element, by: { x: number; y: number }, before?: () => void) => {
+  const at = { pointerId: 1, button: 0, bubbles: true };
+  const send = (type: string, x: number, y: number, buttons = 1) =>
+    act(() =>
+      arrow.dispatchEvent(new PointerEvent(type, { ...at, buttons, clientX: x, clientY: y })),
+    );
+  arrow.setPointerCapture = () => {};
+  await send("pointerdown", 100, 100);
+  await send("pointermove", 100 + by.x / 2, 100 + by.y / 2);
+  await send("pointermove", 100 + by.x, 100 + by.y);
+  before?.();
+  await send("pointerup", 100 + by.x, 100 + by.y, 0);
+};
+
+it("N4 N11 drags a picked part along an arrow, and types the exact number", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  // Its middle is a meter along X from its origin, which is at 100 mm.
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  const up = slider("Up");
+  await expect.element(up).toBeVisible();
+  // The one that points at the user cannot be dragged along.
+  await expect.element(slider("Back")).toHaveAttribute("aria-disabled", "true");
+  const edits = () => app.cad.placingEdits();
+  await drag(up.element(), { x: 7, y: -60.4 }, () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+    // Nothing is saved while it is dragged.
+    expect(edits()).toBe(0);
+  });
+  expect(edits()).toBe(1);
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  const field = page.getByRole("textbox", { name: "Moved Up, in millimeters" });
+  await expect.element(field).toHaveValue("60");
+  await shot("robot-new-moved");
+
+  await field.fill("62,5");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.asked.places?.get("placed-1")?.[14]).toBeCloseTo(0.0625));
+  // Nothing to save, and nothing lost.
+  await field.fill("6 in");
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).toHaveValue("62.5");
+  await page.getByRole("radio", { name: "Right" }).click();
+  await field.or(page.getByRole("textbox", { name: "Moved Right, in millimeters" })).fill("-10");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")?.[0]).toBe(1_090));
+  // The other one stayed.
+  expect(placeOf(app, "placed-2")).toEqual([1_200, 0, 0]);
+  await button("Undo placing").click();
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")?.[0]).toBe(1_100));
+});
+
+it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  await button("Turn 90°").click();
+  const place = () => app.asked.places!.get("placed-1")!;
+  await vi.waitFor(() => expect(place().slice(0, 3)).toEqual([0, 1, 0]));
+  // The middle stays where it was, and so does the number.
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  await expect
+    .element(page.getByRole("textbox", { name: "Moved Up, in millimeters" }))
+    .toHaveValue("0");
+  (slider("Right").element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{PageDown}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_092, 0, 0]));
+  await button("Done").click();
+  await expect.element(slider("Up")).not.toBeInTheDocument();
+});
+
+it("N5 a move that an agent was faster with goes back to where the agent put it, and says so", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot(world);
+  await app.click("placed-1");
+  await drag(slider("Up").element(), { x: 0, y: -60 }, () => {
+    const parts = [newPart(1, "Tower brace", 0.5), BRACES[1]!];
+    void app.cad.set({ placing: { ...world.placing, revision: 8, parts } });
+    app.cad.refuseNextPlacing();
+  });
+  await expect
+    .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
+    .toBeVisible();
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_500, 0, 0]));
 });

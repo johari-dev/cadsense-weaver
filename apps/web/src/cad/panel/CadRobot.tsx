@@ -19,7 +19,9 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
+import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -142,7 +144,15 @@ function OpenedRobot(props: {
     focusViewer();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the ids are a new list in every render
   }, [viewer, clear.join("\n")]);
-  const places = placesOf(newParts.parts, drawn);
+  const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
+  const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
+  const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
+  const places = placesOf(
+    newParts.parts.map((one) =>
+      one === onlyOne && move !== null ? { ...one, place: move.place } : one,
+    ),
+    drawn,
+  );
   const placeParts = useEffectEvent(() => viewer?.setPlaces(places.size === 0 ? null : places));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
@@ -254,7 +264,9 @@ function OpenedRobot(props: {
               pickedNew.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
             )
           }
-        />
+        >
+          {move === null ? null : <MoveRow move={move} onDone={() => setSelected([])} />}
+        </NewPartCard>
       )}
       <MovedTooLate
         parts={newParts.movedTooLate}
@@ -292,6 +304,9 @@ function OpenedRobot(props: {
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
       {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+      {move !== null && viewer !== null && !measuring ? (
+        <MoveArrows viewer={viewer} move={move} />
+      ) : null}
       {isListOpen ? (
         <CadPartsList
           assembly={assembly}
