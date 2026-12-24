@@ -183,7 +183,7 @@ const make = Effect.gen(function* () {
     // The server may have ended after putting together the next one, and before it was noted here.
     const { modelId } = yield* models
       .readAssembly({ threadId })
-      .pipe(Effect.catch(() => Effect.succeed({ modelId: null })));
+      .pipe(Effect.orElseSucceed(() => ({ modelId: null })));
     return modelId === saved.robot.modelId ? saved : { ...saved, robot: null };
   });
   /** What the thread has open now. Its file is read once, and is only as new as the last robot. */
