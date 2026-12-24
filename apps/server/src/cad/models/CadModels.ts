@@ -661,9 +661,10 @@ const make = Effect.gen(function* () {
     function* ({ threadId, pieces, shapes }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
+      const given = [...shapes];
       yield* Effect.acquireRelease(
-        Effect.sync(() => building.add(shapes)),
-        () => Effect.sync(() => building.delete(shapes)),
+        Effect.sync(() => building.add(given)),
+        () => Effect.sync(() => building.delete(given)),
       );
       const folder = yield* makeBuildFolder;
       const [request, output] = ["robot.json", "robot.cadm"].map((name) => path.join(folder, name));
