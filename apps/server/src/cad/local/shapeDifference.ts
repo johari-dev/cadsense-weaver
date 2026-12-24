@@ -4,11 +4,8 @@ import type { CadModelHeader } from "@t3tools/contracts";
 const LENGTH_METERS = 1e-4;
 /** and on a large face by this share of its size, because Onshape's coarser meshes do. */
 const LENGTH_SHARE = 0.002;
-/**
- * Flat sides cut the corners of a round face, and a flat one with a large round hole changes by more than
- * the hole does. Only a first look: where faces really are is compared after that.
- */
-const AREA_SHARE = 0.05;
+/** Flat sides cut the corners of a round face. What its round edges cut off comes on top. */
+const AREA_SHARE = 0.02;
 /** 0.01 square millimeters. A smaller face may get no triangles, and then has no place. */
 const AREA_SQUARE_METERS = 1e-8;
 
@@ -37,6 +34,8 @@ interface Face {
   readonly size: number;
   /** How far its flat triangles are at most from the round face they stand for. */
   readonly height: number;
+  /** The area between its round edges and the chords they are drawn with, at most. */
+  readonly cutOff: number;
 }
 /** What a mesh knows of the true surface of a part, where it stands in the Part Studio. */
 interface Drawn {
@@ -80,7 +79,12 @@ interface Chord {
   readonly to: Vector;
   /** Of the edge over it, at most. */
   readonly maxHeight: number;
+  /** Of each of Onshape's faces beside it, the normals at its two ends. Those are exact. */
+  readonly normals: ReadonlyArray<readonly [Vector, Vector]>;
 }
+/** The same for both lists of points, though each was rounded on its own. */
+const keyOf = (from: Vector, to: Vector) =>
+  [...from, ...to].map((value) => Math.round(value * 1e6 + 0.3)).join();
 /**
  * How high a surface is over the line between two of its points, along its normal. Only as far as it
  * bends along that line: a long bar does not bend along its length, however much it does across.
@@ -119,12 +123,45 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
     directions[vertex * 4 + 1]! / 32767,
     directions[vertex * 4 + 2]! / 32767,
   ];
-  const facesOf = meshes.map((mesh) =>
-    Array.from({ length: mesh.faces.count }, (_, face): Face => {
+  const edgePoints = new Float32Array(buffer, lines.byteOffset, lines.length);
+  const lineEnds = new Uint32Array(buffer, edgeEnds.byteOffset, edgeEnds.length);
+  const chordsOf = meshes.map((mesh) => {
+    const chords: Array<Chord & { normals: Array<readonly [Vector, Vector]>; cutOff: number }> = [];
+    for (let edge = 0; edge < mesh.edges.count; edge += 1) {
+      const first = edge === 0 ? 0 : lineEnds[mesh.edges.start + edge - 1]!;
+      const line: Array<Vector> = [];
+      for (let at = first; at < lineEnds[mesh.edges.start + edge]!; at += 1) {
+        const point = vectorAt(edgePoints, mesh.edgePoints.start + at * 3);
+        const last = line.at(-1);
+        // Onshape gives the points within an edge twice, one after the other.
+        if (last === undefined || distance(last, point) > 0) line.push(point);
+      }
+      const turns = line.map((point, at) =>
+        at === 0 || at === line.length - 1 ? 0 : turnAt(line[at - 1]!, point, line[at + 1]!),
+      );
+      for (const [at, to] of line.slice(1).entries()) {
+        const from = line[at]!;
+        const turn = Math.max(turns[at]!, turns[at + 1]!);
+        const isAlone = line.length === 2;
+        const share = isAlone ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
+        const maxHeight = share * distance(from, to);
+        // One that is alone is mostly a straight edge.
+        const cutOff = isAlone ? 0 : (2 / 3) * maxHeight * distance(from, to);
+        chords.push({ from, to, maxHeight, normals: [], cutOff });
+      }
+    }
+    return chords;
+  });
+  const facesOf = meshes.map((mesh, index) => {
+    const chordsAt = isOurs
+      ? new Map<string, never>()
+      : Map.groupBy(chordsOf[index]!, ({ from, to }) => keyOf(from, to));
+    return Array.from({ length: mesh.faces.count }, (_, face): Face => {
       const at = (corner: number, axis: 0 | 1 | 2) =>
         points[mesh.positions.start + corners[mesh.indices.start + corner]! * 3 + axis]!;
       let area = 0;
       let height = 0;
+      let cutOff = 0;
       const sum: [number, number, number] = [0, 0, 0];
       const min: [number, number, number] = [Infinity, Infinity, Infinity];
       const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -150,6 +187,16 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
             normalsHere[other]!,
           );
           height = Math.max(height, Math.abs(over));
+          for (const [from, to] of chordsAt.size === 0
+            ? []
+            : ([
+                [one, other],
+                [other, one],
+              ] as const))
+            for (const chord of chordsAt.get(keyOf(places[from]!, places[to]!)) ?? []) {
+              chord.normals.push([normalsHere[from]!, normalsHere[to]!]);
+              cutOff += chord.cutOff;
+            }
         }
         for (const axis of [0, 1, 2] as const) {
           const values = [at(corner, axis), at(corner + 1, axis), at(corner + 2, axis)] as const;
@@ -165,11 +212,10 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
         middle: middle as unknown as Vector,
         size,
         height: isOurs ? OUR_HEIGHT_METERS : height,
+        cutOff,
       };
-    }),
-  );
-  const edgePoints = new Float32Array(buffer, lines.byteOffset, lines.length);
-  const lineEnds = new Uint32Array(buffer, edgeEnds.byteOffset, edgeEnds.length);
+    });
+  });
   const drawPart = ({ mesh, transform: t }: CadModelHeader["parts"][number]) => {
     const own = meshes[mesh]!;
     const place = ([x, y, z]: Vector): Vector => [
@@ -177,26 +223,17 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       t[1]! * x + t[5]! * y + t[9]! * z + t[13]!,
       t[2]! * x + t[6]! * y + t[10]! * z + t[14]!,
     ];
-    const chords: Array<Chord> = [];
-    for (let edge = 0; edge < own.edges.count; edge += 1) {
-      const first = edge === 0 ? 0 : lineEnds[own.edges.start + edge - 1]!;
-      const line: Array<Vector> = [];
-      for (let at = first; at < lineEnds[own.edges.start + edge]!; at += 1) {
-        const point = place(vectorAt(edgePoints, own.edgePoints.start + at * 3));
-        const last = line.at(-1);
-        // Onshape gives the points within an edge twice, one after the other.
-        if (last === undefined || distance(last, point) > 0) line.push(point);
-      }
-      const turns = line.map((point, at) =>
-        at === 0 || at === line.length - 1 ? 0 : turnAt(line[at - 1]!, point, line[at + 1]!),
-      );
-      for (const [at, to] of line.slice(1).entries()) {
-        const from = line[at]!;
-        const turn = Math.max(turns[at]!, turns[at + 1]!);
-        const share = line.length === 2 ? MAX_ARC_SHARE : (CURVE_MARGIN / 2) * Math.tan(turn / 4);
-        chords.push({ from, to, maxHeight: share * distance(from, to) });
-      }
-    }
+    const origin = place([0, 0, 0]);
+    const turned = (normal: Vector) => {
+      const [x, y, z] = place(normal);
+      return [x - origin[0], y - origin[1], z - origin[2]] as const;
+    };
+    const chords = chordsOf[mesh]!.map(({ from, to, maxHeight, normals: beside }): Chord => ({
+      from: place(from),
+      to: place(to),
+      maxHeight,
+      normals: beside.map(([one, other]) => [turned(one), turned(other)]),
+    }));
 
     const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
     const used = new Set<number>();
@@ -270,10 +307,13 @@ const isSameFace = (ours: Face, theirs: Face) => {
   const [tiny, sliver] = [AREA_SQUARE_METERS, 10 * AREA_SQUARE_METERS];
   if (theirs.area <= tiny) return ours.area <= sliver;
   if (ours.area === 0) return theirs.area <= sliver;
+  const off = Math.abs(ours.area - theirs.area);
+  // Without a part of a face, its middle moves by at most that share of its size.
+  const moved = (Math.min(off, theirs.cutOff) / theirs.area) * theirs.size;
   return (
-    Math.abs(ours.area - theirs.area) <= AREA_SQUARE_METERS + AREA_SHARE * theirs.area &&
+    off <= AREA_SQUARE_METERS + AREA_SHARE * theirs.area + theirs.cutOff &&
     distance(ours.middle, theirs.middle) <=
-      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height
+      LENGTH_METERS + LENGTH_SHARE * theirs.size + ours.height + theirs.height + moved
   );
 };
 
@@ -437,11 +477,29 @@ const liftAt = (part: number) => 4 * (part / ARC_PARTS) * (1 - part / ARC_PARTS)
 const toleranceAt = (part: number, height: number) => ARC_TOLERANCE_SHARE * height * liftAt(part);
 
 /**
+ * Whether an edge that goes this far over the middle of its chord can lie in Onshape's faces beside it. It
+ * has to leave each end at a right angle to their normals. Where a face comes to a point, as a cone does,
+ * its normal says nothing, so the better one of the two ends counts.
+ */
+const fitsFaces = ({ from, to, normals }: Chord, over: Vector) => {
+  const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  const allowed = LENGTH_METERS + ARC_TOLERANCE_SHARE * Math.hypot(...over);
+  return normals.every(
+    ([atFrom, atTo]) =>
+      Math.min(
+        Math.abs(dot(atFrom, over) + dot(atFrom, along) / 4),
+        Math.abs(dot(atTo, over) - dot(atTo, along) / 4),
+      ) <= allowed,
+  );
+};
+
+/**
  * What one of Onshape's chords stands for, by our own edges, which are drawn finely: the straight line, or
  * one short arc over it. Nothing when ours have neither, and so another edge or none between its ends. Both
  * for a sliver between the two, for which Onshape has the same chord twice.
  */
-const readChord = ({ from, to, maxHeight }: Chord, ourChords: ReadonlyArray<Chord>, ours: Tree) => {
+const readChord = (chord: Chord, ourChords: ReadonlyArray<Chord>, ours: Tree) => {
+  const { from, to, maxHeight } = chord;
   const along: Vector = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   const middle = middleOf([from, to]);
   const arcs: Array<{
@@ -467,8 +525,8 @@ const readChord = ({ from, to, maxHeight }: Chord, ourChords: ReadonlyArray<Chor
         (axis) => from[axis] + at * along[axis] + liftAt(part) * over[axis],
       ) as unknown as Vector;
     });
-    if (points.every((point, part) => ours.holds(point, toleranceAt(part, height))))
-      arcs.push({ points, over, height });
+    const isOurs = points.every((point, part) => ours.holds(point, toleranceAt(part, height)));
+    if (isOurs && fitsFaces(chord, over)) arcs.push({ points, over, height });
     // There can be another one.
     return false;
   });
@@ -503,7 +561,12 @@ const surfaceDifference = (ours: Part, theirs: Part): string | null => {
       ].map((share) => [...from.map((value, axis) => value + share * (to[axis]! - value)), 0]);
       const off = ourEdges.farthest(places.slice(0, 2).flat()) ?? ourEdges.farthest(places.flat());
       const which = `Onshape's edge from ${nameOf(from)} to ${nameOf(to)}`;
-      return off === null ? `${which} has another shape here` : describe(`${which},`, off);
+      if (off !== null) return describe(`${which},`, off);
+      const bend = Math.max(
+        0,
+        ...chord.normals.map(([atFrom, atTo]) => Math.abs(heightOver(from, to, atFrom, atTo))),
+      );
+      return `${which} is another curve here, and ${inMillimeters(bend)} from a straight line there`;
     }
     for (const { points, height } of arcs)
       for (const [at, next] of points.slice(1).entries()) {
@@ -532,11 +595,14 @@ const surfaceDifference = (ours: Part, theirs: Part): string | null => {
   return null;
 };
 
+const TWO_FOR_ONE = "two of Onshape's parts are like the same one here";
+
 /** What tells two parts apart by the size, the middle and the number of their faces. */
-const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part) => {
+const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part): string | null => {
   if (ours.length !== theirs.length) return `a part has ${ours.length} faces, not ${theirs.length}`;
   const hasTwin = makePairing(ours, isSameFace);
-  const face = theirs.find((one) => !hasTwin(one))!;
+  const face = theirs.find((one) => !hasTwin(one));
+  if (face === undefined) return null;
   const nearest = ours.reduce((best, one) =>
     distance(one.middle, face.middle) < distance(best.middle, face.middle) ? one : best,
   );
@@ -560,7 +626,8 @@ export const shapeDifference = (
   const nearestTo = (part: Part) => {
     const middle = (one: Part) => middleOf(one.faces.map((face) => face.middle));
     const strangeness = (one: Part) => Math.abs(one.faces.length - part.faces.length);
-    return ours.toSorted(
+    const free = ours.filter((one) => !theirs.some((other) => hasSameFaces(one, other)));
+    return (free.length > 0 ? free : ours).toSorted(
       (one, other) =>
         strangeness(one) - strangeness(other) ||
         distance(middle(one), middle(part)) - distance(middle(other), middle(part)),
@@ -575,7 +642,7 @@ export const shapeDifference = (
 
   const [face, ...others] = without(hasSameFaces);
   if (face !== undefined)
-    return `${faceDifference(nearestTo(face), face)}${more([face, ...others])}`;
+    return `${faceDifference(nearestTo(face), face) ?? TWO_FOR_ONE}${more([face, ...others])}`;
   const isLike = (one: Part, other: Part) => isSameKind(one, other) && hasSameFaces(one, other);
   if (without(isLike).length > 0) return "a part is a surface in one and a solid in the other";
   const different = without(
@@ -585,5 +652,5 @@ export const shapeDifference = (
   if (first === undefined) return null;
   const like = ours.filter((one) => isLike(one, first));
   const differences = like.flatMap((one) => surfaceDifference(one, first) ?? []);
-  return `${differences[0] ?? "two parts share one twin"}${more(different)}`;
+  return `${differences[0] ?? TWO_FOR_ONE}${more(different)}`;
 };

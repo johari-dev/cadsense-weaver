@@ -663,6 +663,107 @@ it("accepts a face that is split by an arc and by the straight line between its 
   assert.isNull(shapeDifference(split(24), split(1)));
 });
 
+/**
+ * An upright solid on the line from one end to the other, `deep` below it, whose upper side is an arc that
+ * rises over the line by this much. Drawn with so many chords and exact normals, up or down from z = 0.
+ */
+const arched = (
+  { wide, rise, deep, height }: Record<"wide" | "rise" | "deep" | "height", number>,
+  parts: number,
+) => {
+  const radius = rise === 0 ? Infinity : (wide * wide) / 8 / rise + rise / 2;
+  const half = rise === 0 ? 0 : Math.asin(wide / 2 / radius);
+  const upper = Array.from({ length: parts + 1 }, (_, step) => {
+    const angle = half * (1 - (2 * step) / parts);
+    const x = rise === 0 ? wide * (0.5 - step / parts) : radius * Math.sin(angle);
+    const y = rise === 0 ? 0 : radius * Math.cos(angle) - radius + rise;
+    return { at: [x, y], out: [Math.sin(angle), Math.cos(angle)] };
+  });
+  const [right, left] = [wide / 2, -wide / 2];
+  const flat = (
+    from: ReadonlyArray<number>,
+    to: ReadonlyArray<number>,
+    out: ReadonlyArray<number>,
+  ) => [from, to].map((at) => ({ at, out }));
+  const walls = [
+    upper,
+    ...(deep === 0
+      ? [flat([left, 0], [right, 0], [0, -1])]
+      : [
+          flat([left, 0], [left, -deep], [-1, 0]),
+          flat([left, -deep], [right, -deep], [0, -1]),
+          flat([right, -deep], [right, 0], [1, 0]),
+        ]),
+  ];
+  const rim = walls.flatMap((wall) => wall.slice(1).map(({ at }, step) => [wall[step]!.at, at]));
+  const cap = (z: number, up: number) =>
+    rim.map((ends): Quad => {
+      const middle = [0, -deep / 2, z, 0, 0, up];
+      return [middle, ...ends.map((at) => [...at!, z, 0, 0, up]), middle];
+    });
+  const upwards = Math.sign(height);
+  return {
+    faces: [
+      cap(0, -upwards),
+      cap(height, upwards),
+      ...walls.map((wall) =>
+        wall.slice(1).map((to, step): Quad => {
+          const from = wall[step]!;
+          return [
+            [...from.at, 0, ...from.out, 0],
+            [...to.at, 0, ...to.out, 0],
+            [...to.at, height, ...to.out, 0],
+            [...from.at, height, ...from.out, 0],
+          ];
+        }),
+      ),
+    ],
+    edges: [
+      ...[0, height].flatMap((z) => walls.map((wall) => wall.map(({ at }) => [...at, z]))),
+      ...walls.map(([first]) => [0, height].map((z) => [...first!.at, z])),
+    ],
+  };
+};
+const archedFile = (size: Parameters<typeof arched>[0], parts: number) => {
+  const { faces, edges } = arched(size, parts);
+  return fileOf(faces, { isSolid: true, edges });
+};
+
+it.each([
+  { wide: 0.4, deep: 0.1, height: 0.002, rise: 0.00145 },
+  { wide: 0.2, deep: 0.06, height: 0.001, rise: 0.0008 },
+  { wide: 0.6, deep: 0.2, height: 0.001, rise: 0.002 },
+])("tells a side of $wide m that is trimmed straight from one that still bends", (bowed) => {
+  const straight = { ...bowed, rise: 0 };
+  assert.isString(shapeDifference(archedFile(bowed, 24), archedFile(straight, 1)));
+  assert.isString(shapeDifference(archedFile(straight, 1), archedFile(bowed, 1)));
+  assert.isNull(shapeDifference(archedFile(bowed, 24), archedFile(bowed, 1)));
+  assert.isNull(shapeDifference(archedFile(straight, 1), archedFile(straight, 1)));
+});
+
+it.each([
+  [0.005, 3],
+  [0.0038, 2],
+  [0.03, 12],
+])("accepts a face between a line and an arc %d m over it, drawn with %i chords", (rise, parts) => {
+  const size = { wide: 0.06, deep: 0, height: 0.005, rise };
+  assert.isNull(shapeDifference(archedFile(size, 60), archedFile(size, parts)));
+  const higher = { ...size, rise: rise + 0.0004 };
+  assert.isString(shapeDifference(archedFile(higher, 60), archedFile(size, parts)));
+});
+
+it("says what differs when a part that has its twin is the nearest one", () => {
+  const plates = (heights: ReadonlyArray<number>) =>
+    filesOf(
+      heights.map((height) => arched({ wide: 0.08, deep: 0.05, rise: 0, height }, 1)),
+      { isSolid: true },
+    );
+  const onshape = plates([0.00025, -0.00025]);
+  assert.isNull(shapeDifference(plates([-0.00025, 0.00025]), onshape));
+  assert.match(shapeDifference(plates([0.00025, -0.001]), onshape)!, /^a face of .* away$/);
+  assert.match(shapeDifference(plates([-0.001, 0.00025]), onshape)!, /^a face of .* away$/);
+});
+
 it("does not go by the normals of our own mesh, which are only averages", () => {
   const disk = roundedDisk();
   const [ours, theirs] = [
@@ -735,42 +836,57 @@ it("accepts walls around one axis, whose middles are the same, in any mesh and o
 
 /** Four corners, each a point and the normal there. Without one, it points up. */
 type Quad = ReadonlyArray<ReadonlyArray<number>>;
-/** A model file with one body, whose faces are drawn with these quads, and its edges with these lines. */
-const fileOf = (
-  faces: ReadonlyArray<ReadonlyArray<Quad>>,
-  {
-    isSolid,
-    edges = [],
-  }: { readonly isSolid?: boolean; readonly edges?: ReadonlyArray<Quad> } = {},
-) => {
-  const quads = faces.flat();
-  const ends = (perQuad: number) => {
-    let end = 0;
-    return faces.map((face) => (end += face.length * perQuad));
-  };
-  const body = {
-    id: "body",
-    name: "Body",
-    faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
-    positions: quads.flatMap((quad) => quad.flatMap((corner) => corner.slice(0, 3))),
-    normals: quads.flatMap((quad) =>
-      quad.flatMap((corner) => (corner.length === 3 ? [0, 0, 1] : corner.slice(3))),
+interface Body {
+  readonly faces: ReadonlyArray<ReadonlyArray<Quad>>;
+  readonly edges: ReadonlyArray<Quad>;
+}
+/** A model file with these bodies, whose faces are drawn with these quads, and their edges with these lines. */
+const filesOf = (bodies: ReadonlyArray<Body>, { isSolid }: { readonly isSolid?: boolean } = {}) => {
+  const ids = bodies.map((_, index) => `body ${index}`);
+  const solidParts =
+    isSolid === undefined ? {} : Object.fromEntries(ids.map((id) => [id, isSolid] as const));
+  return writeModelFile(
+    bodies.map(({ faces }, index) => {
+      const quads = faces.flat();
+      const ends = (perQuad: number) => {
+        let end = 0;
+        return faces.map((face) => (end += face.length * perQuad));
+      };
+      return {
+        id: ids[index]!,
+        name: "Body",
+        faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
+        positions: quads.flatMap((quad) => quad.flatMap((corner) => corner.slice(0, 3))),
+        normals: quads.flatMap((quad) =>
+          quad.flatMap((corner) => (corner.length === 3 ? [0, 0, 1] : corner.slice(3))),
+        ),
+        faceVertexEnds: ends(4),
+        indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
+        faceEnds: ends(6),
+      };
+    }),
+    new Map(
+      bodies.map(({ edges }, index) => {
+        let end = 0;
+        // As in Onshape's answers, every point within an edge comes twice.
+        const drawn = edges.map((line) =>
+          line.flatMap((point, at) =>
+            at === 0 || at === line.length - 1 ? [point] : [point, point],
+          ),
+        );
+        const lines = {
+          ids: edges.map((_, edge) => `E${edge}`),
+          points: drawn.flat(2),
+          ends: drawn.map((line) => (end += line.length)),
+        };
+        return [ids[index]!, lines] as const;
+      }),
     ),
-    faceVertexEnds: ends(4),
-    indices: quads.flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
-    faceEnds: ends(6),
-  };
-  let end = 0;
-  // As in Onshape's answers, every point within an edge comes twice.
-  const drawn = edges.map((line) =>
-    line.flatMap((point, at) => (at === 0 || at === line.length - 1 ? [point] : [point, point])),
+    { partColors: {}, solidParts, faceFeatureIds: {} },
   );
-  const lines = {
-    ids: edges.map((_, edge) => `E${edge}`),
-    points: drawn.flat(2),
-    ends: drawn.map((line) => (end += line.length)),
-  };
-  const solidParts = isSolid === undefined ? {} : { body: isSolid };
-  const details = { partColors: {}, solidParts, faceFeatureIds: {} };
-  return writeModelFile([body], new Map([["body", lines]]), details);
 };
+/** The same with a single body. */
+const fileOf = (
+  faces: Body["faces"],
+  { edges = [], ...kind }: { readonly isSolid?: boolean; readonly edges?: Body["edges"] } = {},
+) => filesOf([{ faces, edges }], kind);
