@@ -504,6 +504,23 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, workingFilesProblem: "It is not valid JSON." };
     },
     sync: () => importMain(draft.revision + 1),
+    /** Another Part Studio, in another document, takes the place of the copy. */
+    importElsewhere: () => {
+      place = "elsewhere";
+      importMain(draft.revision + 1);
+    },
+    /** The same tab in another workspace of the document, opened as a new copy. */
+    importWorkspace: (workspaceId: OnshapeWorkspaceId) => {
+      const { microversion: microversionId, studio } = onshape.workspace(workspaceId)!;
+      const source = { ...draft.manifest!.source, workspaceId, microversionId };
+      draft = {
+        ...draft,
+        manifest: { ...draft.manifest!, source },
+        baseFeatures: studio.features,
+        workingFeatures: studio.features,
+        revision: draft.revision + 1,
+      };
+    },
     /** As an older version saved it. */
     forgetBar: () => {
       const { isRolledToEnd: _, ...manifest } = draft.manifest!;
@@ -599,11 +616,18 @@ const startWorld = Effect.fn("startWorld")(function* (
       }
       click("Merge");
       clicks.merge += 1;
+      ahead += 60_000;
       return yield* batches().merge({
         threadId,
         batchId,
         checkedBranch: checkedBranch ?? onshape.main().microversion,
       });
+    }),
+    mergeAtOnce: Effect.gen(function* () {
+      const { batchId, checkedBranch } = (yield* read)!;
+      click("Merge");
+      clicks.merge += 1;
+      return yield* batches().merge({ threadId, batchId, checkedBranch: checkedBranch! });
     }),
     /** Clicks made on an old view of the batch. */
     mergeSeen: ({ batchId, checkedBranch }: CadBatch) =>
@@ -4421,9 +4445,8 @@ scenario(
       });
       yield* world.apply;
       assert.strictEqual((yield* world.settled).state._tag, "failed");
-      onshape.edit(onshape.mainId, "another version", setValue("Boss", "depth", "6 mm"));
-      world.sync();
-      world.change(setValue("Fillet", "radius", "5 mm"));
+      world.importElsewhere();
+      world.change(() => plate);
       onshape.interfere({
         on: (call) => call.method === "GET" && call.path.includes(onshape.mainId),
         answer: { status: 403, body: { message: "No access" } },
@@ -4484,13 +4507,285 @@ scenario("U1 main's Part Studio is deleted after a lost merge", (world) =>
     onshape.interfere({ on: isMerge, lose: "answer" });
     yield* world.merge;
     yield* world.settled;
-    onshape.interfere({
-      on: isListRead,
-      answer: { status: 404, body: { message: "No such tab" } },
-    });
+    // Before the branch goes, and after.
+    for (let read = 0; read < 2; read += 1) {
+      onshape.interfere({
+        on: isListRead,
+        answer: { status: 404, body: { message: "No such tab" } },
+      });
+    }
     assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: true });
     assert.strictEqual(onshape.branches().length, 0);
   }),
+);
+
+for (const [title, change] of [
+  ["an added feature", addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm"))],
+  ["an edit", setValue("Fillet", "radius", "4 mm")],
+] as const) {
+  scenario(`L10 R6 a lost merge of ${title} lands while Discard deletes the branch`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(change);
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      const request = onshape.calls.find(isMerge)!;
+      onshape.interfere({
+        on: isDeleteBranch,
+        before: Effect.sync(() => onshape.arriveLate(request)),
+      });
+      assert.strictEqual((yield* world.discard).state._tag, "merged");
+      assert.strictEqual(yield* reasonOf(world.apply), "already-merged");
+    }),
+  );
+}
+
+scenario(
+  "L10 R6 another tab changed and was synced before the merge, and the merged draft is applied again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
+      yield* world.apply;
+      yield* world.settled;
+      world.syncOtherTab();
+      // Main has moved, so the first click checks it all again.
+      yield* world.merge;
+      yield* world.settled;
+      yield* world.merge;
+      yield* world.landed;
+      yield* world.refreshed;
+      assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+      const names = onshape.main().studio.features.map(({ name }) => name);
+      assert.strictEqual(names.filter((name) => name === "Pocket").length, 1);
+    }),
+);
+
+const pocket = addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm"));
+/** Main moved before the merge, so the pocket was built on two branches, and one of them landed. */
+const mergeFromSecondBranch = Effect.fn("mergeFromSecondBranch")(function* (world: World) {
+  world.change(pocket);
+  yield* world.apply;
+  yield* world.settled;
+  world.onshape.editElsewhere(world.onshape.mainId);
+  yield* world.merge;
+  yield* world.settled;
+  yield* world.merge;
+  yield* world.landed;
+  yield* world.refreshed;
+});
+
+for (const [title, prepare] of [
+  ["was built on two branches", mergeFromSecondBranch],
+  [
+    "lost a feature in main since",
+    Effect.fn(function* (world: World) {
+      world.change(all(pocket, addLast(extrude("new-rib", "Rib", "Sketch", "2 mm"))));
+      yield* applyAndMerge(world);
+      world.onshape.edit(world.onshape.mainId, "deletes the rib", (features) =>
+        features.filter(({ name }) => name !== "Rib"),
+      );
+      world.sync();
+    }),
+  ],
+] as const) {
+  scenario(
+    `U1 L10 a merged batch ${title}, and newer edits are applied after a save by someone else`,
+    (world) =>
+      Effect.gen(function* () {
+        yield* prepare(world);
+        for (const radius of ["4 mm", "5 mm"]) {
+          world.change(setValue("Fillet", "radius", radius));
+          world.onshape.editElsewhere(world.onshape.mainId);
+          assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+        }
+      }),
+  );
+}
+
+scenario("U1 L10 another workspace of the document never got what was merged into main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const { id } = onshape.addWorkspace("experiment");
+    world.change(pocket);
+    yield* applyAndMerge(world);
+    world.importWorkspace(id);
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    onshape.interfere({ on: isCreateBranch, fail: new OnshapeBlockedError({ reason: "limited" }) });
+    assert.strictEqual((yield* world.apply).state._tag, "applying");
+    yield* world.settled;
+  }),
+);
+
+scenario("L10 a merge the draft does not know is undone, applied again, and restored", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(pocket);
+    yield* world.apply;
+    yield* world.settled;
+    world.syncOtherTab();
+    yield* world.merge;
+    yield* world.settled;
+    yield* world.merge;
+    yield* world.landed;
+    yield* world.refreshed;
+    const landed = onshape.main().studio.features;
+    onshape.edit(onshape.mainId, "undoes the merge", (features) =>
+      features.filter(({ name }) => name !== "Pocket"),
+    );
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    onshape.edit(onshape.mainId, "restores the merged version", () => landed);
+    yield* world.merge;
+    const [problem] = problemsOf((yield* world.settled).state);
+    assert.include(problem, {
+      name: "Pocket",
+      reason: "An earlier send already put this into the main workspace.",
+    });
+    yield* world.discard;
+    assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  }),
+);
+
+const rib = addLast(extrude("new-rib", "Rib", "Sketch", "2 mm"));
+const namesInMain = ({ onshape }: World) => onshape.main().studio.features.map(({ name }) => name);
+/** After a merge, someone deletes what it added, and the user syncs. Returns main with only the pocket back. */
+const deleteAddedInMain = ({ onshape, sync }: World) => {
+  const merged = onshape.main().studio.features;
+  onshape.edit(onshape.mainId, "deletes what was added", (features) =>
+    features.filter(({ name }) => name !== "Pocket" && name !== "Rib"),
+  );
+  sync();
+  return merged.filter(({ name }) => name !== "Rib");
+};
+
+scenario("L10 a synced merge is undone, sent again after another batch, and restored", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(pocket);
+    yield* applyAndMerge(world);
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* applyAndMerge(world);
+    const merged = deleteAddedInMain(world);
+    world.change(pocket);
+    onshape.edit(onshape.mainId, "restores the merged version", () => merged);
+    assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  }),
+);
+
+for (const [title, sent, change] of [
+  ["only edits", pocket, setValue("Fillet", "radius", "4 mm")],
+  ["another new feature", pocket, rib],
+  ["another feature that was merged and deleted as well", all(pocket, rib), rib],
+] as const) {
+  for (const when of ["before Apply", "before Merge"] as const) {
+    scenario(
+      `U1 L10 someone undoes the deletion of a merged feature ${when}, of ${title}`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          world.change(sent);
+          yield* applyAndMerge(world);
+          const merged = deleteAddedInMain(world);
+          const undo = () => onshape.edit(onshape.mainId, "undoes the deletion", () => merged);
+          world.change(change);
+          if (when === "before Apply") undo();
+          yield* world.apply;
+          assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          if (when === "before Merge") {
+            undo();
+            yield* world.merge;
+            assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          }
+          yield* world.merge;
+          assert.strictEqual((yield* world.landed).state._tag, "merged");
+          const names = namesInMain(world);
+          assert.strictEqual(names.filter((name) => name === "Pocket").length, 1);
+          assert.strictEqual(names.includes("Rib"), change === rib);
+        }),
+    );
+  }
+}
+
+for (const between of [
+  "",
+  ", and Weaver is restarted",
+  ", and another merge is refused",
+] as const) {
+  const crashes = between === ", and Weaver is restarted";
+  scenario(`L10 R6 a lost merge lands while its branch is being replaced${between}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(pocket);
+      yield* world.apply;
+      yield* world.settled;
+      const reached = yield* Deferred.make<void>();
+      const hang = Deferred.succeed(reached, undefined).pipe(Effect.andThen(never));
+      onshape.interfere({ on: isMerge, ...(crashes ? { before: hang } : { lose: "request" }) });
+      yield* Effect.gen(function* () {
+        yield* world.merge;
+        if (crashes) {
+          yield* Deferred.await(reached);
+          yield* world.restart;
+        }
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        const request = onshape.calls.findLast(isMerge)!;
+        yield* world.merge;
+        if (between === ", and another merge is refused") {
+          onshape.interfere({ on: isMerge, fail: limited });
+          yield* world.mergeAtOnce;
+          assert.strictEqual((yield* world.settled).state._tag, "failed");
+          yield* world.applyAtOnce;
+        }
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+        onshape.editElsewhere(onshape.mainId);
+        assert.isTrue((yield* world.mergeAtOnce).mayBeInMain);
+        const calls = yield* world.mergeAtOnce.pipe(Effect.map(() => onshape.calls.length));
+        let seconds = 0;
+        for (; onshape.calls.length === calls && seconds < 40; seconds += 1) {
+          if (seconds === 29) onshape.arriveLate(request);
+          yield* TestClock.adjust("1 second");
+          // As slow as a save of Weaver's, so that it has its turn in every second.
+          yield* Effect.promise(() =>
+            NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+          );
+        }
+        assert.isAtLeast(seconds, 30, "went on before a late merge can have arrived");
+      }).pipe(Effect.provide(TestClock.layer()));
+      assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(namesInMain(world).filter((name) => name === "Pocket").length, 1);
+    }),
+  );
+}
+
+scenario(
+  "R6 U1 nobody answers whether a lost merge landed while Discard deleted its branch",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(pocket);
+      yield* world.apply;
+      yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      yield* world.settled;
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Effect.sync(() =>
+          onshape.interfere({
+            on: ({ path }) => path.endsWith("/currentmicroversion"),
+            fail: new OnshapeBlockedError({ reason: "limited" }),
+          }),
+        ),
+      });
+      assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: true });
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
 );
 
 scenario("U1 R10 a landed merge is found while a replacement branch is unconfirmed", (world) =>
@@ -5580,17 +5875,22 @@ const applyAgainAfterLanding = Effect.fn(function* (world: World) {
   assert.deepEqual(world.elsewhere.calls, []);
 });
 
+/** The part lands, but the draft was synced since it was sent, so it does not hear of it. */
+const landWithoutTheDraft = Effect.fn(function* (world: World) {
+  yield* linkPart(world);
+  yield* world.apply;
+  yield* world.settled;
+  world.syncOtherTab();
+  yield* world.merge;
+  assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  yield* world.merge;
+  yield* world.landed;
+  yield* world.refreshed;
+});
+
 firstSend("another Apply does not make Weaver forget a merge the draft was too new for", (world) =>
   Effect.gen(function* () {
-    yield* linkPart(world);
-    yield* world.apply;
-    yield* world.settled;
-    world.syncOtherTab();
-    yield* world.merge;
-    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
-    yield* world.merge;
-    yield* world.landed;
-    yield* world.refreshed;
+    yield* landWithoutTheDraft(world);
     yield* applyAgainAfterLanding(world);
   }),
 );
@@ -5611,7 +5911,7 @@ const discardBeforeTheMergeArrives = Effect.fn(function* (world: World, arrives:
       if (arrives) onshape.arriveLate(request);
     }),
   });
-  assert.strictEqual((yield* world.discard).state._tag, "discarded");
+  assert.strictEqual((yield* world.discard).state._tag, arrives ? "merged" : "discarded");
 });
 
 firstSend("a merge that landed while Discard ran keeps the part from a second place", (world) =>
@@ -5626,19 +5926,10 @@ firstSend("a merge that landed while Discard ran keeps the part from a second pl
 );
 
 firstSend(
-  "another Apply does not make Weaver forget a merge that landed while Discard ran",
-  (world) =>
-    Effect.gen(function* () {
-      yield* discardBeforeTheMergeArrives(world, true);
-      yield* applyAgainAfterLanding(world);
-    }),
-);
-
-firstSend(
   "a merge that was undone and restored in Onshape still counts after another Apply",
   (world) =>
     Effect.gen(function* () {
-      yield* discardBeforeTheMergeArrives(world, true);
+      yield* landWithoutTheDraft(world);
       const { onshape } = world;
       const landed = onshape.main().studio.features;
       onshape.edit(onshape.mainId, "undoes the merge", () => []);
@@ -5708,7 +5999,7 @@ firstSend("a first place that is gone does not hold the part", (world) =>
 
 firstSend("an outdated window asks Onshape nothing before it is refused", (world) =>
   Effect.gen(function* () {
-    yield* discardBeforeTheMergeArrives(world, true);
+    yield* discardBeforeTheMergeArrives(world, false);
     const old = world.draft().revision;
     world.change((features) => features.slice(0, -1));
     const { length } = world.onshape.calls;

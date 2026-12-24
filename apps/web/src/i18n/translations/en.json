@@ -4362,7 +4362,7 @@
   "572fc298e4718ca6": "Another version of Weaver read this Part Studio. It has changed in Onshape since, or this version reads it differently. Save a milestone to keep your changes to look at, then sync.",
   "2b2c12650cd96d4d": "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
   "5b2a10b3ed33e2fb": "These changes were already merged. Sync before you apply again.",
-  "c3f79d31f6fd36ea": "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
+  "3863c02924dd35fe": "Your earlier changes were already merged. Syncing drops any edits you made after them.",
   "3169b7dff23bd2fe": [
     "That Part Studio is not empty. It already has ",
     [

@@ -75,7 +75,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "edited-since-merge":
       return resolve(
         msg(
-          "Your earlier changes were merged, and the draft was edited after you applied them. Syncing drops the newer edits.",
+          "Your earlier changes were already merged. Syncing drops any edits you made after them.",
         ),
       );
   }
