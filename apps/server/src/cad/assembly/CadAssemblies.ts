@@ -79,6 +79,13 @@ export class CadAssemblies extends Context.Service<
     readonly drawWith: (
       input: CadThreadInput & { readonly on: CadPlacedOn; readonly extra: ExtraPieces },
     ) => Effect.Effect<void, CadLocalError>;
+    /**
+     * The model id of a source's shape, null when it is not on this computer. An own Part Studio counts as it
+     * was at the last sync, whatever version is asked for, because its pieces follow it in Onshape too.
+     */
+    readonly shapeOf: (
+      input: CadThreadInput & { readonly source: CadShapeSource },
+    ) => Effect.Effect<string | null, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
       input: CadThreadInput,
@@ -506,6 +513,25 @@ const make = Effect.gen(function* () {
     (effect, { threadId }) => threadLock.withLock(threadId, effect),
   );
 
+  const shapeOf: CadAssemblies["Service"]["shapeOf"] = Effect.fn("CadAssemblies.shapeOf")(
+    function* ({ threadId, source }) {
+      const { saved } = yield* find(threadId);
+      const { elementId, configuration, versionId } = source;
+      const now = saved?.assembly.sources.findIndex(
+        (one) =>
+          versionId === null &&
+          one.versionId === null &&
+          one.elementId === elementId &&
+          one.configuration === configuration,
+      );
+      const current = saved?.shapes[now ?? -1];
+      // Known to be without a shape by now, it must not get back the one from before.
+      return current && current.state !== "waiting"
+        ? current.modelId
+        : ((yield* knownShape(threadId, source))?.modelId ?? null);
+    },
+  );
+
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
     function* ({ threadId }) {
       const opened = yield* find(threadId);
@@ -550,7 +576,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return CadAssemblies.of({ open, sync, read, drawWith, readModel, status });
+  return CadAssemblies.of({ open, sync, read, drawWith, shapeOf, readModel, status });
 });
 
 export const layer = Layer.effect(CadAssemblies, make);
