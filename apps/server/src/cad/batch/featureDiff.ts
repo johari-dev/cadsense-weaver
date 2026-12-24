@@ -15,6 +15,7 @@ import {
   isAsAnswered,
   isEdited,
   isJsonObject,
+  isSketchNumber,
   sameFeatureJson,
 } from "./sameFeatureJson.ts";
 
@@ -520,6 +521,7 @@ const findDifference = (
   for (const [key, value] of Object.entries(sent)) {
     const isStored =
       key === "nodeId" ||
+      isSketchNumber(key, sent, stored) ||
       (key === "queryString" && (isBlank(value) || (isInConstraint && keptOnlyIds(stored)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));
