@@ -3768,17 +3768,33 @@ const mergeAfterMainMoved = Effect.fn("mergeAfterMainMoved")(function* ({
   return { first: branchWorkspaceId!, left: onshape.branches().map(({ id }) => id) };
 });
 
-for (const [title, isTouched, isQuiet] of [
-  ["", false, false],
-  [", and someone had worked in another tab of the branch right before its check", true, false],
-  [", someone had worked there, and Onshape does not name versions", true, true],
+scenario("M4 someone works in another tab of the branch right before its check", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(everyKind);
+    onshape.interfere({
+      on: (call) => isVersionRead(call) && onshape.calls.some(isDeleteFeature),
+      before: workInAnotherTab(onshape),
+    });
+    yield* world.apply;
+    assert.deepEqual((yield* world.settled).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "branch-changed" },
+    });
+    assert.strictEqual(onshape.branches().length, 1);
+  }),
+);
+
+for (const [title, isTouched] of [
+  ["", false],
+  [", someone had worked in another tab, and Onshape does not name versions", true],
 ] as const) {
   scenario(`M12 main moves before the merge${title}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       world.change(everyKind);
-      if (isQuiet) onshape.keepVersionsQuiet();
       if (isTouched) {
+        onshape.keepVersionsQuiet();
         onshape.interfere({
           on: (call) =>
             call.path.endsWith("/currentmicroversion") && onshape.calls.some(isDeleteFeature),
