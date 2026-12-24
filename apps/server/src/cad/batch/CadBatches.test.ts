@@ -338,7 +338,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
         importPartStudio: () => Effect.void,
-        startPart: () => Effect.void,
+        startPart: () => Effect.die("A batch starts no part."),
         // As the real one: whatever it refuses leaves the draft as it is.
         setTarget: ({ revision, url }) =>
           Effect.gen(function* () {

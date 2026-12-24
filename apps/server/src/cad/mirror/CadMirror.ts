@@ -73,13 +73,13 @@ export class CadMirror extends Context.Service<
     readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
     /**
      * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
-     * an import. An agent replaces nothing: it is refused in a thread that has a part, whatever its
+     * an import. Answers with its revision. An agent replaces nothing: it is refused in a thread that has a part, whatever its
      * state. Never contacts Onshape.
      */
     readonly startPart: (
       input: CadStartPartInput,
       author: CadDraftAuthor,
-    ) => Effect.Effect<void, CadLocalError>;
+    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
     /**
      * Makes an empty Part Studio the place a part goes to that was never merged. Only
      * `CadBatches.setTarget` may call it, because it knows whether a batch still needs the old place.
@@ -409,7 +409,7 @@ const make = Effect.gen(function* () {
     { threadId, discardRevision },
     author,
   ) {
-    yield* Effect.gen(function* () {
+    const revision = yield* Effect.gen(function* () {
       const agrees = author === "user" ? discardRevision : undefined;
       const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
@@ -418,7 +418,7 @@ const make = Effect.gen(function* () {
           return yield* refuse("draft-has-edits");
       }
       yield* models.dropSynced({ threadId });
-      yield* copies.save(
+      return yield* copies.save(
         threadId,
         copy,
         {
@@ -437,6 +437,7 @@ const make = Effect.gen(function* () {
       // Waits for a running import or sync, which would otherwise replace the new part.
       (start) => whileSyncing(threadId, start),
     );
+    return { revision };
   });
 
   const setTarget: CadMirror["Service"]["setTarget"] = Effect.fn("CadMirror.setTarget")(function* ({
