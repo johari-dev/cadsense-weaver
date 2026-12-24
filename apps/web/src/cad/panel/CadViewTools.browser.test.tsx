@@ -590,7 +590,8 @@ it.each([
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/section-hollow-${label}.png` });
 
     // The card of a batch takes the toolbar's place, and the way to end the cut must stay.
-    const cutAgain = vi.spyOn(app.shown.viewer!, "setSection");
+    // All tests here share one viewer, and with it an earlier test's spy.
+    const cutAgain = vi.spyOn(app.shown.viewer!, "setSection").mockClear();
     await act(() =>
       app.cad.set({
         draft: draftOf(CHANGES, revision + 2),
@@ -688,18 +689,34 @@ it("leaves the toolbar, zooming, circling and Escape alone while the model is cu
   expect(used).toEqual([true, false]);
 });
 
-it("does not touch a viewer that another window has by now", async () => {
-  await using app = await openBlock(760, 111);
+it.each([
+  [
+    "another window has by now",
+    111,
+    (canvas: HTMLElement) => {
+      document.createElement("div").append(canvas);
+    },
+  ],
+  [
+    "was just hidden for another thread",
+    121,
+    (canvas: HTMLElement) => {
+      canvas.style.visibility = "hidden";
+    },
+  ],
+] as const)("does not make a model whole in a viewer that %s", async (_, revision, leave) => {
+  await using app = await openBlock(760, revision);
   const viewer = app.shown.viewer!;
-  const drawn = vi.spyOn(viewer, "setSection");
+  const drawn = vi.spyOn(viewer, "setSection").mockClear();
   await button("Section").click();
   await vi.waitFor(() => expect(drawn).toHaveBeenCalled());
   const here = viewer.canvas.parentElement!;
-  document.createElement("div").append(viewer.canvas);
+  leave(viewer.canvas);
   await button("Close section").click();
   await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
   expect(drawn).not.toHaveBeenCalledWith(null);
   here.prepend(viewer.canvas);
+  viewer.canvas.style.visibility = "";
 });
 
 it("comes back to the view the user had while the model was cut", async () => {

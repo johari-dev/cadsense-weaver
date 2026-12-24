@@ -214,9 +214,11 @@ export function CadSection(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the model is whole again once this tool is gone
   useEffect(
     () => () => {
-      // A popped-out thread can have the viewer by now, with a cut of its own.
       const { viewer, home } = latest.current ?? {};
-      if (viewer?.canvas.parentElement === home) viewer?.setSection(null);
+      // A popped-out thread can have the viewer by now, with a cut of its own. And after a switch of
+      // threads the page may still show the hidden canvas, whose next model starts whole anyway.
+      const isHere = viewer?.canvas.parentElement === home;
+      if (isHere && viewer?.canvas.style.visibility !== "hidden") viewer?.setSection(null);
     },
     [],
   );

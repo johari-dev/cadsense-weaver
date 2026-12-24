@@ -665,7 +665,9 @@ function OpenedPartStudio(props: {
     const page = panel.ownerDocument;
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (!panel.contains(event.target as Node)) return;
+      const target = event.target as Element;
+      // A text field has its own use for Escape.
+      if (!panel.contains(target) || target.closest("input, textarea")) return;
       event.preventDefault();
       setCutPart(null);
     };
