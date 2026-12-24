@@ -352,15 +352,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     );
   };
 
+  const openPart = localCopy.data?.copy;
+  const openName = openPart ? openPart.onshape?.name : assembly?.name;
   return (
     <section
       ref={root}
       tabIndex={-1}
-      aria-label={
-        localCopy.data?.copy?.onshape
-          ? gt`CAD: ${{ name: localCopy.data.copy.onshape.name }}`
-          : gt`CAD`
-      }
+      aria-label={openName === undefined ? gt`CAD` : gt`CAD: ${{ name: openName }}`}
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
