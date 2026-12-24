@@ -1665,6 +1665,7 @@ const make = Effect.gen(function* () {
       modelId === null || bodies.length === 0
         ? []
         : yield* placedSends.bodiesIn({ modelId, buildOrder: idsOf(now.features) });
+    const hasMainMoved = batch.checkedAgainst !== source.microversionId;
     const listed = new Map<OnshapeElementId, ReadonlyArray<string>>();
     return yield* Effect.forEach(
       parts,
@@ -1674,8 +1675,8 @@ const make = Effect.gen(function* () {
           if ("reason" in found) return yield* stopped(found.reason, null, name);
           const own = { ...source, microversionId, versionId: null, configuration: "default" };
           const { partId } = found;
-          // In another size, or drawn without all of the changes.
-          const isAsDrawn = found.isAsDrawn && places?.isWhole === true;
+          // In another size, drawn without all of the changes, or changed by somebody else since the sync.
+          const isAsDrawn = found.isAsDrawn && places?.isWhole === true && !hasMainMoved;
           return { source: own, partId, place, isAsDrawn } satisfies Insert & {
             isAsDrawn: boolean;
           };
@@ -1696,7 +1697,9 @@ const make = Effect.gen(function* () {
         // The robot shows it as it was at the last sync, and this very send may change it.
         const isChanged =
           (elementId === source.elementId && batch.plan.operations.length > 0) ||
-          (batch.plan.variableChanges ?? []).length > 0;
+          (batch.plan.variableChanges ?? []).length > 0 ||
+          // The robot is read again then, but nobody knows whether the user sees that in time.
+          places?.seenAt !== batch.checkedAgainst;
         const isAsDrawn = versionId !== null || !isChanged;
         return { source: from, partId, place, isAsDrawn };
       }),

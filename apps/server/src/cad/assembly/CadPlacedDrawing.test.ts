@@ -159,6 +159,17 @@ const makeWorld = Effect.gen(function* () {
       Effect.map((status) => Option.getOrThrow(status)!.robot!),
     );
   yield* robotWhen(() => true);
+  /** What hands placed parts to a send. It has the real list, which reads the robot itself. */
+  const startSendsWith = (over: CadAssemblies.CadAssemblies["Service"]) =>
+    Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
+      Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
+      Effect.provideService(CadAssemblies.CadAssemblies, over),
+      Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
+        ...rebuilds,
+        rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
+      }),
+      Effect.provide(services),
+    );
   return {
     onshape,
     assemblies,
@@ -218,15 +229,8 @@ const makeWorld = Effect.gen(function* () {
       Effect.flatMap(mirror.readDraft({ threadId }), ({ revision: draftRevision }) =>
         sends.take({ threadId, ...list, draftRevision }),
       ),
-    /** What hands placed parts to a send. */
-    startSends: Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
-      Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
-      Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
-        ...rebuilds,
-        rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
-      }),
-      Effect.provide(services),
-    ),
+    startSends: startSendsWith(assemblies),
+    startSendsWith,
     gate,
     place: Effect.fn("place")(function* (name: string, part: CadPlaceablePart) {
       const { on, revision } = yield* placed.read({ threadId });
@@ -593,6 +597,27 @@ live("T5 T6 never says where a piece is from two versions of the robot", (world)
     expect(plate_).toMatchObject({ id: "Own" });
     world.gate.isBehind = true;
     expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toEqual([]);
+  }),
+);
+
+live("B16 a send takes nothing when another robot is opened while it looks", (world) =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const { assemblies } = world;
+    const sends = yield* world.startSendsWith({
+      ...assemblies,
+      read: (input) =>
+        Effect.map(assemblies.read(input), (found) => {
+          const { assembly } = found;
+          const ref = { ...assembly.ref, elementId: OnshapeElementId.make(id("b")) };
+          // The second look is the one for the robot itself.
+          return (reads += 1) < 1 ? found : { ...found, assembly: { ...assembly, ref } };
+        }),
+    });
+    yield* world.place("Plate", plate());
+    const { on, revision } = yield* world.placed.read({ threadId });
+    const refused = yield* Effect.flip(world.takeNow(sends, { on, revision }));
+    expect(refused).toMatchObject({ reason: "places-changed" });
   }),
 );
 
