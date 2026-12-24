@@ -11,6 +11,7 @@ import {
   type OnshapeUserId,
   OnshapeVersionId,
 } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -104,19 +105,16 @@ const columnsOf = (transform: unknown) => {
   return isRigid ? [...x, ...y, ...z, ...place] : null;
 };
 
-/** `path` as text. Onshape's ids have no spaces. */
-const pathKey = (path: ReadonlyArray<string>) => path.join(" ");
-
 /** The sources and the pieces, in the order of Onshape's own tree. */
 const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
   const groups = new Map(
     subAssemblies.map((group) => [keyOf(sourceOf(group)), group.instances] as const),
   );
-  const places = new Map(rootAssembly.occurrences.map((place) => [pathKey(place.path), place]));
+  const places = new Map(rootAssembly.occurrences.map((place) => [pieceId(place.path), place]));
   /** Everything that has a place, or has something in it that does. */
   const isPlaced = new Set(
     rootAssembly.occurrences.flatMap(({ path }) =>
-      path.map((_, depth) => pathKey(path.slice(0, depth + 1))),
+      path.map((_, depth) => pieceId(path.slice(0, depth + 1))),
     ),
   );
   const sources = new Map<string, { readonly source: CadShapeSource; readonly at: number }>();
@@ -133,7 +131,7 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
   };
   const add = (instance: Instance, above: ReadonlyArray<string>, isAboveHidden: boolean) => {
     const path = [...above, instance.id];
-    const place = places.get(pathKey(path));
+    const place = places.get(pieceId(path));
     const transform = columnsOf(place?.transform);
     const isHidden = place?.hidden ?? false;
     const reference = instance.type === "Assembly" ? decodeReference(instance) : Option.none();
@@ -143,7 +141,7 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
     const isPart = instance.type === "Part";
     const shape = isPart && !instance.suppressed ? shapeOf(instance) : null;
     // What is in a group has its own place, so the group can do without.
-    const canOpen = inside !== undefined && isPlaced.has(pathKey(path));
+    const canOpen = inside !== undefined && isPlaced.has(pieceId(path));
     const isKnown = isPart ? transform !== null && shape !== null : canOpen;
     const state = instance.suppressed
       ? "suppressed"
