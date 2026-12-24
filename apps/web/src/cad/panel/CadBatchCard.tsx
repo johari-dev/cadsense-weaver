@@ -643,6 +643,7 @@ function AssemblyWarning({ lostParts, isComplete }: CadAssemblyCheck) {
             {lostParts.map(({ assembly, copies, ...lost }, index) => {
               const name = lost.part ?? gt`a part without a name`;
               return (
+                // oxlint-disable-next-line react/no-array-index-key -- names can repeat, and the list never changes under a check
                 <p key={index}>
                   {gt`${plural(
                     { count: copies },

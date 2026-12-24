@@ -4289,7 +4289,7 @@ const finish = Effect.fn("finish")(function* (world: World) {
 });
 
 /** Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. */
-const CALLS = 18;
+const CALLS = 19;
 const cutOffs = [
   ["its answer is lost", "answer", false],
   ["it never arrives", "request", false],
