@@ -5,11 +5,12 @@ import {
   EnvironmentId,
   ForwardCompatibleArray,
   NonNegativeInt,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { CadPartStudioRef, OnshapeFeatureId } from "./cadDocument.ts";
+import { CadPartStudioRef, OnshapeElementId, OnshapeFeatureId } from "./cadDocument.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -163,6 +164,25 @@ export const CadContextRecord = Schema.Struct({
       isOlder: Schema.Boolean,
       /** How many of the draft's features the shape does not have. */
       missing: NonNegativeInt,
+    }),
+  ),
+  /**
+   * Set when it was picked on the thread's robot, an assembly that is only looked at. `source` is that
+   * assembly then, and there are no features, faces or edges.
+   */
+  robotPart: Schema.optionalKey(
+    Schema.Struct({
+      robot: ContextLabel,
+      /** The group that all of them are in, null when that is none or not one. */
+      group: Schema.NullOr(ContextLabel),
+      /** Where the user can change it, null for a part from another document and for one that is gone. */
+      partStudio: Schema.NullOr(OnshapeElementId),
+      isLinked: Schema.Boolean,
+      /** How many of the same part are picked, and the ids of the first of them. */
+      count: PositiveInt,
+      pieceIds: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).check(
+        Schema.isMaxLength(20),
+      ),
     }),
   ),
   /** How many picked features, faces and edges did not fit above. */

@@ -1,4 +1,5 @@
 import {
+  type CadAssembly,
   type CadContextRecord,
   type CadDraft,
   type CadLocalResult,
@@ -12,12 +13,15 @@ import {
 import { randomUUID } from "~/lib/utils";
 
 import { missingFeatures } from "../panel/cadStage";
+import { groupOf, nameAmong, type PickedPart, studioOf } from "../panel/robotRows";
 import type { CadEditFound } from "./cadEditing";
 
 /** The most a record holds, from its schema in contracts. */
 const MAX_FEATURES = 50;
 const MAX_IDS = 100;
 const MAX_ID_LENGTH = 64;
+const MAX_PIECES = 20;
+const MAX_PIECE_ID_LENGTH = 1_000;
 /** One id outside the schema would cost the message its whole record. */
 const fits = (id: string) => id !== "" && id.trim() === id && id.length <= MAX_ID_LENGTH;
 
@@ -86,5 +90,35 @@ export function cadContextRecord(
       kept.features.length +
       (faceIds.length - kept.faceIds.length) +
       (edgeIds.length - kept.edgeIds.length),
+  };
+}
+
+/** The same for a part of the robot, or several alike. `label` is what the panel calls them. */
+export function robotContextRecord(
+  { piece, ids, isTogether }: PickedPart,
+  assembly: CadAssembly,
+  label: string,
+): CadContextRecord {
+  const group = isTogether ? groupOf(assembly, piece) : undefined;
+  const studio = studioOf(assembly, piece);
+  const nameOf = (name: string) => sanitizeComposerContextLabel(name, "cad");
+  return {
+    version: 1,
+    kind: "cad",
+    contextId: toKindScopedComposerContextId("cad", randomUUID()),
+    label: nameOf(label),
+    source: assembly.ref,
+    features: [],
+    faceIds: [],
+    edgeIds: [],
+    robotPart: {
+      robot: nameOf(assembly.name),
+      group: group === undefined ? null : nameOf(nameAmong(assembly.pieces, group)),
+      partStudio: studio?.elementId ?? null,
+      isLinked: piece.shape !== null && studio === null,
+      count: ids.length,
+      pieceIds: ids.filter((id) => id.length <= MAX_PIECE_ID_LENGTH).slice(0, MAX_PIECES),
+    },
+    leftOut: 0,
   };
 }

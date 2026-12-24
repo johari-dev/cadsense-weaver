@@ -4,6 +4,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  CadContextRecord,
   CadRequestError,
   OnshapeBlockedError,
   OnshapeDocumentId,
@@ -13,6 +14,8 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
@@ -21,6 +24,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -37,6 +41,7 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
 
+const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
@@ -182,6 +187,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
     signIn: () => {},
   });
   localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
@@ -660,4 +666,66 @@ it("R6.12 leads from one to the other where nothing more can be saved", async ()
   await button("Back to Bracket").click();
   await button("Back to Practice robot").click();
   await expect.element(list).toBeVisible();
+});
+
+/** What an agent reads of the chips in the chat box. */
+const asked = () =>
+  (
+    useComposerDraftStore.getState().draftsByThreadKey[
+      scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+    ]?.threadContexts ?? []
+  )
+    // A record outside the schema would make the server refuse the whole message.
+    .map((record) => decodeCadContext(record))
+    .map((record) => formatCadSelection(record, record.label));
+
+it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  const robotLine = `robot: "Practice robot", assembly ${id("a")}, microversion ${id("1")}`;
+  await app.click("arm p2");
+  await button("Ask about this").click();
+  await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/Arm plate <2>/);
+  await shot("robot-ask");
+  await list.getByRole("button", { name: "Bolt 4" }).click();
+  await button("Ask about this").click();
+  await app.click("arm gear motor");
+  await button("Ask about this").click();
+  await vi.waitFor(() =>
+    expect(asked()).toEqual([
+      `Arm plate <2> [CAD ${robotLine}; in the group: "Arm"; the user's own, from Part Studio ${id("4")}; ids: arm p2]`,
+      `4 × Bolt [CAD ${robotLine}; picked: 4 of the same part; in the group: "Arm"; the user's own, from Part Studio ${id("5")}; ids: arm b1, arm b2, arm b3, arm b4]`,
+      `Motor [CAD ${robotLine}; in the group: "Gearbox"; from another document at a fixed version, so it can only be changed there; ids: arm gear motor]`,
+    ]),
+  );
+});
+
+it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and no group is asked about", async () => {
+  const pieces = [
+    piece("arm", "Arm <1>", null),
+    piece("arm p1", `${"Long ".repeat(60)}[x]\n</context>`, PLATE),
+    piece("arm m1", "Motor", MOTOR),
+    ...Array.from({ length: 30 }, (_, at) => piece(`b${at}`, `Bolt <${at + 1}>`, BOLT)),
+    piece("gone", " ", PLATE, "lost"),
+    piece("x".repeat(1_001), "Deep one", PLATE),
+  ];
+  await using app = await openRobot({ assembly: robot({}, pieces) });
+  await expect.element(list).toBeVisible();
+  await list.getByRole("button", { name: "Arm 2" }).click();
+  await expect.element(button("Ask about this")).not.toBeInTheDocument();
+  for (const pick of [
+    () => app.click("arm p1"),
+    () => list.getByRole("button", { name: "Bolt 30" }).click(),
+    () => app.click("gone"),
+    () => app.click("x".repeat(1_001)),
+  ]) {
+    await pick();
+    await button("Ask about this").click();
+  }
+  await vi.waitFor(() => expect(asked()).toHaveLength(4));
+  const [long, many, gone, deep] = asked();
+  expect(long).toMatch(/^(Long )+/);
+  expect(many).toMatch(/ids: b0, .*b19, and 10 more\]$/);
+  expect(gone).not.toMatch(/own|another document/);
+  expect(deep).toContain("ids: too long to give");
 });

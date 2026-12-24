@@ -19,10 +19,10 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
-import { PickedPart, pickedPart, ShowPartButton, useOpenPart } from "./CadRobotPart";
+import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { countParts } from "./robotRows";
+import { countParts, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -192,7 +192,8 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       {picked === null ? null : (
-        <PickedPart
+        <PickedPartCard
+          threadRef={props.threadRef}
           picked={picked}
           assembly={assembly}
           status={isListCurrent ? status : null}

@@ -402,6 +402,21 @@ live("R7.20 finds one copy by its number", () =>
   }),
 );
 
+live("R7.24 an id means that one piece, whatever names there are", () =>
+  Effect.gen(function* () {
+    const pieces = assembly.pieces.map((one) =>
+      one.name === "Arm <1>" ? { ...one, name: "arm b399 <1>" } : one,
+    );
+    const { read, look } = yield* connect({ status, pieces });
+    const { parts } = (yield* read({ search: "arm b399" })).structuredContent;
+    expect(parts).toEqual([
+      `"Bolt <400>"; in "arm b399 <1>"; the user's own, Part Studio ${id("5")}; id arm b399`,
+    ]);
+    const { drawn } = yield* look({ highlight: ["arm b399"] });
+    expect(drawn!.request.highlight.map((one) => one.id)).toEqual(["arm b399"]);
+  }),
+);
+
 live("R7.21 the same part in many alike groups is one line", () =>
   Effect.gen(function* () {
     const pieces = Array.from({ length: 650 }, (_, at) => [

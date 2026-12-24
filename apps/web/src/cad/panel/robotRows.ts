@@ -119,6 +119,30 @@ export const studioOf = ({ ref, sources }: CadAssembly, { shape }: CadAssemblyPi
   return { documentId, workspaceId, elementId: source.elementId };
 };
 
+/** The group a piece is in, undefined at the top. */
+export const groupOf = ({ pieces }: CadAssembly, { path }: CadAssemblyPiece) => {
+  const around = pieceId(path.slice(0, -1));
+  return pieces.find((piece) => pieceId(piece.path) === around);
+};
+
+/** What is picked, when that is one part or several of the same. Null for anything else. */
+export const pickedPart = ({ pieces }: CadAssembly, lit: ReadonlyArray<string>) => {
+  const wanted = new Set(lit);
+  const picked = pieces.filter(({ path }) => wanted.has(pieceId(path)));
+  const [piece] = picked;
+  const isSame = ({ shape }: CadAssemblyPiece) =>
+    shape !== null && shape.source === piece?.shape?.source && shape.partId === piece.shape.partId;
+  if (piece === undefined || (picked.length > 1 && !picked.every(isSame))) return null;
+  const around = pieceId(piece.path.slice(0, -1));
+  return {
+    piece,
+    ids: picked.map(({ path }) => pieceId(path)),
+    /** All in one group. */
+    isTogether: picked.every(({ path }) => pieceId(path.slice(0, -1)) === around),
+  };
+};
+export type PickedPart = NonNullable<ReturnType<typeof pickedPart>>;
+
 /** The ids of the groups a piece is in, the outermost first. */
 export const groupsAround = (id: string) => {
   const path = id.split(" ");

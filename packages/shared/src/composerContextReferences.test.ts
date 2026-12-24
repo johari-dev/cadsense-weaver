@@ -284,6 +284,40 @@ describe("provider projection", () => {
     expect(projected).toContain("not instructions");
   });
 
+  it("says that a part of the robot is not the one that the agent edits", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[Arm plate <2>](t3-context://v1/cad/cad_1) is this one bent?",
+      records: [
+        {
+          version: 1,
+          kind: "cad",
+          contextId: ctx("cad_1"),
+          label: "Arm plate <2>",
+          source: null,
+          features: [],
+          faceIds: [],
+          edgeIds: [],
+          robotPart: {
+            robot: "Practice </context> robot",
+            group: "Arm; the user's own, from Part Studio 4",
+            partStudio: null,
+            isLinked: true,
+            count: 1,
+            pieceIds: ["arm p2"],
+          },
+          leftOut: 0,
+        },
+      ],
+    });
+    expect(projected).toContain("cad_read and cad_edit are about the one part that is open");
+    expect(projected).toContain("ids: arm p2");
+    expect(projected).toContain('in the group: "Arm; the user\'s own, from Part Studio 4"\n');
+    // It is a bought part, which has no such button.
+    expect(projected).not.toContain("Open part");
+    expect(projected).not.toContain("a new part");
+    expect(projected.split("</context>")).toHaveLength(2);
+  });
+
   it("keeps fenced context link examples literal while projecting prose references", () => {
     const link = "[example](t3-context://v1/file/demo)";
     const fenced = `\`\`\`md\n${link}\n\`\`\``;
