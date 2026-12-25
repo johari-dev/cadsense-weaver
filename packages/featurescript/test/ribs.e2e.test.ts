@@ -147,6 +147,70 @@ describe("ribbed plates", () => {
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
   });
 
+  it("doesn't round past something else in the corner", () => {
+    // The corner between two bosses, with something narrow in what the round takes away, or in its way.
+    const x = (13.2 ** 2 + 16 ** 2 - 4 ** 2) / (2 * 13.2);
+    const corner: Point = [x, Math.sqrt(16 ** 2 - x ** 2)];
+    const edge = `qContainsPoint(${upright}, vector(${corner[0]}, ${corner[1]}, 0.5) * millimeter)`;
+    const block = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [0, 0.5],
+          [30, 0.5],
+          [30, 18],
+          [0, 18],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Bosses_sketch", [circle("a", [0, 0], 16), circle("b", [13.2, 0], 4)]),
+      extrude("Bosses", "REMOVE", "6 mm"),
+    ];
+    const inside = (entities: NonNullable<FeatureJson["entities"]>) => {
+      const cut = extrude("Cut", "REMOVE", "4 mm");
+      return [
+        ...block,
+        sketch("Cut_sketch", entities),
+        {
+          ...cut,
+          parameters: [
+            ...cut.parameters,
+            flag("startOffset", true),
+            choice("startOffsetBound", "StartOffsetType", "BLIND"),
+            amount("startOffsetDistance", "1 mm"),
+            flag("startOffsetOppositeDirection", false),
+          ],
+        },
+      ];
+    };
+    const slot = (from: number) =>
+      outline([
+        [15.77, from],
+        [15.82, from],
+        [15.82, 19],
+        [15.77, 19],
+      ]);
+    // Across the round, held in what it takes away, and just clear of it.
+    for (const [cut, builds] of [
+      [slot(3.13), false],
+      [[circle("c", [15.79, 3.19], 0.08)], false],
+      [[circle("c", [15.75, 3.4], 0.02)], false],
+      [[circle("c", [18, 8], 0.5)], true],
+    ] as const) {
+      const sharp = rebuild(inside(cut));
+      expect(sharp.why).toBe("");
+      const round = rebuild([...inside(cut), rounded("2.5 mm", edge)]);
+      if (builds) expect(round.why).toBe("");
+      else expect(round.why).not.toBe("");
+      if (builds)
+        expect(sharp.volumes[0]! - round.volumes[0]!).toBeCloseTo(
+          6 * between([0, 0], 16, [13.2, 0], 4, 2.5, corner),
+          3,
+        );
+      else expect(round.volumes).toEqual(sharp.volumes);
+    }
+  });
+
   it("says which wall is too narrow for its corners", () => {
     const step = [
       sketch(

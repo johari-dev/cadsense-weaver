@@ -241,6 +241,8 @@ function blended(
   edges: readonly Shape[],
   error: string,
   make: (shape: Shape, edges: readonly Shape[]) => { shape: Shape; history: History },
+  /** Why it may have failed, if that shows; asked only once nothing worked. */
+  why: () => string | null = () => null,
 ): { shape: Shape; history: History } {
   try {
     return make(body, edges);
@@ -265,7 +267,9 @@ function blended(
     );
   // Onshape manages many blends OpenCascade doesn't, so its failure says little about Onshape's.
   if (model.exact)
-    return call.unsupported("OpenCascade can't build this fillet or chamfer; Onshape may.");
+    return call.unsupported(
+      why() ?? "OpenCascade can't build this fillet or chamfer; Onshape may.",
+    );
   return regenError(call, error);
 }
 
@@ -1391,16 +1395,20 @@ export const OPERATION_BUILTINS = {
         bodyEdges.map((edge) => edge.shape),
         "FILLET_FAILED",
         (shape, along) => {
-          try {
-            return roundEdges(oc, shape, along, radius);
-          } catch (error) {
-            const narrow = model.exact ? narrowWall(oc, shape, along, radius) : null;
-            if (!narrow) throw error;
-            const mm = (length: number) => Number((length * 1e3).toFixed(3));
-            return call.unsupported(
-              `Two of these edges are only ${mm(narrow.width)} mm apart, near (${narrow.at.map(mm).join(", ")}) mm, so rounds of ${mm(radius)} mm run into each other there. Whether Onshape builds that isn't known. Use a smaller radius, or make the wall between them wider.`,
-            );
-          }
+          return roundEdges(oc, shape, along, radius);
+        },
+        () => {
+          const narrow = narrowWall(
+            oc,
+            body.shape,
+            bodyEdges.map((edge) => edge.shape),
+            radius,
+          );
+          const mm = (length: number) => Number((length * 1e3).toFixed(3));
+          return (
+            narrow &&
+            `Two of these edges are only ${mm(narrow.width)} mm apart, near (${narrow.at.map(mm).join(", ")}) mm, so rounds of ${mm(radius)} mm run into each other there. Whether Onshape builds that isn't known. Use a smaller radius, or make the wall between them wider.`
+          );
         },
       );
       modifyBody(oc, model, body, result.shape, result.history, id);
