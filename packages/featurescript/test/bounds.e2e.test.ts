@@ -207,6 +207,49 @@ describe("what an extrude goes up to", () => {
         ]).why,
         bound,
       ).toMatch(/whole profile lands on flat faces/);
+    // Two terraces 0.2 micrometers apart, each with a pin above it.
+    const terraces = [
+      sketch("Wide_sketch", TOP, rectangle(0, 0, 100, 40)),
+      extrude("Wide", "NEW", ...blind("29.9998 mm")),
+      sketch("Step_sketch", TOP, rectangle(0, 0, 40, 40)),
+      extrude("Step", "ADD", ...blind("30 mm"), flag("defaultScope", true)),
+      sketch("Gap_sketch", TOP, rectangle(35, -5, 20, 50)),
+      extrude(
+        "Gap",
+        "NEW",
+        ...blind("50 mm"),
+        flag("startOffset", true),
+        choice("startOffsetBound", "StartOffsetType", "BLIND"),
+        amount("startOffsetDistance", "20 mm"),
+        flag("startOffsetOppositeDirection", false),
+      ),
+      feature("Cut", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Gap"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Wide"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+      plane("Above", "50 mm"),
+    ];
+    const onto = (...at: number[]) =>
+      rebuild([
+        ...terraces,
+        sketch(
+          "Pins_sketch",
+          on("Above"),
+          at.map((x) => circle(`c${x}`, [x, 20], 5)),
+        ),
+        extrude(
+          "Pins",
+          "NEW",
+          choice("endBound", "BoundingType", "UP_TO_BODY"),
+          flag("oppositeDirection", true),
+          written("endBoundEntityBody", 'qCreatedBy(makeId("Wide"), EntityType.BODY)'),
+        ),
+      ]);
+    expect(onto(15).volumes.at(-1)! / PIN).toBeCloseTo(20, 9);
+    expect(onto(80).volumes.at(-1)! / PIN).toBeCloseTo(20.0002, 7);
+    expect(onto(15, 80).why).toMatch(/whole profile lands on flat faces/);
     // A plane that tilts by a millionth, ten meters from where it's measured.
     const tilted = [
       sketch("Tilt_sketch", 'qCreatedBy(makeId("Front"), EntityType.FACE)', [

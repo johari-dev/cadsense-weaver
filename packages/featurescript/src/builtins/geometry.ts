@@ -152,6 +152,19 @@ function distanceToNext(
       "Extruding up to the next face with nothing ahead isn't known locally.",
     );
   const next = Math.min(...hits.map((hit) => -reach(oc, hit, back, call.unsupported))) - start;
+  // Each face by itself: one can land a hair later than another, or on two faces a hair apart, which
+  // the slice below doesn't show.
+  const together = swept(0, next + 2 * LANDING).every((path) => {
+    const landings = inside([path]).flatMap((hit) =>
+      subShapes(oc, hit, "FACE").flatMap((face) => {
+        const normal = flatNormal(oc, face);
+        return normal && dot(normal, direction) < -0.5
+          ? [-reach(oc, face, back, call.unsupported) - start]
+          : [];
+      }),
+    );
+    return landings.length > 0 && landings.every((height) => Math.abs(height - next) < NOWHERE);
+  });
   // Surfaces end an extrude too.
   const path = swept(0, next);
   if (shapesOf("SHEET").some((sheet) => path.some((part) => distance(oc, part, sheet) < 1e-7)))
@@ -164,6 +177,7 @@ function distanceToNext(
   beside.SetTools(toList(oc, solids));
   if (
     next < LANDING ||
+    !together ||
     runOn(oc, beside).HasErrors() ||
     subShapes(oc, beside.Shape(), "SOLID").length > 0
   )
@@ -210,20 +224,25 @@ function distanceToFace(
         normal[0] * direction[1] - normal[1] * direction[0],
       )
     : 1;
-  if (!normal || tilt > 1e-9)
+  if (!normal || tilt > SQUARE)
     return call.unsupported(
       "Extruding up to a face is only supported locally for flat faces and planes square to the way.",
     );
   levelOf(call, oc, profile, direction);
   const plane = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(target.shape), true).Plane();
-  // Where the profile is, which can be far from the plane's origin.
-  const [corner] = subShapes(oc, profile[0]!, "VERTEX");
-  const from = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(corner!)));
-  const ahead =
-    dot(
-      xyz(plane.Location()).map((c, i) => c - from[i]!),
-      normal,
-    ) / dot(direction, normal);
+  // At every corner of the profile, which can be far from the plane's origin and spread out.
+  const heights = profile
+    .flatMap((face) => subShapes(oc, face, "VERTEX"))
+    .map((corner) => {
+      const from = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(corner)));
+      const away = xyz(plane.Location()).map((c, i) => c - from[i]!);
+      return dot(away, normal) / dot(direction, normal);
+    });
+  const ahead = Math.min(...heights);
+  if (Math.max(...heights) - ahead > NOWHERE)
+    return call.unsupported(
+      "The plane to extrude up to isn't quite square to the way: it's nearer to one part of the sketch than to another.",
+    );
   if (ahead < NOWHERE)
     return call.unsupported(
       "The face or plane to extrude up to isn't ahead of the sketch. What Onshape does then isn't known; flip the direction or pick another.",
@@ -246,6 +265,8 @@ function distanceToFace(
   return ahead;
 }
 
+/** Std's `TOLERANCE.zeroAngle`, in radians. */
+const SQUARE = 1e-11;
 /** Std's `TOLERANCE.zeroLength`, in meters: nearer than this, something isn't ahead at all. */
 const NOWHERE = 1e-8;
 /** The slice checked past where an extrude lands, in meters. */
