@@ -157,16 +157,18 @@ const readRobot = Effect.fn("readRobot")(
     const { threadId } = thread;
     const placed = yield* CadPlacedParts.CadPlacedParts;
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+    // Without a robot there is nothing to wait for.
+    yield* assemblies.read({ threadId });
+    const made = yield* bodies(drawing, threadId);
+    const isRebuilding = Option.isNone(made);
     const placing = yield* placed.read({ threadId });
     const readStatus = assemblies
       .status({ threadId })
       .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
     const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
-    // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
-    const made = yield* bodies(drawing, threadId);
     // Drawing the draft's own ones waits for the same rebuild.
-    const isRebuilding = Option.isNone(made);
     const canDraw = !isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft");
+    // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
     if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
     const status = yield* readStatus;
     const { assembly, revision } = yield* assemblies.read({ threadId });
