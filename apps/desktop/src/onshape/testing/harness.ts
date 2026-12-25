@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { OnshapeSession } from "@t3tools/contracts";
+import { OnshapeBlockedError, type OnshapeSession } from "@t3tools/contracts";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1360,7 +1360,6 @@ const play = async () => {
       const { window, result } = await openSignIn();
       // The first question of this opening finds the user still at the challenge.
       await until("calls to stop", callsAreStopped);
-      const askedAtChallenge = firewall.askedAt.length;
       const meanwhile = await requestsDuring(() => read(MICROVERSION));
       firewall.pass();
       const { sent } = await requestsDuring(async () => {
@@ -1369,7 +1368,7 @@ const play = async () => {
       });
       const after = await read(MICROVERSION);
       window.close();
-      return { blocked, askedAtChallenge, meanwhile, sent, after, stillSignedIn: await result };
+      return { blocked, meanwhile, sent, after, stillSignedIn: await result };
     },
 
     /** Starts signed in as ada. */
@@ -1418,12 +1417,28 @@ const play = async () => {
       asked["closed"] = askedAt.length;
 
       // Out of calls, unlike a challenge, is nothing the user can get past on the page.
-      site.replies.set(SESSION_INFO, (_request, response) => {
+      const { promise: otherCallSent, resolve: sendOtherCall } = Promise.withResolvers<void>();
+      const { promise: refused, resolve: refuseOtherCall } = Promise.withResolvers<void>();
+      site.replies.set(SESSION_INFO, async (_request, response) => {
         askedAt.push(Date.now());
+        await otherCallSent;
         site.json(response, 402, {});
       });
       const last = await openSignIn();
+      const otherCall = run(
+        profile
+          .guard(
+            "/other",
+            Effect.promise(() => (sendOtherCall(), refused)).pipe(
+              Effect.andThen(new OnshapeBlockedError({ reason: "blocked" })),
+            ),
+          )
+          .pipe(Effect.ignore),
+      );
       await until("calls to stop for good", callsAreStopped);
+      // The firewall's answer to a call from before that must not make it look like a challenge.
+      refuseOtherCall();
+      await otherCall;
       asked["outOfCalls"] = askedAt.length;
       await last.window.webContents.executeJavaScript(`void (location = "/documents")`);
       await sleep(6_000);

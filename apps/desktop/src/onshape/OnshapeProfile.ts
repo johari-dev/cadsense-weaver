@@ -66,7 +66,8 @@ const SETTLE_TIME = "500 millis";
 /**
  * The firewall may stop our first question while the user is still at its challenge. Moving on to
  * another page then asks once more, but the challenge moves on by itself too. So all pages within this
- * time share one question, and one opening of the page gets only a few.
+ * time share one question, and one opening of the page gets only a few. One that fails for another
+ * reason is not repeated until the page moves on again.
  */
 const ASK_PAST_BLOCK_AFTER = "3 seconds";
 const ASKS_PAST_BLOCK = 5;
@@ -522,6 +523,7 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError((cause) => new OnshapeSignInWindowError({ cause })));
     signInWindow = { window, closed };
+    pageMoved = false;
     timesOpened += 1;
     window.once("closed", () => {
       signInWindow = null;

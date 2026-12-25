@@ -24,7 +24,7 @@ export const make = () => {
   /**
    * Runs `send` unless its endpoint is paused, and stops calls when it reports a block or a limit. A
    * block without an end does not, if the user acted while `send` ran: the next call finds out whether
-   * it still holds.
+   * it still holds. Nor does it replace an account that is out of calls, which lasts longer.
    */
   const attempt = Effect.fnUntraced(function* <A, E, R>(
     endpoint: string,
@@ -44,7 +44,7 @@ export const make = () => {
         // Only a limit that names its end is about one endpoint. The rest are about the account.
         if (error.retryAfterSeconds !== undefined) return pause(endpoint, error.retryAfterSeconds);
         return Effect.sync(() => {
-          if (timesActed === actedBefore) stopped = error;
+          if (timesActed === actedBefore && stopped?.reason !== "limited") stopped = error;
         });
       }),
     );
