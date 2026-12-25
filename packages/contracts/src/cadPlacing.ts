@@ -90,11 +90,10 @@ export type CadPlacingEdit = typeof CadPlacingEdit.Type;
 
 /** Somebody else's part that the user has loaded from a link, fixed at a version, to place it as often as wanted. */
 export const CadBoughtPart = Schema.Struct({
-  /** Its `versionId` is never null, so nobody can change the part under the user. */
+  /** At a version, always: `versionId` is not null here. */
   source: CadShapeSource,
   partId: TrimmedNonEmptyString,
   name: PartName,
-  /** The tab it is in. */
   tab: Schema.String,
   /** What its owner called the version. */
   version: Schema.String,

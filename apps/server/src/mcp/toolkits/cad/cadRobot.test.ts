@@ -609,7 +609,9 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
 live("L9 L15 places a part that the user has loaded from a link, by the name in the list", () =>
   Effect.gen(function* () {
     const source = { ...assembly.sources[0]!, versionId: OnshapeVersionId.make("5".repeat(24)) };
-    const bought = [{ source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs" }];
+    const bought = [
+      { source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs", version: "V4" },
+    ];
     const { place, read } = yield* connect({ status, bodies: ["Tower brace"], bought });
     const { canPlace } = (yield* read()).structuredContent;
     expect(canPlace).toEqual(['"Gas \\"spring\\"\\nhere"', '"Tower brace"']);
