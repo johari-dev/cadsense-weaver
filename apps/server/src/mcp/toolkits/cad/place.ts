@@ -1,5 +1,6 @@
 import {
   type CadAssembly,
+  type CadBoughtPart,
   type CadPlace,
   type CadPlaceablePart,
   type CadPlacing,
@@ -13,9 +14,9 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
-import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -67,6 +68,7 @@ const CadPlaceTool = Tool.make("cad_place", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
   ],
 })
   .annotate(Tool.Title, "Place parts on the robot")
@@ -130,11 +132,31 @@ export const wordsOfPlace = (place: ReadonlyArray<number>) => {
 
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 
+/**
+ * What the user has loaded from links, as parts to place on this assembly. One of its own document could have
+ * been loaded before it was opened. `label` tells apart those of one name, such as two versions of a part.
+ */
+export const asPlaceable = (
+  parts: ReadonlyArray<CadBoughtPart>,
+  { documentId }: CadPlacing["on"],
+) =>
+  parts
+    .filter(({ source }) => source.documentId !== documentId)
+    .map(({ name, tab, version, source, partId }) => ({
+      name,
+      label: `${name} (${tab}, ${version})`,
+      part: { _tag: "known", source, partId } as const,
+    }));
+
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
 const findPlaceable = (
   wanted: string,
   { pieces, sources }: CadAssembly,
-  bodies: ReadonlyArray<Pick<DraftBody, "name" | "part">>,
+  others: ReadonlyArray<{
+    readonly name: string;
+    readonly label?: string;
+    readonly part: CadPlaceablePart | null;
+  }>,
 ) => {
   // Two long names can look the same in the list, where they are cut off.
   const isSame = (name: string) =>
@@ -152,9 +174,13 @@ const findPlaceable = (
       } as const;
       found.set(JSON.stringify(part), { name: withoutNumber(name), part });
     }
-  if (!byId)
-    for (const { name, part } of bodies)
-      if (part && isSame(name)) found.set(JSON.stringify(part), { name, part });
+  if (!byId) {
+    const labelled = others.filter(({ label }) => label !== undefined && isSame(label));
+    for (const { name, part } of labelled.length > 0
+      ? labelled
+      : others.filter((one) => isSame(one.name)))
+      if (part) found.set(JSON.stringify(part), { name, part });
+  }
   return [...found.values()];
 };
 
@@ -165,13 +191,17 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const assemblies = yield* CadAssemblies.CadAssemblies;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const placed = yield* CadPlacedParts.CadPlacedParts;
+      const bought = yield* CadBoughtParts.CadBoughtParts;
       const { threadId } = thread;
       const { assembly } = yield* assemblies.read({ threadId });
       const before = yield* placed.read({ threadId });
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
       const bodies = edits.some(({ action }) => action === "place")
-        ? yield* drawing.bodies({ threadId })
+        ? [
+            ...(yield* drawing.bodies({ threadId })),
+            ...asPlaceable(yield* bought.read({ threadId }), before.on),
+          ]
         : [];
       const idOf = Effect.fnUntraced(function* (id: string) {
         const known = before.parts.find(({ placedId }) => placedId === id);

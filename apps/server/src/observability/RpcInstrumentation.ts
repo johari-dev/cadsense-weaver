@@ -147,6 +147,9 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.updatePlacing]: "cad",
   [CAD_WS_METHODS.stepPlacing]: "cad",
   [CAD_WS_METHODS.subscribePlacing]: "cad",
+  [CAD_WS_METHODS.loadBoughtPart]: "cad",
+  [CAD_WS_METHODS.forgetBoughtPart]: "cad",
+  [CAD_WS_METHODS.subscribeBoughtParts]: "cad",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

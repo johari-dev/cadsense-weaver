@@ -18,13 +18,14 @@ import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { revisionOf, wordsOfPlace } from "./place.ts";
+import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -62,6 +63,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
   ],
 })
   .annotate(Tool.Title, "Read the robot")
@@ -104,6 +106,7 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
     CadPictures.CadPictures,
   ],
 })
@@ -389,10 +392,18 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
+        const bought = yield* CadBoughtParts.CadBoughtParts;
         const bodies = options.canPlace
-          ? (yield* drawing.bodies({ threadId }).pipe(Effect.mapError(toFailure))).filter(
-              ({ part }) => part !== null,
-            )
+          ? [
+              // First, because the user has just chosen them, and there are few.
+              ...asPlaceable(
+                yield* bought.read({ threadId }).pipe(Effect.mapError(toFailure)),
+                placing.on,
+              ).map(({ label, part }) => ({ name: label, part })),
+              ...(yield* drawing.bodies({ threadId }).pipe(Effect.mapError(toFailure))).filter(
+                ({ part }) => part !== null,
+              ),
+            ]
           : [];
         const found =
           ids.length === 0 || robot.status.robot === null
@@ -429,9 +440,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
                   `Not drawn at the moment, so nobody knows where: ${lost.map(quotedName).join(", ")}.`,
                 ]),
             ...(bodies.length > MAX_BODIES
-              ? [
-                  `${bodies.length - MAX_BODIES} more parts of the draft can be placed by their name.`,
-                ]
+              ? [`${bodies.length - MAX_BODIES} more parts can be placed by their name.`]
               : []),
             ...placing.movedTooLate
               .slice(0, MAX_PLACED_LINES)

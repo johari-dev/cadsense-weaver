@@ -6,6 +6,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadBoughtPart,
   type CadPictureRequest,
   type CadPlacedId,
   CadRequestError,
@@ -26,6 +27,7 @@ import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
@@ -145,6 +147,7 @@ const connect = Effect.fn("connect")(function* (
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
     readonly shapeless?: ReadonlyArray<string>;
+    readonly bought?: ReadonlyArray<CadBoughtPart>;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
   } | null,
@@ -234,6 +237,7 @@ const connect = Effect.fn("connect")(function* (
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
+            loadShape: () => Effect.die("An agent loads nothing."),
             status: ({ threadId }) =>
               Stream.sync(() => {
                 const status = threadId === mine ? (world?.status ?? null) : THEIRS.status;
@@ -249,6 +253,13 @@ const connect = Effect.fn("connect")(function* (
                       revision: 7,
                       assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
                     }),
+          }),
+          Layer.succeed(CadBoughtParts.CadBoughtParts)({
+            // L9
+            load: () => Effect.die("An agent loads nothing."),
+            forget: () => Effect.die("An agent forgets nothing."),
+            status: () => Stream.die("unused"),
+            read: ({ threadId }) => Effect.succeed(threadId === mine ? (world?.bought ?? []) : []),
           }),
           Layer.succeed(CadPictures.CadPictures)({
             draw: (modelId, request) =>
@@ -595,6 +606,49 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
   }),
 );
 
+live(
+  "L9 L15 places a part that the user has loaded from a link, and tells its versions apart",
+  () =>
+    Effect.gen(function* () {
+      const source = {
+        ...assembly.sources[0]!,
+        documentId: OnshapeDocumentId.make("7".repeat(24)),
+        versionId: OnshapeVersionId.make("5".repeat(24)),
+      };
+      const spring = { source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs" };
+      const newer = { ...source, versionId: OnshapeVersionId.make("6".repeat(24)) };
+      const bought = [
+        { ...spring, version: "V4" },
+        { ...spring, source: newer, version: "V5" },
+        { ...spring, partId: "JHH", name: "Damper", version: "V4" },
+        // Loaded before the robot of the same document was opened.
+        { ...spring, source: { ...source, documentId: assembly.ref.documentId }, version: "V1" },
+      ];
+      const { place, read } = yield* connect({ status, bodies: ["Tower brace"], bought });
+      const { canPlace } = (yield* read()).structuredContent;
+      expect(canPlace.map((one) => JSON.parse(one))).toEqual([
+        'Gas "spring"\nhere (Springs, V4)',
+        'Gas "spring"\nhere (Springs, V5)',
+        "Damper (Springs, V4)",
+        "Tower brace",
+      ]);
+      const at = [0, 0, 0];
+      const unclear = yield* place(0, { action: "place", part: spring.name, at });
+      expect(unclear.text).toContain("2 different parts are called");
+      // The short name does where there is only one.
+      const { isError, structuredContent } = yield* place(
+        0,
+        { action: "place", part: JSON.parse(canPlace[1]!), at },
+        { action: "place", part: "Damper", at },
+      );
+      expect(isError).toBe(false);
+      expect(structuredContent.placed.map((line) => line.split(";")[0])).toEqual([
+        '"Gas \\"spring\\"\\nhere"',
+        '"Damper"',
+      ]);
+    }),
+);
+
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   Effect.gen(function* () {
     const bodies = ["Arm plate", "Rib", "Rib"];
@@ -713,7 +767,7 @@ live(
       const { place, read } = yield* connect({ status, bodies });
       const { canPlace, notes } = (yield* read()).structuredContent;
       expect(canPlace).toHaveLength(40);
-      expect(notes).toContain("12 more parts of the draft can be placed by their name.");
+      expect(notes).toContain("12 more parts can be placed by their name.");
       const edit = { action: "place", part: JSON.parse(canPlace[0]!), at: [0, 0, 0] };
       const { isError, text } = yield* place(0, edit);
       expect(isError).toBe(true);
