@@ -662,6 +662,21 @@ live(
     }),
 );
 
+live("offers and places a loaded part while the draft is being rebuilt", () =>
+  Effect.gen(function* () {
+    const versionId = OnshapeVersionId.make("5".repeat(24));
+    const documentId = OnshapeDocumentId.make("7".repeat(24));
+    const source = { ...assembly.sources[0]!, documentId, versionId };
+    const bought = [{ source, partId: "JHD", name: "Damper", tab: "Springs", version: "V4" }];
+    const { place, read } = yield* connect({ status, bought, isRebuilding: () => true });
+    const { canPlace, notes } = (yield* passingTime(read())).structuredContent;
+    expect(canPlace).toEqual(['"Damper (Springs, V4)"']);
+    expect(notes.join()).toContain("what it makes is not in `canPlace` now");
+    const part = "Damper (Springs, V4)";
+    expect((yield* place(0, { action: "place", part, at: [0, 0, 0] })).isError).toBe(false);
+  }),
+);
+
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   Effect.gen(function* () {
     const bodies = ["Arm plate", "Rib", "Rib"];
