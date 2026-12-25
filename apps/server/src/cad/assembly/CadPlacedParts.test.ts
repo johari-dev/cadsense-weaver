@@ -290,7 +290,7 @@ live(
         // Of a part that is not there.
         withRedo(step, "[0,2]"),
         // The same one twice, which would take the place of another.
-        withRedo(step, "[0,0]"),
+        withRedo(step, "[0,1,0]"),
         // One that no list has any more.
         withRedo(step, "[0]"),
       ]) {

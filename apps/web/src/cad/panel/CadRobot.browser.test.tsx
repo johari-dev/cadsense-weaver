@@ -42,6 +42,7 @@ import {
   draftOf,
   installFakeCad,
   LOADED,
+  milestoneOf,
   rebuiltHere,
 } from "../../../test/fakeCad";
 import {
@@ -1903,15 +1904,21 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await expect.element(field).toHaveValue("");
 });
 
-it("G2 stays through a drag with the middle button", async () => {
+it("G2 stays through a drag with the middle button, or with one finger of two", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
   const agent = agentIn(app, world);
-  const pointer = (type: string, target: EventTarget) =>
+  const pointer = (type: string, target: EventTarget, pointerId = 1) =>
     act(() =>
-      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 1, buttons: 4 })),
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, button: 1, buttons: 4, pointerId }),
+      ),
     );
   await pointer("pointerdown", app.viewer.canvas);
+  await agent.draws();
+  await onRobot();
+  await pointer("pointerdown", app.viewer.canvas, 2);
+  await pointer("pointerup", app.viewer.canvas, 2);
   await agent.draws();
   await onRobot();
   await pointer("pointerup", document.body);
@@ -1936,6 +1943,35 @@ it("G2 keeps the name of a milestone that is not saved yet", async () => {
   await button("Cancel").click();
   await agent.places();
   await onRobot();
+});
+
+it("G2 stays while the user looks at a milestone", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const kept = { draft: draftOf(CHANGES, 4), rebuild, milestones: [milestoneOf("Kept", 3)] };
+  await using app = await openRobot({ ...world, ...kept }, 760, saver);
+  const agent = agentIn(app, world, saver);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.hears();
+  await button("Kept, a milestone").click();
+  const compared = page.getByRole("region", { name: "Kept compared with now" });
+  await expect.element(compared).toBeVisible();
+  await agent.places();
+  await expect.element(compared).toBeVisible();
+  // Their next message goes to the agent, who has it from there.
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+});
+
+it("G4 goes along in a narrow window too, where the panel lies over the chat", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  await page.viewport(900, 700);
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await onRobot();
+  await agentIn(app, world).draws();
+  await onPart();
 });
 
 it("G4 a question that left the screen holds nothing back", async () => {
@@ -1965,6 +2001,12 @@ it("G3 stays where the user went before the agent did anything", async () => {
   await onPart();
   await agent.hears();
   await agent.places();
+  await onRobot();
+  // What the agent did before the message says nothing about where it goes next.
+  await agent.hears();
+  await button(/^Back to Gearbox plate/).click();
+  await button("Back to Practice robot").click();
+  await agent.draws();
   await onRobot();
 });
 

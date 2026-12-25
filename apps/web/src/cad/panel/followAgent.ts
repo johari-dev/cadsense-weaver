@@ -14,17 +14,20 @@ export type InUse = "tool" | "picked" | undefined;
 
 /** The user's last message at the time of their last click or key in a thread's panel. */
 const touchedAfter = new Map<string, string>();
-/** The panels with a mouse button or a finger down, any of them, which `:active` would not tell. */
-const pressed = new WeakSet<HTMLElement>();
+/** The mouse and the fingers that are down on each panel, by their ids. `:active` knows one button only. */
+const pressed = new WeakMap<HTMLElement, Set<number>>();
 
 const isInUse = (panel: HTMLElement, isTouched: boolean) => {
   const { activeElement } = panel.ownerDocument;
   return (
-    pressed.has(panel) ||
+    (pressed.get(panel)?.size ?? 0) > 0 ||
     panel.querySelector('[data-cad-in-use="tool"]') !== null ||
     (isTouched && panel.querySelector('[data-cad-in-use="picked"]') !== null) ||
     (panel.contains(activeElement) && activeElement?.matches("input, textarea") === true) ||
-    panel.ownerDocument.querySelector('[role="alertdialog"], [role="dialog"]') !== null
+    // In a narrow window the panel is in a dialog itself.
+    [...panel.ownerDocument.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(
+      (dialog) => !dialog.contains(panel),
+    )
   );
 };
 
@@ -60,12 +63,14 @@ export function useFollowAgent(
   const [part, robot] = [timeOf(agentAt.part), timeOf(agentAt.robot)];
   const agentsView: RobotOrPart = (part ?? 0) > (robot ?? 0) ? "part" : "robot";
   const at = agentsView === "part" ? part : robot;
+  /** What it did before the user's last message is over. */
+  const isNew = at !== null && at >= (timeOf(lastMessage) ?? 0);
   const follow = useEffectEvent(() => {
     if (view === null || at === null || at <= (seen ?? 0)) return;
     const stays =
       agentsView === view ||
       // Nobody saw it when it came, and the user has gone on since.
-      at < (timeOf(lastMessage) ?? 0) ||
+      !isNew ||
       leftAfter === lastMessage ||
       (panel.current !== null && isInUse(panel.current, touchedAfter.get(key) === lastMessage));
     keep({ seen: at, ...(!stays && { view: agentsView }) });
@@ -79,17 +84,19 @@ export function useFollowAgent(
   return {
     /** For a click of the user's. Whoever goes to where the agent works goes along with it again. */
     choose: (next: RobotOrPart) =>
-      keep({ view: next, leftAfter: at !== null && next === agentsView ? null : lastMessage }),
+      keep({ view: next, leftAfter: isNew && next === agentsView ? null : lastMessage }),
     /** For every click and key in the panel. */
     onTouch: () => void touchedAfter.set(key, lastMessage),
-    onPress: () => {
+    onPress: ({ pointerId }: Pick<PointerEvent, "pointerId">) => {
       const { current } = panel;
       if (current === null) return;
       touchedAfter.set(key, lastMessage);
-      pressed.add(current);
+      const down = pressed.get(current) ?? new Set();
+      pressed.set(current, down.add(pointerId));
       const page = current.ownerDocument;
-      const release = () => {
-        pressed.delete(current);
+      const release = (ended: PointerEvent) => {
+        if (ended.pointerId !== pointerId) return;
+        down.delete(pointerId);
         for (const end of ENDS) page.removeEventListener(end, release, true);
       };
       // It can end anywhere on the page.
