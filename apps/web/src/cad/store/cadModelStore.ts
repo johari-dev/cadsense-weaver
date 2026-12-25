@@ -309,6 +309,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (signal.aborted) return;
       if (file === null) {
         hideLive();
+        // What was looked at before is no view of the first shape that comes after nothing.
+        view = null;
         setStill(null);
         return onState({ phase: "empty" });
       }
