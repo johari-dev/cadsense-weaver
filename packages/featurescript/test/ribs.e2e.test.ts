@@ -239,9 +239,9 @@ describe("ribbed plates", () => {
       return rebuild(features).volumes[0]! - round.volumes[0]!;
     });
     expect(beside).toBeCloseTo(without!, 6);
-    // Seen from the round, the ball bulges into it by 0.016 mm.
+    // Balls that bulge into the round by 0.016 and by 0.007 mm.
     const x = (13.2 ** 2 + 16 ** 2 - 4 ** 2) / (2 * 13.2);
-    const ball = [
+    const hollow = (at: Point, radius: number) => [
       sketch(
         "Block_sketch",
         outline([
@@ -264,11 +264,11 @@ describe("ribbed plates", () => {
         "Center",
         "newSketch",
         [written("sketchPlane", 'qCreatedBy(makeId("Middle"), EntityType.FACE)')],
-        { btType: "BTMSketch-151", entities: [circle("c", [15.81, 3.2], 1)], constraints: [] },
+        { btType: "BTMSketch-151", entities: [circle("c", [...at], 1)], constraints: [] },
       ),
       feature("Ball", "sphere", [
         written("center", 'sketchEntityQuery(makeId("Center"), EntityType.VERTEX, "c.center")'),
-        amount("radius", "0.04 mm"),
+        amount("radius", `${radius} mm`),
       ]),
       feature("Hollow", "booleanBodies", [
         choice("operationType", "BooleanOperationType", "SUBTRACTION"),
@@ -277,9 +277,11 @@ describe("ribbed plates", () => {
         flag("keepTools", false),
       ]),
     ];
-    expect(rebuild(ball).why).toBe("");
     const corner = `qContainsPoint(${upright}, vector(${x}, ${Math.sqrt(16 ** 2 - x ** 2)}, 0.5) * millimeter)`;
-    expect(rebuild([...ball, rounded("2.5 mm", corner)]).why).not.toBe("");
+    for (const ball of [hollow([15.81, 3.2], 0.04), hollow([15.711, 3.344], 0.01)]) {
+      expect(rebuild(ball).why).toBe("");
+      expect(rebuild([...ball, rounded("2.5 mm", corner)]).why).not.toBe("");
+    }
   });
 
   it("says which wall is too narrow for its corners", () => {

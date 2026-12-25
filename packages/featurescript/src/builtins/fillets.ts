@@ -167,7 +167,7 @@ function isPlain(
  * Whether anything else is where each of `corners` became a round in `made`: whether a face touches
  * the round without meeting it, a point lies between the round and where the edge was, or a face is
  * gone that wasn't all in there. It's "unknown" where the corner didn't become the one round that
- * touches both walls.
+ * touches both walls, or a curved face is near that isn't a cylinder.
  */
 function roomsOf(
   oc: Oc,
@@ -255,17 +255,29 @@ function roomsOf(
     const own = new ShapeSet<true>(oc);
     for (const end of subShapes(oc, round, "VERTEX")) own.set(end, true);
     const box = boxOf(round);
-    return faces.some(
+    const near = faces.filter(
       (one) =>
         !box.IsOut(one.box) &&
         !one.face.IsSame(round) &&
-        !subShapes(oc, one.face, "VERTEX").some((end) => own.has(end)) &&
-        // The distance alone isn't enough: it's off where a round face like a ball's dips in.
-        (distance(oc, one.face, round) < touching ||
-          subShapes(oc, sectionOf(oc, one.face, round).Shape(), "EDGE").length > 0),
+        !subShapes(oc, one.face, "VERTEX").some((end) => own.has(end)),
+    );
+    // The distance alone isn't enough: it's off where a round face dips in.
+    if (
+      near.some(
+        ({ face }) =>
+          distance(oc, face, round) < touching ||
+          subShapes(oc, sectionOf(oc, face, round).Shape(), "EDGE").length > 0,
+      )
     )
-      ? "taken"
-      : "free";
+      return "taken";
+    // For a ball or another curved face neither is sure to notice.
+    return near.every(({ face }) =>
+      ["Plane", "Cylinder"].includes(
+        surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true)),
+      ),
+    )
+      ? "free"
+      : "unknown";
   });
 }
 
