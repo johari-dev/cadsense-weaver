@@ -63,6 +63,8 @@ const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
 /** Of its own, because the app keeps what the server told another one about bought parts. */
 const buyer = threadWithHistory("thread-buyer", 1);
+/** The same for what this computer built. */
+const saver = threadWithHistory("thread-saver", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -1797,14 +1799,18 @@ it("G1 counts the new parts beside Onshape's, also when there is nothing else", 
 
 const minute = (nth: number) => `2026-04-01T10:${String(nth).padStart(2, "0")}:00.000Z`;
 /** What the agent does on the server, a minute after what it did before. */
-const agentIn = (app: Awaited<ReturnType<typeof openRobot>>, world: ReturnType<typeof withNew>) => {
+const agentIn = (
+  app: Awaited<ReturnType<typeof openRobot>>,
+  world: ReturnType<typeof withNew>,
+  on = thread,
+) => {
   let now = 0;
   let { placing } = world;
   return {
     /** The user writes to it. */
     hears: () => {
       now += 1;
-      return act(() => noteUserMessage(thread.id, minute(now)));
+      return act(() => noteUserMessage(on.id, minute(now)));
     },
     draws: () => {
       now += 1;
@@ -1917,8 +1923,8 @@ it("G2 keeps the name of a milestone that is not saved yet", async () => {
   const world = withNew(BRACES);
   const rebuild = { rebuilding: null, result: rebuiltHere(4) };
   const draft = draftOf(CHANGES, 4);
-  await using app = await openRobot({ ...world, draft, rebuild, milestones: [] });
-  const agent = agentIn(app, world);
+  await using app = await openRobot({ ...world, draft, rebuild }, 760, saver);
+  const agent = agentIn(app, world, saver);
   await button(/^Back to Gearbox plate/).click();
   await agent.hears();
   await button("Save milestone").click();
