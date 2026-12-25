@@ -57,6 +57,8 @@ interface Summary {
 
 /** The draft that going back to a milestone gives. The base stays as Onshape was last read. */
 export const draftOn = ({ draft, variables }: StoredMilestone, now: Base) => ({
+  // Said also when there are none, or those of the draft before it would stay.
+  partLooks: draft.partLooks ?? [],
   workingFeatures: moveToBase(draft.baseFeatures, draft.workingFeatures, now.baseFeatures),
   variableChanges: variables?.changes ?? [],
 });
@@ -120,11 +122,15 @@ export const make = Effect.gen(function* () {
       // `read` finds a milestone by its file's name, so a copy or a renamed file is none.
       if (stored === null || !name.endsWith(`-${stored.milestone.milestoneId}.json`)) continue;
       const canRestore = now !== null && isOfBase(stored, now);
-      const { workingFeatures = [], variableChanges = [] } = canRestore ? draftOn(stored, now) : {};
+      const {
+        workingFeatures = [],
+        variableChanges = [],
+        partLooks,
+      } = canRestore ? draftOn(stored, now) : {};
       byName.set(name, {
         milestone: { ...stored.milestone, canRestore },
         contentId: canRestore
-          ? contentIdOf(now.baseFeatures, workingFeatures, variableChanges)
+          ? contentIdOf(now.baseFeatures, workingFeatures, variableChanges, partLooks)
           : null,
       });
     }

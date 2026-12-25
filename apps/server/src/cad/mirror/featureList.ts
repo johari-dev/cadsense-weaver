@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import type {
   CadOperation,
+  CadPartLook,
   CadVariableChange,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -191,9 +192,11 @@ export const contentIdOf = (
   base: Features,
   working: Features,
   variableChanges: ReadonlyArray<CadVariableChange>,
+  partLooks: ReadonlyArray<CadPartLook> = [],
 ) => {
   const hash = NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working));
   if (variableChanges.length > 0) hash.update(JSON.stringify(variableChanges));
+  if (partLooks.length > 0) hash.update(JSON.stringify({ partLooks }));
   return hash.digest("hex");
 };
 

@@ -59,6 +59,9 @@ const EXPLORER_SPEC = {
     "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances": {
       post: operation("insertTransformedInstances", true),
     },
+    "/metadata/d/{did}/{wvm}/{wvmid}/e/{eid}/{iden}/{pid}": {
+      post: operation("updateWVEPMetadata", true),
+    },
     "/variables/d/{did}/w/{wid}/e/{eid}/variables": { post: operation("setVariables", true) },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
       post: operation("evalFeatureScript", true),

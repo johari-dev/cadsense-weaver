@@ -4,6 +4,7 @@ import type {
   CadBatchFailure,
   CadConflict,
   CadOtherTabs,
+  CadLooksCheck,
   CadPlacedCheck,
   CadPlacing,
   CadDraft,
@@ -80,6 +81,8 @@ function useFailureTitle() {
         return gt`Onshape refused a change`;
       case "place":
         return gt`Onshape did not put the new parts on the robot`;
+      case "look":
+        return gt`Onshape refused a part's name or color`;
       case "check":
         return gt`Onshape could not check the changes`;
       case "merge":
@@ -663,11 +666,13 @@ function ReadyToMerge(
     readonly assemblies: CadAssemblyCheck | undefined;
     readonly alsoChanges: CadOtherTabs | undefined;
     readonly placed: CadPlacedCheck | undefined;
+    readonly looks: CadLooksCheck | undefined;
   },
 ) {
   const { batch, draft, problems } = props;
   const gt = useGT();
   const { finished, warning } = useBatchChecks(batch, props.rebuiltModel);
+  const listed = useListed();
   return (
     <Card
       tone="success"
@@ -724,6 +729,11 @@ function ReadyToMerge(
       {props.placed ? (
         <PlacedCheck {...props.placed} showsChanges={props.robot?.showsChanges === true} />
       ) : null}
+      {props.looks === undefined || props.looks.missing.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ${{ names: listed(props.looks.missing.map(({ name }) => name)) }}. A merge leaves it out.`}
+        </p>
+      )}
       {hasNewerPlaces(props) ? (
         <p className="text-warning-foreground">
           <T>
@@ -893,8 +903,13 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
-  const { operations, variableChanges = [] } = batch.plan;
-  const count = changeCount(batch.plan);
+  const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
+  const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
+  // Those that reach no part are not merged either.
+  const partLooks = wanted.filter(
+    ({ madeBy, nth }) => !missing.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );
+  const count = changeCount({ ...batch.plan, partLooks });
   const placed = batch.plan.placed?.count ?? 0;
   const label =
     placed === 0
@@ -943,6 +958,7 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
           operations={operations}
           baseFeatures={draft?.baseFeatures ?? []}
           values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+          looks={partLooks}
         />
         {batch.plan.placed === undefined ? null : (
           <p>
@@ -1001,7 +1017,7 @@ function AfterMergeButtons(props: BatchCardProps) {
         syncedAt={null}
         merged={{
           revision: batch.plan.draftRevision,
-          mixed: isMixedMerge(batch),
+          mixed: isMixedMerge(batch) || ("lacksLooks" in batch.state && batch.state.lacksLooks),
           savedMeanwhile: isSavedMeanwhile(batch),
         }}
         unreadableEdits={props.unreadableEdits}
@@ -1217,6 +1233,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               )}
               baseFeatures={props.draft?.baseFeatures ?? []}
               values={[]}
+              looks={undefined}
             />
           )}
           {props.notices}
@@ -1455,6 +1472,7 @@ export function CadBatchCard(props: BatchCardProps) {
           assemblies={state.assemblies}
           alsoChanges={state.alsoChanges}
           placed={state.placed}
+          looks={state.looks}
         />
       );
     case "merging":
@@ -1480,10 +1498,17 @@ export function CadBatchCard(props: BatchCardProps) {
           }
         >
           <p>
-            <T>
-              The merge reached your main workspace. Weaver has not confirmed yet that every feature
-              still rebuilds there.
-            </T>
+            {state.lacksLooks ? (
+              <T>
+                The merge reached your main workspace, but Weaver has not seen every name and color
+                of your parts there yet. Your draft still has them, and syncing drops them.
+              </T>
+            ) : (
+              <T>
+                The merge reached your main workspace. Weaver has not confirmed yet that every
+                feature still rebuilds there.
+              </T>
+            )}
           </p>
           <MixedMerge batch={batch} />
           <LeftToDo batch={batch} draft={draft} />

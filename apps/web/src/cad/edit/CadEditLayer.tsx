@@ -588,6 +588,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         return {
           operations: draftOperations(shown.draft.workingFeatures, version.workingFeatures),
           variableChanges: version.variableChanges,
+          partLooks: version.partLooks ?? [],
         };
       },
       { historyProblem: gt`The version list did not load. Try again.` },
