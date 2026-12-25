@@ -90,10 +90,11 @@ interface View {
 const connect = Effect.fn("connect")(function* (
   threadId = mine,
   tables: ReadonlyArray<TestTable> = [],
+  features: ReadonlyArray<object> = plate,
 ) {
   const copies = yield* importParts(
     new Map([
-      [mine, plate],
+      [mine, features],
       [other, plate],
     ]),
     tables,
@@ -1141,6 +1142,43 @@ live("says that a milestone can follow newer values in Variable Studios than it 
     world.rebuildMilestone = (draft) =>
       TestClock.adjust("1 second").pipe(
         Effect.andThen(Effect.orDie(syncTables([sizes({ span: "120 mm" })]))),
+        Effect.andThen(asKept(draft)),
+      );
+    const meanwhile = yield* call({ milestone: "Start" });
+    expect(meanwhile.isError).toBe(true);
+    expect(meanwhile.content[0]?.text).toContain("synced or replaced while");
+  }),
+);
+
+live("says that a milestone's sketches can follow newer references than it had", () =>
+  Effect.gen(function* () {
+    // Onshape lists such a constraint without its text, and at times without its ids.
+    const queries = [{ queryString: "", deterministicIds: [] }];
+    const constraint = { entityId: "c1", parameters: [{ parameterId: "externalSecond", queries }] };
+    const features = plate.map((one) =>
+      one.featureId === plateIds.outline ? { ...one, constraints: [constraint] } : one,
+    );
+    const { look, world, keep, syncTables } = yield* connect(mine, [], features);
+    world.rebuildMilestone = asKept;
+    yield* keep("Start");
+    const before = yield* look({ milestone: "Start" });
+    expect(before.caption).toContain("Every change in the milestone is in this picture.");
+    yield* TestClock.adjust("1 minute");
+    yield* syncTables([]);
+    const after = yield* look({ milestone: "Start" });
+    expect(after.caption).toContain("What sketches refer to by Onshape's ids alone");
+  }),
+);
+
+live("describes no shape with a milestone that only became readable during its rebuild", () =>
+  Effect.gen(function* () {
+    const { call, world, keep, syncFeatures } = yield* connect();
+    yield* keep("Start");
+    yield* TestClock.adjust("1 minute");
+    yield* syncFeatures(plate.slice(0, 2));
+    world.rebuildMilestone = (draft) =>
+      TestClock.adjust("1 second").pipe(
+        Effect.andThen(Effect.orDie(syncFeatures(plate))),
         Effect.andThen(asKept(draft)),
       );
     const meanwhile = yield* call({ milestone: "Start" });

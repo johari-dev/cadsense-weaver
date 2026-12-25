@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { wordlessReferences } from "../mirror/featureList.ts";
 import type { LatestShape } from "./latestShape.ts";
 import { reasonOf, shapeFrom } from "./localShape.ts";
 
@@ -75,9 +76,10 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     Effect.ensuring(Effect.forkDetach(Fiber.interrupt(rebuilding))),
   );
   const now = yield* mirror.readDraft({ threadId });
-  // Then the shape, the milestone and the draft can each go by other tables. One of an older base has
-  // no shape either way, and the rebuild says so.
-  if (canRestore && now.manifest?.syncedAt !== draft.manifest?.syncedAt)
+  const hasShape = Option.exists(result, ({ modelId }) => modelId !== null);
+  // Then the shape, the milestone and the draft can each go by other tables. One that was of an older
+  // base all along has no shape, and the rebuild says why.
+  if ((canRestore || hasShape) && now.manifest?.syncedAt !== draft.manifest?.syncedAt)
     return {
       milestone,
       draft,
@@ -104,15 +106,21 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
       reason: reasonOf(draft, stop) ?? "It has no solid part.",
     };
   const shape = shapeFrom(draft, result.value, modelId);
-  // It was saved with only those tables it changed a value in, if any. The part's own variables are features.
-  const usesStudios = draft.variableTables.some((table) => table.variableStudioReference != null);
+  // The rebuild takes from the last sync what a milestone may not hold.
   const isSyncedSince = milestone.source?.microversionId !== draft.manifest?.source.microversionId;
-  const doubts =
-    usesStudios && isSyncedSince
+  const usesStudios = draft.variableTables.some((table) => table.variableStudioReference != null);
+  const doubts = [
+    ...(isSyncedSince && usesStudios
       ? [
           "Values in Variable Studios that this milestone did not change are as of the last sync, which can be newer than the milestone.",
         ]
-      : [];
+      : []),
+    ...(isSyncedSince && wordlessReferences(draft.baseFeatures).size > 0
+      ? [
+          "What sketches refer to by Onshape's ids alone is as of the last sync, which can be newer than the milestone.",
+        ]
+      : []),
+  ];
   // Not looked up again: the panel can have had another one built since, but the id names the content,
   // and its file stays for a while.
   return {
