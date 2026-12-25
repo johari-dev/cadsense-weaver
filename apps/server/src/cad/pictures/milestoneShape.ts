@@ -28,10 +28,13 @@ export class MilestoneNotFound extends Schema.TaggedError<MilestoneNotFound>()(
   { wanted: Schema.String, saved: Schema.Array(Schema.String) },
 ) {
   override get message() {
-    const latest = this.saved.slice(-MAX_LISTED);
+    // Each name once, where it was last used, because only that one can be asked for.
+    const names = this.saved.filter((one, index) => this.saved.lastIndexOf(one) === index);
+    const latest = names.slice(-MAX_LISTED);
+    const which = names.length > MAX_LISTED ? `The last ${MAX_LISTED} saved` : "Saved";
     return this.saved.length === 0
       ? `There is no milestone "${this.wanted}": none is saved in this thread.`
-      : `There is no milestone "${this.wanted}". Saved, latest last: ${latest.map((one) => `"${one}"`).join(", ")}.`;
+      : `There is no milestone "${this.wanted}". ${which}, latest last: ${latest.map((one) => `"${one}"`).join(", ")}.`;
   }
 }
 

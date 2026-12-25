@@ -1061,7 +1061,7 @@ live("finds what Weaver kept when the user went back, by the name the panel give
     expect(view.shape).toMatch(/^MILESTONE "Before going back", saved /);
     expect(view.notes[0]).toMatch(/Edited "Plate".*9 mm.*6 mm/);
     const wrong = (yield* call({ milestone: "Frame" })).content[0]?.text;
-    expect(wrong).toContain('"Start", "Before going back", "Before going back"');
+    expect(wrong).toContain('Saved, latest last: "Start", "Before going back".');
   }),
 );
 
