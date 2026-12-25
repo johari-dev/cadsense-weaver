@@ -36,18 +36,20 @@ export type CadMilestone = typeof CadMilestone.Type;
 
 /**
  * A message that changed the draft, with the draft from before it. That one can be read, rebuilt and
- * gone back to by its `milestoneId`, like a milestone. The oldest ones of a long thread are dropped.
+ * gone back to by its id, like a milestone, but is not among them. The oldest of a long thread are dropped.
  */
 export const CadRequestState = Schema.Struct({
   messageId: MessageId,
-  milestoneId: CadMilestoneId,
-  savedAt: IsoDateTime,
-  /** How many features, values, names and colors differ since, up to the next message. Null when a sync came between. */
+  before: CadMilestone,
+  /**
+   * How many features, values, names and colors differed after the agent's last edit for it. Null when a
+   * sync came between.
+   */
   changes: Schema.NullOr(NonNegativeInt),
-  /** As for a milestone. */
-  canRestore: Schema.Boolean,
-  /** False once the user went back to before it. */
+  /** False once the user went back to before it, or the draft started over. */
   isInDraft: Schema.Boolean,
+  /** The milestone that holds its work since the user went back. */
+  keptIn: Schema.NullOr(CadMilestoneId),
 });
 export type CadRequestState = typeof CadRequestState.Type;
 

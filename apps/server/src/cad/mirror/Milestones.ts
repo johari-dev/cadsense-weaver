@@ -9,7 +9,7 @@ import {
   CadMilestoneDraft,
   CadMilestoneId,
   type CadPartStudioRef,
-  MessageId,
+  type MessageId,
   NonNegativeInt,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -35,8 +35,8 @@ const StoredMilestone = Schema.Struct({
       changes: CadDraft.fields.variableChanges,
     }),
   ),
-  /** Only on the state from before this message. */
-  messageId: Schema.optionalKey(MessageId),
+  /** Which messages' work it holds, by their numbers in the copy. */
+  requests: Schema.optionalKey(Schema.Array(NonNegativeInt)),
   /** The copy's then. See the manifest. */
   unseenReferences: CadManifest.fields.unseenReferences,
 });
@@ -66,22 +66,6 @@ const StoredMilestoneJson = Schema.fromJsonString(StoredMilestone);
 const decode = Schema.decodeEffect(StoredMilestoneJson);
 const encode = Schema.encodeEffect(StoredMilestoneJson);
 
-/** The user went back, which made this revision of the draft. Kept beside the states from before messages. */
-const WentBack = Schema.Struct({
-  revision: NonNegativeInt,
-  /** The revision that the draft had where it went back to. */
-  to: NonNegativeInt,
-  /** The milestone or the message's state that it went back to. */
-  toId: CadMilestoneId,
-  /** The milestone that holds what the draft was until then. */
-  presentId: CadMilestoneId,
-});
-export type WentBack = typeof WentBack.Type;
-const WentBackJson = Schema.fromJsonString(WentBack);
-const decodeWentBack = Schema.decodeEffect(WentBackJson);
-const encodeWentBack = Schema.encodeEffect(WentBackJson);
-const WENT_BACK = ".back";
-
 /** What the thread's draft is made from now. */
 interface Base {
   readonly source: CadPartStudioRef | null;
@@ -94,7 +78,6 @@ interface Summary {
   readonly milestone: CadMilestone;
   /** Of the draft that going back to it would give. Null when that is not possible. */
   readonly contentId: string | null;
-  readonly messageId: MessageId | null;
 }
 
 /** The draft that going back to a milestone gives. The base stays as Onshape was last read. */
@@ -185,7 +168,6 @@ export const make = Effect.gen(function* () {
         contentId: canRestore
           ? contentIdOf(now.baseFeatures, workingFeatures, variableChanges, partLooks)
           : null,
-        messageId: stored.messageId ?? null,
       });
     }
     known.set(folder, { base, byName });
@@ -239,27 +221,5 @@ export const make = Effect.gen(function* () {
   const has = (folder: string, milestoneId: CadMilestoneId) =>
     Effect.map(nameOf(folder, milestoneId), (name) => name !== undefined);
 
-  const noteWentBack = Effect.fn("Milestones.noteWentBack")(function* (
-    folder: string,
-    note: WentBack,
-  ) {
-    yield* writeFileStringAtomically({
-      filePath: path.join(folder, `${note.revision}${WENT_BACK}`),
-      contents: yield* encodeWentBack(note),
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-    );
-  });
-
-  /** Every time the user went back, in no order. */
-  const wentBack = Effect.fn("Milestones.wentBack")(function* (folder: string) {
-    if (!(yield* fs.exists(folder))) return [];
-    const names = (yield* fs.readDirectory(folder)).filter((name) => name.endsWith(WENT_BACK));
-    return yield* Effect.forEach(names, (name) =>
-      fs.readFileString(path.join(folder, name)).pipe(Effect.flatMap(decodeWentBack)),
-    );
-  });
-
-  return { list, read, add, has, noteWentBack, wentBack };
+  return { list, read, add, has };
 });

@@ -5,8 +5,10 @@ import {
   CadDraft,
   type CadDraftAuthor,
   CadDraftVersionSummary,
+  CadMilestoneId,
   type CadPartLook,
   CadManifest,
+  MessageId,
   CadRequestError,
   NonNegativeInt,
   OnshapeFeature,
@@ -20,6 +22,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -30,6 +33,24 @@ import * as ServerConfig from "../../config.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
 const noneYet = Effect.succeed([]);
+
+/** A message that the agent changed the draft for. */
+const Request = Schema.Struct({
+  /** Versions and milestones name it by this, because there can be many. */
+  id: NonNegativeInt,
+  messageId: MessageId,
+  /** How much the draft differed after the agent's last edit for it. Null when a sync came between. */
+  changes: Schema.NullOr(NonNegativeInt),
+  /** The milestone that still holds its work, once the user went back to before it. */
+  keptIn: Schema.optionalKey(CadMilestoneId),
+});
+const MAX_REQUESTS = 200;
+
+/** A version, and which messages' work it holds. */
+const StoredVersion = Schema.Struct({
+  ...CadDraftVersionSummary.fields,
+  requests: Schema.optionalKey(Schema.Array(NonNegativeInt)),
+});
 
 /**
  * `local-copy.json`, the copy itself, replaced in one step. The files people and agents see are
@@ -50,7 +71,11 @@ const StoredCopy = Schema.Struct({
   tablesRead: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   faceMakersKnown: Schema.Boolean,
   /** Newest first. Each version's edits are in `versions`, under their `contentId`. */
-  history: Schema.Array(CadDraftVersionSummary),
+  history: Schema.Array(StoredVersion),
+  /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
+  requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
+  /** Where the user went back to, while nobody has edited the draft since. */
+  wentBack: Schema.optionalKey(Schema.Struct({ to: CadMilestoneId, keptIn: CadMilestoneId })),
   /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
   replacedText: Schema.NullOr(Schema.String),
 });
@@ -109,6 +134,8 @@ export interface OpenCopy extends Pick<
   | "tablesRead"
   | "faceMakersKnown"
   | "history"
+  | "requests"
+  | "wentBack"
 > {
   /** Why the working files say something the draft does not, or null when they agree. */
   readonly problem: string | null;
@@ -139,6 +166,23 @@ export type NextCopy = Pick<
   | "tablesRead"
   | "faceMakersKnown"
 >;
+
+/** What else is said of an edit. */
+export interface About {
+  /** The message that the agent makes it for, and how much it has changed for that by now. */
+  readonly request?: { readonly messageId: MessageId; readonly changes: number | null } | null;
+  /** The user goes back to a milestone, or to before a message. */
+  readonly wentBack?: {
+    readonly to: CadMilestoneId;
+    /** The messages whose work the draft holds then. */
+    readonly requests: ReadonlyArray<number>;
+    /** The milestone that keeps what the draft was until now. */
+    readonly keptIn: CadMilestoneId;
+  };
+}
+
+/** The messages whose work is in the draft. */
+export const requestsIn = ({ history }: Pick<StoredCopy, "history">) => history[0]?.requests ?? [];
 
 const WORKING_FILE = "features.json";
 /** Text that could not join the draft is kept beside the working file under this name, never dropped. */
@@ -202,8 +246,14 @@ export const filesDirectory = (path: Path.Path, stateDir: string, threadId: Thre
  * looked at and treats any text that arrived since as unseen.
  */
 export const make = Effect.fn("LocalCopies.make")(function* (options: {
-  /** Runs before an edit from the working files replaces `copy`, which agents alone make. */
-  readonly beforeFilesEdit: (threadId: ThreadId, copy: StoredCopy) => Effect.Effect<void>;
+  /** Runs before an edit from the working files makes `copy` into `next`, which agents alone do. */
+  readonly beforeFilesEdit: (
+    threadId: ThreadId,
+    copy: StoredCopy,
+    next: StoredCopy,
+    /** When the file was saved, in milliseconds. */
+    savedAt: number,
+  ) => Effect.Effect<About["request"]>;
 }) {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -356,10 +406,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     paths: Paths,
     wanted: StoredCopy,
     author: CadDraftAuthor,
+    { request, wentBack }: About = {},
   ) {
     const { baseFeatures, variableChanges, partLooks = [] } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
-    const next = { ...wanted, workingFeatures };
+    const { wentBack: _over, ...rest } = wanted;
+    const next = { ...rest, workingFeatures };
     const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges, partLooks);
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
@@ -369,6 +421,27 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     );
     const savedAt = DateTime.formatIso(yield* DateTime.now);
     const steps = stepsFrom(next.history[0], contentId, next.history);
+    const before = requestsIn(next);
+    const known = next.requests.find(({ messageId }) => messageId === request?.messageId);
+    const made = request && {
+      ...request,
+      id: known?.id ?? Math.max(0, ...next.requests.map(({ id }) => id)) + 1,
+    };
+    // Undo and redo lead to a version that was there, with the work that it held.
+    const held =
+      wentBack?.requests ??
+      (made
+        ? [...new Set([...before, made.id])]
+        : (next.history.find((version) => version.contentId === contentId)?.requests ?? before));
+    const requests = (
+      made ? [...next.requests.filter((one) => one !== known), made] : next.requests
+    )
+      .map((one) =>
+        wentBack && before.includes(one.id) && !held.includes(one.id)
+          ? { ...one, keptIn: wentBack.keptIn }
+          : one,
+      )
+      .slice(-MAX_REQUESTS);
     const all = [
       {
         revision: next.revision,
@@ -377,13 +450,19 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         contentId,
         ...steps,
         ...(variableChanges.length > 0 && { changesVariables: true as const }),
+        ...(held.length > 0 && { requests: held }),
       },
       ...next.history,
     ];
     // The oldest entry is the copy as synced or started, which undo must always be able to reach.
     const history =
       all.length > MAX_VERSIONS ? [...all.slice(0, MAX_VERSIONS - 1), ...all.slice(-1)] : all;
-    const copy = { ...next, history };
+    const copy = {
+      ...next,
+      history,
+      requests,
+      ...(wentBack && { wentBack: { to: wentBack.to, keptIn: wentBack.keptIn } }),
+    };
     yield* store(paths, copy);
 
     const listed = new Set(history.map((version) => `${version.contentId}.json`));
@@ -466,8 +545,17 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       revision: copy.revision + 1,
       replacedText: digest(text),
     };
-    yield* options.beforeFilesEdit(threadId, copy);
-    return yield* commit(paths, edited, "files").pipe(
+    const savedAt = yield* fs.stat(paths.workingFeatures).pipe(
+      Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const request = yield* options.beforeFilesEdit(
+      threadId,
+      copy,
+      edited,
+      savedAt ?? (yield* Clock.currentTimeMillis),
+    );
+    return yield* commit(paths, edited, "files", request ? { request } : {}).pipe(
       Effect.orElseSucceed(() =>
         refuse(
           `The edits in working/${WORKING_FILE} could not be saved to the draft. Check for free disk space.`,
@@ -504,7 +592,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     threadId: ThreadId,
     previous: OpenCopy | null,
     next: NextCopy,
-    { author, history }: { author: CadDraftAuthor; history: "continue" | "start over" },
+    {
+      author,
+      history,
+      ...about
+    }: About & { author: CadDraftAuthor; history: "continue" | "start over" },
   ) {
     const paths = pathsOf(threadId);
     const replacing =
@@ -527,10 +619,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       tablesRead: next.tablesRead,
       faceMakersKnown: next.faceMakersKnown,
       history: history === "continue" ? (previous?.history ?? []) : [],
+      requests: previous?.requests ?? [],
       revision,
       replacedText: previous?.absorbed ?? null,
     };
-    yield* commit(paths, copy, author);
+    yield* commit(paths, copy, author, about);
     return revision;
   }, Effect.uninterruptible);
 

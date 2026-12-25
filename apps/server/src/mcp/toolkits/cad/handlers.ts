@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -65,12 +66,10 @@ const goingBack = Effect.gen(function* () {
   const to = yield* mirror.wentBackTo({ threadId: yield* threadId });
   if (to === null) return null;
   const where =
-    to._tag === "message"
-      ? `to the model from before ${to.text === null ? "an earlier message" : `the message ${quoted(to.text)}`}`
-      : to.name === null
-        ? "to an earlier version of the model"
-        : `to the milestone ${quoted(to.name)}`;
-  return `The user went back ${where}. What came later is saved, but no longer in the draft. Go on from the draft as it is now, and do not redo that work unless the user asks for it.`;
+    to._tag === "milestone"
+      ? `to the milestone ${quoted(milestoneName(to.milestone))}`
+      : `to the model from before ${to.text === null ? "an earlier message" : `the message ${quoted(to.text)}`}`;
+  return `The user went back ${where}. What the draft was until then is saved as the milestone ${quoted(milestoneName(to.present))}. Go on from the draft as it is now, and do not redo what is gone unless the user asks for it.`;
 });
 
 /** An error of a tool that got a revision, which says so if that is old because the user went back. */
@@ -239,10 +238,12 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
         if (feature === undefined) return yield* invalid(`The draft has no feature ${featureId}.`);
+        const why = yield* goingBack;
         return {
           revision,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
+          ...(why === null ? {} : { warning: why }),
         };
       }
 

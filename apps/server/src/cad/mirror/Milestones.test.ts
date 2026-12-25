@@ -13,7 +13,6 @@ import * as Milestones from "./Milestones.ts";
 const stateOf = (index: number, text = "") => {
   const messageId = MessageId.make(`message ${index}`);
   return {
-    messageId,
     milestone: {
       milestoneId: Milestones.requestStateId(messageId),
       name: null,

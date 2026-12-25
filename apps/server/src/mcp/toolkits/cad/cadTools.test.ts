@@ -500,6 +500,8 @@ live("an agent hears that the user went back, until somebody edits the draft", (
     expect(yield* agent.refusal("cad_milestone", { revision, name: "Late" })).toContain(says);
     const read = yield* agent.call("cad_read");
     expect(read.warning).toContain(says);
+    expect(read.warning).toContain('is saved as the milestone "Before going back"');
+    expect((yield* agent.call("cad_read", { featureId: ids.bore })).warning).toContain(says);
 
     // It has read that, and goes on from there.
     const next = yield* agent.call("cad_edit", {

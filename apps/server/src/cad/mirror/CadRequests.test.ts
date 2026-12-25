@@ -6,6 +6,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -25,8 +26,12 @@ const run = (name: string, ordinal: number, fields: Partial<OrchestrationV2Run> 
     ...fields,
   }) as OrchestrationV2Run;
 
-const currentOf = (activeRunId: string | null, runs: ReadonlyArray<OrchestrationV2Run>) =>
-  Effect.flatMap(CadRequests.CadRequests, ({ current }) => current(threadId)).pipe(
+const ask = <A>(
+  question: (requests: Effect.Success<typeof CadRequests.CadRequests>) => Effect.Effect<A>,
+  activeRunId: string | null,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) =>
+  Effect.flatMap(CadRequests.CadRequests, question).pipe(
     Effect.provide(
       CadRequests.layer.pipe(
         Layer.provide(
@@ -35,12 +40,31 @@ const currentOf = (activeRunId: string | null, runs: ReadonlyArray<Orchestration
               Effect.succeed({
                 activeRunId: activeRunId && RunId.make(activeRunId),
               } as OrchestrationV2ThreadShell),
+            getThreadRecords: () => Effect.succeed({ runs } as never),
             getRun: (_threadId, runId) => Effect.succeed(runs.find(({ id }) => id === runId)),
           } as Partial<ProjectionStore.ProjectionStoreV2Shape> as ProjectionStore.ProjectionStoreV2Shape),
         ),
       ),
     ),
   );
+
+const currentOf = (activeRunId: string | null, runs: ReadonlyArray<OrchestrationV2Run>) =>
+  ask(({ current }) => current(threadId), activeRunId, runs);
+
+it.effect("finds what was running when a file was saved, also after it stopped", () =>
+  Effect.gen(function* () {
+    const startedAt = (time: number) => ({ startedAt: DateTime.makeUnsafe(time) });
+    const runs = [
+      run("two", 2, startedAt(2_000)),
+      run("one", 1, startedAt(1_000)),
+      run("three", 3, { status: "queued", startedAt: null }),
+    ];
+    const at = (time: number) => ask((requests) => requests.at(threadId, time), null, runs);
+    expect(yield* at(1_500)).toBe("asked one");
+    expect(yield* at(9_000)).toBe("asked two");
+    expect(yield* at(500)).toBeNull();
+  }),
+);
 
 it.effect("finds the message of the running work, not the newest one", () =>
   Effect.gen(function* () {
