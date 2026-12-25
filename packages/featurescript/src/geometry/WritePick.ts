@@ -1,4 +1,4 @@
-import { stateAfter, type OperationRecord } from "../runtime/ModelContext.ts";
+import { stateAfter, stateBefore, type OperationRecord } from "../runtime/ModelContext.ts";
 import { FsMap, untag } from "../runtime/Value.ts";
 import type { Entity, GeometryState, Origin } from "./Model.ts";
 import { writeSavedPick, type SavedValue } from "./SavedPick.ts";
@@ -67,7 +67,8 @@ export interface PickOptions {
  * points and only region, and the end faces of an extrude that added material. If a later size cuts
  * what it names in pieces, it names those that are left, and if the extrude gets another end (a
  * hole's circle that moves out of the profile), that one too. That's how std
- * describes these queries.
+ * describes these queries. A solid part is named by the feature that first made it, whatever was joined to
+ * it since. Where that feature made several, the caller's check finds that out.
  *
  * With `saved` it's what Onshape saves for a pick (PickQuery.ts reads these): also the sides and
  * edges an extrude or revolve made from sketch curves, and the edges its boolean left where it met a
@@ -110,6 +111,7 @@ function named(source: PickSource, entity: Entity): string {
       ? `qSketchRegion(${sketch}, false)`
       : `sketchEntityQuery(${sketch}, EntityType.${entity.type}, ${JSON.stringify(entityId)})`;
   }
+  if (entity.type === "BODY") return namedPart(source, entity);
   // Refuses what was cut, merged, copied or blended.
   described(source, entity);
   const [origin] = source.state.origins.get(entity.id) ?? [];
@@ -136,6 +138,24 @@ function named(source: PickSource, entity: Entity): string {
   if (ends.length !== 1)
     return refuse("Its extrude has several ends like this, so a pick can't tell them apart.");
   return `qCapEntity(makeId(${JSON.stringify(featureId)}), CapType.${origin.kind}, EntityType.FACE)`;
+}
+
+/**
+ * A solid part, by the first of the features that made it. Onshape is known to find it by that one after
+ * another was joined to it (recorded for a hole's scope). By the later one it hasn't been tried.
+ */
+function namedPart(source: PickSource, { bodyType, createdBy, alsoCreatedBy = [] }: Entity) {
+  if (bodyType !== "SOLID") return refuse("Only solid parts can be named by a pick yet.");
+  const makers = [createdBy, ...alsoCreatedBy];
+  const isFirst = (maker: readonly string[]) => {
+    const before = source.operation(maker)?.before;
+    return (
+      before !== undefined && makers.every((other) => stateBefore(before, other) === undefined)
+    );
+  };
+  const [featureId] = makers.find(isFirst) ?? [];
+  if (featureId === undefined) return refuse("It isn't known which feature first made this part.");
+  return `qCreatedBy(makeId(${JSON.stringify(featureId)}), EntityType.BODY)`;
 }
 
 /** How Onshape describes `entity` in a saved pick. */

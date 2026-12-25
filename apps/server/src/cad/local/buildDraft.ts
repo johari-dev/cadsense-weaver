@@ -1,5 +1,6 @@
 import type {
   CadLocalFeature,
+  CadNamedFace,
   CadLocalStop,
   CadPartLook,
   OnshapeFeature,
@@ -55,6 +56,8 @@ export interface BuiltDraft {
   readonly stop: CadLocalStop | null;
   /** The model file's bytes, null when no solid came out. */
   readonly model: Uint8Array | null;
+  /** The faces of it that a new feature can name. */
+  readonly namedFaces: ReadonlyArray<CadNamedFace>;
   /** How many leading features were kept from the last build. */
   readonly reused: number;
 }
@@ -111,6 +114,30 @@ const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => strin
   });
   const details: ModelDetails = { partColors: {}, solidParts, faceFeatureIds };
   return writeModelFile(bodies, edges, details);
+};
+
+/**
+ * Asked for all of them at once, which takes milliseconds, because the shape is gone after the build. Only
+ * faces of the feature that their part began with: a size changed later can part any other from it, and
+ * then the two names are of different parts.
+ */
+const namedFacesOf = ({ geometry, pick }: Rebuild): Array<CadNamedFace> => {
+  if (geometry === null) return [];
+  const entitiesOf = entitiesByBody(geometry);
+  return [...geometry.entities.values()].flatMap(({ id, type, bodyType }) => {
+    if (type !== "BODY" || bodyType !== "SOLID") return [];
+    const part = pick(id);
+    if ("refused" in part) return [];
+    return entitiesOf(id).FACE.flatMap((entity) => {
+      const [maker] = entity.createdBy;
+      const isOfFirst =
+        part.query === `qCreatedBy(makeId(${JSON.stringify(maker)}), EntityType.BODY)`;
+      const face = isOfFirst ? pick(entity.id) : null;
+      return face === null || "refused" in face
+        ? []
+        : [{ faceId: entity.id, face: face.query, part: part.query }];
+    });
+  });
 };
 
 /** Joins each edge's segments, which follow each other, into one line. */
@@ -295,6 +322,7 @@ export const makeBuilder = (
         features: states,
         stop: stop ?? { featureId: null, reason: "crashed", message },
         model: null,
+        namedFaces: [],
         reused,
       };
     }
@@ -303,6 +331,7 @@ export const makeBuilder = (
       features: states,
       stop,
       model: model && withLooks(model, looks, order),
+      namedFaces: namedFacesOf(rebuild),
       reused,
     };
   };

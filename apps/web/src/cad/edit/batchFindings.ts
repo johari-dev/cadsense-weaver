@@ -1,4 +1,4 @@
-import type { CadBatch, CadDraft } from "@t3tools/contracts";
+import { type CadBatch, type CadDraft, canonicalJsonDigest } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
@@ -56,7 +56,14 @@ export const problemsByFeature = (
   );
 };
 
-type HoleSpot = Pick<CadEditPick, "point"> & { readonly normal: CadEditPick["point"] };
+type HoleSpot = Pick<CadEditPick, "point"> & {
+  readonly normal: CadEditPick["point"];
+  /**
+   * For a face with a name, which other changes can move or cut away: a digest of the draft that it was
+   * picked on. Only while nothing but the hole was added to that, the face is where it was.
+   */
+  readonly pickedOn?: string;
+};
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
 const KEPT_SPOTS = 200;
@@ -69,13 +76,25 @@ const readSpots = (): Readonly<Record<string, HoleSpot>> => {
   }
 };
 
+const digestOf = (
+  operations: CadDraft["operations"],
+  variableChanges: CadDraft["variableChanges"] = [],
+) => canonicalJsonDigest([operations, variableChanges]);
+
 /**
  * Remembers where the user clicked for a hole, until Apply has built it. Onshape's own feature has no
  * place for this. A hole added in another browser is not checked.
  */
-export const rememberHole = (featureId: string, pick: CadEditPick) => {
+export const rememberHole = (
+  featureId: string,
+  pick: CadEditPick,
+  draft: Pick<CadDraft, "operations" | "variableChanges">,
+) => {
   if (!pick.normal) return;
-  const spots = { ...readSpots(), [featureId]: { point: pick.point, normal: pick.normal } };
+  const { point, normal, named } = pick;
+  const pickedOn =
+    named === undefined ? {} : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
+  const spots = { ...readSpots(), [featureId]: { point, normal, ...pickedOn } };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
@@ -91,8 +110,12 @@ const TOLERANCE = 0.0005;
  * Whether a hole's box opens at the clicked spot on the face and is centered on it. The face itself
  * may have moved when the same Apply changed other features, so then `faceMoved` skips the opening.
  */
-export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved = false): boolean =>
-  ([0, 1, 2] as const).every((axis) => {
+export const isHoleAt = (box: CadBounds, spot: HoleSpot, faceMoved = false): boolean => {
+  const { point, normal } = spot;
+  const isTurned = normal.some((part) => Math.abs(part) > 0.001 && Math.abs(part) < 0.999);
+  // Then the opening moves along more than one axis at once.
+  if (faceMoved && isTurned) return isInLine(box, spot);
+  return ([0, 1, 2] as const).every((axis) => {
     const [min, max] = [box.min[axis], box.max[axis]];
     const across = Math.abs(normal[axis]);
     if (across > 0.999) {
@@ -102,6 +125,17 @@ export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved 
     if (across < 0.001) return Math.abs((min + max) / 2 - point[axis]) < slack;
     return point[axis] > min - slack && point[axis] < max + slack;
   });
+};
+
+/** Whether the middle of a hole's box is straight above or below the clicked spot, as seen from its face. */
+const isInLine = ({ min, max }: CadBounds, { point, normal }: HoleSpot) => {
+  const axes = [0, 1, 2] as const;
+  const offset = axes.map((axis) => (min[axis] + max[axis]) / 2 - point[axis]);
+  const along = axes.reduce<number>((sum, axis) => sum + offset[axis]! * normal[axis], 0);
+  const aside = axes.map((axis) => offset[axis]! - along * normal[axis]);
+  const smallest = Math.min(...axes.map((axis) => max[axis] - min[axis]));
+  return Math.hypot(...aside) < TOLERANCE + smallest * 0.05;
+};
 
 /**
  * Names the new holes that did not land where the user clicked. Onshape can report such a hole as fine, so
@@ -113,22 +147,28 @@ export const misplacedHoles = async (
   viewer: Pick<CadEditViewer, "boundsOf">,
 ): Promise<ReadonlyArray<string> | null> => {
   const spots = readSpots();
-  const holes = batch.plan.operations.flatMap((operation) => {
+  const { operations, variableChanges } = batch.plan;
+  // Main can have moved on between the sync and Apply, and brings its own changes.
+  const isSameMain = batch.checkedAgainst === batch.plan.source.microversionId;
+  const isOnlyAdded = operations.every(({ _tag }) => _tag === "add-feature");
+  const holes = operations.flatMap((operation, index) => {
     if (operation._tag !== "add-feature") return [];
     const { featureId, suppressed } = operation.feature;
     const name = shownName(operation.feature);
     const spot = spots[featureId];
     const builtId = batch.featureIds[featureId];
-    return suppressed === true || spot === undefined || builtId === undefined
-      ? []
-      : [{ name, spot, builtId }];
+    if (suppressed === true || spot === undefined || builtId === undefined) return [];
+    // The sketch with its point comes right before it.
+    const others = operations.filter((_, at) => at !== index && at !== index - 1);
+    const isSame = isSameMain && spot.pickedOn === digestOf(others, variableChanges);
+    const faceMoved = spot.pickedOn === undefined ? !isOnlyAdded : !isSame;
+    return [{ name, spot, builtId, faceMoved }];
   });
-  const faceMoved = batch.plan.operations.some(({ _tag }) => _tag !== "add-feature");
   const built = await Promise.all(
     holes.map(async (hole) => ({ ...hole, box: await viewer.boundsOf(hole.builtId) })),
   );
   if (built.length > 0 && built.every(({ box }) => box === null)) return null;
   return built
-    .filter(({ box, spot }) => box === null || !isHoleAt(box, spot, faceMoved))
+    .filter(({ box, spot, faceMoved }) => box === null || !isHoleAt(box, spot, faceMoved))
     .map(({ name }) => name);
 };

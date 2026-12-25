@@ -279,20 +279,43 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const built = Object.entries(props.batch?.featureIds ?? {}).find(([id]) => id === featureId);
     viewer?.select(built === undefined ? [featureId] : [featureId, built[1]]);
   };
-  const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
+  /** With a name for its face, which is all that a feature can use of this computer's shape. */
+  const pickOnShape = (
+    picking: FeatureTool,
+    pick: CadEditPick,
+  ): ReturnType<typeof pickWithTool> => {
     const used = pickWithTool(picking, pick);
+    if (local === null || "problem" in used) return used;
+    const named = local.namedFaces?.find(({ faceId }) => faceId === pick.id);
+    return named === undefined
+      ? { problem: "unnamed-face" }
+      : pickWithTool(picking, { ...pick, named });
+  };
+  const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
+    const used = pickOnShape(picking, pick);
     if ("problem" in used) return changeTool({ problem: m(TOOL_PROBLEMS[used.problem]) });
     changeTool({ tool: used, click: pick });
     viewer?.select(pickedIds(used));
   };
-  const refuseOnLocal = () =>
-    setNotice(
-      draft.manifest === null
-        ? gt`This tool needs a shape from Onshape. You can use it once this part has been merged there.`
-        : gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`,
-    );
+  /** Why a tool cannot be used on this computer's shape, null when it can. */
+  const refusalOnLocal = (kind: FeatureToolKind) => {
+    if (local === null) return null;
+    if (kind === "hole" || kind === "extrude") {
+      if (local.draftRevision !== draft.revision)
+        return gt`The draft has changed since this shape was built. Try again when the new one is here.`;
+      if (local.stop !== null)
+        return gt`This computer could not build all of the draft, so nothing can be added to its shape.`;
+      if (!local.namedFaces?.length)
+        return gt`This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here.`;
+      return null;
+    }
+    return draft.manifest === null
+      ? gt`This tool needs a shape from Onshape. You can use it once this part has been merged there.`
+      : gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`;
+  };
   const chooseTool = (kind: FeatureToolKind | null) => {
-    if (kind !== null && local !== null) return refuseOnLocal();
+    const refusal = kind === null ? null : refusalOnLocal(kind);
+    if (refusal !== null) return setNotice(refusal);
     props.onStopMeasuring();
     const picked = selection?.from === "model" ? selection.pick : null;
     select(null);
@@ -300,14 +323,18 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (kind === null || kind === tool?.kind) return closeTool();
     const empty = startTool(kind, draft.workingFeatures);
     // What was already picked is the first pick, when the tool can use it.
-    const seeded = picked && pickWithTool(empty, picked);
+    const seeded = picked && pickOnShape(empty, picked);
     const isSeeded = seeded !== null && !("problem" in seeded);
     const started = isSeeded ? seeded : empty;
     setOpen({
       id: Symbol(kind),
       tool: started,
       click: isSeeded ? picked : null,
-      problem: null,
+      // It was picked before the tool, and the user should not have to find out by picking it again.
+      problem:
+        seeded !== null && "problem" in seeded && seeded.problem === "unnamed-face"
+          ? m(TOOL_PROBLEMS[seeded.problem])
+          : null,
       saving: false,
       modelVersion,
     });
@@ -536,13 +563,16 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     changeTool({ saving: true });
     let added: OnshapeFeatureId | null = null;
     const problem = await edit(({ draft: latest }) => {
+      // What it was picked on is no longer all there is, and its name can mean another face by now.
+      if (local !== null && latest.revision !== local.draftRevision)
+        return { problem: m(TOOL_PROBLEMS["draft-moved"]) };
       const finished = finishTool(adding.tool, latest);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
       const last = finished.operations.at(-1);
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
         if (adding.tool.kind === "hole" && adding.tool.pick !== null) {
-          rememberHole(added, adding.tool.pick);
+          rememberHole(added, adding.tool.pick, latest);
         }
       }
       return { operations: finished.operations };
@@ -969,7 +999,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
                 key={kind}
                 active={tool?.kind === kind}
                 disabled={readOnly || viewer === null}
-                isOff={local !== null}
+                isOff={refusalOnLocal(kind) !== null}
                 icon={icon}
                 label={m(TOOL_NAMES[kind])}
                 onClick={() => chooseTool(kind)}

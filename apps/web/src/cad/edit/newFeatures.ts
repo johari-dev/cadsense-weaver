@@ -18,6 +18,10 @@ const size = (parameterId: string, expression: string) => ({
   parameterId,
   expression,
 });
+/** A picked face or part: by Onshape's id, or by a query where only this computer knows the shape. */
+export type Picked = { readonly id: string } | { readonly query: string };
+const pickOf = (parameterId: string, picked: Picked) =>
+  "id" in picked ? picks(parameterId, [picked.id]) : query(parameterId, picked.query);
 /** Onshape turns picked ids into a lasting reference when the feature is added. */
 const picks = (parameterId: string, ids: ReadonlyArray<string>) => ({
   btType: "BTMParameterQueryList-148",
@@ -83,8 +87,8 @@ export const newChamfer = (
 export const newExtrude = (
   named: Named,
   input: {
-    readonly faceId: string;
-    readonly partId: string;
+    readonly face: Picked;
+    readonly part: Picked;
     readonly depth: string;
     readonly operation: "ADD" | "REMOVE";
   },
@@ -92,13 +96,13 @@ export const newExtrude = (
   feature(named, "extrude", [
     enumInput("bodyType", "ExtendedToolBodyType", "SOLID"),
     enumInput("operationType", "NewBodyOperationType", input.operation),
-    picks("entities", [input.faceId]),
+    pickOf("entities", input.face),
     enumInput("endBound", "BoundingType", "BLIND"),
     // A cut goes against the face's outward direction.
     flag("oppositeDirection", input.operation === "REMOVE"),
     size("depth", input.depth),
     flag("defaultScope", false),
-    picks("booleanScope", [input.partId]),
+    pickOf("booleanScope", input.part),
   ]);
 
 export const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -162,15 +166,19 @@ export const newHole = (
   sketch: Named,
   hole: Named,
   input: {
-    readonly faceId: string;
+    readonly face: Picked;
     readonly spot: SpotOnFace;
-    readonly partId: string;
+    readonly part: Picked;
     readonly diameter: string;
     /** Null goes through the part. */
     readonly depth: string | null;
   },
 ): readonly [OnshapeFeature, OnshapeFeature] => {
   const { spot, depth } = input;
+  // A feature can make a sketch body too, and a hole goes into solids. If a later edit cuts the part in
+  // pieces, it goes into each that it meets, as it went through all of it before.
+  const scope =
+    "id" in input.part ? input.part : { query: `qBodyType(${input.part.query}, BodyType.SOLID)` };
   return [
     {
       btType: "BTMSketch-151",
@@ -178,7 +186,7 @@ export const newHole = (
       featureType: "newSketch",
       name: sketch.name,
       suppressed: false,
-      parameters: [picks("sketchPlane", [input.faceId])],
+      parameters: [pickOf("sketchPlane", input.face)],
       entities: [
         {
           btType: "BTMSketchPoint-158",
@@ -211,7 +219,7 @@ export const newHole = (
         "locations",
         `qBodyType(qCreatedBy(makeId("${sketch.featureId}"), EntityType.VERTEX), BodyType.POINT)`,
       ),
-      picks("scope", [input.partId]),
+      pickOf("scope", scope),
     ]),
   ];
 };

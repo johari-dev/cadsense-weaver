@@ -53,6 +53,19 @@ const added = (tool: FeatureTool, features = bracket) => {
   });
 };
 
+const readQueries = Schema.decodeUnknownSync(
+  Schema.Struct({
+    parameters: Schema.Array(
+      Schema.Struct({
+        parameterId: Schema.String,
+        queries: Schema.optional(
+          Schema.Array(Schema.Struct({ queryString: Schema.optional(Schema.String) })),
+        ),
+      }),
+    ),
+  }),
+);
+
 describe("feature tools", () => {
   it("names the first missing input and adds nothing until all are there", () => {
     const fillet = startTool("fillet", []);
@@ -207,5 +220,47 @@ describe("feature tools", () => {
       ],
     };
     expect(startTool("extrude", [...bracket, through]).size).toBe("");
+  });
+
+  it("writes a face of this computer's own shape by its name, after everything else", () => {
+    const top = {
+      ...face([0.02, 0.01, 0.012], [0, 0, 1]),
+      named: {
+        face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
+        part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
+      },
+    };
+    // With an extrude in the draft that Onshape does not have, an id would go before it.
+    const [unsynced] = added({
+      ...pick(startTool("extrude", bracket), face([0, 0, 0.012], [0, 0, 1])),
+      size: "5 mm",
+    });
+    const working = [...bracket, unsynced!.feature];
+    const queries = (feature: (typeof bracket)[number]) =>
+      Object.fromEntries(
+        readQueries(feature).parameters.flatMap(({ parameterId, queries: [first] = [] }) =>
+          first === undefined ? [] : [[parameterId, first.queryString]],
+        ),
+      );
+
+    const [sketch, hole] = added(
+      { ...pick(startTool("hole", bracket), top), size: "5 mm" } as FeatureTool,
+      working,
+    );
+    expect(sketch!.afterFeatureId).toBe(unsynced!.feature.featureId);
+    expect(hole!.afterFeatureId).toBe(sketch!.feature.featureId);
+    expect(queries(sketch!.feature)).toEqual({ sketchPlane: `query=${top.named.face};` });
+    expect(queries(hole!.feature)).toMatchObject({
+      scope: `query=qBodyType(${top.named.part}, BodyType.SOLID);`,
+    });
+
+    const [push] = added({ ...pick(startTool("extrude", bracket), top), size: "3 mm" }, working);
+    expect(push!.afterFeatureId).toBe(unsynced!.feature.featureId);
+    expect(queries(push!.feature)).toEqual({
+      entities: `query=${top.named.face};`,
+      booleanScope: `query=${top.named.part};`,
+    });
+    // No id of this computer's shape is in any of them.
+    expect(JSON.stringify([sketch, hole, push])).not.toMatch(/JXK|JHD/);
   });
 });
