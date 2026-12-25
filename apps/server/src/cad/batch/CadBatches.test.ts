@@ -3228,9 +3228,14 @@ scenario("AP every refused change is named after one send", (world) =>
   }),
 );
 
+/** The name a new feature is sent with, as people read it. */
+const decodeAdd = Schema.decodeUnknownSync(
+  Schema.Struct({ body: Schema.Struct({ feature: Schema.Record(Schema.String, Schema.Json) }) }),
+);
+const addedName = (call: object) => plainName(decodeAdd(call).body.feature);
 const refuseAdd = ({ onshape }: World, name: string, status = 400) =>
   onshape.interfere({
-    on: (call) => isAdd(call) && JSON.stringify(call).includes(`"name":"${name}"`),
+    on: (call) => isAdd(call) && addedName(call) === name,
     answer: { status, body: { message: "No such option" } },
   });
 

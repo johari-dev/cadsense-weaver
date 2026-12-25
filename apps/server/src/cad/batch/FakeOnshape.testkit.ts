@@ -13,6 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { withPlainName } from "../featureNames.ts";
 import { sameJson } from "../mirror/featureList.ts";
 
 /**
@@ -251,6 +252,11 @@ const nameShown = (feature: OnshapeFeature) =>
     const value = valueOf(feature, isValue ? "lengthValue" : id);
     return typeof value === "string" ? value : "?";
   });
+
+const asRead = (workspace: Workspace): Workspace => ({
+  ...workspace,
+  studio: { ...workspace.studio, features: workspace.studio.features.map(withPlainName) },
+});
 
 export const makeFakeOnshape = (
   initial: ReadonlyArray<OnshapeFeature>,
@@ -1049,8 +1055,12 @@ export const makeFakeOnshape = (
     },
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
-    workspace: (id: OnshapeWorkspaceId) => workspaces.get(id),
-    branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId),
+    // These three have names as people read them. `namesShown` is what Onshape makes of the stored ones.
+    workspace: (id: OnshapeWorkspaceId) => {
+      const found = workspaces.get(id);
+      return found && asRead(found);
+    },
+    branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId).map(asRead),
     addWorkspace: (name: string) => {
       const main = workspaces.get(mainId)!;
       return create(
@@ -1067,7 +1077,7 @@ export const makeFakeOnshape = (
       workspaces.delete(id);
       events.push("Someone else: deletes the temporary branch");
     },
-    main: () => workspaces.get(mainId)!,
+    main: () => asRead(workspaces.get(mainId)!),
     setRollback: (id: OnshapeWorkspaceId, rollbackIndex: number) => {
       const workspace = workspaces.get(id)!;
       save(workspace, { ...workspace.studio, rollbackIndex });
