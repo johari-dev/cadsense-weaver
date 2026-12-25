@@ -13,12 +13,22 @@ export const combined = (outer: ReadonlyArray<number>, inner: ReadonlyArray<numb
 const MAX_NAME = 80;
 const cutAt = (name: string, length: number) =>
   name.length > length ? `${name.slice(0, length - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : name;
+const plainLabel = ({ name, tab, version }: CadBoughtPart) =>
+  `${cutAt(name, 32)} (${cutAt(tab, 14)}, ${cutAt(version, 14)})`;
 /**
- * What tells apart two bought parts of one name, such as two versions of one, in the panel and for agents. Each
- * piece is cut by itself, so that a long name never hides the version.
+ * What the panel and agents call bought parts, in the order of the list. No two are the same: those that would
+ * be, such as two sizes of a screw with a long name, get a piece of their ids as well. Short enough that
+ * `quotedName` never cuts one.
  */
-export const boughtLabel = ({ name, tab, version }: CadBoughtPart) =>
-  `${cutAt(name, 40)} (${cutAt(tab, 18)}, ${cutAt(version, 16)})`;
+export const boughtLabels = (parts: ReadonlyArray<CadBoughtPart>) => {
+  const plain = parts.map(plainLabel);
+  return parts.map(({ source, partId }, at) => {
+    const label = plain[at]!;
+    if (plain.indexOf(label) === plain.lastIndexOf(label)) return label;
+    const id = `${source.versionId?.slice(-3)}${source.elementId.slice(-3)}`;
+    return `${label} #${id}-${partId.slice(0, 6)}`;
+  });
+};
 
 /**
  * A name from the document in a line for an agent. As JSON, so that none can end its quotes or its line

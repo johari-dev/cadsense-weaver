@@ -8,7 +8,7 @@ import {
   CadRequestError,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
-import { boughtLabel, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import { boughtLabels, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -139,14 +139,15 @@ const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 export const asPlaceable = (
   parts: ReadonlyArray<CadBoughtPart>,
   { documentId }: CadPlacing["on"],
-) =>
-  parts
-    .filter(({ source }) => source.documentId !== documentId)
-    .map((one) => ({
-      name: one.name,
-      label: boughtLabel(one),
-      part: { _tag: "known", source: one.source, partId: one.partId } as const,
-    }));
+) => {
+  const others = parts.filter(({ source }) => source.documentId !== documentId);
+  const labels = boughtLabels(others);
+  return others.map(({ name, source, partId }, at) => ({
+    name,
+    label: labels[at]!,
+    part: { _tag: "known", source, partId } as const,
+  }));
+};
 
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
 const findPlaceable = (

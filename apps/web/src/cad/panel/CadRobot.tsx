@@ -144,7 +144,10 @@ function OpenedRobot(props: {
   );
   /** Not while the user has something else by the time of an answer, such as an arrow in their hand. */
   const pickLoaded = useStableCallback((id: string, before: string | null) => {
-    if (!hasPicked && pickedBoughtId === before) setPickedBoughtId(id);
+    if (hasPicked || pickedBoughtId !== before) return;
+    // What was taken back would be picked again with an undo.
+    setSelected([]);
+    setPickedBoughtId(id);
   });
   const pickPlaced = useStableCallback((id: string, of: string) => {
     if (hasPicked || pickedBoughtId !== of) return;
@@ -380,7 +383,8 @@ function OpenedRobot(props: {
         <BoughtPartCard
           part={pickedBought}
           canPlace={canPlaceBought}
-          failure={bought.forgetFailure}
+          failure={bought.forgetFailureOf(pickedBought)}
+          label={bought.labelOf(pickedBought)}
           onPlace={() => void placeBought(pickedBought)}
           onForget={() => void bought.forget(pickedBought)}
         />

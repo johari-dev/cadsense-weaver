@@ -713,6 +713,39 @@ live("L15 long names and long lists hide neither a version nor the draft's own p
   }),
 );
 
+live("L15 two bought parts never have one name, however long theirs are", () =>
+  Effect.gen(function* () {
+    const source = {
+      ...assembly.sources[0]!,
+      documentId: OnshapeDocumentId.make("7".repeat(24)),
+      versionId: OnshapeVersionId.make("5".repeat(24)),
+    };
+    const newer = { ...source, versionId: OnshapeVersionId.make("6".repeat(24)) };
+    const screw = "18-8 Stainless Steel Socket Head Screw, 10-32 x";
+    const bought = [
+      { source, partId: "JHD", name: "Gas spring", tab: "Springs", version: "Release 2026-01-15" },
+      { source: newer, partId: "JHD", name: "Gas spring", tab: "Springs", version: "Release 2026-01-22" },
+      { source, partId: "JHH", name: `${screw} 1/2`, tab: "Screws", version: "V4" },
+      { source, partId: "JHL", name: `${screw} 3/4`, tab: "Screws", version: "V4" },
+      // Nothing but their ids is different.
+      { source, partId: "JHP", name: "Part 1", tab: "Tab", version: "V4" },
+      { source, partId: "JHT", name: "Part 1", tab: "Tab", version: "V4" },
+    ];
+    const { place, read } = yield* connect({ status, bought });
+    const { canPlace } = (yield* read()).structuredContent;
+    expect(new Set(canPlace).size).toBe(6);
+    expect(canPlace.join()).not.toContain('…"');
+    const edits = canPlace.map((line) => ({
+      action: "place",
+      part: JSON.parse(line),
+      at: [0, 0, 0],
+    }));
+    const { isError, structuredContent } = yield* place(0, ...edits);
+    expect(isError).toBe(false);
+    expect(structuredContent.placed).toHaveLength(6);
+  }),
+);
+
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   Effect.gen(function* () {
     const bodies = ["Arm plate", "Rib", "Rib"];

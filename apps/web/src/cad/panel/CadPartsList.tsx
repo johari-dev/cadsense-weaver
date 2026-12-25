@@ -1,5 +1,5 @@
 import type { CadAssembly, CadAssemblyPiece, CadAssemblyStatus } from "@t3tools/contracts";
-import { boughtLabel } from "@t3tools/shared/cadAssembly";
+
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BoxIcon,
@@ -201,7 +201,7 @@ export function CadPartsList(props: {
                       <BoxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">
                         {boughtRows.filter(({ name }) => name === part.name).length > 1
-                          ? boughtLabel(part)
+                          ? bought?.labelOf(part)
                           : part.name}
                       </span>
                       {props.boughtOnRobot === null || props.boughtOnRobot.has(id) ? null : (

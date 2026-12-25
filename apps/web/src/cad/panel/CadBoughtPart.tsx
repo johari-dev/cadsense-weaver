@@ -1,5 +1,5 @@
 import type { CadBoughtPart } from "@t3tools/contracts";
-import { boughtLabel } from "@t3tools/shared/cadAssembly";
+
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
@@ -93,6 +93,8 @@ export function AddBoughtPart(props: {
 /** One that was picked in the list, and the two ways to put it on the robot. */
 export function BoughtPartCard(props: {
   readonly part: CadBoughtPart;
+  /** What agents call it. */
+  readonly label: string;
   readonly canPlace: boolean;
   /** Why it could not be removed, null when nothing went wrong. */
   readonly failure: unknown;
@@ -119,7 +121,7 @@ export function BoughtPartCard(props: {
       </div>
       <AskAgent
         isOfOtherPart={false}
-        text={`${gt`Place this bought part on the robot: ${{ name: boughtLabel(part) }}`} `}
+        text={`${gt`Place this bought part on the robot: ${{ name: props.label }}`} `}
       />
       <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
         <T>Place it myself</T>

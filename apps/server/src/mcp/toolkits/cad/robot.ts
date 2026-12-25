@@ -433,7 +433,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
           : [];
         // Each with a limit of its own, or a long list of the ones would hide the others.
         const own = (robot.made ?? []).filter(({ part }) => part !== null);
-        const bodies = [...loaded.slice(0, MAX_BODIES), ...own.slice(0, MAX_BODIES)];
+        const bodies = [...loaded.slice(-MAX_BODIES), ...own.slice(0, MAX_BODIES)];
         const more = loaded.length + own.length - bodies.length;
         // The picture has the shape from before the rebuild, whose sizes would lead to wrong places.
         const isOld = new Set<string>(
