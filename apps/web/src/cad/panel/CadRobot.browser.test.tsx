@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -45,6 +46,7 @@ import {
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import type { CadFocus, CadPick, CadPlaces, CadViewer } from "../viewer/cadViewerTypes";
+import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
@@ -217,9 +219,10 @@ async function openRobot(
     },
     signIn: () => {},
   });
-  localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  // As after a restart, with what was saved unless the test starts fresh.
+  __forgetKeptViews();
   if (!keepsChoices)
-    for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-agent-seen", "cad-view-chosen"])
+    for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-view", "cad-followed"])
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
@@ -1515,6 +1518,8 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
   await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
+  await list.getByRole("button", { name: "Close" }).click();
+  await expect.element(button("10 parts, 2 new parts, maybe in Onshape")).toBeVisible();
   expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
   const gone = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
   await act(() => app.cad.set({ batch: { ...batch, state: gone } }));
@@ -1789,6 +1794,11 @@ const agentIn = (app: Awaited<ReturnType<typeof openRobot>>, world: ReturnType<t
   let now = 0;
   let { placing } = world;
   return {
+    /** The user writes to it. */
+    hears: () => {
+      now += 1;
+      return act(() => noteUserMessage(thread.id, minute(now)));
+    },
     draws: () => {
       now += 1;
       return act(() =>
@@ -1824,7 +1834,7 @@ it("G3 G4 G5 goes along with the agent until the user goes elsewhere, and again 
   await agent.draws();
   await agent.draws();
   await onRobot();
-  await act(() => noteUserMessage(thread.id, minute(30)));
+  await agent.hears();
   await onRobot();
   await agent.draws();
   await onPart();
@@ -1847,7 +1857,7 @@ it("G2 stays while the user has something going", async () => {
   await agent.draws();
   await onPart();
   await button("Back to Practice robot").click();
-  await act(() => noteUserMessage(thread.id, minute(30)));
+  await agent.hears();
 
   await button("Measure").click();
   await agent.draws();
@@ -1856,25 +1866,73 @@ it("G2 stays while the user has something going", async () => {
 
   // What was picked before the message goes with it.
   await row.click();
-  await act(() => noteUserMessage(thread.id, minute(31)));
+  await agent.hears();
   await list.getByRole("searchbox").fill("brace");
   await agent.draws();
   await onRobot();
   await act(() => (document.activeElement as HTMLElement).blur());
-  await act(() => noteUserMessage(thread.id, minute(32)));
+  await agent.hears();
   await agent.draws();
   await onPart();
 });
 
-it("G6 an edit from before does not change the view when the thread is opened again", async () => {
-  const world = { ...withNew(BRACES), draft: draftOf(CHANGES, 4), draftEditedAt: minute(1) };
+it("G2 keeps a link of a bought part and the choice behind it", async () => {
+  const world = { ...withNew(BRACES), bought: [] };
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) }, 760, buyer);
+  const agent = agentIn(app, world);
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await field.fill("https://cad.onshape.com/documents/several");
+  await button("Load").click();
+  const question = page.getByText("There are several parts in version V4. Which one?");
+  await expect.element(question).toBeVisible();
+  await agent.draws();
+  await expect.element(question).toBeVisible();
+  await button("Gear 40T").click();
+  await expect.element(field).toHaveValue("");
+});
+
+it("G3 stays where the user went before the agent did anything", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.places();
+  await onPart();
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+});
+
+it("G6 G10 an edit from before does not change the view later, nor what another window does", async () => {
+  const world = { ...withNew(BRACES), draft: draftOf(CHANGES, 4) };
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const at = (nth: number) => ({ ...thread, lastMessageAt: DateTime.makeUnsafe(minute(nth)) });
   {
-    await using _app = await openRobot(world);
+    await using app = await openRobot(world, 760, at(1));
+    // Another window saves its own view.
+    const key = `t3code:cad-view:${scopedThreadKey(ref)}`;
+    localStorage.setItem(key, '"part"');
+    await act(() => window.dispatchEvent(new StorageEvent("storage", { key, newValue: '"part"' })));
+    await onRobot();
+    // It came while nobody looked, and the user has written since.
+    await act(() => useRightPanelStore.getState().close(ref));
+    await expect.element(button(/^Back to Gearbox plate/)).not.toBeInTheDocument();
+    await act(() => app.cad.set({ draftEditedAt: minute(2) }));
+    await act(() => noteUserMessage(thread.id, minute(3)));
+    await act(() => useRightPanelStore.getState().open(ref, "cad"));
+    await onRobot();
+    await act(() => app.cad.set({ draftEditedAt: minute(4) }));
     await onPart();
     await button("Back to Practice robot").click();
-    await act(() => noteUserMessage(thread.id, minute(30)));
   }
-  await using _app = await openRobot(world, 760, thread, true);
+  // After a restart too, although the user has written nothing new.
+  await using app = await openRobot({ ...world, draftEditedAt: minute(4) }, 760, at(3), true);
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
   await onRobot();
+  await act(() => noteUserMessage(thread.id, minute(5)));
+  await onRobot();
+  // What is no time does not get in the way of the next one.
+  await act(() => app.cad.set({ draftEditedAt: "zzz" }));
+  await act(() => app.cad.set({ draftEditedAt: minute(6) }));
+  await onPart();
 });

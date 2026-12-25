@@ -4468,6 +4468,17 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova, talvez no Onshape"],
+        "many": [["count"], " peças novas, talvez no Onshape"],
+        "other": [["count"], " peças novas, talvez no Onshape"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

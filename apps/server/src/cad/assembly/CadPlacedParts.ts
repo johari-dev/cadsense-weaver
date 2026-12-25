@@ -188,7 +188,11 @@ const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) => {
   const lists = [parts, ...before, ...after];
   return (
     before.length + after.length <= MAX_STEPS &&
-    lists.every((list) => list.length <= MAX_PARTS) &&
+    lists.every(
+      (list) =>
+        list.length <= MAX_PARTS &&
+        new Set(list.map(({ placedId }) => placedId)).size === list.length,
+    ) &&
     // An exact place comes back as the same one.
     [...new Set(lists.flat())].every(
       (one) => canGoOn(on, one) && rigidPlace(one.place) === one.place,

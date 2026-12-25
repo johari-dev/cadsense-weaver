@@ -4446,6 +4446,16 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del, kanske i Onshape"],
+        "other": [["count"], " nya delar, kanske i Onshape"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

@@ -289,6 +289,8 @@ live(
         withRedo(step, Array.from({ length: 50 }, () => step).join()),
         // Of a part that is not there.
         withRedo(step, "[0,2]"),
+        // The same one twice, which would take the place of another.
+        withRedo(step, "[0,0]"),
       ]) {
         yield* world.fs.writeFileString(file!, broken);
         const damaged = yield* world.start;

@@ -4727,6 +4727,18 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część, może już w Onshape"],
+        "few": [["count"], " nowe części, może już w Onshape"],
+        "many": [["count"], " nowych części, może już w Onshape"],
+        "other": [["count"], " nowej części, może już w Onshape"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

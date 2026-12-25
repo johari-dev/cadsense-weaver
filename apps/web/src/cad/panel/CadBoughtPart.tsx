@@ -9,6 +9,7 @@ import { type BoughtParts, boughtId } from "./boughtParts";
 import { AskAgent } from "./CadBatchCard";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
+import type { InUse } from "./followAgent";
 import { CAD_SURFACE_CLASS } from "./surface";
 
 /** Where the user loads a part of another document, above the list. Nobody else can. */
@@ -35,6 +36,9 @@ export function AddBoughtPart(props: {
   return (
     <form
       aria-labelledby={titleId}
+      data-cad-in-use={
+        (url !== "" || isLoading || choice !== null ? "tool" : undefined) satisfies InUse
+      }
       className="flex flex-col gap-1.5 border-b px-2.5 py-2"
       onSubmit={(event) => {
         event.preventDefault();

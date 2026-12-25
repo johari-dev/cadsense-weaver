@@ -4301,6 +4301,15 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["새 부품 ", ["count"], "개, Onshape에 있을 수 있음"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

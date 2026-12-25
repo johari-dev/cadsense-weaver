@@ -4473,6 +4473,17 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce, peut-être dans Onshape"],
+        "many": [["count"], " nouvelles pièces, peut-être dans Onshape"],
+        "other": [["count"], " nouvelles pièces, peut-être dans Onshape"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

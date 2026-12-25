@@ -1931,6 +1931,14 @@ chapter("Hundreds of new parts", async () => {
     await sees(`${COUNT} new parts, not in Onshape.`);
     const placed = Date.now() - from;
     await agentSaid(page, `I placed all ${COUNT}.`);
+    // A row says so for as long as one of its parts is not in the robot's file.
+    await until(
+      "all of them in the robot's file",
+      async () =>
+        (await parts()
+          .getByText(/^Not drawn now/)
+          .count()) === 0,
+    );
     await seesLiveModel(page);
     const drawn = Date.now() - from;
     const longest = await stop.evaluate((read) => read());

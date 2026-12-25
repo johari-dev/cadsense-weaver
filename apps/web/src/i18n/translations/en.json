@@ -4417,6 +4417,16 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new part, maybe in Onshape"],
+        "other": [["count"], " new parts, maybe in Onshape"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",

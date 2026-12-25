@@ -511,15 +511,23 @@ function OpenedRobot(props: {
                   { count },
                   { one: part`${{ count }} part`, other: part`${{ count }} parts` },
                 )}`,
-            hasNew
-              ? gt`${plural(
-                  { count: newParts.parts.length },
-                  {
-                    one: part`${{ count: newParts.parts.length }} new part, not in Onshape`,
-                    other: part`${{ count: newParts.parts.length }} new parts, not in Onshape`,
-                  },
-                )}`
-              : null,
+            !hasNew
+              ? null
+              : mayBeSent
+                ? gt`${plural(
+                    { count: newParts.parts.length },
+                    {
+                      one: part`${{ count: newParts.parts.length }} new part, maybe in Onshape`,
+                      other: part`${{ count: newParts.parts.length }} new parts, maybe in Onshape`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: newParts.parts.length },
+                    {
+                      one: part`${{ count: newParts.parts.length }} new part, not in Onshape`,
+                      other: part`${{ count: newParts.parts.length }} new parts, not in Onshape`,
+                    },
+                  )}`,
           ]
             .filter((text) => text !== null)
             .join(", ")}

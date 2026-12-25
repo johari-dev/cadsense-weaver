@@ -4227,6 +4227,15 @@
       }
     ]
   ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个新零件，可能已在 Onshape 中"]
+      }
+    ]
+  ],
   "5f9ce1ef87b09f67": [
     [
       "count",
