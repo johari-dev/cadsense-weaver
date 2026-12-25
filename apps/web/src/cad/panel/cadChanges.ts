@@ -100,7 +100,7 @@ export const isSameBody = (
 
 /**
  * The draft's looks with another name for one part of its last rebuild. Null when somebody has named or colored
- * that part since the rebuild, which the user has not seen.
+ * what may be another part since then, as the rebuild does not say which of the two the name is for.
  */
 export const renamed = (
   { revision, partLooks = [] }: Pick<CadDraft, "revision" | "partLooks">,
@@ -110,10 +110,11 @@ export const renamed = (
   builtFrom: number | undefined,
 ): ReadonlyArray<CadPartLook> | null => {
   const now = partLooks.find((one) => isSameBody(one, look));
-  const isAsBuilt = now?.name === look.name && Equal.equals(now?.color, look.color);
-  return revision === builtFrom || isAsBuilt
-    ? [...partLooks.filter((one) => !isSameBody(one, look)), { ...look, name }]
-    : null;
+  const isOfThisPart = now === undefined || Equal.equals(now.given, look.given);
+  if (revision !== builtFrom && !isOfThisPart) return null;
+  // The draft can have a newer color than the rebuild.
+  const known = now !== undefined && isOfThisPart ? now : look;
+  return [...partLooks.filter((one) => one !== now), { ...known, name }];
 };
 
 export interface CadChange {

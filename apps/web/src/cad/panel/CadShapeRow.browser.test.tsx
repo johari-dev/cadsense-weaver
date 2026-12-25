@@ -1487,24 +1487,39 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   const saved = () => cad.draft()?.partLooks;
   expect(saved()).toEqual(both);
 
-  // The agent names it while the user types. Neither name replaces the other without a word.
+  // Again at once, also before the rebuild knows the name.
   await button("Rename Spacer").click();
-  await field.fill("Long spacer");
-  const byAgent = [plate, gusset, { ...spacer, name: "Agent's spacer" }];
-  await act(() => cad.set({ draft: { ...drawn, revision: 40, partLooks: byAgent } }));
+  await field.fill("Short spacer");
   await userEvent.keyboard("{Enter}");
-  await expect.element(changes.getByRole("alert")).toHaveTextContent("just changed somewhere else");
+  await expect.element(button("Rename Short spacer")).toBeVisible();
+
+  // The agent names and colors it while the user types. Nothing of that is replaced without a word.
+  await button("Rename Short spacer").click();
+  await field.fill("Long spacer");
+  const byAgent = [plate, gusset, { ...spacer, name: "Spacer B", color }];
+  await act(() => cad.set({ draft: { ...drawn, revision: 40, partLooks: byAgent } }));
+  await expect.element(button("Rename Gusset")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(changes.getByRole("alert"))
+    .toMatchTextContent(/^This changed to Spacer B while you were typing\./);
   await expect.element(field).toHaveValue("Long spacer");
   expect(saved()).toEqual(byAgent);
-  // Once it is rebuilt, the user has seen it, and Enter saves.
-  const seen = [
-    { label: "Gusset", look: gusset },
-    { label: "Agent's spacer", look: byAgent[2]! },
-  ];
-  await act(() => cad.set({ rebuild: rebuildOf(40, seen) }));
-  await field.click();
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Rename Long spacer")).toBeVisible();
+  expect(saved()).toEqual([plate, gusset, { ...spacer, name: "Long spacer", color }]);
+
+  // The part with its number may be another one by now, which only a rebuild can tell.
+  const elsewhere = { count: 1, min: [5, 5, 5], max: [6, 6, 6] } as const;
+  const moved = [plate, gusset, { ...spacer, given: elsewhere }];
+  await act(() => cad.set({ draft: { ...drawn, revision: 50, partLooks: moved } }));
+  await button("Rename Spacer").click();
+  await field.fill("Which one");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(changes.getByRole("alert"))
+    .toMatchTextContent(/^The draft just changed somewhere else\./);
+  expect(saved()).toEqual(moved);
 });
 
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.

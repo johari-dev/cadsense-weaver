@@ -82,7 +82,8 @@ function PartName(props: {
 }) {
   const { name } = props;
   const gt = useGT();
-  const [typed, setTyped] = useState<string | null>(null);
+  /** `seen` is the name that the user was looking at when they started. */
+  const [typed, setTyped] = useState<{ readonly text: string; readonly seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   /** Enter and leaving the field both save. */
   const saving = useRef(false);
@@ -92,8 +93,15 @@ function PartName(props: {
   };
   const save = async () => {
     if (typed === null || saving.current) return;
-    const next = typed.trim();
-    if (next === "" || next === name) return close();
+    const next = typed.text.trim();
+    if (next === "" || next === name || next === typed.seen) return close();
+    if (name !== typed.seen) {
+      setTyped({ ...typed, seen: name });
+      setProblem(
+        gt`This changed to ${{ value: name }} while you were typing. Press Enter to replace it.`,
+      );
+      return;
+    }
     saving.current = true;
     const failure = await props.onSave(next);
     saving.current = false;
@@ -106,7 +114,7 @@ function PartName(props: {
         type="button"
         aria-label={gt`Rename ${{ name }}`}
         dir={textDirection(name)}
-        onClick={() => setTyped(name)}
+        onClick={() => setTyped({ text: name, seen: name })}
         className="group/name -mx-1 flex min-w-0 items-center gap-1 rounded px-1 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="truncate">{name}</span>
@@ -120,12 +128,12 @@ function PartName(props: {
         autoFocus
         aria-label={gt`Name of the part`}
         aria-invalid={problem !== null}
-        value={typed}
+        value={typed.text}
         maxLength={256}
-        dir={textDirection(typed)}
+        dir={textDirection(typed.text)}
         onFocus={(event) => event.target.select()}
         onChange={(event) => {
-          setTyped(event.target.value);
+          setTyped({ ...typed, text: event.target.value });
           setProblem(null);
         }}
         onBlur={() => {
