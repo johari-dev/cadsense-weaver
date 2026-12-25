@@ -4,6 +4,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  CadBatchId,
   type CadBatchState,
   CadContextRecord,
   CadPlacedId,
@@ -1739,4 +1740,27 @@ it("F12 leaves the list of parts closed for as long as the user does", async () 
   await expect.element(list).not.toBeInTheDocument();
   await button(/^\d+ parts$/).click();
   await expect.element(list).toBeVisible();
+});
+
+it("F13 never offers to merge a part away from its copies", async () => {
+  const draft = { ...draftOf(CHANGES, 3), baseFeatures: [] };
+  const problems = { _tag: "ready-to-merge", problems: [] } as const;
+  const batch = batchOf(problems, { batchId: CadBatchId.make("batch-elsewhere") });
+  await using app = await openRobot({ ...withNew(BRACES), draft, batch });
+  await expect.element(page.getByText(/Discard that beside the part/)).toBeVisible();
+  await button(/^Back to /).click();
+  const ready = page.getByRole("region", { name: "Ready to merge" });
+  await expect.element(ready.getByText(/would leave them behind/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Merge/ })).not.toBeInTheDocument();
+  await ready.getByRole("button", { name: "Use another link" }).click();
+  await button("Delete branch").click();
+  await expect.element(linkField).toBeVisible();
+  await button("Cancel").click();
+  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  // Another part is opened, which has its place.
+  await button("Send to Onshape").click();
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
+  await expect.element(linkField).not.toBeInTheDocument();
+  await expect.element(button("Apply")).toBeVisible();
 });

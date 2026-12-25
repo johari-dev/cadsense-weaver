@@ -2513,11 +2513,19 @@ const make = Effect.gen(function* () {
       return yield* requestError("batch-in-progress");
   });
 
+  /** A part's first merge is for good, and would leave copies on an assembly of another document behind. */
+  const requireWithCopies = Effect.fn("CadBatches.requireWithCopies")(function* (
+    threadId: ThreadId,
+    to: Workspace,
+  ) {
+    const on = yield* placedSends.copiesOn({ threadId });
+    if (on !== null && !isSameWorkspace(on, to)) return yield* requestError("assembly-elsewhere");
+  });
+
   /**
    * Once the part goes to another Part Studio, nobody looks again at what a merge left in this one. So
    * this counts every batch for this Part Studio, whatever was synced since, and asks main also about a
-   * discarded one: its merge can have landed while Discard ran. Parts that wait on the open assembly can
-   * only be sent with this one, so then it has to go where they are.
+   * discarded one: its merge can have landed while Discard ran.
    */
   const setTarget = Effect.fn("CadBatches.setTarget")(
     function* (input: CadSetTargetInput) {
@@ -2526,9 +2534,7 @@ const make = Effect.gen(function* () {
       const { manifest, revision } = yield* mirror.readDraft({ threadId });
       if (revision !== input.revision) return yield* requestError("draft-changed");
       const target = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
-      const on = yield* placedSends.placedOn({ threadId });
-      if (target !== null && on !== null && !isSameWorkspace(target, on))
-        return yield* requestError("assembly-elsewhere");
+      if (target !== null) yield* requireWithCopies(threadId, target);
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { batchId, plan, state } = previous.batch;
@@ -2643,6 +2649,7 @@ const make = Effect.gen(function* () {
         }
       }
 
+      if (draft.baseFeatures.length === 0) yield* requireWithCopies(threadId, source);
       const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
       const operations = yield* Effect.fromResult(
         diffFeatures(now.baseFeatures, now.workingFeatures),
@@ -2849,6 +2856,9 @@ const make = Effect.gen(function* () {
         const isNews = job.saved.batch.mayBeInMain !== mayBeInMain;
         if (isNews || job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
       }
+      // They can have been placed since the part was sent.
+      if (job.saved.baseFeatures.length === 0)
+        yield* requireWithCopies(input.threadId, job.saved.batch.plan.source);
 
       // Nothing has been written yet, so a failed read leaves the batch ready.
       const isAsChecked = yield* job.onshape.microversion(branchId).pipe(

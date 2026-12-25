@@ -4257,6 +4257,7 @@
   "f2e057a04a1ae042": "Some features have warnings. Look at them before you merge.",
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
+  "caf354f2d053593b": "Copies of this part are on a robot in another document. A merge here would leave them behind.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
@@ -8031,6 +8032,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
   "392e065b22df15f5": "Your part's last changes are still open. Finish them beside the part first.",
   "6f8245f58e16d864": "To send them, open one of your parts of this robot.",
   "e255c55b01306c8d": "Your open part is not in the robot's document, so they cannot be sent with it."

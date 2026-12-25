@@ -36,6 +36,12 @@ export const canSendWith = (copy: OpenCopy | null, { ref }: Pick<CadAssembly, "r
   copy?.onshape?.source.documentId === ref.documentId &&
   copy.onshape.source.workspaceId === ref.workspaceId;
 
+/** Without a place in Onshape, or with one in another document that it can still leave. */
+export const needsLinkFor = (copy: OpenCopy | null, assembly: Pick<CadAssembly, "ref">) =>
+  copy !== null &&
+  !canSendWith(copy, assembly) &&
+  (copy.onshape === null || copy.onshape.canMove === true);
+
 /** The batch that put parts on this robot, while there is something to say about it. */
 export const isOfRobot = (batch: CadBatch, assembly: CadAssembly) =>
   isOn(batch.plan.placed?.on, assembly);
@@ -50,7 +56,7 @@ export function RobotSend(props: {
   readonly newParts: Pick<NewParts, "placing" | "look" | "asOnScreen">;
   /** All that others changed is marked on the model. */
   readonly showsChanges: boolean;
-  /** The part has no place in Onshape yet, or a wrong one that it can still leave. */
+  /** As in `needsLinkFor`. */
   readonly needsLink: boolean;
   readonly link: LinkQuestion;
 }) {
@@ -131,7 +137,14 @@ export function RobotSend(props: {
     if (!isOfRobot(batch, assembly))
       return !hasNew ? null : (
         <p className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full p-3")}>
-          <T>Your part's last changes are still open. Finish them beside the part first.</T>
+          {needsLink && !("mergedInto" in batch.state) ? (
+            <T>
+              Your part was sent to another document than the robot's. Discard that beside the part,
+              then send it from here.
+            </T>
+          ) : (
+            <T>Your part's last changes are still open. Finish them beside the part first.</T>
+          )}
         </p>
       );
     return (

@@ -4288,6 +4288,7 @@
   "f2e057a04a1ae042": "Vissa funktioner har varningar. Granska dem innan du slår samman.",
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
+  "caf354f2d053593b": "Kopior av den här delen finns på en robot i ett annat dokument. En sammanslagning här skulle lämna dem kvar.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
@@ -8082,6 +8083,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
   "392e065b22df15f5": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
   "6f8245f58e16d864": "Öppna en av dina delar i den här roboten för att skicka dem.",
   "e255c55b01306c8d": "Din öppna del finns inte i robotens dokument, så de kan inte skickas med den."

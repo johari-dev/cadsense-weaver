@@ -459,7 +459,8 @@ const startWorld = Effect.fn("startWorld")(function* (
             placing.newIds = [...placing.newIds, ...newIds];
             return Effect.void;
           }),
-        placedOn: () => Effect.sync(() => (placing.parts.length > 0 ? on : null)),
+        copiesOn: () =>
+          Effect.sync(() => (placing.parts.some(({ part }) => part._tag === "draft") ? on : null)),
         areAsTaken: ({ parts }) =>
           Effect.sync(() =>
             // A restart reads them from the disk.
@@ -9861,6 +9862,22 @@ emptyStudio("F4 a new part cannot leave its copies behind for another document",
     world.placing.parts = [];
     yield* world.setTarget("elsewhere");
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+emptyStudio("F13 copies that come after the part's link do not stay behind either", (world) =>
+  Effect.gen(function* () {
+    world.startPart(plate);
+    yield* world.setTarget("elsewhere");
+    yield* world.applyWith(undefined);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* world.place(...plateTwice);
+    assert.strictEqual(yield* reasonOf(world.merge), "assembly-elsewhere");
+    yield* world.discard;
+    assert.strictEqual(yield* reasonOf(world.applyWith(undefined)), "assembly-elsewhere");
+    yield* world.setTarget("here");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(world.robotInMain().length, 2);
   }),
 );
 

@@ -196,7 +196,7 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
   if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
   return [
     draft.baseFeatures.length === 0
-      ? "Your part has no place in the robot's document yet. Tell the user: add an empty Part Studio to the robot's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together."
+      ? `Your part has no place in the robot's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the robot's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together.`
       : "Your open part is not in the robot's document, so what is placed cannot be sent with it. Tell the user.",
   ];
 });

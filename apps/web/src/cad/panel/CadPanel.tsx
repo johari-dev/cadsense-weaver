@@ -60,7 +60,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadRobot } from "./CadRobot";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
-import { canSendWith } from "./CadRobotSend";
+import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -95,8 +95,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const placing = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.placing(target),
   ).data;
-  const newOnRobot =
-    placing !== null && assembly !== null && isOn(placing.on, assembly) ? placing.parts.length : 0;
+  const onRobot =
+    placing !== null && assembly !== null && isOn(placing.on, assembly) ? placing.parts : [];
+  const newOnRobot = onRobot.length;
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
@@ -180,9 +181,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (asking?.threadKey === threadKey && isSent && batch.batchId !== asking.known) {
       setAsking(null);
     }
+    // Another part was opened meanwhile, which has its place for good.
+    const hasItsPlace = copy?.onshape?.canMove === false;
+    if (asking?.threadKey === threadKey && hasItsPlace) setAsking(null);
+    /** Copies of the part are on a robot in another document than the one it would be merged into. */
+    const leavesCopies =
+      assembly !== null &&
+      needsLinkFor(copy, assembly) &&
+      onRobot.some(({ part }) => part._tag === "draft");
     const link: LinkQuestion = {
       isAsking:
         asking?.threadKey === threadKey &&
+        !hasItsPlace &&
         // One that has landed is no reason not to ask. The server then says why there is no other place.
         (!isSent || (batch.batchId === asking.known && "mergedInto" in batch.state)) &&
         (asking.after === null ||
@@ -352,6 +362,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
             robot={pieces?.assembly ?? null}
             link={link}
+            leavesCopies={leavesCopies}
             onMilestoneGone={() => {
               if (choice === null || choice.isRepeat) return;
               const again = { ...choice, id: Symbol(), isRepeat: true };
@@ -374,7 +385,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         )}
         <div className="relative min-h-0 flex-1">{model}</div>
         {row}
-        {copy.onshape !== null && !link.isAsking ? null : (
+        {copy.onshape !== null && !link.isAsking && !(leavesCopies && !isSent) ? null : (
           <CadFirstSend
             key={`first send ${threadKey}`}
             threadRef={threadRef}
@@ -569,6 +580,8 @@ function OpenedPartStudio(props: {
   readonly robot: CadAssembly | null;
   /** While the user is choosing a place, nothing may go to the one saved before. */
   readonly link: LinkQuestion;
+  /** Copies of the part are on a robot in another document, so it must not be merged into this one. */
+  readonly leavesCopies: boolean;
   /** The server has built one again since, as for someone in another window. */
   readonly onMilestoneGone: () => void;
 }) {
@@ -786,6 +799,7 @@ function OpenedPartStudio(props: {
         syncing={syncing}
         actions={actions}
         onDiscard={discardWith(actions, props.link)}
+        leavesCopies={props.leavesCopies}
         unreadableEdits={unreadableEdits}
         notices={notices}
         rebuiltModel={rebuiltModel}
@@ -864,7 +878,7 @@ function OpenedPartStudio(props: {
             syncing={syncing}
             syncedAt={props.syncedAt}
             signedOut={signedOut}
-            canApply={!props.link.isAsking}
+            canApply={!props.link.isAsking && !props.leavesCopies}
             onAskBeforeSync={askBeforeSync}
             onAskForLink={() => props.link.ask()}
             unreadableEdits={unreadableEdits}

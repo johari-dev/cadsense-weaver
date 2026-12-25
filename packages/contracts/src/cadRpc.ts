@@ -323,6 +323,8 @@ export const CadLocalCopyStatus = Schema.Struct({
           name: CadManifest.fields.name,
           source: CadManifest.fields.source,
           syncedAt: CadManifest.fields.syncedAt,
+          /** Nothing of the part is merged, so it can still go elsewhere. Missing from an older server. */
+          canMove: Schema.optionalKey(Schema.Boolean),
         }),
       ),
       draftRevision: NonNegativeInt,

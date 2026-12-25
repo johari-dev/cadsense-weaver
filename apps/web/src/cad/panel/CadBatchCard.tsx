@@ -53,6 +53,8 @@ interface BatchCardProps {
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
   readonly rebuiltModel: RebuiltModel;
+  /** A merge would leave copies of the part behind, on a robot in another document. */
+  readonly leavesCopies?: boolean;
   /** Only where the card is beside the robot, with its new parts as they are now. */
   readonly robot?: {
     readonly placing: CadPlacing | null;
@@ -667,7 +669,17 @@ function ReadyToMerge(
       batch={batch}
       buttons={
         <>
-          <MergeButton {...props} canMerge={finished} />
+          {props.leavesCopies ? (
+            <DiscardButton
+              batch={batch}
+              actions={props.actions}
+              onDiscard={props.onDiscard}
+              label={gt`Use another link`}
+              asksForLink
+            />
+          ) : (
+            <MergeButton {...props} canMerge={finished} />
+          )}
           <DiscardButton
             batch={batch}
             actions={props.actions}
@@ -687,8 +699,16 @@ function ReadyToMerge(
         )}{" "}
         <T>Merging updates your main workspace.</T>
       </p>
+      {props.leavesCopies ? (
+        <p className="text-warning-foreground">
+          <T>
+            Copies of this part are on a robot in another document. A merge here would leave them
+            behind.
+          </T>
+        </p>
+      ) : null}
       <BuiltOnNewerMain batch={batch} />
-      {finished ? null : (
+      {finished || props.leavesCopies ? null : (
         <p role="status">
           <T>You can merge once the rebuilt model has loaded and been checked.</T>
         </p>

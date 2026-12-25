@@ -31,7 +31,7 @@ import { boughtId, useBoughtParts } from "./boughtParts";
 import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
-import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
+import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
 import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -198,16 +198,8 @@ function OpenedRobot(props: {
     cadEnvironment.batch({ environmentId, input: { threadId } }),
   );
   const batch = batchQuery.data;
-  const draft = useEnvironmentQuery(
-    copy === null ? null : cadEnvironment.draft({ environmentId, input: { threadId } }),
-  ).data;
   const isInRobotDocument = canSendWith(copy, assembly);
-  // Until its first merge, a part can still go elsewhere.
-  const needsLink =
-    copy !== null &&
-    !isInRobotDocument &&
-    (copy.onshape === null ||
-      (draft?.revision === copy.draftRevision && draft.baseFeatures.length === 0));
+  const needsLink = needsLinkFor(copy, assembly);
   // What others changed, for as long as the user has that before them on the card.
   const changed =
     batch?.state._tag === "ready-to-merge" &&

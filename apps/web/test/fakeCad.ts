@@ -303,6 +303,7 @@ const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStat
       name: draft.manifest.name,
       source: draft.manifest.source,
       syncedAt: draft.manifest.syncedAt,
+      canMove: draft.baseFeatures.length === 0,
     },
     draftRevision: draft.revision,
     operationCount: draft.operations.length + draft.variableChanges.length,

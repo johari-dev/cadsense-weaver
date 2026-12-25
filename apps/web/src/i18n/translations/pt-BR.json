@@ -4314,6 +4314,7 @@
   "f2e057a04a1ae042": "Alguns recursos têm avisos. Confira-os antes de mesclar.",
   "3fb9aa59d0f30584": "Suas alterações não causaram novos erros neste Part Studio.",
   "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
+  "caf354f2d053593b": "Há cópias desta peça em um robô de outro documento. Mesclar aqui as deixaria para trás.",
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "2926ff17aaf8f56a": "Isso não causou erros novos lá, mas o Weaver não mostra.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
@@ -8133,6 +8134,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
   "392e065b22df15f5": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
   "6f8245f58e16d864": "Para enviá-las, abra uma das suas peças deste robô.",
   "e255c55b01306c8d": "Sua peça aberta não está no documento do robô, por isso não podem ser enviadas com ela."
