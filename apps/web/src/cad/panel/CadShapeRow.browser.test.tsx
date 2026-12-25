@@ -1189,8 +1189,14 @@ it("keeps the shape and the request about it when the last change is taken back"
   await expect.element(button(/changes?$/)).not.toBeInTheDocument();
   await expect.element(request).toHaveValue("Too bulky");
   expect(app.model()).toBe("local");
-  await userEvent.keyboard("{Escape}");
+  // It shows what the draft no longer has.
+  await expect.element(label).toHaveTextContent("On this computerWithout your latest changes");
+
+  // A sync that discards the changes starts the draft over, and there is nothing left to ask about.
+  const startedOver = { ...draftOf([], 63), historySince: 63 };
+  await act(() => app.cad.set({ draft: startedOver, ...rebuilt(rebuiltHere(63)) }));
   await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(request).not.toBeInTheDocument();
 });
 
 it("Y3 asks for Onshape's shape again once a sync has brought it back", async () => {

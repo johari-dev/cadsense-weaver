@@ -423,7 +423,7 @@ function clickedLines({ clicked, features }: CadContextRecord): ReadonlyArray<st
   if (clicked === undefined) return [];
   const beside =
     clicked.kind === "edge" && features.length > 0
-      ? ". The features above made the faces that were beside it"
+      ? ". The features above made the faces that the user could see right around it"
       : "";
   return [
     `clicked: ${clicked.kind === "edge" ? "an edge" : "a face"} at ${clicked.at.join(", ")} in mm in the Part Studio's coordinates${beside}`,

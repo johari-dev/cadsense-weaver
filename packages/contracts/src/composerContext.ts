@@ -207,7 +207,7 @@ export const CadContextRecord = Schema.Struct({
   ),
   /**
    * Where a face or edge of this computer's own rebuild was clicked, in mm in the Part Studio's
-   * coordinates. For an edge, `features` made the faces that were in sight beside it.
+   * coordinates. For an edge, `features` made the faces that were in sight right around it.
    */
   clicked: Schema.optionalKey(
     Schema.Struct({ kind: Schema.Literals(["face", "edge"]), at: CadMillimeters }),

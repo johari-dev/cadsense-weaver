@@ -2180,7 +2180,7 @@ it("tells where a face or edge of this computer's shape was clicked, and what ma
   for (const { record } of asked) expectNoLocalIds(record);
   expect(formatCadSelection(asked[0]!.record, "Face")).toContain("clicked: a face at 12.3, 0, 6");
   expect(formatCadSelection(asked[2]!.record, "Edge")).toContain(
-    "clicked: an edge at 10, 10, 12 in mm in the Part Studio's coordinates. The features above made",
+    "clicked: an edge at 10, 10, 12 in mm in the Part Studio's coordinates. The features above made the faces that the user could see right around it",
   );
 
   // An answer about the last edge is not about this one, and without any there is still the place.
