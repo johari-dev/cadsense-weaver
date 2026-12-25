@@ -1391,15 +1391,16 @@ export const OPERATION_BUILTINS = {
         bodyEdges.map((edge) => edge.shape),
         "FILLET_FAILED",
         (shape, along) => {
-          const made = roundEdges(oc, shape, along, radius);
-          if (made) return made;
-          const narrow = model.exact ? narrowWall(oc, shape, along, radius) : null;
-          const mm = (length: number) => Number((length * 1e3).toFixed(3));
-          if (narrow)
+          try {
+            return roundEdges(oc, shape, along, radius);
+          } catch (error) {
+            const narrow = model.exact ? narrowWall(oc, shape, along, radius) : null;
+            if (!narrow) throw error;
+            const mm = (length: number) => Number((length * 1e3).toFixed(3));
             return call.unsupported(
               `Two of these edges are only ${mm(narrow.width)} mm apart, near (${narrow.at.map(mm).join(", ")}) mm, so rounds of ${mm(radius)} mm run into each other there. Whether Onshape builds that isn't known. Use a smaller radius, or make the wall between them wider.`,
             );
-          throw new Error("OpenCascade can't round these edges.");
+          }
         },
       );
       modifyBody(oc, model, body, result.shape, result.history, id);

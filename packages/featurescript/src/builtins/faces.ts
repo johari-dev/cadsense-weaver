@@ -894,9 +894,9 @@ export const FACE_BUILTINS = {
       });
       if (sharp.some((edges) => edges.length === 0))
         return regenError(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED");
-      const rounded =
-        roundEdges(oc, healed.shape, sharp.flat(), radius) ??
-        regenError(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED");
+      const rounded = attempt(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED", () =>
+        roundEdges(oc, healed.shape, sharp.flat(), radius),
+      );
       const result = rounded.shape;
       const history = chainHistory(healed.history, rounded.history);
       // Each fillet continues as the new fillet on its restored edge.

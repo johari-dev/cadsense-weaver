@@ -1,5 +1,13 @@
 import { chainHistory, flatNormal, historyOf, imagesOf, type History } from "../geometry/Model.ts";
-import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import {
+  curveKind,
+  ShapeSet,
+  subShapes,
+  surfaceKind,
+  xyz,
+  type Oc,
+  type Shape,
+} from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { normalNear } from "./faceEdit.ts";
 
@@ -20,34 +28,29 @@ const PARAMETER = 1e-5;
 const DEFLECTION = 1e-3;
 
 /**
- * `shape` with `edges` rounded, or null when OpenCascade can't, or makes something invalid. Where it
- * fails in meters it gets a second try in millimeters: some of its limits can't be set.
+ * `shape` with `edges` rounded; throws when OpenCascade can't. Upright corners (see {@link upright})
+ * have one right answer, so they're built with tolerances that fit, in millimeters if meters fail,
+ * and count only when they come out plain. Others keep OpenCascade's own tolerances: where a round
+ * runs over onto other faces it can build something else than Onshape, as recorded, and what comes
+ * out of better tolerances there would pass for right.
  */
-export function roundEdges(
-  oc: Oc,
-  shape: Shape,
-  edges: readonly Shape[],
-  radius: number,
-): Rounded | null {
-  const round = (shape: Shape, edges: readonly Shape[], radius: number, length: number) => {
+export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius: number): Rounded {
+  const round = (shape: Shape, edges: readonly Shape[], radius: number, length: number | null) => {
+    const fillet = new oc.BRepFilletAPI_MakeFillet(shape);
+    if (length) fillet.SetParams(ANGLE, length, PARAMETER, length, PARAMETER, DEFLECTION);
+    for (const edge of edges) fillet.Add(radius, oc.TopoDS.Edge(edge));
+    return { shape: fillet.Shape(), history: historyOf(oc, fillet) };
+  };
+  if (!upright(oc, shape, edges)) return round(shape, edges, radius, null);
+  const plainly = (shape: Shape, edges: readonly Shape[], radius: number, length: number) => {
     try {
-      const fillet = new oc.BRepFilletAPI_MakeFillet(shape);
-      fillet.SetParams(ANGLE, length, PARAMETER, length, PARAMETER, DEFLECTION);
-      for (const edge of edges) fillet.Add(radius, oc.TopoDS.Edge(edge));
-      const made = fillet.Shape();
-      if (!new oc.BRepCheck_Analyzer(made, true, false).IsValid()) return null;
-      const present = new ShapeSet<true>(oc);
-      for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
-        for (const part of subShapes(oc, made, kind)) present.set(part, true);
-      const history = historyOf(oc, fillet);
-      // OpenCascade calls everything it doesn't touch deleted.
-      const deleted = (part: Shape) => !present.has(part) && history.deleted(part);
-      return { shape: made, history: { ...history, deleted } };
+      const made = round(shape, edges, radius, length);
+      return isPlain(oc, shape, edges, made) ? kept(oc, made) : null;
     } catch {
       return null;
     }
   };
-  const direct = round(shape, edges, radius, LENGTH);
+  const direct = plainly(shape, edges, radius, LENGTH);
   if (direct) return direct;
   const scaled = (shape: Shape, by: number): Rounded => {
     const scale = new oc.gp_Trsf();
@@ -56,17 +59,78 @@ export function roundEdges(
     return { shape: made.Shape(), history: historyOf(oc, made) };
   };
   const large = scaled(shape, 1000);
-  const made = round(
+  const made = plainly(
     large.shape,
     edges.flatMap((edge) => imagesOf(large.history, edge)),
     radius * 1000,
     LENGTH * 1000,
   );
-  if (!made) return null;
+  if (!made) return round(shape, edges, radius, null);
   const back = scaled(made.shape, 1 / 1000);
   return {
     shape: back.shape,
     history: chainHistory(chainHistory(large.history, made.history), back.history),
+  };
+}
+
+/**
+ * Whether `edges` are corners like those of a plate's pockets: straight, each between two walls
+ * that are flat or cylinders, ending on flat faces, and no two meeting. A ball rolls along such an
+ * edge as a cylinder.
+ */
+function upright(oc: Oc, shape: Shape, edges: readonly Shape[]): boolean {
+  const chosen = new ShapeSet<true>(oc);
+  const ends = new ShapeSet<true>(oc);
+  for (const edge of edges) {
+    if (curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Line") return false;
+    chosen.set(edge, true);
+    for (const end of subShapes(oc, edge, "VERTEX")) {
+      if (ends.has(end)) return false;
+      ends.set(end, true);
+    }
+  }
+  const walls = new ShapeSet<number>(oc);
+  for (const face of subShapes(oc, shape, "FACE")) {
+    const along = subShapes(oc, face, "EDGE").filter((edge) => chosen.has(edge));
+    const kind = surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true));
+    if (along.length > 0 && kind !== "Plane" && kind !== "Cylinder") return false;
+    for (const edge of along) walls.set(edge, (walls.get(edge) ?? 0) + 1);
+    if (kind === "Plane") continue;
+    // Any face an edge ends on without running along it.
+    const beside = new ShapeSet<true>(oc);
+    for (const edge of along)
+      for (const end of subShapes(oc, edge, "VERTEX")) beside.set(end, true);
+    if (subShapes(oc, face, "VERTEX").some((end) => ends.has(end) && !beside.has(end)))
+      return false;
+  }
+  return edges.every((edge) => walls.get(edge) === 2);
+}
+
+/** Whether `made` is `shape` with every face still there and one new one for each of `edges`. */
+function isPlain(oc: Oc, shape: Shape, edges: readonly Shape[], made: Rounded): boolean {
+  if (!new oc.BRepCheck_Analyzer(made.shape, true, false).IsValid()) return false;
+  const faces = new ShapeSet<true>(oc);
+  for (const face of subShapes(oc, made.shape, "FACE")) faces.set(face, true);
+  const before = subShapes(oc, shape, "FACE");
+  const { history } = kept(oc, made);
+  return (
+    subShapes(oc, made.shape, "FACE").length === before.length + edges.length &&
+    before.every(
+      (face) => imagesOf(history, face).filter((image) => faces.has(image)).length === 1,
+    ) &&
+    edges.every((edge) => history.generated(edge).filter((face) => faces.has(face)).length === 1)
+  );
+}
+
+/** `made` with a history that holds on to what's still there: OpenCascade calls everything a fillet doesn't touch deleted. */
+function kept(oc: Oc, made: Rounded): Rounded {
+  const present = new ShapeSet<true>(oc);
+  for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
+    for (const part of subShapes(oc, made.shape, kind)) present.set(part, true);
+  const { history } = made;
+  return {
+    shape: made.shape,
+    history: { ...history, deleted: (part) => !present.has(part) && history.deleted(part) },
   };
 }
 
