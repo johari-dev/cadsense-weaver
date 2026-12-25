@@ -4,6 +4,7 @@ import type {
   CadBatchFailure,
   CadConflict,
   CadOtherTabs,
+  CadLooksCheck,
   CadPlacedCheck,
   CadPlacing,
   CadDraft,
@@ -80,6 +81,8 @@ function useFailureTitle() {
         return gt`Onshape refused a change`;
       case "place":
         return gt`Onshape did not put the new parts on the robot`;
+      case "look":
+        return gt`Onshape refused a part's name or color`;
       case "check":
         return gt`Onshape could not check the changes`;
       case "merge":
@@ -663,11 +666,13 @@ function ReadyToMerge(
     readonly assemblies: CadAssemblyCheck | undefined;
     readonly alsoChanges: CadOtherTabs | undefined;
     readonly placed: CadPlacedCheck | undefined;
+    readonly looks: CadLooksCheck | undefined;
   },
 ) {
   const { batch, draft, problems } = props;
   const gt = useGT();
   const { finished, warning } = useBatchChecks(batch, props.rebuiltModel);
+  const listed = useListed();
   return (
     <Card
       tone="success"
@@ -724,6 +729,11 @@ function ReadyToMerge(
       {props.placed ? (
         <PlacedCheck {...props.placed} showsChanges={props.robot?.showsChanges === true} />
       ) : null}
+      {props.looks === undefined || props.looks.missing.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ${{ names: listed(props.looks.missing) }}. A merge leaves it out.`}
+        </p>
+      )}
       {hasNewerPlaces(props) ? (
         <p className="text-warning-foreground">
           <T>
@@ -893,7 +903,7 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
-  const { operations, variableChanges = [] } = batch.plan;
+  const { operations, variableChanges = [], partLooks } = batch.plan;
   const count = changeCount(batch.plan);
   const placed = batch.plan.placed?.count ?? 0;
   const label =
@@ -943,6 +953,7 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
           operations={operations}
           baseFeatures={draft?.baseFeatures ?? []}
           values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+          looks={partLooks}
         />
         {batch.plan.placed === undefined ? null : (
           <p>
@@ -1217,6 +1228,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               )}
               baseFeatures={props.draft?.baseFeatures ?? []}
               values={[]}
+              looks={undefined}
             />
           )}
           {props.notices}
@@ -1455,6 +1467,7 @@ export function CadBatchCard(props: BatchCardProps) {
           assemblies={state.assemblies}
           alsoChanges={state.alsoChanges}
           placed={state.placed}
+          looks={state.looks}
         />
       );
     case "merging":

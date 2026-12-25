@@ -1,4 +1,5 @@
 import {
+  type CadPartLook,
   type CadPartStudioRef,
   type OnshapeCall,
   OnshapeBlockedError,
@@ -94,9 +95,46 @@ const decodeVersion = Schema.decodeUnknownOption(
 const unreadVersion = { sourceMicroversion: Schema.optionalKey(Schema.Unknown) };
 const versionIn = (body: unknown) =>
   Option.getOrNull(decodeVersion(body))?.sourceMicroversion ?? null;
-const decodePartIds = Schema.decodeUnknownOption(
-  Schema.Array(Schema.Struct({ partId: Schema.String })),
+const decodeParts = Schema.decodeUnknownOption(
+  Schema.Array(
+    Schema.Struct({
+      partId: Schema.String,
+      name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      appearance: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            color: Schema.NullOr(
+              Schema.Struct({ red: Schema.Int, green: Schema.Int, blue: Schema.Int }),
+            ),
+            opacity: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+          }),
+        ),
+      ),
+    }),
+  ),
 );
+export interface OnshapePart {
+  readonly partId: string;
+  readonly name: string | null;
+  readonly color: readonly [red: number, green: number, blue: number] | null;
+  readonly opacity: number;
+}
+/** Onshape's own properties, with the same ids in every document. Recorded from a real one. */
+const PROPERTY = {
+  name: "57f3fb8efa3416c06701d60d",
+  appearance: "57f3fb8efa3416c06701d60c",
+} as const;
+/** Onshape answers 200 also for one it did not take, and says so inside. */
+const LookAnswer = Schema.Struct({
+  properties: Schema.Array(
+    Schema.Struct({
+      status: Schema.String,
+      errorMessage: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
+});
+/** Others could lead a request elsewhere, and were never seen. */
+export const isPartId = (partId: string) => /^[A-Za-z0-9_+/-]+$/.test(partId);
 /** One group for each that was asked for, in that order, each with the ids of its new copies. */
 const InsertAnswer = Schema.Struct({
   insertInstanceResponses: Schema.Array(
@@ -318,8 +356,50 @@ export const make = (input: {
             }),
           ),
 
-    /** The ids of the parts that a Part Studio of this document has in a version, to look for one of them. */
-    partIds: (microversionId: OnshapeMicroversionId, tab: OnshapeElementId) =>
+    /**
+     * Names and colors one part, in one call and one entry of the history. Doing it twice changes nothing
+     * more. The rest of what it looks like stays.
+     */
+    setLook: (
+      branchId: OnshapeWorkspaceId,
+      { partId, opacity }: OnshapePart,
+      { name, color }: Pick<CadPartLook, "name" | "color">,
+    ) => {
+      if (branchId === mainId || !isPartId(partId))
+        return Effect.die(new Error("A CAD batch tried to name a part where it must not."));
+      const properties = [
+        ...(name === undefined ? [] : [{ propertyId: PROPERTY.name, value: name }]),
+        ...(color === undefined
+          ? []
+          : [
+              {
+                propertyId: PROPERTY.appearance,
+                value: {
+                  isGenerated: false,
+                  color: { red: color[0], green: color[1], blue: color[2] },
+                  opacity,
+                },
+              },
+            ]),
+      ];
+      return sendFor(LookAnswer, {
+        method: "POST",
+        path: `/metadata/d/${documentId}/w/${branchId}/e/${elementId}/p/${encodeURIComponent(partId)}`,
+        body: { jsonType: "metadata-part", partId, properties },
+      }).pipe(
+        Effect.flatMap(({ properties }) => {
+          const refused = properties.find(({ status }) => status !== "SUCCEEDED");
+          return refused === undefined
+            ? Effect.void
+            : Effect.fail(
+                new OnshapeRejected({ status: 200, message: refused.errorMessage || null }),
+              );
+        }),
+      );
+    },
+
+    /** The parts that a Part Studio of this document has in a version. */
+    parts: (microversionId: OnshapeMicroversionId, tab: OnshapeElementId) =>
       input.bridge
         .call({
           route: "read",
@@ -331,9 +411,16 @@ export const make = (input: {
           Effect.flatMap(({ status, body }) => {
             // The whole tab may be gone.
             if (status === 404) return Effect.succeed([]);
-            const parts = status === 200 ? decodePartIds(body) : Option.none();
+            const parts = status === 200 ? decodeParts(body) : Option.none();
             if (Option.isSome(parts))
-              return Effect.succeed(parts.value.map(({ partId }) => partId));
+              return Effect.succeed(
+                parts.value.map(({ partId, name = null, appearance }): OnshapePart => {
+                  const { red, green, blue } = appearance?.color ?? {};
+                  const isColored = red !== undefined && green !== undefined && blue !== undefined;
+                  const color = isColored ? ([red, green, blue] as const) : null;
+                  return { partId, name, color, opacity: appearance?.opacity ?? 255 };
+                }),
+              );
             const message = "Weaver cannot list the parts of a Part Studio.";
             return Effect.fail(new OnshapeRejected({ status, message }));
           }),

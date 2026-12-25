@@ -1,4 +1,4 @@
-import type { CadOperation, CadPlan, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, CadPartLook, CadPlan, OnshapeFeature } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -62,7 +62,23 @@ export const fieldLabel = (field: string) =>
 export const changeCount = ({
   operations,
   variableChanges = [],
-}: Pick<CadPlan, "operations" | "variableChanges">) => operations.length + variableChanges.length;
+  partLooks = [],
+}: Pick<CadPlan, "operations" | "variableChanges" | "partLooks">) =>
+  operations.length + variableChanges.length + partLooks.length;
+
+/** Those of the first that the second does not have just so, and that it has and the first lacks. */
+export const changedLooks = (
+  now: ReadonlyArray<CadPartLook> = [],
+  before: ReadonlyArray<CadPartLook> = [],
+): ReadonlyArray<CadPartLook> => {
+  const isIn = (looks: ReadonlyArray<CadPartLook>, look: CadPartLook) =>
+    looks.some((one) => Equal.equals(one, look));
+  const news = now.filter((look) => !isIn(before, look));
+  const gone = before.filter(
+    ({ madeBy, nth }) => !now.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );
+  return [...news, ...gone];
+};
 
 export interface CadChange {
   readonly featureId: string;

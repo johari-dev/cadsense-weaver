@@ -20,6 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { draftOperations } from "../edit/cadFeatures";
 import { valueChanges } from "../edit/sharedSizes";
+import { changedLooks } from "./cadChanges";
 import type { InUse } from "./followAgent";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
@@ -167,8 +168,11 @@ export function CompareMilestone(props: {
             draft.variableChanges,
             content.data.variableChanges,
           ),
+          looks: changedLooks(draft.partLooks, content.data.partLooks),
         };
-  const isSame = changes !== null && changes.operations.length + changes.values.length === 0;
+  const isSame =
+    changes !== null &&
+    changes.operations.length + changes.values.length + changes.looks.length === 0;
   const isLocked = props.isMerging || (batch !== null && locksDraft(batch, draft));
   const text = (): ReactNode => {
     if (content.error !== null) return null;

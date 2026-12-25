@@ -1846,13 +1846,15 @@ chapter("A new part for the robot", async () => {
     await button("Back to Practice robot").waitFor();
     await agentSaid(page, "The bracket is built on this computer");
     await seesLocalShape(page);
+    await sendMessage("Name the part Tower gusset, color #6b7075");
+    await agentSaid(page, /^The part is "Tower gusset"; .*#6b7075\.$/);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
     await page
       .getByText(/add an empty Part Studio to the robot's document in Onshape/)
       .first()
       .waitFor({ timeout: 60_000 });
-    await sees(`${NEW_FEATURES} changes, 2 new parts`);
+    await sees(`${NEW_FEATURES + 1} changes, 2 new parts`);
     await seesLiveModel(page);
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
@@ -1875,6 +1877,7 @@ chapter("A new part for the robot", async () => {
     return [
       check("In main before the merge", newRobot.fake.main().studio.features.length, 0),
       check("On the robot before the merge", newRobot.placed().length, 0),
+      check("Named before the merge", Object.keys(newRobot.fake.main().looks).length, 0),
     ];
   });
   await step("One merge brings the part and its two copies", async (page) => {
@@ -1894,6 +1897,27 @@ chapter("A new part for the robot", async () => {
       ),
     ];
   });
+  await step(
+    "Its name and color are in main, and still there for the next change",
+    async (page) => {
+      const [look] = Object.values(newRobot.fake.main().looks);
+      await sendMessage("Set #width to 90 mm");
+      await untilWidth(page, 90);
+      await sendMessage("What is the part called?");
+      await agentSaid(page, /^The part is "Tower gusset"; part 1 of/);
+      await button("Back to Practice robot").click();
+      return [
+        check("In main", look, {
+          name: "Tower gusset",
+          appearance: {
+            isGenerated: false,
+            color: { red: 107, green: 112, blue: 117 },
+            opacity: 255,
+          },
+        }),
+      ];
+    },
+  );
   await step("The parts list stays closed on the way to the part and back", async () => {
     await parts().getByRole("button", { name: "Close", exact: true }).click();
     await button("Back to Gusset").click();

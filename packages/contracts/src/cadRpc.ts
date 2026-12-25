@@ -11,6 +11,7 @@ import {
   CadDraftVersion,
   CadDraftVersionSummary,
   CadOperation,
+  CadPartLook,
   CadVariableChange,
   CadSeenBatch,
 } from "./cadBatch.ts";
@@ -279,6 +280,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   operations: Schema.Array(CadOperation),
   /** Every changed value the draft has afterwards. Without it they stay as they are. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
+  /** The same for the names and colors of parts. */
+  partLooks: Schema.optionalKey(Schema.Array(CadPartLook)),
 });
 export type CadUpdateDraftInput = typeof CadUpdateDraftInput.Type;
 

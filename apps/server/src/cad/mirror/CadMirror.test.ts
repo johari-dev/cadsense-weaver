@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   type CadModelBase,
+  type CadPartLook,
   CadRequestError,
   CadTargetNotEmptyError,
   type OnshapeCall,
@@ -525,6 +526,58 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(Option.getOrThrow(status).copy).toMatchObject({ onshape: null, operationCount: 2 });
         expect(world.onshape.calls).toEqual([]);
       }),
+    );
+
+    // N6: names and colors of parts are part of the draft, and go wherever it goes.
+    it.effect(
+      "keeps the names of parts through milestones, a new place and a deleted feature",
+      () =>
+        Effect.gen(function* () {
+          const { mirror, ...world } = yield* makeWorld;
+          const looksNow = Effect.map(world.draft, ({ partLooks }) => partLooks);
+          yield* world.startPart();
+          const add = (id: string) =>
+            ({ _tag: "add-feature", feature: added(id), afterFeatureId: null }) as const;
+          const first = yield* world.update((yield* world.draft).revision, add("first"));
+          const milestone = yield* mirror.saveMilestone(
+            { threadId, revision: first.revision, name: "Bare" },
+            "user",
+          );
+          const look = { madeBy: added("first").featureId, nth: 0, name: "Side plate" };
+          const nameIt = (revision: number, ...partLooks: ReadonlyArray<CadPartLook>) =>
+            mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "agent");
+          // Of two for one body the last counts, and one of no feature goes.
+          const named = yield* nameIt(first.revision, { ...look, name: "Plate" }, look, {
+            ...look,
+            madeBy: added("nothing").featureId,
+          });
+          expect(yield* looksNow).toEqual([look]);
+          const status = yield* mirror.status({ threadId }).pipe(Stream.runHead);
+          expect(Option.getOrThrow(status).copy?.operationCount).toBe(2);
+          const again = yield* world.restart;
+          expect((yield* again.readDraft({ threadId })).partLooks).toEqual([look]);
+
+          const { milestoneId } = milestone;
+          const bare = yield* mirror.restoreMilestone({
+            threadId,
+            milestoneId,
+            revision: named.revision,
+          });
+          expect(yield* looksNow).toBeUndefined();
+          // What the draft was before is a milestone of its own, with the name.
+          const kept = yield* mirror.milestones({ threadId }).pipe(Stream.runHead);
+          const before = Option.getOrThrow(kept).find(({ name }) => name === null)!;
+          const back = { threadId, milestoneId: before.milestoneId, revision: bare.revision };
+          const { revision } = yield* mirror.restoreMilestone(back);
+          expect(yield* looksNow).toEqual([look]);
+
+          const gone = { _tag: "delete-feature", featureId: look.madeBy } as const;
+          yield* world.update(revision, gone);
+          expect(yield* looksNow).toBeUndefined();
+          expect((yield* mirror.readDraftVersion({ threadId, revision })).partLooks).toEqual([
+            look,
+          ]);
+        }),
     );
 
     // G5, G7: what an agent only started is no edit of its, nor is what the user then draws in it.

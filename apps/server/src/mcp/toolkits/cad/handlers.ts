@@ -8,10 +8,12 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { lookLines, looksFor, partLines } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
@@ -100,7 +102,7 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   });
 
   for (const edit of edits) {
-    if (edit.action === "set_variable") continue;
+    if (edit.action === "set_variable" || edit.action === "set_part") continue;
     if (edit.action === "add") {
       const added = yield* decodeFeature({
         // Onshape needs this, and an agent writing a feature by hand often leaves it out.
@@ -263,6 +265,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const draft = yield* readDraft;
       const operations = yield* operationsFor(draft, edits);
       const variableChanges = yield* valuesFor(draft, edits);
+      const partLooks = yield* looksFor(draft, operations, edits);
       const saved = yield* mirror
         .updateDraft(
           {
@@ -270,6 +273,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             revision,
             operations,
             ...(variableChanges && { variableChanges }),
+            ...(partLooks && { partLooks }),
           },
           "agent",
         )
@@ -286,7 +290,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         };
       return {
         revision: saved.revision,
-        changes: bounded(changeLines(after)),
+        changes: bounded([...lookLines(after), ...changeLines(after)]),
         problems: boundedProblems(checkDraft(after).problems),
       };
     }),
@@ -295,11 +299,23 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
+      const rebuilt = yield* rebuildLines(yield* threadId, draft);
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      // The rebuild is done by now, or took too long, which the lines above say.
+      const bodies = yield* drawing
+        .bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision })
+        .pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => []),
+        );
+      const { parts, lost } = partLines(draft, bodies);
       return {
         revision: draft.revision,
-        changes: bounded(changeLines(draft)),
+        changes: bounded([...lookLines(draft), ...changeLines(draft)]),
         problems: boundedProblems(problems),
-        rebuilt: bounded(yield* rebuildLines(yield* threadId, draft)),
+        rebuilt: bounded(rebuilt),
+        // Without any, nobody knows where the names go.
+        parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         notChecked: [
           draft.manifest === null
             ? "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel."

@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   type CadDraft,
+  type CadModelHeader,
   type CadOperation,
   EnvironmentId,
   type OnshapeFeature,
@@ -22,6 +23,9 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
+import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import { draftBodies } from "../../../cad/assembly/draftBodies.ts";
+import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -84,6 +88,7 @@ interface Result {
   readonly changes: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<Problem>;
   readonly rebuilt: ReadonlyArray<string>;
+  readonly parts: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
   readonly warning?: string;
 }
@@ -112,6 +117,8 @@ const connect = Effect.fn("connect")(function* (
   });
   const onshapeShape = yield* makeOnshapeShape(mirror);
   let localRevision: number | null = null;
+  /** Of the last shape that this computer made. */
+  let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
       Layer.provide(
@@ -123,9 +130,13 @@ const connect = Effect.fn("connect")(function* (
               save: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
-              saveLocal: ({ source }) =>
-                Effect.sync(() => {
+              saveLocal: ({ source, modelPath }) =>
+                Effect.gen(function* () {
                   if (source._tag === "local") localRevision = source.draftRevision;
+                  shape = yield* readModelHeader(modelPath).pipe(
+                    Effect.provide(NodeServices.layer),
+                    Effect.orDie,
+                  );
                   return true;
                 }),
               dropLocal: () => Effect.void,
@@ -142,6 +153,20 @@ const connect = Effect.fn("connect")(function* (
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),
           Layer.provide(NodeServices.layer),
         ),
+      ),
+      Layer.provide(
+        Layer.succeed(CadPlacedDrawing.CadPlacedDrawing)({
+          bodiesAt: ({ threadId }) =>
+            Effect.map(mirror.readDraft({ threadId }), ({ workingFeatures, historySince }) => {
+              const order = workingFeatures.map(({ featureId }) => featureId);
+              return shape === null ? [] : draftBodies(shape, order, historySince);
+            }),
+          bodies: () => Effect.die("unused"),
+          inDraft: () => Effect.die("unused"),
+          whereabouts: () => Effect.die("unused"),
+          draw: () => Effect.die("unused"),
+          follow: () => Stream.die("unused"),
+        }),
       ),
       Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
       Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -261,6 +286,63 @@ live("says that a part started here is not in Onshape, and works on it like any 
     const read = yield* agent.call("cad_read");
     expect(read.revision).toBe(revision);
     expect(read.features).toHaveLength(1);
+    expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("names and colors a part, says which there are, and which name goes to none", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const asked = agent.copies.calls.length;
+    const [part = ""] = (yield* agent.call("cad_check")).parts;
+    const [, madeBy = ""] = /; part 1 of feature (\S+)/.exec(part) ?? [];
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        { action: "set_part", featureId: madeBy, name: "Tower bracket" },
+        { action: "set_part", featureId: madeBy, color: "#6B7075" },
+        { action: "set_part", featureId: ids.bore, name: "A hole" },
+      ],
+    });
+    expect(saved.changes.slice(0, 2)).toEqual([
+      expect.stringMatching(/^Part 1 of ".+" \(\S+\): "Tower bracket", #6b7075$/),
+      expect.stringContaining('"A hole"'),
+    ]);
+    const { parts, problems } = yield* agent.call("cad_check");
+    expect(problems).toEqual([]);
+    expect(parts).toEqual([
+      expect.stringMatching(/^NO PART is number 1 of feature .*"A hole" goes to none/),
+      `"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`,
+    ]);
+    const { mirror } = agent.copies;
+    const { partLooks, historySince } = yield* mirror.readDraft({ threadId: mine });
+    expect(partLooks?.[0]).toEqual({
+      madeBy,
+      nth: 0,
+      name: "Tower bracket",
+      color: [107, 112, 117],
+    });
+    // Undo is a step back to the version before, which has none.
+    const before = yield* mirror.readDraftVersion({ threadId: mine, revision: historySince });
+    expect(before.partLooks).toBeUndefined();
+    yield* mirror.updateDraft(
+      { threadId: mine, revision: saved.revision, operations: [], partLooks: [] },
+      "user",
+    );
+    expect((yield* mirror.readDraft({ threadId: mine })).partLooks).toBeUndefined();
+    expect((yield* mirror.readHistory({ threadId: mine }))[0]).toMatchObject({
+      redoTo: saved.revision,
+    });
+    for (const [edit, why] of [
+      [{ featureId: "nothing", name: "A" }, "no feature nothing"],
+      [{ featureId: madeBy }, "needs a name, a color or both"],
+    ] as const)
+      expect(
+        yield* agent.refusal("cad_edit", {
+          revision: saved.revision + 1,
+          edits: [{ action: "set_part", ...edit }],
+        }),
+      ).toContain(why);
     expect(agent.copies.calls).toHaveLength(asked);
   }),
 );

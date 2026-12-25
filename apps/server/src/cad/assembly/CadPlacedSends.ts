@@ -62,6 +62,13 @@ export class CadPlacedSends extends Context.Service<
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<boolean, CadLocalError>;
 
+    /**
+     * The draft's bodies as they are here, to find the ones that get a name. None when this computer has no
+     * shape of it. Fails with `draft-changed` at another revision.
+     */
+    readonly draftBodies: (
+      input: CadThreadInput & { readonly draftRevision: number },
+    ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** The bodies of a shape that Onshape made, in the order of these features. */
     readonly bodiesIn: (input: {
       readonly modelId: string;
@@ -135,6 +142,9 @@ const make = Effect.gen(function* () {
     return parts.every(({ placedId, place }) => sameJson(now.get(placedId)?.place ?? null, place));
   });
 
+  const bodiesOfDraft: CadPlacedSends["Service"]["draftBodies"] = (input) =>
+    drawing.bodiesAt(input);
+
   const bodiesIn: CadPlacedSends["Service"]["bodiesIn"] = ({ modelId, buildOrder }) =>
     readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
       Effect.map((header) => draftBodies(header, buildOrder, 0)),
@@ -171,6 +181,7 @@ const make = Effect.gen(function* () {
     copiesOn,
     areAsTaken,
     rename: placed.rename,
+    draftBodies: bodiesOfDraft,
     bodiesIn,
     refresh,
     settle,

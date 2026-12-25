@@ -1,6 +1,6 @@
-import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, CadPartLook, OnshapeFeature } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { PencilIcon, PlusIcon, Trash2Icon, VariableIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
@@ -66,8 +66,15 @@ export function CadChangeList(props: {
   readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
   /** What it does to sizes in Variable Studios. */
   readonly values: ReadonlyArray<ValueChange>;
+  readonly looks: ReadonlyArray<CadPartLook> | undefined;
 }) {
   const gt = useGT();
+  const makers = new Map(
+    [
+      ...props.baseFeatures,
+      ...props.operations.flatMap((one) => ("feature" in one ? one.feature : [])),
+    ].map(({ featureId, name }) => [featureId, name]),
+  );
   return (
     <ul
       aria-label={gt`Changes`}
@@ -109,6 +116,30 @@ export function CadChangeList(props: {
           </li>
         );
       })}
+      {(props.looks ?? []).map(({ madeBy, nth, name, color }) => (
+        <li key={`look ${madeBy} ${nth}`} className={ROW_CLASS}>
+          <TagIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+          <span className="min-w-0 truncate" dir={textDirection(name ?? "")}>
+            {name ?? makers.get(madeBy) ?? madeBy}
+          </span>
+          <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
+            {name === undefined ? (
+              <T>New color</T>
+            ) : color === undefined ? (
+              <T>New name</T>
+            ) : (
+              <T>New name and color</T>
+            )}
+            {color === undefined ? null : (
+              <span
+                aria-hidden
+                className="size-3 rounded-full border border-border"
+                style={{ backgroundColor: `rgb(${color.join(" ")})` }}
+              />
+            )}
+          </span>
+        </li>
+      ))}
     </ul>
   );
 }

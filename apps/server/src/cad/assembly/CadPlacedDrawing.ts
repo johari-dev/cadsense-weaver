@@ -71,6 +71,10 @@ export class CadPlacedDrawing extends Context.Service<
       },
       CadLocalError
     >;
+    /** The bodies of the draft at that revision, or `draft-changed`. */
+    readonly bodiesAt: (
+      input: CadThreadInput & { readonly draftRevision: number },
+    ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
     /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
@@ -111,6 +115,7 @@ const make = Effect.gen(function* () {
         revision,
         operations,
         variableChanges,
+        partLooks = [],
       } = yield* mirror.readDraft({ threadId });
       const synced =
         manifest === null
@@ -127,7 +132,8 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
       );
       const order = workingFeatures.map(({ featureId }) => featureId);
-      const isUnchanged = operations.length === 0 && variableChanges.length === 0;
+      const isUnchanged =
+        operations.length === 0 && variableChanges.length === 0 && partLooks.length === 0;
       const isBuilt = result !== null && result.stop === null && result.modelId === modelId;
       return {
         modelId,
@@ -249,14 +255,26 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** What the draft makes at that revision. */
+  const drawnAt = Effect.fn("CadPlacedDrawing.drawnAt")(function* (
+    threadId: ThreadId,
+    draftRevision: number,
+  ) {
+    const result = yield* rebuilt(threadId);
+    const draft = yield* bodiesOf(threadId, result);
+    const built = result?.draftRevision ?? draftRevision;
+    if (built !== draftRevision || (draft && draft.revision !== draftRevision))
+      return yield* new CadRequestError({ reason: "draft-changed" });
+    return draft;
+  });
+
+  const bodiesAt: CadPlacedDrawing["Service"]["bodiesAt"] = ({ threadId, draftRevision }) =>
+    drawnAt(threadId, draftRevision).pipe(Effect.map((draft) => draft?.bodies ?? []));
+
   const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
     function* ({ threadId, parts, draftRevision }) {
       if (!parts.some(isOfDraft)) return { parts, bodies: [], isWhole: true };
-      const result = yield* rebuilt(threadId);
-      const draft = yield* bodiesOf(threadId, result);
-      const built = result?.draftRevision ?? draftRevision;
-      if (built !== draftRevision || (draft && draft.revision !== draftRevision))
-        return yield* new CadRequestError({ reason: "draft-changed" });
+      const draft = yield* drawnAt(threadId, draftRevision);
       const found = yield* foundIn(threadId, parts, draft);
       return {
         parts: found.map(({ partId: _, ...part }) => part),
@@ -306,7 +324,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ inDraft, bodies, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({ inDraft, bodies, bodiesAt, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);
