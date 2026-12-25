@@ -1,6 +1,11 @@
 import { add, projectPoint } from "./cadCamera";
 import type { CadViewerCalls, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
-import { CadViewerError, type CadViewer, type CadViewerFailure } from "./cadViewerTypes";
+import {
+  CAMERA_MOVED_BY_USER,
+  CadViewerError,
+  type CadViewer,
+  type CadViewerFailure,
+} from "./cadViewerTypes";
 
 /** Pointer movement, in CSS pixels, that turns a click into a drag. */
 const CLICK_SLOP = 4;
@@ -141,6 +146,7 @@ export function createCadViewer(): CadViewer {
   };
   watchSize();
 
+  const tellMoved = () => canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
   const release = (event: PointerEvent) => {
     if (event.pointerId !== press?.id) return;
@@ -167,6 +173,7 @@ export function createCadViewer(): CadViewer {
     if (event.buttons === 0) return release(event);
     const by = [event.clientX - press.x, event.clientY - press.y] as const;
     if (!press.dragging && Math.hypot(...by) < CLICK_SLOP) return;
+    if (!press.dragging) tellMoved();
     press = { id: press.id, x: event.clientX, y: event.clientY, dragging: true };
     const pans = (event.buttons & 4) !== 0 || event.ctrlKey || event.shiftKey;
     send({ type: "drag", action: pans ? "pan" : "orbit", by });
@@ -179,8 +186,11 @@ export function createCadViewer(): CadViewer {
     "wheel",
     (event) => {
       event.preventDefault();
+      // Sideways, on a trackpad.
+      if (event.deltaY === 0) return;
       const delta = event.deltaY * WHEEL_UNITS[event.deltaMode]!;
       send({ type: "wheel", at: [event.offsetX, event.offsetY], delta });
+      tellMoved();
     },
     { passive: false },
   );

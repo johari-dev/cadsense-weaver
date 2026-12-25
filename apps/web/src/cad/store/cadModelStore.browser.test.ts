@@ -781,6 +781,28 @@ it("leaves no panel's cut to another, and keeps it while one panel changes model
   expect(cleared).toEqual([2, 3]);
 });
 
+it("shows the first model after none as a whole, not from where another one was seen", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(4);
+  app.show(batch);
+  await app.until("empty");
+  app.models.set("a:batch", "green");
+  app.show(batch);
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: null });
+  // The first one is still seen from where the user left it.
+  await app.saved();
+  app.models.delete("a:batch");
+  app.show(batch);
+  await app.until("empty");
+  app.show(synced);
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(4) });
+});
+
 it("keeps saying a thread has no model while another panel has the viewer", async () => {
   await using app = await setUp();
   app.models.set("b", "blue");

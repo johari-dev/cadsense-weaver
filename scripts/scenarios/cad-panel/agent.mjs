@@ -130,6 +130,10 @@ const runTurn = async (threadId, turnId, prompt) => {
     const size = /set #(\w+) to ([\d.]+ mm)/i.exec(prompt);
     // "Build bracket.json as a new part": features that are in the project's folder, all in one edit.
     const part = /build (\S+\.json)( as a new part)?/i.exec(prompt);
+    // "Name the part Tower gusset, color #6b7075".
+    const naming = /name the part (.+), color (#[0-9a-f]{6})/i.exec(prompt);
+    // "What is the part called?"
+    const isAsked = /what is the part called/i.test(prompt);
     // "Save the milestone Wider".
     const milestone = /save the milestone (.+)/i.exec(prompt);
     // "Look at the milestone Plate". The picture goes into the project's folder.
@@ -185,6 +189,16 @@ const runTurn = async (threadId, turnId, prompt) => {
           ? `The bracket is built on this computer. ${rebuilt[0]}`
           : `The check found: ${JSON.stringify(problems)}`,
       );
+    } else if (naming || isAsked) {
+      const { revision, parts } = await use("cad_check", {});
+      const featureId = /; part 1 of feature ([^;]+)/.exec(parts[0])[1];
+      if (naming) {
+        const [, name, color] = naming;
+        const edits = [{ action: "set_part", featureId, name, color }];
+        await use("cad_edit", { revision, edits });
+      }
+      const { parts: now } = await use("cad_check", {});
+      await say(`The part is ${now[0]}.`);
     } else if (milestone) {
       const name = milestone[1].trim();
       const { revision } = await use("cad_read", {});

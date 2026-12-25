@@ -127,7 +127,7 @@ export type UpdateDraft = (
 ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
 
 /** What one version of the draft holds. */
-type Content = Pick<CadDraftVersion, "workingFeatures" | "variableChanges">;
+type Content = Pick<CadDraftVersion, "workingFeatures" | "variableChanges" | "partLooks">;
 
 /** Null when the version could not be loaded. */
 export type ReadVersion = (revision: number) => Promise<Content | null>;
@@ -143,8 +143,8 @@ interface Shown {
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
 }
 
-/** Without `variableChanges`, the draft's new values for Variable Studios stay as they are. */
-type Edit = Pick<CadUpdateDraftInput, "operations" | "variableChanges">;
+/** Without `variableChanges` or `partLooks`, the draft's new values, names and colors stay as they are. */
+type Edit = Pick<CadUpdateDraftInput, "operations" | "variableChanges" | "partLooks">;
 
 /** Works out an edit from the draft as it is when the edit's turn comes, or says why it cannot. */
 type BuildEdit = (
@@ -221,9 +221,13 @@ export class DraftWriter {
         isOwn: (revision) => this.#own.has(revision),
       });
       if ("problem" in edit) return edit.problem;
-      const { operations, variableChanges = draft.variableChanges } = edit;
-      if (operations.length === 0 && Equal.equals(variableChanges, draft.variableChanges))
-        return null;
+      const { partLooks: looksNow = [] } = draft;
+      const { operations, variableChanges = draft.variableChanges, partLooks = looksNow } = edit;
+      const isSame =
+        operations.length === 0 &&
+        Equal.equals(variableChanges, draft.variableChanges) &&
+        Equal.equals(partLooks, looksNow);
+      if (isSame) return null;
       const { revision } = draft;
       const saved = await input.updateDraft({
         threadId: input.threadId,
@@ -238,6 +242,7 @@ export class DraftWriter {
           revision: saved.value.revision,
           workingFeatures: applyOperations(draft.workingFeatures, operations),
           variableChanges,
+          partLooks,
         };
       }
       return null;
@@ -306,6 +311,7 @@ export class VersionCache {
             before.workingFeatures,
             after.workingFeatures,
             valueChanges(studios, after.variableChanges, before.variableChanges),
+            Equal.equals(after.partLooks ?? [], before.partLooks ?? []),
           );
         this.#failed.add(key);
         return null;

@@ -176,6 +176,12 @@ export const isCadViewerError = Schema.is(CadViewerError);
 export type CadViewerFailure = CadViewerError["reason"];
 
 /**
+ * Bubbles from the canvas when the user begins to turn or move the camera, or zooms, but not for a click.
+ * An event, because the canvas can be used while there is no `CadViewer` to ask.
+ */
+export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
+
+/**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
  * Pick mode and clay are settings of the viewer. Selection, section, explode, focus, places and measuring
  * belong to the model on screen and reset when another one is shown, except as `show` says.

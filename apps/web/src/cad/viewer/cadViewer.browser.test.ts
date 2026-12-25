@@ -8,14 +8,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
 import { createCadViewer } from "./cadViewer";
-import type {
-  CadCamera,
-  CadHintVolume,
-  CadMeasurement,
-  CadPick,
-  CadSpot,
-  CadViewer,
-  Vec3,
+import {
+  CAMERA_MOVED_BY_USER,
+  type CadCamera,
+  type CadHintVolume,
+  type CadMeasurement,
+  type CadPick,
+  type CadSpot,
+  type CadViewer,
+  type Vec3,
 } from "./cadViewerTypes";
 
 // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws in software, where a test that draws and clicks several views took over 15 s. What it checks through `until` still has 10 s.
@@ -1915,6 +1916,26 @@ it("fits and picks the model where its parts are now, also after a capture while
   ]);
   expect(await viewer.pickInside(around(140))).toEqual([]);
   expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
+});
+
+it("tells when the user moves the camera, and takes no click or view of the app for that", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const moved = vi.fn<() => void>();
+  viewer.canvas.parentElement!.addEventListener(CAMERA_MOVED_BY_USER, moved);
+  await click(viewer, 200, 150);
+  viewer.setView("front");
+  const wheel = (deltaX: number, deltaY: number) =>
+    viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, cancelable: true }));
+  wheel(100, 0);
+  expect(moved).not.toHaveBeenCalled();
+  await userEvent.dragAndDrop(viewer.canvas, viewer.canvas, {
+    sourcePosition: { x: 200, y: 150 },
+    targetPosition: { x: 260, y: 170 },
+  });
+  expect(moved).toHaveBeenCalledTimes(1);
+  wheel(0, 100);
+  expect(moved).toHaveBeenCalledTimes(2);
 });
 
 it("zooms out, never in, once a part is far from where the file has it or back there", async () => {

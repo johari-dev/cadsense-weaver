@@ -1284,6 +1284,22 @@ const widthOfMilestone = async (page: Page, name: string | null) => {
   const { bounds } = decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4)));
   return Math.round((bounds.max[0] - bounds.min[0]) * 1_000);
 };
+/** The parts of this computer's shape of the draft, once that is of the newest edit. */
+const localParts = async (page: Page) => {
+  const threadId = await currentThread(page);
+  const { modelId } = await ask(page, (client) =>
+    client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+      Stream.filter(({ rebuilding }) => rebuilding === null),
+      Stream.map(({ result }) => result!),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    ),
+  );
+  const file = NodeFS.readFileSync(
+    NodePath.join(home.data, "userdata/cad-models", `${modelId}.cadm`),
+  );
+  return decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4))).parts;
+};
 const milestones = () =>
   panel()
     .getByRole("button", { name: /, a milestone$/ })
@@ -1986,13 +2002,17 @@ chapter("A new part for the robot", async () => {
     await button("Back to Practice robot").waitFor();
     await agentSaid(page, "The bracket is built on this computer");
     await seesLocalShape(page);
+    await sendMessage("Name the part Tower gusset, color #6b7075");
+    await agentSaid(page, /^The part is "Tower gusset"; .*#6b7075\.$/);
+    const [part] = await localParts(page);
+    check("Here", [part?.name, part?.color], ["Tower gusset", [107, 112, 117, 255]]);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
     await page
       .getByText(/add an empty Part Studio to the robot's document in Onshape/)
       .first()
       .waitFor({ timeout: 60_000 });
-    await sees(`${NEW_FEATURES} changes, 2 new parts`);
+    await sees(`${NEW_FEATURES + 1} changes, 2 new parts`);
     await seesLiveModel(page);
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
@@ -2015,6 +2035,7 @@ chapter("A new part for the robot", async () => {
     return [
       check("In main before the merge", newRobot.fake.main().studio.features.length, 0),
       check("On the robot before the merge", newRobot.placed().length, 0),
+      check("Named before the merge", Object.keys(newRobot.fake.main().looks).length, 0),
     ];
   });
   await step("One merge brings the part and its two copies", async (page) => {
@@ -2034,6 +2055,32 @@ chapter("A new part for the robot", async () => {
       ),
     ];
   });
+  await step(
+    "Its name and color are in main, and still there for the next change",
+    async (page) => {
+      const [look] = Object.values(newRobot.fake.main().looks);
+      await editDraft(page, (draft) => ({
+        _tag: "update-feature",
+        feature: withParameter(featureNamed(draft, "#width"), "lengthValue", {
+          expression: "90 mm",
+        }),
+      }));
+      await sendMessage("What is the part called?");
+      // The second one, because the agent said so before the merge as well.
+      const answers = page.getByText(/^The part is "Tower gusset"; part 1 of/);
+      await answers.nth(1).waitFor();
+      return [
+        check("In main", look, {
+          name: "Tower gusset",
+          appearance: {
+            isGenerated: false,
+            color: { red: 107, green: 112, blue: 117 },
+            opacity: 255,
+          },
+        }),
+      ];
+    },
+  );
   await step("The parts list stays closed on the way to the part and back", async () => {
     await parts().getByRole("button", { name: "Close", exact: true }).click();
     await button("Back to Gusset").click();

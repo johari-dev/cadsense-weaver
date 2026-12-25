@@ -69,6 +69,9 @@ const standInSpec = {
     "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances": {
       post: operation("insertTransformedInstances", true),
     },
+    "/metadata/d/{did}/{wvm}/{wvmid}/e/{eid}/{iden}/{pid}": {
+      post: operation("updateWVEPMetadata", true),
+    },
     "/variables/d/{did}/w/{wid}/e/{eid}/variables": { post: operation("setVariables", true) },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
       post: operation("evalFeatureScript", true),
@@ -139,7 +142,9 @@ const makeOnshape = Effect.fn("harness.makeOnshape")(function* (name: string) {
   session.protocol.handle("https", async (request) => {
     const url = new URL(request.url);
     if (url.origin !== ORIGIN) return new Response(null, { status: 204 });
-    if (!/^\/api\/v\d+\/(documents|partstudios|variables|assemblies)\//.test(url.pathname)) {
+    if (
+      !/^\/api\/v\d+\/(documents|partstudios|variables|assemblies|metadata)\//.test(url.pathname)
+    ) {
       return servePage(url.pathname);
     }
     const seen = {
@@ -334,6 +339,9 @@ const scenarios = {
       apply("POST", `${STUDIO}/features/rollback`, { rollbackIndex: 0 }),
       apply("POST", `/assemblies/d/${DID}/w/${WID}/e/${EID}/transformedinstances`, {
         transformGroups: [],
+      }),
+      apply("POST", `/metadata/d/${DID}/w/${WID}/e/${EID}/p/${encodeURIComponent("J/H+D")}`, {
+        properties: [],
       }),
       apply("POST", TABLE, [{ name: "width", type: "LENGTH", expression: "50 mm" }]),
       apply("POST", `${STUDIO}/features/featureid/${encodeURIComponent("Fa/b+c_0")}`, {

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CadDraftAuthor, CadVariableChange } from "./cadBatch.ts";
+import { CadDraftAuthor, CadPartLook, CadVariableChange } from "./cadBatch.ts";
 import { CadManifest, CadPartStudioRef, OnshapeFeature } from "./cadDocument.ts";
 
 export const CadMilestoneId = TrimmedNonEmptyString.pipe(Schema.brand("CadMilestoneId"));
@@ -40,5 +40,6 @@ export const CadMilestoneDraft = Schema.Struct({
   workingFeatures: Schema.Array(OnshapeFeature),
   /** New values for Variable Studios. An older server leaves them out. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
+  partLooks: Schema.optionalKey(Schema.Array(CadPartLook)),
 });
 export type CadMilestoneDraft = typeof CadMilestoneDraft.Type;

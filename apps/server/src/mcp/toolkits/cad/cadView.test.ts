@@ -173,6 +173,7 @@ const connect = Effect.fn("connect")(function* (
                 : Effect.succeed({ ...file(`${of} ${source._tag}`, version), source });
             },
             save: () => Effect.die("unused"),
+            lookBatch: () => Effect.die("unused"),
             dropBatch: () => Effect.die("unused"),
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
