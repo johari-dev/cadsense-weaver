@@ -8461,5 +8461,102 @@
   "228052e3752217a5": "Czerwone zostanie wycięte",
   "b1de97cb6e284eac": "Brak podglądu zaokrąglenia. Zobaczysz je po przebudowie.",
   "1f2f723d0e2f45f0": "Brak podglądu fazowania. Zobaczysz je po przebudowie.",
-  "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie."
+  "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie.",
+  "e062eeb3c88c6d94": "Nowe części zmieniły się od tego czasu, więc nie można tego kontynuować. Wróć do szkicu i zastosuj ponownie.",
+  "4dacce77e010579a": "Nowe, może już w Onshape",
+  "852b649af9d06325": "Nowa, może już w Onshape.",
+  "56314eef0bc1ea89": "Nowe części mogą już być w Onshape.",
+  "3bdc5ea999fefa89": "W prawo",
+  "5125a8bd4d1401a7": "W tył",
+  "609f64f2670f5169": "W górę",
+  "00b2a0f192deea6a": "Wyślij zmiany",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Umieść ", ["count"], " nową część na robocie"],
+        "few": ["Umieść ", ["count"], " nowe części na robocie"],
+        "many": ["Umieść ", ["count"], " nowych części na robocie"],
+        "other": ["Umieść ", ["count"], " nowej części na robocie"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Scal ", ["count"], " nową część"],
+        "few": ["Scal ", ["count"], " nowe części"],
+        "many": ["Scal ", ["count"], " nowych części"],
+        "other": ["Scal ", ["count"], " nowej części"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Scal wszystko",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część trafi na ", ["robot"], "."],
+        "few": [["count"], " nowe części trafią na ", ["robot"], "."],
+        "many": [["count"], " nowych części trafi na ", ["robot"], "."],
+        "other": [["count"], " nowej części trafi na ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Nowa część jest tam, gdzie ją umieszczono.",
+        "few": [["count"], " nowe części są tam, gdzie je umieszczono."],
+        "many": [["count"], " nowych części jest tam, gdzie je umieszczono."],
+        "other": [["count"], " nowej części jest tam, gdzie ją umieszczono."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Pozostała część jest taka jak w main.",
+        "few": ["Pozostałe ", ["count"], " części są takie jak w main."],
+        "many": ["Pozostałych ", ["count"], " części jest takich jak w main."],
+        "other": ["Pozostałe ", ["count"], " części są takie jak w main."]
+      }
+    ]
+  ],
+  "ae4a9586180359aa": ["To zmienia na robocie także: ", ["names"], "."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " może wyglądać w Onshape inaczej niż tutaj na robocie. Przed scaleniem obejrzyj przebudowaną część."
+  ],
+  "7ab0af5d83b276cb": ["Od ostatniej synchronizacji ktoś zmienił na robocie: ", ["names"], "."],
+  "5cad7bc9fe3687c8": "To, co się zmieniło, jest teraz pomarańczowe.",
+  "19cf59c3245af06f": ["Od ostatniej synchronizacji ktoś zdjął z robota: ", ["names"], "."],
+  "bdba148286ea9941": "Sprawdź, czy Twoje nadal pasują.",
+  "c3b7fd4cb1c74a89": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i zastosuj ponownie.",
+  "ac8a79370e791a81": "Nowa część jest luźna. Zamocuj ją wiązaniami (mates) w Onshape.",
+  "123d6c75ae9be0f1": "Nowe części są luźne. Zamocuj je wiązaniami (mates) w Onshape.",
+  "de3e6e6da9ba47da": "To wysyła tylko część. Aby wysłać też nowe części na robocie, zastosuj przy robocie.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część"],
+        "few": [["count"], " nowe części"],
+        "many": [["count"], " nowych części"],
+        "other": [["count"], " nowej części"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
+  "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
+  "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać."
 }

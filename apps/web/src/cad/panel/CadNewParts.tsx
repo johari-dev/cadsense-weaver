@@ -19,6 +19,10 @@ export function NewPartsTag(props: {
   /** None of them is on screen, so there is nothing to fade the robot for. */
   readonly isNoneDrawn: boolean;
   readonly onShowRobot: (isShown: boolean) => void;
+  /** A merge sent them, and nobody knows whether it arrived. */
+  readonly mayBeSent: boolean;
+  /** Why they cannot be sent, null when they can. */
+  readonly hint: ReactNode;
 }) {
   const { count, showsRobot } = props;
   const gt = useGT();
@@ -31,17 +35,19 @@ export function NewPartsTag(props: {
     >
       <LaptopIcon aria-hidden className="size-3.5" />
       <p role="status" className="py-0.5">
-        <span className="font-medium">
-          {gt`${plural(
-            { count },
-            {
-              one: part`${{ count }} new part, not in Onshape.`,
-              other: part`${{ count }} new parts, not in Onshape.`,
-            },
-          )}`}
+        <span className={cn("font-medium", props.mayBeSent && "text-warning-foreground")}>
+          {props.mayBeSent
+            ? gt`The new parts may already be in Onshape.`
+            : gt`${plural(
+                { count },
+                {
+                  one: part`${{ count }} new part, not in Onshape.`,
+                  other: part`${{ count }} new parts, not in Onshape.`,
+                },
+              )}`}
         </span>{" "}
         <span className="text-muted-foreground">
-          <T>Nothing checks if they fit.</T>
+          <T>Nothing checks if they fit.</T> {props.hint}
         </span>
       </p>
       {props.isNoneDrawn ? null : (
@@ -62,6 +68,8 @@ export function NewPartCard(props: {
   readonly pieces: ReadonlyArray<CadAssemblyPiece>;
   readonly picked: NewParts["parts"];
   readonly drawn: ReturnType<typeof drawnParts>;
+  /** As in `NewPartsTag`. */
+  readonly mayBeSent: boolean;
   readonly onTakeBack: () => void;
   /** To move the only one that is picked. */
   readonly children: ReactNode;
@@ -84,7 +92,8 @@ export function NewPartCard(props: {
         <div role="status" className="min-w-0 flex-1">
           <p className="font-medium wrap-anywhere">{title}</p>
           <p className="text-muted-foreground">
-            <T>New, not sent.</T> {isByAgent ? <T>Placed by the agent.</T> : null}
+            {props.mayBeSent ? <T>New, maybe in Onshape.</T> : <T>New, not sent.</T>}{" "}
+            {isByAgent ? <T>Placed by the agent.</T> : null}
           </p>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">

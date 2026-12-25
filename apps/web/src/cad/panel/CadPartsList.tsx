@@ -71,6 +71,8 @@ export function CadPartsList(props: {
   readonly newPieces: ReadonlyArray<CadAssemblyPiece>;
   /** Those of them that cannot be shown now. */
   readonly unbuilt: ReadonlySet<string>;
+  /** Of the new parts: as in `NewPartsTag`. */
+  readonly mayBeSent: boolean;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
   /** The last click, when it was on a part of the model. A new one for every click. */
@@ -112,7 +114,8 @@ export function CadPartsList(props: {
   return (
     <section
       aria-label={gt`Parts`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-64 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)]"
+      // A narrow panel has no room for it beside a send's card, which is as wide as the panel there.
+      className="@max-2xl:group-has-[[data-robot-send]_section]/robot:hidden pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-64 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)]"
     >
       <div className="flex items-center gap-1 border-b py-1.5 pr-2 pl-2.5">
         <h2 className="flex-1 font-medium">
@@ -138,7 +141,7 @@ export function CadPartsList(props: {
           <li className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
-                <T>New, not sent</T>
+                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
               </span>
               <span className="tabular-nums">{newPieces.length}</span>
             </h3>

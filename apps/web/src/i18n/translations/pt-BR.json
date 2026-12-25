@@ -8025,5 +8025,96 @@
   "228052e3752217a5": "O vermelho é removido",
   "b1de97cb6e284eac": "Sem prévia para um arredondamento. Você o verá quando for reconstruído.",
   "1f2f723d0e2f45f0": "Sem prévia para um chanfro. Você o verá quando for reconstruído.",
-  "e15df13f77603ecd": "Sem prévia para esta alteração. Você a verá quando for reconstruída."
+  "e15df13f77603ecd": "Sem prévia para esta alteração. Você a verá quando for reconstruída.",
+  "e062eeb3c88c6d94": "As peças novas mudaram desde então, por isso não é possível continuar. Volte ao rascunho e aplique de novo.",
+  "4dacce77e010579a": "Novas, talvez no Onshape",
+  "852b649af9d06325": "Nova, talvez no Onshape.",
+  "56314eef0bc1ea89": "As peças novas talvez já estejam no Onshape.",
+  "3bdc5ea999fefa89": "Direita",
+  "5125a8bd4d1401a7": "Trás",
+  "609f64f2670f5169": "Cima",
+  "00b2a0f192deea6a": "Enviar alterações",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Colocar ", ["count"], " peça nova no robô"],
+        "many": ["Colocar ", ["count"], " peças novas no robô"],
+        "other": ["Colocar ", ["count"], " peças novas no robô"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mesclar ", ["count"], " peça nova"],
+        "many": ["Mesclar ", ["count"], " peças novas"],
+        "other": ["Mesclar ", ["count"], " peças novas"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Mesclar tudo",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova vai para ", ["robot"], "."],
+        "many": [["count"], " peças novas vão para ", ["robot"], "."],
+        "other": [["count"], " peças novas vão para ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "A peça nova está onde você a colocou.",
+        "many": ["As ", ["count"], " peças novas estão onde você as colocou."],
+        "other": ["As ", ["count"], " peças novas estão onde você as colocou."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "A outra peça está como em main.",
+        "many": ["As outras ", ["count"], " peças estão como em main."],
+        "other": ["As outras ", ["count"], " peças estão como em main."]
+      }
+    ]
+  ],
+  "ae4a9586180359aa": ["Isto também altera ", ["names"], " no robô."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " pode ficar diferente no Onshape do que aqui no robô. Veja a peça reconstruída antes de mesclar."
+  ],
+  "7ab0af5d83b276cb": ["Alguém alterou ", ["names"], " no robô desde a sua última sincronização."],
+  "5cad7bc9fe3687c8": "O que mudou está em laranja agora.",
+  "19cf59c3245af06f": ["Alguém tirou ", ["names"], " do robô desde a sua última sincronização."],
+  "bdba148286ea9941": "Veja se as suas ainda encaixam.",
+  "c3b7fd4cb1c74a89": "As peças novas mudaram depois desta verificação. A mesclagem as envia como estavam, e só enquanto ainda estiverem no lugar. Para enviá-las como estão agora, descarte e aplique de novo.",
+  "ac8a79370e791a81": "A peça nova está solta. Prenda-a com posicionamentos (mates) no Onshape.",
+  "123d6c75ae9be0f1": "As peças novas estão soltas. Prenda-as com posicionamentos (mates) no Onshape.",
+  "de3e6e6da9ba47da": "Isto envia só a peça. Para enviar também as peças novas do robô, aplique por lá.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova"],
+        "many": [["count"], " peças novas"],
+        "other": [["count"], " peças novas"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
+  "6f8245f58e16d864": "Para enviá-las, abra uma das suas peças deste robô.",
+  "e255c55b01306c8d": "Sua peça aberta não está no documento do robô, por isso não podem ser enviadas com ela."
 }

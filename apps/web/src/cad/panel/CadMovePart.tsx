@@ -78,7 +78,11 @@ function axesOnScreen(viewer: CadViewer, middle: Vec3) {
 /** What a move along each direction is called, for a part that moves along it. */
 function useDirectionNames() {
   const gt = useGT();
-  return [gt`Right`, gt`Back`, gt`Up`] as const;
+  return [
+    gt({ context: "a direction to move a part in" })`Right`,
+    gt({ context: "a direction to move a part in" })`Back`,
+    gt({ context: "a direction to move a part in" })`Up`,
+  ] as const;
 }
 
 /** Millimeters as the user writes them. */

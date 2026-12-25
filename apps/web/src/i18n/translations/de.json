@@ -8036,5 +8036,98 @@
   "228052e3752217a5": "Rot wird weggeschnitten",
   "b1de97cb6e284eac": "Kein Hinweis für eine Verrundung. Du siehst sie nach dem Neuaufbau.",
   "1f2f723d0e2f45f0": "Kein Hinweis für eine Fase. Du siehst sie nach dem Neuaufbau.",
-  "e15df13f77603ecd": "Kein Hinweis für diese Änderung. Du siehst sie nach dem Neuaufbau."
+  "e15df13f77603ecd": "Kein Hinweis für diese Änderung. Du siehst sie nach dem Neuaufbau.",
+  "e062eeb3c88c6d94": "Die neuen Teile haben sich seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zurück zum Entwurf und wende ihn erneut an.",
+  "4dacce77e010579a": "Neu, vielleicht in Onshape",
+  "852b649af9d06325": "Neu, vielleicht in Onshape.",
+  "56314eef0bc1ea89": "Die neuen Teile sind vielleicht schon in Onshape.",
+  "3bdc5ea999fefa89": "Rechts",
+  "5125a8bd4d1401a7": "Hinten",
+  "609f64f2670f5169": "Oben",
+  "00b2a0f192deea6a": "Änderungen senden",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil auf den Roboter setzen"],
+        "other": [["count"], " neue Teile auf den Roboter setzen"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil mergen"],
+        "other": [["count"], " neue Teile mergen"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Alles mergen",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil kommt auf ", ["robot"], "."],
+        "other": [["count"], " neue Teile kommen auf ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Das neue Teil ist da, wo du es platziert hast.",
+        "other": ["Die ", ["count"], " neuen Teile sind da, wo du sie platziert hast."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Das andere Teil ist wie in main.",
+        "other": ["Die anderen ", ["count"], " Teile sind wie in main."]
+      }
+    ]
+  ],
+  "ae4a9586180359aa": ["Das ändert auch ", ["names"], " auf dem Roboter."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " kann in Onshape anders aussehen als hier auf dem Roboter. Sieh dir vor dem Merge das neu berechnete Teil an."
+  ],
+  "7ab0af5d83b276cb": [
+    "Jemand hat seit deiner letzten Synchronisierung ",
+    ["names"],
+    " auf dem Roboter geändert."
+  ],
+  "5cad7bc9fe3687c8": "Was sich geändert hat, ist jetzt orange.",
+  "19cf59c3245af06f": [
+    "Jemand hat seit deiner letzten Synchronisierung ",
+    ["names"],
+    " vom Roboter genommen."
+  ],
+  "bdba148286ea9941": "Sieh nach, ob deine noch passen.",
+  "c3b7fd4cb1c74a89": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und wende den Entwurf erneut an.",
+  "ac8a79370e791a81": "Das neue Teil ist lose. Befestige es in Onshape mit Verknüpfungen (Mates).",
+  "123d6c75ae9be0f1": "Die neuen Teile sind lose. Befestige sie in Onshape mit Verknüpfungen (Mates).",
+  "de3e6e6da9ba47da": "Das sendet nur das Teil. Um auch die neuen Teile auf dem Roboter zu senden, wende den Entwurf dort an.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil"],
+        "other": [["count"], " neue Teile"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
+  "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
+  "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden."
 }

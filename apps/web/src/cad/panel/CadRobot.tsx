@@ -21,12 +21,14 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
+import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
-import { countParts, pickedPart } from "./robotRows";
+import { countParts, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -43,6 +45,8 @@ export function CadRobot(props: {
   readonly status: CadAssemblyStatus;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
+  /** Whether that part is being read from Onshape. */
+  readonly syncing: boolean;
   readonly onShowPart: () => void;
 }) {
   const { threadRef, status, copy, onShowPart } = props;
@@ -84,6 +88,7 @@ export function CadRobot(props: {
           phase={phase}
           viewer={viewer}
           copy={copy}
+          syncing={props.syncing}
           onShowPart={onShowPart}
         />
       )}
@@ -100,6 +105,8 @@ function OpenedRobot(props: {
   readonly phase: CadModelPhase;
   readonly viewer: CadViewer | null;
   readonly copy: CadLocalCopyStatus["copy"];
+  /** Whether that part is being read from Onshape. */
+  readonly syncing: boolean;
   readonly onShowPart: () => void;
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
@@ -134,13 +141,50 @@ function OpenedRobot(props: {
     if (hasNoneLeft) forgetShown();
   }, [hasNoneLeft]);
   // Without any on screen, a pale robot would have no reason.
-  const clear = showsRobot ? [] : drawnNew;
-  const focusViewer = useEffectEvent(() => viewer?.setFocus(clear.length === 0 ? null : { clear }));
+  const { environmentId, threadId } = props.threadRef;
+  const batchQuery = useEnvironmentQuery(
+    cadEnvironment.batch({ environmentId, input: { threadId } }),
+  );
+  const batch = batchQuery.data;
+  // What others changed, for as long as the user has that before them on the card.
+  const changed =
+    batch?.state._tag === "ready-to-merge" &&
+    isOfRobot(batch, assembly) &&
+    copy !== null &&
+    canSendWith(copy, assembly) &&
+    !isOfOtherPart(batch, copy)
+      ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
+          change === "gone" ? [] : pieceId,
+        )
+      : [];
+  // Only where the robot on screen is the one that was checked, or they would be orange in their old places.
+  const isChecked =
+    viewer !== null &&
+    isListCurrent &&
+    !status.isLoading &&
+    status.robot?.revision === status.revision &&
+    assembly.ref.microversionId === batch?.checkedAgainst;
+  const inSight = new Set(
+    isChecked
+      ? assembly.pieces.flatMap((piece) =>
+          noteOf(piece, status) === null ? pieceId(piece.path) : [],
+        )
+      : [],
+  );
+  const marked = changed.filter((id) => inSight.has(id));
+  const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
+  const isFaded = !showsRobot && drawnNew.length > 0;
+  const clear = isFaded
+    ? drawnNew
+    : [...drawnNew, ...assembly.pieces.map(({ path }) => pieceId(path))];
+  const focus =
+    isFaded || marked.length > 0 ? { clear, ...(marked.length > 0 && { marked }) } : null;
+  const focusViewer = useEffectEvent(() => viewer?.setFocus(focus));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     focusViewer();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the ids are a new list in every render
-  }, [viewer, clear.join("\n")]);
+  }, [viewer, JSON.stringify(focus)]);
   const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
   const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
   const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
@@ -268,6 +312,7 @@ function OpenedRobot(props: {
           assembly={assembly}
           pieces={newPieces}
           picked={pickedNew}
+          mayBeSent={mayBeSent}
           drawn={drawn}
           onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
@@ -301,6 +346,14 @@ function OpenedRobot(props: {
           count={newParts.parts.length}
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
+          mayBeSent={mayBeSent}
+          hint={
+            canSendWith(copy, assembly) ? null : copy === null ? (
+              <T>To send them, open one of your parts of this robot.</T>
+            ) : (
+              <T>Your open part is not in the robot's document, so they cannot be sent with it.</T>
+            )
+          }
           onShowRobot={show}
         />
       ) : null}
@@ -313,7 +366,7 @@ function OpenedRobot(props: {
     </>
   );
   return (
-    <div ref={root} className="pointer-events-none absolute inset-0">
+    <div ref={root} className="group/robot pointer-events-none absolute inset-0">
       {opening.question}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
@@ -328,6 +381,7 @@ function OpenedRobot(props: {
           status={isListCurrent ? status : null}
           count={count}
           newPieces={newPieces}
+          mayBeSent={mayBeSent}
           unbuilt={
             new Set(newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)))
           }
@@ -357,6 +411,22 @@ function OpenedRobot(props: {
         {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
+      {copy === null || !canSendWith(copy, assembly) ? null : (
+        <div
+          data-robot-send
+          className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
+        >
+          <RobotSend
+            threadRef={props.threadRef}
+            assembly={assembly}
+            copy={copy}
+            syncing={props.syncing}
+            batchQuery={batchQuery}
+            newParts={newParts}
+            showsChanges={marked.length > 0 && marked.length === changed.length}
+          />
+        </div>
+      )}
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
         {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (

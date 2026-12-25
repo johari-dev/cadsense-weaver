@@ -4187,6 +4187,7 @@
   "2972f2817ea47c52": "Connecting…",
   "fb4516dffeebe159": "Done",
   "87ad265aed249d1e": "The draft has changed since, so this cannot continue. Go back to it and apply again.",
+  "e062eeb3c88c6d94": "The new parts have changed since, so this cannot continue. Go back to the draft and apply again.",
   "7420704474a4f991": "Features below it cannot be checked. Move it to the end of the feature list in Onshape, then go back to your draft and apply again.",
   "867e2f06dda10ab0": "It was deleted in Onshape. Go back to your draft and apply again.",
   "908494ff89a9e6b3": "It was changed in Onshape, so it no longer matches your draft. Go back to your draft and apply again.",
@@ -4384,6 +4385,7 @@
   "da160fc1ca06fab5": ["Close ", ["name"]],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
   "a30bab612a9993f9": "Parts",
+  "4dacce77e010579a": "New, maybe in Onshape",
   "9be426e640eebca3": "New, not sent",
   "5b9a5d5bab8d0285": "This assembly is empty.",
   "207fdb9952893c4f": "No part has this name.",
@@ -4517,6 +4519,7 @@
   "d7447ac64dd53b0f": "Nothing checks if they fit.",
   "6209e8087d5fbe12": "Fade the robot",
   "14698c3ab01e81c9": "Show the robot",
+  "852b649af9d06325": "New, maybe in Onshape.",
   "81b714281467b343": "New, not sent.",
   "5493ac1df23dbf78": "Placed by the agent.",
   "3f43171afdb752a5": "Not drawn now. It is still being built, or your part does not make it any more.",
@@ -4608,6 +4611,7 @@
   "378d7fad5b775524": "Direction",
   "174af081bb5d832c": ["Moved ", ["direction"], ", in millimeters"],
   "c26f3c997f11a240": "Turn 90°",
+  "56314eef0bc1ea89": "The new parts may already be in Onshape.",
   "69e96dad1074204d": "Top",
   "b266af5ba2f74dba": "Bottom",
   "97e1337fc23efa5f": "Fit to panel",
@@ -7925,5 +7929,86 @@
   "228052e3752217a5": "Red is cut away",
   "b1de97cb6e284eac": "No hint for a fillet. You see it once it is rebuilt.",
   "1f2f723d0e2f45f0": "No hint for a chamfer. You see it once it is rebuilt.",
-  "e15df13f77603ecd": "No hint for this change. You see it once it is rebuilt."
+  "e15df13f77603ecd": "No hint for this change. You see it once it is rebuilt.",
+  "3bdc5ea999fefa89": "Right",
+  "5125a8bd4d1401a7": "Back",
+  "609f64f2670f5169": "Up",
+  "00b2a0f192deea6a": "Send changes",
+  "108602aee2cce1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Put ", ["count"], " new part on the robot"],
+        "other": ["Put ", ["count"], " new parts on the robot"]
+      }
+    ]
+  ],
+  "28a483749675ade9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Merge ", ["count"], " new part"],
+        "other": ["Merge ", ["count"], " new parts"]
+      }
+    ]
+  ],
+  "1c40409da2de624c": "Merge all",
+  "facd55e537db0fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new part goes on ", ["robot"], "."],
+        "other": [["count"], " new parts go on ", ["robot"], "."]
+      }
+    ]
+  ],
+  "10c32d18439ea99b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The new part is where you placed it.",
+        "other": ["The ", ["count"], " new parts are where you placed them."]
+      }
+    ]
+  ],
+  "13da57eaf6dc2850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The other part is as in main.",
+        "other": ["The other ", ["count"], " parts are as in main."]
+      }
+    ]
+  ],
+  "ae4a9586180359aa": ["This also changes ", ["names"], " on the robot."],
+  "8c5c1cdfabf45b0f": [
+    ["names"],
+    " may look different in Onshape than on the robot here. Look at the rebuilt part before you merge."
+  ],
+  "7ab0af5d83b276cb": ["Somebody changed ", ["names"], " on the robot since your last sync."],
+  "5cad7bc9fe3687c8": "What changed is orange now.",
+  "19cf59c3245af06f": ["Somebody took ", ["names"], " off the robot since your last sync."],
+  "bdba148286ea9941": "Look if yours still fit.",
+  "c3b7fd4cb1c74a89": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and apply again.",
+  "ac8a79370e791a81": "The new part is loose. Hold it with mates in Onshape.",
+  "123d6c75ae9be0f1": "The new parts are loose. Hold them with mates in Onshape.",
+  "de3e6e6da9ba47da": "This sends the part only. To send the new parts on the robot too, apply there.",
+  "54f6907a4f79403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new part"],
+        "other": [["count"], " new parts"]
+      }
+    ]
+  ],
+  "392e065b22df15f5": "Your part's last changes are still open. Finish them beside the part first.",
+  "6f8245f58e16d864": "To send them, open one of your parts of this robot.",
+  "e255c55b01306c8d": "Your open part is not in the robot's document, so they cannot be sent with it."
 }
