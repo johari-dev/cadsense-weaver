@@ -1,6 +1,7 @@
 import type {
   CadAssembly,
   CadAssemblyStatus,
+  CadBoughtPart,
   CadLocalCopyStatus,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -18,9 +19,11 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import { BoughtPartCard } from "./CadBoughtPart";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { boughtId, useBoughtParts } from "./boughtParts";
 import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
@@ -128,6 +131,21 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   const newParts = useNewParts(props.threadRef, assembly);
+  const bought = useBoughtParts(props.threadRef);
+  const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
+  const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
+  const boughtOnRobot = new Set(
+    newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
+  );
+  const placeBought = async (part: CadBoughtPart) => {
+    // Over the middle of the robot, where the user can see it and take it from there.
+    const { min, max } = viewer?.model() ?? { min: [0, 0, 0], max: [0, 0, 0] };
+    const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]];
+    const id = await newParts.place(part, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]);
+    if (id === null) return;
+    setPickedBoughtId(null);
+    setSelected([id]);
+  };
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
   const drawnNew = newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? placedId : []));
@@ -219,6 +237,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     if (viewer === null) return;
     const stop = viewer.onSelect((pick) => {
+      setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { id: pick.partId });
     });
@@ -321,6 +340,14 @@ function OpenedRobot(props: {
           )}
         </NewPartCard>
       )}
+      {bought === null || pickedBought === null ? null : (
+        <BoughtPartCard
+          part={pickedBought}
+          canPlace={newParts.isKnown}
+          onPlace={() => void placeBought(pickedBought)}
+          onForget={() => bought.forget(pickedBought)}
+        />
+      )}
       <MovedTooLate
         parts={newParts.movedTooLate}
         onRead={() => void newParts.takeBack(newParts.movedTooLate)}
@@ -387,7 +414,16 @@ function OpenedRobot(props: {
           }
           selected={lit}
           clicked={clicked}
+          bought={bought}
+          boughtOnRobot={boughtOnRobot}
+          pickedBought={pickedBoughtId}
+          onPickBought={(id) => {
+            setPickedBoughtId(id);
+            setSelected([]);
+            setClicked(null);
+          }}
           onSelect={(ids) => {
+            setPickedBoughtId(null);
             setSelected(ids);
             setClicked(null);
           }}

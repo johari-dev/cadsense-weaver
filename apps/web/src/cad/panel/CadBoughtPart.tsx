@@ -1,0 +1,119 @@
+import type { CadBoughtPart } from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
+import { useId, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
+import { type BoughtParts, boughtId } from "./boughtParts";
+import { AskAgent } from "./CadBatchCard";
+import { cadFailureText } from "./cadErrorText";
+import { CadLinkField } from "./CadLinkField";
+import { CAD_SURFACE_CLASS } from "./surface";
+
+/** Where the user loads a part of another document, above the list. Nobody else can. */
+export function AddBoughtPart(props: {
+  readonly bought: BoughtParts;
+  readonly onLoaded: (id: string) => void;
+}) {
+  const { bought, onLoaded } = props;
+  const { choice, failure, isLoading } = bought;
+  const gt = useGT();
+  const messages = useMessages();
+  const [url, setUrl] = useState("");
+  const [titleId, errorId] = [useId(), useId()];
+  const load = async (link: string, partId?: CadBoughtPart["partId"]) => {
+    const part = await bought.load(link, partId);
+    if (part === null) return;
+    setUrl("");
+    onLoaded(boughtId(part));
+  };
+  return (
+    <form
+      aria-labelledby={titleId}
+      className="flex flex-col gap-1.5 border-b px-2.5 py-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (url.trim() !== "" && !isLoading) void load(url.trim());
+      }}
+    >
+      <h3 id={titleId} className="font-medium">
+        <T>Add a bought part</T>
+      </h3>
+      <div className="flex items-center gap-1.5">
+        <CadLinkField
+          url={url}
+          onChange={(next) => {
+            setUrl(next);
+            if (choice !== null || failure !== null) bought.startOver();
+          }}
+          readOnly={isLoading}
+          errorId={failure === null ? null : errorId}
+          label={gt`Link of a bought part`}
+          placeholder={gt`Link of a version`}
+        />
+        <Button type="submit" size="xs" disabled={isLoading || url.trim() === ""}>
+          {isLoading ? <T>Loading</T> : <T>Load</T>}
+        </Button>
+      </div>
+      {failure === null ? null : (
+        <p id={errorId} role="alert" className="text-destructive-foreground">
+          {cadFailureText(failure, messages)}
+        </p>
+      )}
+      {choice === null ? null : (
+        <div className="flex min-h-0 flex-col gap-1">
+          <p role="status">
+            <T>There are several parts. Which one?</T>
+          </p>
+          <ul className="max-h-40 overflow-y-auto overscroll-contain">
+            {choice.parts.map(({ partId, name }) => (
+              <li key={partId}>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => void load(choice.url, partId)}
+                  className="w-full truncate rounded px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** One that was picked in the list, and the two ways to put it on the robot. */
+export function BoughtPartCard(props: {
+  readonly part: CadBoughtPart;
+  readonly canPlace: boolean;
+  readonly onPlace: () => void;
+  readonly onForget: () => void;
+}) {
+  const { part } = props;
+  const gt = useGT();
+  return (
+    <div
+      className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-wrap items-center gap-2 px-3 py-2")}
+    >
+      <div role="status" className="min-w-0 flex-1">
+        <p className="font-medium wrap-anywhere">{part.name}</p>
+        <p className="text-muted-foreground">
+          <T>From another document, at a fixed version, so it never changes by itself.</T>
+        </p>
+      </div>
+      <AskAgent
+        isOfOtherPart={false}
+        text={`${gt`Place this bought part on the robot: ${{ name: part.name }}`} `}
+      />
+      <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
+        <T>Place it myself</T>
+      </Button>
+      <Button size="xs" variant="ghost-muted" onClick={props.onForget}>
+        <T>Remove from list</T>
+      </Button>
+    </div>
+  );
+}
