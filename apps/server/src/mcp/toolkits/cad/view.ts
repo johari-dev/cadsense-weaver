@@ -17,12 +17,13 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { diffFeatures } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
-import { type LatestShape, latestShape } from "../../../cad/pictures/latestShape.ts";
+import { type LatestShape, latestShape, refusedEdits } from "../../../cad/pictures/latestShape.ts";
 import { localShape } from "../../../cad/pictures/localShape.ts";
 import { milestoneShape } from "../../../cad/pictures/milestoneShape.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -157,7 +158,10 @@ interface Shown {
   readonly shape: LatestShape | null;
   /** Why it is not another shape, or none. */
   readonly reasons: ReadonlyArray<string>;
-  readonly milestone: { readonly saved: CadMilestone; readonly since: string } | null;
+  readonly milestone: {
+    readonly saved: CadMilestone;
+    readonly since: ReadonlyArray<string>;
+  } | null;
 }
 
 const unlikeDraft = ({ missing, outdated, missingValues, outdatedValues }: LatestShape) =>
@@ -176,7 +180,10 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
   const built = yield* latestShape(threadId, draft);
   const shown = (of: CadDraft, shape: LatestShape | null, reasons: ReadonlyArray<string> = []) =>
     ({ draft: of, shape, reasons, milestone: null }) satisfies Shown;
-  const isWhole = built === null ? draft.operations.length === 0 : unlikeDraft(built) === 0;
+  const isWhole =
+    built === null
+      ? draft.operations.length + draft.variableChanges.length === 0
+      : unlikeDraft(built) === 0;
   if (onlyOnshape || isWhole) return shown(draft, built);
   const local = yield* localShape(threadId);
   const reasons = local.reason === null ? [] : [local.reason];
@@ -219,7 +226,8 @@ const linesSince = (before: CadDraft, now: CadDraft) => {
   return [
     ...linesFor(
       { ...now, baseFeatures, variableStudios },
-      diffFeatures(baseFeatures, now.workingFeatures),
+      // Between two drafts, a pick that lost its ids was cleared.
+      diffFeatures(baseFeatures, now.workingFeatures, (one, other) => !isAsAnswered(one, other)),
       values,
     ),
     ...(isReordered ? ["Put features in another order"] : []),
@@ -233,7 +241,7 @@ const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
   const mirror = yield* CadMirror.CadMirror;
   const { milestone: saved, draft, shape, reason } = yield* milestoneShape(threadId, name);
   const now = yield* mirror.readDraft({ threadId });
-  const changes = linesSince(draft, now);
+  const changes = shape === null ? [] : linesSince(draft, now);
   const since =
     changes.length === 0
       ? `The draft, now at revision ${now.revision}, has the same features and sizes.`
@@ -242,7 +250,7 @@ const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
     draft,
     shape,
     reasons: reason === null ? [] : [reason],
-    milestone: { saved, since },
+    milestone: { saved, since: [since, ...refusedEdits(now)] },
   } satisfies Shown;
 });
 
@@ -400,7 +408,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [
-            ...(milestone === null ? [] : [milestone.since]),
+            ...(milestone?.since ?? []),
             ...warnings.slice(notShown.length === 0 ? 0 : 1),
             ...removal,
             ...(picture.parts.length < picture.partsInShape

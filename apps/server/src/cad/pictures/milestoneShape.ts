@@ -88,16 +88,16 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
       reason: reasonOf(draft, stop) ?? "It has no solid part.",
     };
   const shape = shapeFrom(draft, result.value, modelId);
-  // A milestone keeps the tables only if it changed a value in them.
+  // A milestone keeps no tables but those it changed a value in, and says nothing of the others.
   const syncedAt = draft.manifest?.syncedAt;
   const mayFollowNewer =
-    draft.variableTables.length > 0 &&
-    draft.variableChanges.length === 0 &&
+    // The part's own variables are features, and those are the milestone's.
+    draft.variableTables.some((table) => table.variableStudioReference != null) &&
     syncedAt !== undefined &&
     syncedAt > milestone.savedAt;
   const doubts = mayFollowNewer
     ? [
-        "Variable Studios were read again after this milestone was saved, so sizes that follow them can differ from then.",
+        "The part was synced after this milestone was saved. Sizes that follow Variable Studios are as of that sync, and can differ from then.",
       ]
     : [];
   // Not looked up again: the panel can have had another one built since, but the id names the content,

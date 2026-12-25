@@ -1110,6 +1110,10 @@ live("compares a milestone's values in Variable Studios and the order of its fea
     yield* edit(twin("FOne", "FTwo"));
     const moved = yield* look({ milestone: "Wide" });
     expect(moved.notes).toEqual([expect.stringMatching(/: Put features in another order$/)]);
+    world.world.problem = "The working file cannot be read.";
+    expect((yield* look({ milestone: "Wide" })).notes).toContain(
+      "The working file cannot be read.",
+    );
   }),
 );
 
@@ -1123,5 +1127,35 @@ live("says that a milestone can follow newer values in Variable Studios than it 
     yield* TestClock.adjust("1 minute");
     yield* syncTables([sizes({ span: "100 mm" })]);
     expect((yield* look({ milestone: "Start" })).caption).toContain("can differ from then");
+  }),
+);
+
+live("says when a pick was cleared since a milestone", () =>
+  Effect.gen(function* () {
+    const { look, edit, world, keep } = yield* connect();
+    world.rebuildMilestone = asKept;
+    const picking = (deterministicIds: ReadonlyArray<string>) =>
+      decodeFeature({
+        ...plate.at(-1)!,
+        featureId: "FPick",
+        name: "Pick",
+        parameters: [{ parameterId: "entities", queries: [{ queryString: "", deterministicIds }] }],
+      });
+    const afterFeatureId = OnshapeFeatureId.make(plateIds.group);
+    yield* edit({ _tag: "add-feature", feature: picking(["JHB"]), afterFeatureId });
+    yield* keep("Picked");
+    yield* edit({ _tag: "update-feature", feature: picking([]) });
+    const { notes } = yield* look({ milestone: "Picked" });
+    expect(notes).toEqual([expect.stringContaining('Edited "Pick"')]);
+  }),
+);
+
+live("rebuilds a part that only a value in a Variable Studio makes solid", () =>
+  Effect.gen(function* () {
+    const { look, draft, world, setValues } = yield* connect(mine, [sizes({ span: "0 mm" })]);
+    world.synced = null;
+    yield* setValues({ span: "80 mm" });
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    expect((yield* look()).modelId).toMatch(/^thread-mine local/);
   }),
 );
