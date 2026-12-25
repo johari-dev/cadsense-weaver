@@ -1,3 +1,4 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hash that the model worker makes too
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -528,7 +529,11 @@ const make = Effect.gen(function* () {
           looks.get(partId),
         );
         const output = path.join(folder, "model.cadm");
-        yield* fs.writeFile(output, file, { flush: true });
+        yield* fs.writeFile(output, file);
+        yield* fs.open(output, { flag: "r+" }).pipe(
+          Effect.flatMap((written) => written.sync),
+          Effect.scoped,
+        );
         const next = NodeCrypto.createHash("sha256").update(file).digest("hex");
         yield* publish(output, modelPath(next));
         yield* update(threadId, (models) =>

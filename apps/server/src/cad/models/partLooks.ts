@@ -1,4 +1,10 @@
-import type { CadModelHeader, CadPart, CadPartLook, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadModelHeader,
+  CadPart,
+  CadPartLook,
+  CadPlaceablePart,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 
 import { type Box, type DraftBody, draftBodies } from "../assembly/draftBodies.ts";
 
@@ -23,12 +29,12 @@ export const amongOf = (
  * them, its neighbor has its number. Then there have to be as many as there were, and this one has to be where
  * it was. Null rather than a guess.
  */
-export const bodyFor = <Body extends Pick<DraftBody, "box" | "part">>(
+export const bodyFor = <Body extends { readonly box: Box; readonly part: CadPlaceablePart | null }>(
   { madeBy, nth, among }: CadPartLook,
   bodies: ReadonlyArray<Body>,
 ): Body | null => {
-  const alike = bodies.filter(({ part }) => part?.madeBy === madeBy);
-  const body = alike.find(({ part }) => part?.nth === nth);
+  const alike = bodies.filter(({ part }) => part?._tag === "draft" && part.madeBy === madeBy);
+  const body = alike.find(({ part }) => part?._tag === "draft" && part.nth === nth);
   if (body === undefined || alike.length !== (among?.count ?? 1)) return null;
   const isThere =
     among === undefined ||

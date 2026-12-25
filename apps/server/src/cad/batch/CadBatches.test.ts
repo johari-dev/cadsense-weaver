@@ -10949,8 +10949,8 @@ placing(
       assert.deepEqual(looksOn(state), {
         count: 1,
         missing: [
-          { madeBy: "Extrude/1+0", nth: 1, name: "Second plate" },
-          { madeBy: "Fillet", nth: 0, name: "Fillet 1" },
+          { madeBy: OnshapeFeatureId.make("Extrude/1+0"), nth: 1, name: "Second plate" },
+          { madeBy: OnshapeFeatureId.make("Fillet"), nth: 0, name: "Fillet 1" },
         ],
       });
       yield* world.merge;
