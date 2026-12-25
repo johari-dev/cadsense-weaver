@@ -2057,6 +2057,69 @@ scenario("L10 a restored variable is not taken for another new one", (world) =>
   }),
 );
 
+scenario("L10 a variable sent without its # and restored is not added a second time", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addLast(namedVariable("new-wall", "wall", "6 mm", "wall")));
+    // An older version sent the name as it was.
+    onshape.storeAs(TEMPLATE, (usual) => ({ ...usual, name: "wall" }));
+    yield* applyAndMerge(world);
+    const merged = onshape.readMain();
+    onshape.edit(onshape.mainId, "deletes it", (features) => features.slice(0, -1));
+    world.sync();
+    world.change(addLast(variable("made-anew", "wall", "6 mm")));
+    onshape.edit(onshape.mainId, "restores it", () => merged);
+    assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+  }),
+);
+
+scenario(
+  "GO an older version sent a value under the name main has by now",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(setValue("Vgap", "lengthValue", "9 mm"), suppress("Vgap", true)));
+      onshape.edit(onshape.mainId, "calls it by its old name", renameFeature("Vgap", "#gap"));
+      // The older version left the name alone, and this one would repair it.
+      onshape.storeAs(TEMPLATE, (usual) => ({ ...usual, name: "#gap" }));
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.strictEqual(onshape.readMain()[0]!.name, "#gap");
+    }),
+  [namedVariable("Vgap", "gap", "2 mm", TEMPLATE), ...plate],
+);
+
+scenario(
+  "R1 words that read like another feature's name are still sent as words",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const hole = [quantity("depth", "2 mm")];
+      world.change(
+        all(
+          // "#height" is what the older variable in main is called.
+          addLast(extrude("new-boss", "#height", "Sketch", "1 mm")),
+          addLast(extrude("new-pad", "#featureName", "Sketch", "1 mm")),
+          addLast(feature("new-hole", "hole", "#featureName, deep", hole)),
+          addLast(namedVariable("new-faces", "faces", "1 mm", "#faces")),
+          (features) =>
+            features.map((one) =>
+              one.featureId === "new-faces" ? { ...one, featureType: "queryVariable" } : one,
+            ),
+        ),
+      );
+      yield* applyAndMerge(world);
+      const names = onshape.readMain().map(({ name }) => name);
+      assert.deepEqual(names.slice(-4), [
+        "##height",
+        "##featureName",
+        "#featureName, deep",
+        "###name",
+      ]);
+      assert.strictEqual(namesIn(onshape.readMain()).at(-1), "#faces");
+    }),
+  [...plate, feature("Bore", "hole", "#featureName, deep", [quantity("depth", "1 mm")])],
+);
+
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
   Effect.gen(function* () {
     world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));

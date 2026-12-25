@@ -951,7 +951,8 @@ export const makeFakeOnshape = (
         ([, name]) => !variables.has(name),
       );
       if (unknown) return refuse(400, "A parameter does not match its feature spec");
-      const updated = stored(update) as OnshapeFeature;
+      const usual = stored(update) as OnshapeFeature;
+      const updated = storage.get(usual.name)?.(usual, studio.features) ?? usual;
       const next = {
         ...studio,
         features: studio.features.map((feature) =>
@@ -1219,7 +1220,7 @@ export const makeFakeOnshape = (
       goneGeometry.delete(geometry);
       events.push(`Onshape: ${geometry} is back`);
     },
-    /** Onshape stores and answers this instead when a feature of that name is added. */
+    /** Onshape stores and answers this instead when a feature is added or updated under that name. */
     storeAs: (
       name: string,
       change: (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature,

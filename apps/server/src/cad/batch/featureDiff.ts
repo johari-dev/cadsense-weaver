@@ -7,7 +7,7 @@ import {
   type OnshapeFeature,
   type OnshapeFeatureId,
 } from "@t3tools/contracts";
-import { isOldVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
+import { isOldVariable, showsNoValue, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -135,16 +135,18 @@ export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) 
 
 /**
  * The name for Onshape of a feature that the draft adds or renames. One copied from a feature of `base` is
- * in Onshape's form already, and shows of its parameters what that one does.
+ * in Onshape's form already, unless it would show a `?`: then it only reads like that one.
  */
 export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) =>
-  base.some(({ name }) => name === feature.name) && !isOldVariable(feature)
+  base.some(({ name }) => name === feature.name) &&
+  !isOldVariable(feature) &&
+  !showsNoValue(feature)
     ? feature.name
     : templateOf(feature);
 
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
 export type BatchStep = { readonly operationIndex: number } &
-  /** `written` is the name in the draft. An older version of Weaver has sent it like that. */
+  /** `written` is the name that an older version of Weaver has sent for this step. */
   (
     | { readonly _tag: "add"; readonly feature: OnshapeFeature; readonly written: string }
     /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
@@ -371,7 +373,7 @@ export const planSteps = (input: {
       operationIndex,
       from: main,
       to: filled.feature,
-      written: local.name,
+      written: local.name === base.name ? main.name : local.name,
     });
   });
   return { conflicts, steps, unreadable, hasMissingPick };

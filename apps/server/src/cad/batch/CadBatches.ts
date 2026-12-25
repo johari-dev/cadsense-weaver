@@ -42,7 +42,7 @@ import {
   type CadDraft,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { shownName } from "@t3tools/shared/cadNames";
+import { isNamedAfterVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
@@ -824,8 +824,11 @@ const addedBefore = (
 ) => {
   const earlier = new Set(earlierFeatureIds);
   const known = new Set(idsOf(baseFeatures));
-  const shownAsSent = (feature: OnshapeFeature) =>
-    shownName({ ...feature, name: nameToSend(feature, baseFeatures) });
+  // A variable's feature is the same one whether or not it was sent with a `#`.
+  const labelOf = (feature: OnshapeFeature) =>
+    shownName(isNamedAfterVariable(feature) ? { ...feature, name: templateOf(feature) } : feature);
+  const labelAsSent = (feature: OnshapeFeature) =>
+    labelOf({ ...feature, name: nameToSend(feature, baseFeatures) });
   return main.flatMap((one): ReadonlyArray<CadFeatureProblem> => {
     const { featureId, featureType } = one;
     const name = shownName(one);
@@ -835,7 +838,7 @@ const addedBefore = (
     const operationIndex = operations.findIndex(
       (operation) =>
         operation._tag === "add-feature" &&
-        (shownAsSent(operation.feature) === name ||
+        (labelAsSent(operation.feature) === labelOf(one) ||
           operation.feature.featureId === madeFor[featureId]),
     );
     if (operationIndex === -1) return [];
