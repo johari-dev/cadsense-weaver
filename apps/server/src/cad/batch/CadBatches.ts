@@ -68,6 +68,7 @@ import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
+import { bodyFor } from "../models/partLooks.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
@@ -1767,8 +1768,11 @@ const make = Effect.gen(function* () {
     const parts = yield* job.onshape
       .parts(microversionId, source.elementId)
       .pipe(rejected("check"));
-    const partIdOf = ({ madeBy, nth }: CadPartLook) => {
+    const partIdOf = (look: CadPartLook) => {
+      const { madeBy, nth } = look;
       if (looks.bodies.length > 0) {
+        // Another body can have its number by now.
+        if (bodyFor(look, looks.bodies) === null) return null;
         const wanted = { _tag: "draft", madeBy, nth, since: 0 } as const;
         const body = findBody(wanted, looks.bodies, inOnshape, batch.featureIds);
         return "partId" in body ? body.partId : null;
@@ -1780,7 +1784,7 @@ const make = Effect.gen(function* () {
       return nth === 0 && others.length === 0 ? (only?.partId ?? null) : null;
     };
     const found = partLooks.flatMap((wanted) => {
-      const { madeBy, nth, ...look } = wanted;
+      const { madeBy, nth, among: _, ...look } = wanted;
       const id = partIdOf(wanted);
       const part = parts.find(({ partId }) => partId === id);
       if (part === undefined || !BatchOnshape.isPartId(part.partId)) return [];
@@ -1794,14 +1798,20 @@ const make = Effect.gen(function* () {
     const check = {
       count: found.length,
       missing: partLooks.flatMap((look) =>
-        isFound(look) ? [] : (look.name ?? nameOf.get(look.madeBy) ?? look.madeBy),
+        isFound(look)
+          ? []
+          : {
+              madeBy: look.madeBy,
+              nth: look.nth,
+              name: look.name ?? nameOf.get(look.madeBy) ?? look.madeBy,
+            },
       ),
     };
     const news = found.filter(({ sent }) => !sent.isAsBefore);
     const sent = found.map((one) => one.sent);
     if (news.length === 0) {
       yield* job.set({ ...job.saved, looks: { ...looks, sent } });
-      return { microversionId, looks: check };
+      return { microversionId, modelId, looks: check };
     }
     if ((yield* job.onshape.microversion(branchId).pipe(rejected("check"))) !== microversionId)
       return yield* stopped("branch-changed");
@@ -1826,7 +1836,21 @@ const make = Effect.gen(function* () {
     });
     const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
     if (!sent.every((look) => hasLook(named, look))) return yield* stopped("unexpected-result");
-    return { microversionId: after, looks: check };
+    // What the user looks at before they merge has them too. A shape is worth having, not worth failing for.
+    const shown = yield* models
+      .lookBatch({
+        threadId: job.threadId,
+        batchId: batch.batchId,
+        looks: new Map(sent.map((look) => [look.partId, look])),
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not name the parts of a batch's shape", { error }).pipe(
+            Effect.as(modelId),
+          ),
+        ),
+      );
+    return { microversionId: after, modelId: shown, looks: check };
   });
 
   /** The branch with everything else on it, checked, and the model of its shape. */
@@ -1959,7 +1983,7 @@ const make = Effect.gen(function* () {
     const inserted = yield* sendPlaces(job, branchId, {
       microversionId: namedVersion,
       now,
-      modelId,
+      modelId: named === null ? modelId : named.modelId,
     });
     const checkedVersion = inserted?.microversionId ?? namedVersion;
     const { accountId, batch } = job.saved;
@@ -2281,10 +2305,9 @@ const make = Effect.gen(function* () {
       return false;
     }
     // What Onshape does not show may still be missing.
+    // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
     const hasLooks = yield* hasLooksInMain(job, main);
-    // Somebody may have renamed one since. Right after the merge that cannot be.
-    const lacksLooks = hasLooks === "unclear" || (!hasLooks && !merged.unchecked);
-    if ((yield* hasValuesInMain(job)) !== true || lacksLooks) {
+    if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
       yield* job.setState({ _tag: "merged-unverified", ...merged });
       return false;
     }

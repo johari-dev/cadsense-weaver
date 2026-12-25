@@ -318,6 +318,7 @@ const makeModels = () => {
           localRevision: null,
           milestoneId: null,
         })),
+      lookBatch: () => Effect.die("unused"),
       dropBatch: () => Effect.void,
     }),
   };
@@ -529,6 +530,37 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
 
     // N6: names and colors of parts are part of the draft, and go wherever it goes.
+    it.effect("N6 an undo leads back to a name that was given after a color", () =>
+      Effect.gen(function* () {
+        const { mirror, ...world } = yield* makeWorld;
+        yield* world.startPart();
+        const add = { _tag: "add-feature", feature: added("first"), afterFeatureId: null } as const;
+        const first = yield* world.update((yield* world.draft).revision, add);
+        const look = { color: [1, 2, 3], madeBy: added("first").featureId, nth: 0, name: "Plate" };
+        const named = yield* mirror.updateDraft(
+          {
+            threadId,
+            revision: first.revision,
+            operations: [],
+            partLooks: [look as unknown as CadPartLook],
+          },
+          "agent",
+        );
+        const second = { ...add, feature: added("second") };
+        const { revision } = yield* world.update(named.revision, second);
+        const { partLooks = [] } = yield* mirror.readDraftVersion({
+          threadId,
+          revision: named.revision,
+        });
+        const gone = { _tag: "delete-feature", featureId: added("second").featureId } as const;
+        yield* mirror.updateDraft({ threadId, revision, operations: [gone], partLooks }, "user");
+        expect((yield* world.history)[0]).toMatchObject({
+          undoTo: first.revision,
+          redoTo: revision,
+        });
+      }),
+    );
+
     it.effect(
       "keeps the names of parts through milestones, a new place and a deleted feature",
       () =>
@@ -571,10 +603,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           const { revision } = yield* mirror.restoreMilestone(back);
           expect(yield* looksNow).toEqual([look]);
 
+          world.onshape.edit([]);
+          const placed = yield* world.setTarget(revision);
+          expect(yield* world.draft).toMatchObject({ partLooks: [look], baseFeatures: [] });
+          yield* world.sync();
+          expect(yield* looksNow).toEqual([look]);
+
           const gone = { _tag: "delete-feature", featureId: look.madeBy } as const;
-          yield* world.update(revision, gone);
+          yield* world.update((yield* world.draft).revision, gone);
           expect(yield* looksNow).toBeUndefined();
-          expect((yield* mirror.readDraftVersion({ threadId, revision })).partLooks).toEqual([
+          const { revision: at } = placed;
+          expect((yield* mirror.readDraftVersion({ threadId, revision: at })).partLooks).toEqual([
             look,
           ]);
         }),

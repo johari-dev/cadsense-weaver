@@ -745,7 +745,9 @@ it("keeps what was typed when the draft changes while it is being saved", async 
 it("undoes and redoes the names and colors that an agent gave", async () => {
   await page.viewport(900, 700);
   const server = new StandInServer();
-  const looks = [{ madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Tower bracket" }];
+  const looks: Looks = [
+    { madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Tower bracket", color: [1, 2, 3] },
+  ];
   await act(() => server.save("agent", server.features, server.values, looks));
   await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);
   await screen.getByRole("button", { name: "Undo: Names and colors of parts" }).click();

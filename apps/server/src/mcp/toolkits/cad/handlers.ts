@@ -265,7 +265,17 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const draft = yield* readDraft;
       const operations = yield* operationsFor(draft, edits);
       const variableChanges = yield* valuesFor(draft, edits);
-      const partLooks = yield* looksFor(draft, operations, edits);
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      const partLooks = yield* looksFor(
+        draft,
+        operations,
+        edits,
+        // Without them, a name for one of several goes to none, which cad_check says.
+        drawing.bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision }).pipe(
+          Effect.timeout("20 seconds"),
+          Effect.orElseSucceed(() => []),
+        ),
+      );
       const saved = yield* mirror
         .updateDraft(
           {

@@ -1915,7 +1915,8 @@ it("lists, counts and sends names and colors of parts, and says which one goes t
   await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "apply" }]));
 
   const { plan } = batchOf({ _tag: "checking" });
-  const looks = { count: 1, missing: ["Bearing bore"] };
+  const lost = { madeBy: OnshapeFeatureId.make("bore"), nth: 0, name: "Bearing bore" };
+  const looks = { count: 1, missing: [lost] };
   const ready = batchOf(
     { _tag: "ready-to-merge", problems: [], looks },
     {
@@ -1925,7 +1926,8 @@ it("lists, counts and sends names and colors of parts, and says which one goes t
   );
   await act(() => cad.set({ batch: ready }));
   await expect.element(page.getByText(/could not tell which: Bearing bore\./)).toBeVisible();
-  await button("Merge 2 changes").click();
+  await button("Merge 1 change").click();
   const question = page.getByRole("alertdialog");
   await expect.element(question.getByText("Side plate")).toBeVisible();
+  await expect.element(question.getByText("Bearing bore")).not.toBeInTheDocument();
 });

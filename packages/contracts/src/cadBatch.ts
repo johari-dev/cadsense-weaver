@@ -54,6 +54,16 @@ export const CadPartLook = Schema.Struct({
   name: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   /** sRGB red, green and blue. */
   color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
+  /**
+   * How many bodies the feature made when this was given, and where the middle of this one was, in meters.
+   * Absent when it was the only one, and then it has to be the only one still.
+   */
+  among: Schema.optionalKey(
+    Schema.Struct({
+      count: NonNegativeInt,
+      middle: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
+    }),
+  ),
 });
 export type CadPartLook = typeof CadPartLook.Type;
 /** One for each body at most. Absent when there are none, and from a server that knows none. */
@@ -356,7 +366,9 @@ export type CadPieceChange = typeof CadPieceChange.Type;
 export const CadLooksCheck = Schema.Struct({
   count: NonNegativeInt,
   /** Parts that Onshape does not have, or that could not be told apart. A merge leaves these as they are. */
-  missing: Schema.Array(Schema.String),
+  missing: Schema.Array(
+    Schema.Struct({ madeBy: OnshapeFeatureId, nth: NonNegativeInt, name: Schema.String }),
+  ),
 });
 export type CadLooksCheck = typeof CadLooksCheck.Type;
 

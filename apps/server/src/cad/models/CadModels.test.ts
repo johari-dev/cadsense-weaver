@@ -36,6 +36,8 @@ import * as ServerConfig from "../../config.ts";
 import { layerAssetRoute } from "../../http.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadModels from "./CadModels.ts";
+import { cadModelPath } from "./modelPath.ts";
+import { readModelHeader } from "./readModelHeader.ts";
 import recordedEdges from "./fixtures/repeated-part-edges.json" with { type: "json" };
 import {
   syntheticGlb,
@@ -786,6 +788,29 @@ it.layer(layerTest)("CadModels", (it) => {
       yield* models.dropBatch({ threadId, batchId: CadBatchId.make("one") });
       expect(yield* reasonOf(read("batches", batch("one")))).toBe("no-model");
       expect((yield* read("batches")).modelId).toBe(main.modelId);
+    }),
+  );
+
+  it.effect("gives a batch's model the names and colors that its parts got later", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("named");
+      const batchId = CadBatchId.make("one");
+      const before = yield* save("named", synthetic([plate]), { source: batch("one") });
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const headerOf = (modelId: string) => readModelHeader(cadModelPath(path, stateDir, modelId));
+      const { parts, ...others } = yield* headerOf(before.modelId);
+      const [part] = parts;
+      const looks = new Map([[part!.partId, { name: "Side plate", color: [1, 2, 3] as const }]]);
+      const modelId = yield* models.lookBatch({ threadId, batchId, looks });
+      expect((yield* read("named", batch("one"))).modelId).toBe(modelId);
+      expect(yield* headerOf(modelId!)).toEqual({
+        ...others,
+        parts: [{ ...part, name: "Side plate", color: [1, 2, 3, part!.color[3]] }],
+      });
+      const other = CadBatchId.make("two");
+      expect(yield* models.lookBatch({ threadId, batchId: other, looks })).toBeNull();
     }),
   );
 

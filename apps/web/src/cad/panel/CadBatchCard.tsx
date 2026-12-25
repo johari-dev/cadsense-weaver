@@ -731,7 +731,7 @@ function ReadyToMerge(
       ) : null}
       {props.looks === undefined || props.looks.missing.length === 0 ? null : (
         <p className="text-warning-foreground">
-          {gt`Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ${{ names: listed(props.looks.missing) }}. A merge leaves it out.`}
+          {gt`Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ${{ names: listed(props.looks.missing.map(({ name }) => name)) }}. A merge leaves it out.`}
         </p>
       )}
       {hasNewerPlaces(props) ? (
@@ -903,8 +903,13 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
   const [open, setOpen] = useState(false);
-  const { operations, variableChanges = [], partLooks } = batch.plan;
-  const count = changeCount(batch.plan);
+  const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
+  const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
+  // Those that reach no part are not merged either.
+  const partLooks = wanted.filter(
+    ({ madeBy, nth }) => !missing.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );
+  const count = changeCount({ ...batch.plan, partLooks });
   const placed = batch.plan.placed?.count ?? 0;
   const label =
     placed === 0
