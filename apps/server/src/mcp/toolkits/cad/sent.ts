@@ -31,7 +31,7 @@ const NOT_COMPARED = {
 } satisfies Record<Extract<CadShapeCheck, { _tag: "not-compared" }>["reason"], string>;
 
 /** The last send of this draft, as long as it waits for the user's merge, and whether its shape is the one built here. */
-export const describeSent = (
+const describeSent = (
   {
     plan,
     state,
