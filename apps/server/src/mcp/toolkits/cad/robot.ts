@@ -422,12 +422,20 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
         const bodies = (robot.made ?? []).filter(({ part }) => part !== null);
+        // The picture has the shape from before the rebuild, whose sizes would lead to wrong places.
+        const isOld = new Set<string>(
+          placing.parts.flatMap(({ placedId, part }) =>
+            isRebuilding && part._tag === "draft" ? placedId : [],
+          ),
+        );
+        const old = ids.filter((id) => isOld.has(id));
+        const asked = ids.filter((id) => !isOld.has(id));
         const found =
-          ids.length === 0 || robot.status.robot === null
+          asked.length === 0 || robot.status.robot === null
             ? []
-            : yield* drawing.whereabouts({ threadId, ids }).pipe(Effect.mapError(toFailure));
+            : yield* drawing.whereabouts({ threadId, ids: asked }).pipe(Effect.mapError(toFailure));
         const isFound = new Set(found.map(({ id }) => id));
-        const lost = ids.filter((id) => !isFound.has(id));
+        const lost = asked.filter((id) => !isFound.has(id));
         const lines = partLines(robot, search);
         const end = cursor + LINES_PER_PAGE;
         return {
@@ -453,6 +461,11 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
             }),
           notes: [
             ...warningsOf(robot),
+            ...(old.length === 0
+              ? []
+              : [
+                  `How large these are now is not known before your part is rebuilt: ${old.map(quotedName).join(", ")}.`,
+                ]),
             ...(lost.length === 0
               ? []
               : [

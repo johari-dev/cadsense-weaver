@@ -202,7 +202,7 @@ const connect = Effect.fn("connect")(function* (
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
-                    .filter((id) => id === "arm p1")
+                    .filter((id) => id === "arm p1" || id.startsWith("placed-"))
                     .map((id) => ({
                       id,
                       name: "Arm plate <1>",
@@ -654,14 +654,19 @@ live("does not wait for ever for a part that is still being rebuilt", () =>
     const own = yield* place(0, { action: "place", part: "Tower brace", at });
     isRebuilding = true;
     // One of its own parts is on the robot already, and drawing that would wait as well.
-    const { parts, canPlace, placed, notes } = (yield* passingTime(read())).structuredContent;
+    const { revision, placed: mine } = own.structuredContent;
+    const [id] = mine.map(idIn);
+    const answer = yield* passingTime(read({ ids: [id, "arm p1"] }));
+    const { parts, canPlace, placed, where, notes } = answer.structuredContent;
+    // The sizes in the picture are those from before the rebuild.
+    expect(where!.map((line) => /; id ([^;]+);/.exec(line)![1])).toEqual(["arm p1"]);
+    expect(notes.join()).toContain(`is not known before your part is rebuilt: "${id}"`);
     expect(parts.length).toBeGreaterThan(0);
     expect(placed.parts).toHaveLength(1);
     // Nothing would mean that the part makes nothing.
     expect(canPlace).toBeUndefined();
     expect(notes.join()).toContain("Your part is still being rebuilt");
     expect(notes.join()).not.toContain("no longer makes");
-    const { revision } = own.structuredContent;
     const named = yield* passingTime(place(revision, { action: "place", part: "Tower brace", at }));
     expect(named.text).toContain("Your part is still being rebuilt");
     // Nobody has to wait for a copy of what is on the robot.
