@@ -1302,23 +1302,45 @@ const play = async () => {
     },
 
     challenged: async () => {
-      const opening = await openSignIn();
-      // The first question after the sign-in meets the firewall, and the user gets past it on the page.
-      let met = false;
-      site.replies.set(SESSION_INFO, (request, response) => {
-        if (!/on=/.test(request.headers.cookie ?? "")) return site.json(response, 204, undefined);
-        met = true;
-        site.replies.delete(SESSION_INFO);
-        response.writeHead(202, { "x-amzn-waf-action": "challenge" }).end();
-      });
-      const signedIn = opening.signIn("ada");
-      await until("the challenge", () => met);
-      const whileStopped = await read(MICROVERSION);
-      return {
-        whileStopped,
-        openedAgain: await run(profile.openSignIn),
-        signedIn: await signedIn,
+      /** The user signs in, meets the firewall, and opens Onshape again `when` its answer is there or not. */
+      const returnToPage = async (when: "stopped" | "waiting") => {
+        const opening = await openSignIn();
+        const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+        let met = false;
+        // The first question after the sign-in meets it, and the user gets past it on the page.
+        site.replies.set(SESSION_INFO, async (request, response) => {
+          if (!/on=/.test(request.headers.cookie ?? "")) return site.json(response, 204, undefined);
+          met = true;
+          site.replies.delete(SESSION_INFO);
+          await answered;
+          response.writeHead(202, { "x-amzn-waf-action": "challenge" }).end();
+        });
+        const signedIn = opening.signIn("ada");
+        await until("the challenge", () => met);
+        if (when === "stopped") {
+          answer();
+          // Sends nothing itself.
+          await until("calls to stop", () =>
+            run(
+              profile.guard("/any", Effect.succeed(false)).pipe(Effect.orElseSucceed(() => true)),
+            ),
+          );
+        }
+        const whileStopped = await read(MICROVERSION);
+        opening.window.hide();
+        const openedAgain = run(profile.openSignIn);
+        // By then the app knows that the user is back.
+        await until(
+          "the page to show again",
+          () => opening.window.isDestroyed() || opening.window.isVisible(),
+        );
+        answer();
+        await until("the page to close", () => opening.window.isDestroyed());
+        return { whileStopped, openedAgain: await openedAgain, signedIn: await signedIn };
       };
+      const stopped = await returnToPage("stopped");
+      await run(profile.signOut);
+      return { stopped, waiting: await returnToPage("waiting") };
     },
 
     noKeyring: async () => ({
