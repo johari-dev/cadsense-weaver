@@ -176,6 +176,65 @@ describe("ribbed plates", () => {
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
   });
 
+  it("rounds the corner between two bosses whatever else is there", () => {
+    const made = 'qCreatedBy(makeId("Round"), EntityType.FACE)';
+    const at = (x: number, y: number, z: number, type = "EDGE") =>
+      `qContainsPoint(qEverything(EntityType.${type}), vector(${x}, ${y}, ${z}) * millimeter)`;
+    const boss = (id: string, x: number, depth: string) => [
+      sketch(`${id}_sketch`, [circle("c", [x, 0], 10)]),
+      extrude(id, "NEW", depth),
+    ];
+    const joined = (depth: string) => [
+      ...boss("Block", -8, "6 mm"),
+      ...boss("Other", 8, depth),
+      feature("Join", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written(
+          "tools",
+          'qCreatedBy(makeId("Block"), EntityType.BODY)',
+          'qCreatedBy(makeId("Other"), EntityType.BODY)',
+        ),
+      ]),
+    ];
+    // A lower boss: where its top meets the higher one is still the join's edge afterwards.
+    const stepped = rebuild([...joined("4 mm"), rounded("1 mm", at(0, 6, 2))]);
+    expect(stepped.why).toBe("");
+    expect(found(stepped.run, 'qCreatedBy(makeId("Join"), EntityType.EDGE)')).toBe(2);
+    // A thin ring behind the corner: the bore is 1 mm from the wall.
+    const bored = [
+      ...joined("6 mm"),
+      sketch("Bore_sketch", [circle("c", [-8, 0], 9)]),
+      extrude("Bore", "REMOVE", "6 mm"),
+    ];
+    const ring = rebuild([...bored, rounded("2.5 mm", at(0, 6, 2))]);
+    expect(ring.why).toBe("");
+    expect(ring.volumes[0]! - rebuild(bored).volumes[0]!).toBeCloseTo(
+      6 * between([-8, 0], 10, [8, 0], 10, 2.5, [0, 6]),
+      6,
+    );
+    // With the rim of another hole in the same fillet.
+    const plate = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [-25, -25],
+          [25, -25],
+          [25, 25],
+          [-25, 25],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Holes_sketch", [circle("a", [-8, 0], 10), circle("b", [8, 0], 10)]),
+      extrude("Holes", "REMOVE", "6 mm"),
+      sketch("Far_sketch", [circle("c", [0, -18], 3)]),
+      extrude("Far", "REMOVE", "6 mm"),
+    ];
+    const rim = 'qGeometry(qCreatedBy(makeId("Far"), EntityType.EDGE), GeometryType.CIRCLE)';
+    const mixed = rebuild([...plate, rounded("1 mm", `qUnion([${at(0, 6, 3)}, ${rim}])`)]);
+    expect(mixed.why).toBe("");
+    expect(found(mixed.run, `qGeometry(${made}, GeometryType.CYLINDER)`)).toBe(1);
+  });
+
   it("still knows a pocket's round for a cylinder once it's cut out of a plate", () => {
     const x = (14.2 ** 2 + 18.4 ** 2 + 17 ** 2 - 12 ** 2) / (2 * Math.hypot(14.2, 18.4));
     const h = Math.sqrt(17 ** 2 - x ** 2);

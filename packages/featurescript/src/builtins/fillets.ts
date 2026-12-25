@@ -522,7 +522,8 @@ function kept(oc: Oc, made: Rounded): Rounded {
     history: {
       ...history,
       deleted: (part) =>
-        history.deleted(part) && !imagesOf(history, part).some((image) => present.has(image)),
+        history.deleted(part) &&
+        ![part, ...history.modified(part)].some((image) => present.has(image)),
     },
   };
 }
