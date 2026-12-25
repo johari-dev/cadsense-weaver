@@ -12,12 +12,14 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Electron from "electron";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -67,6 +69,14 @@ const CLEAR_SESSION_TIMEOUT = "2 seconds";
 export const RefreshSavedEvery = Context.Reference<Duration.Input>(
   "@t3tools/desktop/onshape/OnshapeProfile/RefreshSavedEvery",
   { defaultValue: () => "3 minutes" },
+);
+/**
+ * How long Onshape may send no new cookie before we ask who is signed in, only to get one. It stops
+ * accepting a value after some hours: one was still good after 2 h 19 min, and another not after 5 h.
+ */
+export const AskWhenQuietFor = Context.Reference<Duration.Input>(
+  "@t3tools/desktop/onshape/OnshapeProfile/AskWhenQuietFor",
+  { defaultValue: () => "30 minutes" },
 );
 
 export type SignedIn = Extract<OnshapeSession, { readonly _tag: "signed-in" }>;
@@ -172,11 +182,14 @@ const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const gate = OnshapeGate.make();
   const refreshSavedEvery = yield* RefreshSavedEvery;
+  const askWhenQuietFor = Duration.toMillis(yield* AskWhenQuietFor);
   const state = yield* SubscriptionRef.make<State>("checking");
   const signInActivity = yield* Queue.sliding<void>(1);
   /** How often the sign-in page has opened, and up to which of those Onshape has confirmed the user since. */
   let timesOpened = 0;
   let confirmedUpTo = 0;
+  /** When Onshape last sent the sign-in cookie or said who is signed in, by the computer's clock. */
+  let lastHeard = 0;
   /** Lets a second caller use the first one's answer about who is signed in. */
   const confirming = yield* Semaphore.make(1);
   let signInWindow: {
@@ -218,6 +231,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
           const signIn = signedInAs(current);
+          if (!removed) lastHeard = yield* Clock.currentTimeMillis;
           // Onshape removes it when the user signs out on its own pages.
           if (removed && signIn !== undefined) yield* end(signIn);
           if (!removed && signIn === undefined && !isUnconfirmed(current)) {
@@ -354,6 +368,7 @@ const make = Effect.gen(function* () {
       yield* refreshSaved;
     }
     yield* Effect.sleep(refreshSavedEvery).pipe(
+      Effect.andThen(askWhenQuiet(signIn)),
       Effect.andThen(refreshSaved),
       Effect.forever,
       Effect.forkIn(current.scope),
@@ -376,6 +391,23 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(() => Effect.logWarning("Could not update the saved Onshape sign-in.")));
   }).pipe(Effect.uninterruptible, Effect.withSpan("OnshapeProfile.refreshSaved"));
 
+  /**
+   * Keeps the sign-in from getting old while nobody uses Onshape. A question that fails changes nothing,
+   * and the next turn asks again, so this also does the right thing offline, after a limit and after the
+   * computer slept. When the sign-in has ended, that closes the scope this runs in, so the question must
+   * not be part of it: each would wait for the other.
+   */
+  const askWhenQuiet: (signIn: SignedIn) => Effect.Effect<void> = Effect.fnUntraced(
+    function* (signIn) {
+      // Either way, in case the computer's clock was set back.
+      const quietFor = Math.abs((yield* Clock.currentTimeMillis) - lastHeard);
+      if (quietFor < askWhenQuietFor) return;
+      // Without the permit, so that no call has to wait for an answer that may never come.
+      const asking = yield* confirm(signIn).pipe(Effect.ignore, Effect.forkIn(scope));
+      yield* Fiber.join(asking);
+    },
+  );
+
   const isCurrent = (signIn: SignedIn) =>
     Effect.map(SubscriptionRef.get(state), (current) => current === signIn);
 
@@ -390,12 +422,18 @@ const make = Effect.gen(function* () {
     );
   }).pipe(confirming.withPermits(1));
 
-  /** Calls that wait here together share one answer, unless the page is still open. */
-  const confirmSincePage = Effect.fnUntraced(function* (signIn: SignedIn) {
-    if (confirmedUpTo === timesOpened || !(yield* isCurrent(signIn))) return;
+  const confirm = Effect.fnUntraced(function* (signIn: SignedIn) {
+    if (!(yield* isCurrent(signIn))) return;
     const upTo = signInWindow === null ? timesOpened : confirmedUpTo;
     yield* check;
-    confirmedUpTo = upTo;
+    // A question from before the page last opened may be the later one to end.
+    confirmedUpTo = Math.max(confirmedUpTo, upTo);
+    lastHeard = yield* Clock.currentTimeMillis;
+  });
+
+  /** Calls that wait here together share one answer, unless the page is still open. */
+  const confirmSincePage = Effect.fnUntraced(function* (signIn: SignedIn) {
+    if (confirmedUpTo !== timesOpened) yield* confirm(signIn);
   }, confirming.withPermits(1));
 
   const start = yield* Effect.cached(
