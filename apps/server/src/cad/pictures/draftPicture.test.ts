@@ -26,6 +26,7 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadPictures from "./CadPictures.ts";
 import { localShape } from "./localShape.ts";
+import { milestoneShape } from "./milestoneShape.ts";
 
 // From an edit to a picture of it, with nothing stood in for but Onshape: the draft, the engine that
 // rebuilds it, the model file, also the first one on a computer, and the built page in the real browser. Runs where CadPictures.test.ts does.
@@ -80,8 +81,10 @@ it.live.skipIf(!BROWSER)("shows a part and an edit of it that Onshape has not se
     );
     const pictures = Context.get(context, CadPictures.CadPictures);
     const callsBefore = calls.length;
-    const look = Effect.fn("look")(function* (name: string) {
-      const local = yield* localShape(thread).pipe(Effect.provide(context));
+    const look = Effect.fn("look")(function* (name: string, milestone?: string) {
+      const looking =
+        milestone === undefined ? localShape(thread) : milestoneShape(thread, milestone);
+      const local = yield* looking.pipe(Effect.provide(context));
       if (local.shape === null) throw new Error(local.reason ?? "No shape.");
       const { shape } = local;
       const picture = yield* pictures.draw(shape.modelId, {
@@ -111,11 +114,23 @@ it.live.skipIf(!BROWSER)("shows a part and an edit of it that Onshape has not se
     // The shape says which faces a feature made, or none could be marked.
     expect(thick.unknown).toEqual([]);
 
+    const { revision } = yield* mirror.readDraft({ threadId: thread });
+    yield* mirror.saveMilestone({ threadId: thread, revision, name: "Thick" }, "agent");
     yield* editAsUser(thread, [thickness("8 mm")]);
     const thin = yield* look("8 mm");
     // The same bracket but for the 12 mm between them, along one axis.
     const less = thick.size.map((side, axis) => Math.round((side - thin.size[axis]!) * 10) / 10);
     expect(less.toSorted((a, b) => a - b)).toEqual([0, 0, 12]);
+
+    // The milestone is still as it was, and looking at it leaves the draft's own shape alone.
+    const kept = yield* look("milestone", "Thick");
+    expect(kept.size).toEqual(thick.size);
+    expect(kept.shape.doubts).toEqual([]);
+    const { revision: draftRevision } = yield* mirror.readDraft({ threadId: thread });
+    const { modelId } = thin.shape;
+    const source = { _tag: "local", draftRevision, modelId } as const;
+    // Fails when that is no longer the draft's shape. Looking at the draft would only build it again.
+    yield* Context.get(context, CadModels.CadModels).read({ threadId: thread, source });
     expect(calls.length).toBe(callsBefore);
   }).pipe(
     Effect.scoped,

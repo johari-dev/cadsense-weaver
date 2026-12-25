@@ -325,6 +325,7 @@ export const start = async (options: {
   let cutNextWrite: (() => void) | undefined;
   let asked = 0;
   let robotDelay = 0;
+  let withholdsShape = false;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
 
@@ -342,11 +343,13 @@ export const start = async (options: {
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
       const itsRobot = robots[documentId];
       if (itsRobot !== undefined || documentId === robot.shopId) {
-        const found = robot.answerTo(path);
+        const { searchParams } = new URL(request.url ?? "", "https://cad.onshape.com");
+        const found = robot.answerTo(path, searchParams.get("precomputedLevelOfDetail"));
         if (found !== null) {
-          await new Promise((resolve) => setTimeout(resolve, robotDelay));
+          const delay = robotDelay + robot.delayOf(path);
+          await new Promise((resolve) => setTimeout(resolve, delay).unref());
           reads.push(path.split("/").at(-1)!);
-          if ("json" in found) return site.json(response, 200, found.json, headers);
+          if ("json" in found) return site.json(response, found.status ?? 200, found.json, headers);
           const type = { "content-type": "model/gltf-binary", "x-api-version": "v17" };
           response.writeHead(200, { ...type, ...headers });
           return void response.end(found.glb);
@@ -385,9 +388,13 @@ export const start = async (options: {
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");
           const appearance = { color: { red, green, blue }, opacity: 255 };
-          return answer([{ partId: bracket.body, appearance }]);
+          return answer([{ partId: bracket.body, bodyType: "solid", appearance }]);
         }
         if (path.endsWith("/tessellatededges")) return answer(shapeOf(features, sealsHoles).edges);
+        if (path.endsWith("/gltf") && withholdsShape) {
+          const message = "An illegal argument was provided, check your request.";
+          return site.json(response, 400, { message, status: 400 }, headers);
+        }
         if (path.endsWith("/gltf")) {
           response.writeHead(200, {
             "content-type": "model/gltf-binary",
@@ -492,6 +499,9 @@ export const start = async (options: {
     robot: {
       partCount: robot.partCount,
       kindCount: robot.kindCount,
+      countOf: robot.countOf,
+      withhold: robot.withhold,
+      slowEdges: robot.slowEdges,
       fake: documents[ROBOT]!.fake,
       /** Somebody moves its battery, in Onshape. */
       moveBattery: () => {
@@ -532,6 +542,8 @@ export const start = async (options: {
       fake.interfere({ on, before: Effect.sync(() => void (cutNextWrite = between)) }),
     /** From now on new holes start inside the part, and Onshape still says that they are fine. */
     sealHoles: (seals: boolean) => void (sealsHoles = seals),
+    /** From now on Onshape lists the bracket and gives no shape for it, or gives it again. */
+    withholdShape: (withholds: boolean) => void (withholdsShape = withholds),
     /** From now on Onshape does not say which feature made a face. */
     refuseScripts: (refuses: boolean) => void (refusesScripts = refuses),
     /** The size main has now, as someone looking at Onshape would see it. */

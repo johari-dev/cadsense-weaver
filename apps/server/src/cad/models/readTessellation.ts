@@ -262,3 +262,96 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
     }),
   );
 }
+
+/** The cosine of 20 degrees. A curve turns less than that from one flat piece to the next. */
+const CORNER = 0.94;
+/**
+ * The edges of a body, worked out from its faces: a side of a triangle that no other triangle of its face
+ * has is on an edge. For when Onshape does not tell the edges in time. They lie on the faces exactly, and
+ * their ids are empty, because only Onshape knows those.
+ */
+export function edgesFromFaces({
+  positions,
+  indices,
+  faceEnds,
+}: Pick<TessellatedBody, "positions" | "indices" | "faceEnds">): TessellatedEdges {
+  // Onshape repeats a point for every face it is in, and along the seam of a round one.
+  const count = positions.length / 3;
+  const firstAt = new Map<string, number>();
+  const pointOf = Array.from({ length: count }, (_, vertex) => {
+    const key = `${positions[vertex * 3]},${positions[vertex * 3 + 1]},${positions[vertex * 3 + 2]}`;
+    const known = firstAt.get(key);
+    if (known === undefined) firstAt.set(key, vertex);
+    return known ?? vertex;
+  });
+  /** A piece of an edge is known by its two points, the lower one first. */
+  const pieceOf = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
+  const endsOf = (piece: number) => [Math.floor(piece / count), piece % count] as const;
+  /** The one or two faces beside each piece, as one number. */
+  const besides = new Map<number, number>();
+  let start = 0;
+  for (const [face, end] of faceEnds.entries()) {
+    const once = new Set<number>();
+    for (let at = start; at < end; at += 3) {
+      for (let side = 0; side < 3; side += 1) {
+        const from = pointOf[indices[at + side]!]!;
+        const to = pointOf[indices[at + ((side + 1) % 3)]!]!;
+        if (from !== to && !once.delete(pieceOf(from, to))) once.add(pieceOf(from, to));
+      }
+    }
+    for (const piece of once)
+      besides.set(piece, (besides.get(piece) ?? 0) * (faceEnds.length + 1) + face + 1);
+    start = end;
+  }
+  const around = new Map<number, Array<number>>();
+  for (const piece of besides.keys())
+    for (const point of endsOf(piece)) {
+      const here = around.get(point);
+      if (here) here.push(piece);
+      else around.set(point, [piece]);
+    }
+  const farEnd = (piece: number, point: number) => {
+    const [low, high] = endsOf(piece);
+    return low === point ? high : low;
+  };
+  const isCorner = (from: number, point: number, to: number) => {
+    let [along, before, after] = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis += 1) {
+      const at = positions[point * 3 + axis]!;
+      const [into, out] = [at - positions[from * 3 + axis]!, positions[to * 3 + axis]! - at];
+      along += into * out;
+      before += into * into;
+      after += out * out;
+    }
+    return along < CORNER * Math.sqrt(before * after);
+  };
+  /** The piece that goes on from a point, null where an edge ends: at a corner, or between other faces. */
+  const next = (point: number, from: number) => {
+    const here = around.get(point)!;
+    const other = here[0] === from ? here[1]! : here[0]!;
+    if (here.length !== 2 || besides.get(other) !== besides.get(from)) return null;
+    return isCorner(farEnd(from, point), point, farEnd(other, point)) ? null : other;
+  };
+  const edges: TessellatedEdges = { ids: [], points: [], ends: [] };
+  const drawn = new Set<number>();
+  const add = (point: number) =>
+    edges.points.push(positions[point * 3]!, positions[point * 3 + 1]!, positions[point * 3 + 2]!);
+  const draw = (first: number, from: number) => {
+    let point = from;
+    add(point);
+    for (let piece: number | null = first; piece !== null && !drawn.has(piece);) {
+      drawn.add(piece);
+      point = farEnd(piece, point);
+      add(point);
+      piece = next(point, piece);
+    }
+    edges.ids.push("");
+    edges.ends.push(edges.points.length / 3);
+  };
+  for (const piece of besides.keys())
+    for (const point of endsOf(piece))
+      if (!drawn.has(piece) && next(point, piece) === null) draw(piece, point);
+  // What is left are closed loops, which start anywhere.
+  for (const piece of besides.keys()) if (!drawn.has(piece)) draw(piece, endsOf(piece)[0]);
+  return edges;
+}

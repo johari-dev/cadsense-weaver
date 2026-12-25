@@ -1739,6 +1739,8 @@
   "1559aff73eae2b24": "Impossible de charger les paramètres du navigateur enregistrés.",
   "34c59c18996e6305": "Le navigateur intégré n’est pas disponible dans cet environnement d’exécution.",
   "1045cbe6ba1ca0f2": "L’ouverture de liens n’est pas disponible.",
+  "34cb3a8a7b97f460": "Le panneau CAO a cessé de fonctionner",
+  "71c09eeb13367433": "Votre brouillon est en sécurité et le chat continue comme avant.",
   "2ca15ba9ec14d00b": "Copier l’ID de trace",
   "3d7a303d3e2151e2": "Démarrage…",
   "10da7d087cc8511f": "Fermer",
@@ -4391,6 +4393,24 @@
   "eac3fdbd54f6745c": "Weaver le lit depuis Onshape.",
   "832d82ca1ef04aae": "Collez le lien d'un Part Studio ou d'un assemblage. Les modifications d'une pièce restent ici jusqu'à ce que vous les appliquiez.",
   "4c889dc7c72a6eb9": "Lien Onshape",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape n'a fourni aucune forme pour la ",
+          ["count"],
+          " pièce de ce Part Studio. Synchronisez pour redemander."
+        ],
+        "other": [
+          "Onshape n'a fourni aucune forme pour les ",
+          ["count"],
+          " pièces de ce Part Studio. Synchronisez pour redemander."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Coller un lien Onshape",
   "dc738e49cbd17de8": ["Il y a plusieurs pièces dans la version ", ["version"], ". Laquelle ?"],
   "3de520a53632486c": [
@@ -4651,6 +4671,22 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " pièce n'est pas affichée : Onshape n'a fourni aucune forme pour elle."
+        ],
+        "other": [
+          ["count"],
+          " pièces ne sont pas affichées : Onshape n'a fourni aucune forme pour elles."
+        ]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Les pièces n'ont pas pu être assemblées sur cet ordinateur. Synchronisez pour réessayer.",
   "9b724fe5f9568900": "Impossible d'afficher le modèle.",
   "eabfd405fc468135": "Rien dans cet assemblage n'a de forme à afficher.",
@@ -4722,6 +4758,7 @@
   "dd48e6152babdaaa": "Weaver ne peut pas encore placer de pièce avec des configurations.",
   "4b9d8dc58f13d8b9": "Cette pièce est dans le document du robot. Ouvrez-la dans Weaver, puis placez-la depuis là.",
   "4a508aee7d0f917f": "Ce lien ne mène à aucune pièce solide.",
+  "a72aa7bf25ceea93": "Onshape répertorie cette pièce, mais n'a fourni aucune forme pour elle. Réessayer plus tard peut aider.",
   "37dd9dea6e1d89c8": "Trop de pièces sont déjà chargées. Retirez-en d'abord.",
   "7e5779564397cc1f": "Le robot est dans un autre document Onshape que votre pièce. Weaver ne peut envoyer les deux ensemble que s'ils sont dans le même.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
@@ -7900,6 +7937,7 @@
   "3fffa7ab4089a713": "Cette fonction n'a aucune cote à saisir.",
   "507903ff9c26a4c0": "Weaver ne connaît pas ce type de fonction, certaines de ces cotes ne sont donc peut-être pas utilisées.",
   "070a97557729ad69": "Le modèle montre encore l'ancienne forme. Il se met à jour après l'application.",
+  "4ace8febc4d333dc": "Onshape n'a pas nommé cette arête. Choisissez une face voisine.",
   "a0508f4bffb5b320": "On ne sait pas quelle fonction a créé cette face",
   "18f83bc13e9f8871": "Afficher les fonctions",
   "06c6bebd20ef472a": "Fonctions qui ont créé cette face",
@@ -8028,6 +8066,7 @@
   "a2577356bd3ed178": "Cliquez sur les arêtes ou faces à arrondir.",
   "653bd187ad170b53": "Cliquez sur les arêtes ou faces à chanfreiner.",
   "031e2b72bdb876fe": "Choisissez d'abord une arête ou une face.",
+  "0b9c006714366f4f": "Onshape n'a pas nommé cette arête. Choisissez une face voisine.",
   "88b4cfb6148a827a": "Choisissez une face plane.",
   "ef9138f769e7b5f4": "Pour l'instant, les perçages ne vont que sur des faces horizontales ou verticales. Celle-ci est inclinée.",
   "3d45cbd996d32d2a": "Saisissez une cote.",

@@ -61,8 +61,8 @@ type LocalSource = Extract<CadModelSource, { readonly _tag: "local" | "milestone
 interface OnshapeShape {
   /** Binary glTF with a node per face and face appearances. */
   readonly facesGlb: Uint8Array;
-  /** The tessellated edges, as JSON, at the same level of detail. */
-  readonly edgesJson: Uint8Array;
+  /** The tessellated edges, as JSON, at the same level of detail. Null when Onshape did not give them. */
+  readonly edgesJson: Uint8Array | null;
   /** By part id, used where the glTF is white, as it is for parts on Onshape's automatic color. */
   readonly partColors: ReadonlyMap<string, CadColor>;
   /** By part id, whether it is a solid and not a surface. Unknown parts are left out. */
@@ -89,9 +89,15 @@ export class CadModels extends Context.Service<
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
       },
     ) => Effect.Effect<CadModelFile | null, CadLocalError>;
-    /** For a copy that Onshape has no model of: of `base`, or of a part that was started here. */
+    /**
+     * For a copy that Onshape has no model of: of `base`, or of a part that was started here.
+     * `partsWithoutShape` is how many parts it lists all the same, null when that is not known.
+     */
     readonly dropSynced: (
-      input: CadThreadInput & { readonly base: CadModelBase | null },
+      input: CadThreadInput & {
+        readonly base: CadModelBase | null;
+        readonly partsWithoutShape: number | null;
+      },
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * Takes over the file at `modelPath`, whose hash is the source's `modelId`, as the thread's model
@@ -122,6 +128,8 @@ export class CadModels extends Context.Service<
         readonly synced: SyncedMatch;
         /** When the shape of `base` was stored, null when that is not noted or it is not here. */
         readonly storedAt: string | null;
+        /** How many parts of `base` Onshape lists and has no shape for. */
+        readonly partsWithoutShape: number;
         readonly localRevision: number | null;
         readonly milestoneId: CadMilestoneId | null;
       },
@@ -183,7 +191,7 @@ export class CadShapes extends Context.Service<
 
 /**
  * Whether the synced model is of the base that is asked about. With `other`, what Onshape has to draw
- * for that base is not known. `not-noted` is for records from before it was kept: nothing speaks
+ * for that base is not known, also because it had no shape for parts that are there. `not-noted` is for records from before it was kept: nothing speaks
  * against them, and the next sync replaces them.
  */
 export type SyncedMatch = "same" | "other" | "not-noted";
@@ -199,6 +207,8 @@ const ThreadModels = Schema.Struct({
   syncedBase: Schema.optionalKey(Schema.NullOr(CadModelBase)),
   /** When that was. */
   syncedStoredAt: Schema.optionalKey(Schema.String),
+  /** How many parts Onshape lists there and has no shape for. Null or absent when that is not known. */
+  partsWithoutShape: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
@@ -230,15 +240,17 @@ const modelsOf = ({ synced, batch, local, milestone, assembly, pinned }: ThreadM
 ];
 /** Both were compared with the synced model, and go with it. */
 const NOTHING_LOCAL = { local: null, milestone: null };
-const matchOf = ({ synced, syncedBase }: ThreadModels, base: CadModelBase | null): SyncedMatch => {
+const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
+  syncedBase?.elementId === base?.elementId && syncedBase?.microversionId === base?.microversionId;
+const matchOf = (models: ThreadModels, base: CadModelBase | null): SyncedMatch => {
+  const { synced, syncedBase, partsWithoutShape } = models;
   if (syncedBase === undefined)
     return synced === null || synced.microversionId === base?.microversionId
       ? "not-noted"
       : "other";
-  return syncedBase?.elementId === base?.elementId &&
-    syncedBase?.microversionId === base?.microversionId
-    ? "same"
-    : "other";
+  // Without a count, an older version took any refusal for an empty Part Studio.
+  const isSure = synced !== null || base === null || partsWithoutShape === 0;
+  return isSure && isOfBase(models, base) ? "same" : "other";
 };
 const ThreadModelsJson = Schema.fromJsonString(ThreadModels);
 const encodeDetails = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -434,10 +446,12 @@ const make = Effect.gen(function* () {
       faceFeatureIds: Object.fromEntries(input.faceFeatureIds ?? []),
     };
     yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);
-    yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
+    if (input.edgesJson !== null) yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
     yield* fs.writeFileString(inFolder("details.json"), yield* encodeDetails(details));
     const printed = yield* runWorker(
-      ["faces.glb", "edges.json", "details.json", "model.cadm"].map(inFolder),
+      ["faces.glb", input.edgesJson && "edges.json", "details.json", "model.cadm"].map((name) =>
+        name === null ? "" : inFolder(name),
+      ),
     );
     if (printed === null) return null;
     return { output, modelId: printed === "empty" ? null : printed };
@@ -485,6 +499,8 @@ const make = Effect.gen(function* () {
                 synced: saved,
                 syncedBase: source.base,
                 syncedStoredAt,
+                // An empty list can also be one that Onshape did not give.
+                partsWithoutShape: saved ? 0 : input.solidParts.size || null,
                 ...NOTHING_LOCAL,
               }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
@@ -510,7 +526,7 @@ const make = Effect.gen(function* () {
     );
 
   const dropSynced: CadModels["Service"]["dropSynced"] = Effect.fn("CadModels.dropSynced")(
-    function* ({ threadId, base }) {
+    function* ({ threadId, base, partsWithoutShape }) {
       const syncedBase = base && {
         elementId: base.elementId,
         microversionId: base.microversionId,
@@ -522,7 +538,14 @@ const make = Effect.gen(function* () {
         !models.milestone &&
         matchOf(models, base) === "same"
           ? models
-          : { ...models, synced: null, syncedBase, syncedStoredAt, ...NOTHING_LOCAL },
+          : {
+              ...models,
+              synced: null,
+              syncedBase,
+              syncedStoredAt,
+              partsWithoutShape,
+              ...NOTHING_LOCAL,
+            },
       ).pipe(files.withPermit);
       yield* cleanUp;
     },
@@ -554,6 +577,7 @@ const make = Effect.gen(function* () {
         onshapePath: null,
         synced: "not-noted" as const,
         storedAt: null,
+        partsWithoutShape: 0,
         localRevision: null,
         milestoneId: null,
       };
@@ -564,6 +588,7 @@ const make = Effect.gen(function* () {
       onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
       synced,
       storedAt: (synced === "same" && models.syncedStoredAt) || null,
+      partsWithoutShape: (isOfBase(models, base) && models.partsWithoutShape) || 0,
       localRevision: local?.draftRevision ?? null,
       milestoneId: milestone?.milestoneId ?? null,
     };

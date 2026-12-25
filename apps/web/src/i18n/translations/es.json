@@ -1742,6 +1742,8 @@
   "1559aff73eae2b24": "No se pudieron cargar los ajustes guardados del navegador.",
   "34c59c18996e6305": "El navegador integrado no está disponible en este entorno de ejecución.",
   "1045cbe6ba1ca0f2": "No se pueden abrir enlaces.",
+  "34cb3a8a7b97f460": "El panel de CAD dejó de funcionar",
+  "71c09eeb13367433": "Tu borrador está a salvo y el chat sigue como antes.",
   "2ca15ba9ec14d00b": "Copiar ID de traza",
   "3d7a303d3e2151e2": "Iniciando…",
   "10da7d087cc8511f": "Cerrar",
@@ -4369,6 +4371,24 @@
   "eac3fdbd54f6745c": "Weaver lo está leyendo de Onshape.",
   "832d82ca1ef04aae": "Pega el enlace de un Part Studio o de un ensamblaje. Los cambios en una pieza se quedan aquí hasta que los apliques.",
   "4c889dc7c72a6eb9": "Enlace de Onshape",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape no dio ninguna forma para la ",
+          ["count"],
+          " pieza de este Part Studio. Sincroniza para volver a pedirla."
+        ],
+        "other": [
+          "Onshape no dio ninguna forma para las ",
+          ["count"],
+          " piezas de este Part Studio. Sincroniza para volver a pedirlas."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Pega un enlace de Onshape",
   "dc738e49cbd17de8": ["Hay varias piezas en la versión ", ["version"], ". ¿Cuál?"],
   "3de520a53632486c": ["De otro documento, versión ", ["version"], ". Nunca cambia por sí sola."],
@@ -4619,6 +4639,16 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza no se muestra: Onshape no dio ninguna forma para ella."],
+        "other": [["count"], " piezas no se muestran: Onshape no dio ninguna forma para ellas."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "No se pudieron juntar las piezas en este ordenador. Sincroniza para volver a intentarlo.",
   "9b724fe5f9568900": "No se pudo mostrar el modelo.",
   "eabfd405fc468135": "Nada en este ensamblaje tiene una forma que mostrar.",
@@ -4690,6 +4720,7 @@
   "dd48e6152babdaaa": "Weaver todavía no puede colocar piezas con configuraciones.",
   "4b9d8dc58f13d8b9": "Esta pieza está en el propio documento del robot. Ábrela en Weaver y colócala desde ahí.",
   "4a508aee7d0f917f": "Este enlace no lleva a ninguna pieza sólida.",
+  "a72aa7bf25ceea93": "Onshape incluye esta pieza en la lista, pero no dio ninguna forma para ella. Puede ayudar intentarlo más tarde.",
   "37dd9dea6e1d89c8": "Ya hay demasiadas piezas cargadas. Quita algunas primero.",
   "7e5779564397cc1f": "El robot está en otro documento de Onshape que tu pieza. Weaver solo puede enviar ambos juntos si están en el mismo.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
@@ -7864,6 +7895,7 @@
   "3fffa7ab4089a713": "Esta operación no tiene medidas que escribir.",
   "507903ff9c26a4c0": "Weaver no conoce este tipo de operación, así que algunas de estas medidas podrían no usarse.",
   "070a97557729ad69": "El modelo aún muestra la forma anterior. Se actualiza después de aplicar.",
+  "4ace8febc4d333dc": "Onshape no nombró esta arista. Elige una cara contigua.",
   "a0508f4bffb5b320": "No se sabe qué operación creó esta cara",
   "18f83bc13e9f8871": "Mostrar operaciones",
   "06c6bebd20ef472a": "Operaciones que crearon esta cara",
@@ -7992,6 +8024,7 @@
   "a2577356bd3ed178": "Haz clic en las aristas o caras que quieras redondear.",
   "653bd187ad170b53": "Haz clic en las aristas o caras que quieras achaflanar.",
   "031e2b72bdb876fe": "Elige primero una arista o una cara.",
+  "0b9c006714366f4f": "Onshape no nombró esta arista. Elige una cara contigua.",
   "88b4cfb6148a827a": "Elige una cara plana.",
   "ef9138f769e7b5f4": "Por ahora los agujeros solo van en caras horizontales o verticales. Esta está inclinada.",
   "3d45cbd996d32d2a": "Escribe una medida.",

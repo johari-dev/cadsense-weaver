@@ -1,6 +1,7 @@
 // Builds one CAD model file in a process of its own: a large part takes seconds and hundreds of
 // megabytes, which the server's process must not spend.
-//   faces, edges, details, output: prints the file's hash, or `empty` when there are no parts.
+//   faces, edges, details, output: prints the file's hash, or `empty` when there are no parts. The path of
+//   the edges is empty when they are to be worked out from the faces.
 //   `robot`, request, output: prints a `RobotAnswer`. See `writeRobotFile`.
 // Without parts it writes no file.
 // oxlint-disable effecttsgo/node-builtin-import -- a plain Node process, without the server's layers.
@@ -24,12 +25,13 @@ const publish = (file: Uint8Array, outputPath: string) => {
 };
 
 const buildPart = ([facesPath, edgesPath, detailsPath, outputPath]: ReadonlyArray<string>) => {
-  if (!facesPath || !edgesPath || !detailsPath || !outputPath) throw new Error("Missing a path.");
+  if (!facesPath || edgesPath === undefined || !detailsPath || !outputPath)
+    throw new Error("Missing a path.");
   const bodies = readFaces(facesPath);
   if (bodies.length === 0) return "empty";
   const file = writeModelFile(
     bodies,
-    readEdges(edgesPath),
+    edgesPath === "" ? new Map() : readEdges(edgesPath),
     JSON.parse(NodeFS.readFileSync(detailsPath, "utf8")) as ModelDetails,
   );
   return publish(file, outputPath);

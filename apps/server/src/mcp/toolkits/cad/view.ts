@@ -1,8 +1,10 @@
 import {
   CAD_PICTURE_MAX_VIEWS,
   type CadDraft,
+  type CadMilestone,
   CadMillimeters,
   type CadOperation,
+  type CadVariableChange,
   CadPictureCamera,
   CadPictureView,
   NonNegativeInt,
@@ -15,12 +17,15 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { diffFeatures, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
-import { type LatestShape, latestShape } from "../../../cad/pictures/latestShape.ts";
+import { type LatestShape, latestShape, refusedEdits } from "../../../cad/pictures/latestShape.ts";
 import { localShape } from "../../../cad/pictures/localShape.ts";
+import { milestoneShape } from "../../../cad/pictures/milestoneShape.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
@@ -62,11 +67,18 @@ export const CadViewTool = Tool.make("cad_view", {
         description: "Only the last shape Onshape itself built, to compare with your draft.",
       }),
     ),
+    milestone: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Show the milestone with this name instead of the draft. Use the same views for both to see that a change moved nothing else. The notes say what changed since.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     shape: Schema.String,
+    /** Of a milestone, the draft it was. */
     draftRevision: NonNegativeInt,
-    /** Draft changes that are not in the picture. */
+    /** Changes of that draft that are not in the picture. */
     notShown: Lines,
     notes: Lines,
     size: Schema.String,
@@ -121,8 +133,11 @@ const firstOf = (lines: ReadonlyArray<string>) =>
     ? [...lines.slice(0, MAX_LISTED), `${lines.length - MAX_LISTED} more.`]
     : lines;
 const count = (many: number, what: string) => `${many} ${what}${many === 1 ? "" : "s"}`;
-const linesFor = (draft: CadDraft, operations: ReadonlyArray<CadOperation>) =>
-  changeLines({ ...draft, operations }).map((line) => clip(line, 300));
+const linesFor = (
+  draft: CadDraft,
+  operations: ReadonlyArray<CadOperation>,
+  variableChanges: ReadonlyArray<CadVariableChange>,
+) => changeLines({ ...draft, operations, variableChanges }).map((line) => clip(line, 300));
 
 /**
  * Agents' tool calls end at about 60 seconds. This covers all of a call: reading the draft can wait for
@@ -137,7 +152,20 @@ const TITLES = {
   local: () => "LOCAL PREVIEW of the draft, rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT",
 } satisfies Record<LatestShape["source"], (draft: CadDraft) => string>;
 
-const unlikeDraft = ({ missing, outdated }: LatestShape) => missing.length + outdated.length;
+/** What to draw. `draft` is what it is a shape of, and for a milestone the draft it was. */
+interface Shown {
+  readonly draft: CadDraft;
+  readonly shape: LatestShape | null;
+  /** Why it is not another shape, or none. */
+  readonly reasons: ReadonlyArray<string>;
+  readonly milestone: {
+    readonly saved: CadMilestone;
+    readonly since: ReadonlyArray<string>;
+  } | null;
+}
+
+const unlikeDraft = ({ missing, outdated, missingValues, outdatedValues }: LatestShape) =>
+  missing.length + outdated.length + missingValues.length + outdatedValues.length;
 
 /**
  * Onshape's shape where it has all of the draft, since only that one counts. Otherwise the draft as
@@ -150,19 +178,79 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
   const mirror = yield* CadMirror.CadMirror;
   const draft = yield* mirror.readDraft({ threadId });
   const built = yield* latestShape(threadId, draft);
-  const isWhole = built === null ? draft.operations.length === 0 : unlikeDraft(built) === 0;
-  if (onlyOnshape || isWhole) return { draft, shape: built, reasons: [] };
+  const shown = (of: CadDraft, shape: LatestShape | null, reasons: ReadonlyArray<string> = []) =>
+    ({ draft: of, shape, reasons, milestone: null }) satisfies Shown;
+  const isWhole =
+    built === null
+      ? draft.operations.length + draft.variableChanges.length === 0
+      : unlikeDraft(built) === 0;
+  if (onlyOnshape || isWhole) return shown(draft, built);
   const local = yield* localShape(threadId);
   const reasons = local.reason === null ? [] : [local.reason];
   // Somebody can edit, sync, apply or discard meanwhile, and all that is said must be about one moment.
   const now = local.draft ?? draft;
   const current = yield* latestShape(threadId, now);
-  if (current !== null && unlikeDraft(current) === 0)
-    return { draft: now, shape: current, reasons: [] };
+  if (current !== null && unlikeDraft(current) === 0) return shown(now, current);
   return local.shape !== null &&
     (current === null || unlikeDraft(local.shape) < unlikeDraft(current))
-    ? { draft: now, shape: local.shape, reasons: [] }
-    : { draft: now, shape: current, reasons };
+    ? shown(now, local.shape)
+    : shown(now, current, reasons);
+});
+
+/** What turned `before`, a milestone's draft, into `now`. Both are from the same sync. */
+const linesSince = (before: CadDraft, now: CadDraft) => {
+  const { workingFeatures: baseFeatures } = before;
+  const valueIn = (draft: CadDraft, elementId: string, name: string) =>
+    draft.variableChanges.find((one) => one.elementId === elementId && one.name === name)
+      ?.expression;
+  const variableStudios = now.variableStudios.map((studio) => ({
+    ...studio,
+    variables: studio.variables.map((one) => ({
+      ...one,
+      expression: valueIn(before, studio.elementId, one.name) ?? one.expression,
+    })),
+  }));
+  const values = now.variableStudios.flatMap(({ elementId, variables }) =>
+    variables.flatMap(({ name, expression: synced }) => {
+      const expression = valueIn(now, elementId, name) ?? synced;
+      return expression === (valueIn(before, elementId, name) ?? synced)
+        ? []
+        : [{ elementId, name, expression }];
+    }),
+  );
+  const idsOf = (list: CadDraft["workingFeatures"], others: CadDraft["workingFeatures"]) =>
+    list.map((one) => one.featureId).filter((id) => others.some((one) => one.featureId === id));
+  const isReordered = !sameJson(
+    idsOf(baseFeatures, now.workingFeatures),
+    idsOf(now.workingFeatures, baseFeatures),
+  );
+  return [
+    ...linesFor(
+      { ...now, baseFeatures, variableStudios },
+      // Between two drafts, a pick that lost its ids was cleared.
+      diffFeatures(baseFeatures, now.workingFeatures, (one, other) => !isAsAnswered(one, other)),
+      values,
+    ),
+    ...(isReordered ? ["Put features in another order"] : []),
+  ];
+};
+
+const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
+  threadId: ThreadId,
+  name: string,
+) {
+  const { milestone: saved, draft, now, shape, reason } = yield* milestoneShape(threadId, name);
+  const changes = shape === null ? [] : linesSince(draft, now);
+  const since =
+    changes.length === 0
+      ? `The draft, now at revision ${now.revision}, has the same features and sizes.`
+      : `Changed in the draft since, up to revision ${now.revision}: ${firstOf(changes).join("; ")}`;
+  return {
+    draft,
+    shape,
+    reasons: reason === null ? [] : [reason],
+    milestone: { saved, since: [since, ...refusedEdits(now)] },
+  } satisfies Shown;
 });
 
 export const layer = McpToolAccess.toLayer(CadViewToolkit, {
@@ -176,41 +264,70 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
       names = false,
       mark,
       onshape = false,
+      milestone: wanted,
     }) =>
       Effect.gen(function* () {
+        if (onshape && wanted !== undefined)
+          return yield* invalid("Ask for `onshape` or for a `milestone`, not for both.");
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
-        const { draft, shape, reasons } = yield* shapeToShow(thread.threadId, onshape).pipe(
-          Effect.mapError(toFailure),
-        );
-        if (shape === null)
+        const { threadId } = thread;
+        const { draft, shape, reasons, milestone }: Shown =
+          wanted === undefined
+            ? yield* shapeToShow(threadId, onshape).pipe(Effect.mapError(toFailure))
+            : yield* milestoneToShow(threadId, wanted).pipe(
+                Effect.mapError((error) =>
+                  error._tag === "MilestoneNotFound" ? invalid(error.message) : toFailure(error),
+                ),
+              );
+        if (shape === null && milestone !== null)
+          return yield* invalid(
+            [
+              `There is no shape to show of the milestone "${milestone.saved.name}".`,
+              ...reasons,
+            ].join("\n"),
+          );
+        if (shape === null) {
+          const models = yield* CadModels.CadModels;
+          const { partsWithoutShape } = yield* models
+            .shapesOf(threadId, draft.manifest?.source ?? null)
+            .pipe(Effect.mapError(toFailure));
           return yield* invalid(
             [
               draft.manifest === null
                 ? "There is no shape to show yet: this is a new part, only on this computer."
-                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
+                : partsWithoutShape > 0
+                  ? `Onshape lists ${count(partsWithoutShape, "part")} in this Part Studio and gave no shape for ${partsWithoutShape === 1 ? "it" : "any of them"} when it was synced ${draft.manifest.syncedAt}. They are there, only not on screen. A sync asks again, and only the user can do that, in the CAD panel.`
+                  : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
               ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
-              ...firstOf(linesFor(draft, draft.operations)),
+              ...firstOf(linesFor(draft, draft.operations, draft.variableChanges)),
             ].join("\n"),
           );
+        }
 
-        const notShown = linesFor(draft, shape.missing);
-        const outdated = linesFor(draft, shape.outdated);
-        const what = TITLES[shape.source](draft);
+        const notShown = linesFor(draft, shape.missing, shape.missingValues);
+        const outdated = linesFor(draft, shape.outdated, shape.outdatedValues);
+        const what =
+          milestone === null
+            ? TITLES[shape.source](draft)
+            : `MILESTONE "${milestone.saved.name}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
         const isLocal = shape.source === "local";
+        const whole = milestone === null ? "draft" : "milestone";
         const warnings = [
           ...(notShown.length === 0
             ? []
-            : [`NOT SHOWN, ${count(notShown.length, "draft change")}: ${notShown.join("; ")}`]),
+            : [`NOT SHOWN, ${count(notShown.length, `${whole} change`)}: ${notShown.join("; ")}`]),
           ...(outdated.length === 0
             ? []
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
           ...new Set([...shape.doubts, ...reasons]),
         ];
+        // Against a milestone, what matters is what changed since, which the notes say.
+        const included = milestone === null ? shape.included : [];
         // A deleted feature has no faces to mark.
-        const changed = shape.included.flatMap((operation) =>
+        const changed = included.flatMap((operation) =>
           operation._tag === "delete-feature" ? [] : [operation.feature],
         );
         const named = new Map<string, string>(
@@ -229,7 +346,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             name: nameOf(id),
           }),
         );
-        const deleted = shape.included.flatMap((operation) =>
+        const deleted = included.flatMap((operation) =>
           operation._tag === "delete-feature" ? [nameOf(operation.featureId)] : [],
         );
         const removal =
@@ -260,7 +377,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               caption: [
                 { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
                 ...(warnings.length === 0 && !isPartial
-                  ? [{ text: "Every change in the draft is in this picture.", warning: false }]
+                  ? [{ text: `Every change in the ${whole} is in this picture.`, warning: false }]
                   : warnings.map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
                 ...removal.map((text) => ({ text: clip(text, MAX_CAPTION), warning: false })),
                 ...(mark
@@ -297,6 +414,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [
+            ...(milestone?.since ?? []),
             ...warnings.slice(notShown.length === 0 ? 0 : 1),
             ...removal,
             ...(picture.parts.length < picture.partsInShape

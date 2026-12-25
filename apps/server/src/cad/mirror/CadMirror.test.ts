@@ -107,6 +107,11 @@ const change = (name: string, expression: string) => ({ elementId: TABLE, name, 
 
 const otherTab = (index: number) => `${index + 1}`.repeat(24);
 
+/** In Onshape's own words. */
+const NO_SUCH_LEVEL = "Could not find requested precomputed level of detail.";
+const detailOf = ({ query }: OnshapeCall) =>
+  query?.["precomputedLevelOfDetail"] ?? `${query?.["angleTolerance"]} rad`;
+
 /** Onshape's main workspace, as the bridge would answer for it. */
 const makeOnshape = () => {
   const onshape = {
@@ -123,6 +128,12 @@ const makeOnshape = () => {
     status: (_path: string): number => 200,
     /** Faces and edges arrive as answers without content. */
     emptyShapes: false,
+    /** Levels of detail it does not have ready, as `detailOf` names them. */
+    lacks: new Set<string>(),
+    /** Levels of detail it answers with 400, as for an empty Part Studio. */
+    refuses: new Set<string>(),
+    /** Whether its parts list has any. */
+    hasParts: true,
     /** What Onshape answers in. */
     apiVersion: "v17",
     /** Feature lists arrive with the ids of every pick missing, as they sometimes do. */
@@ -225,10 +236,12 @@ const makeOnshape = () => {
           })),
         },
       };
+    if (path.startsWith("/parts/") && !onshape.hasParts) return [];
     if (path.startsWith("/parts/"))
       return [
         { partId: "no color", appearance: null, bodyType: "solid" },
         { partId: "surface", appearance: null, bodyType: "sheet" },
+        { partId: "curve", appearance: null, bodyType: "wire" },
         { partId: "no body type", appearance: null },
         {
           partId: "JHD",
@@ -245,7 +258,9 @@ const makeOnshape = () => {
       if (!onshape.signedIn) return yield* new OnshapeSignedOutError();
       const failure = onshape.fails(call);
       if (failure) return yield* failure;
-      const status = onshape.status(call.path);
+      const lacksLevel = "accept" in call && onshape.lacks.has(detailOf(call));
+      const isRefused = "accept" in call && onshape.refuses.has(detailOf(call));
+      const status = lacksLevel ? 404 : isRefused ? 400 : onshape.status(call.path);
       const body = structuredClone(answer(call.path));
       onshape.after(call.path);
       if (status === 200 && "accept" in call)
@@ -253,13 +268,13 @@ const makeOnshape = () => {
           status,
           headers: {},
           bytes: new TextEncoder().encode(
-            onshape.emptyShapes ? "" : `${call.path} ${call.query?.["precomputedLevelOfDetail"]}`,
+            onshape.emptyShapes ? "" : `${call.path} ${detailOf(call)}`,
           ),
         };
       return {
         status,
         headers: { "x-api-version": onshape.apiVersion },
-        body: status === 200 ? body : { message: "no" },
+        body: status === 200 ? body : { message: lacksLevel ? NO_SUCH_LEVEL : "no" },
       } satisfies OnshapeResponse;
     }),
     session: Stream.sync(() =>
@@ -275,7 +290,10 @@ const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
   /** What the synced model is of, as `CadModels` keeps it. */
-  const stored: { base: CadModelBase | null } = { base: null };
+  const stored: { base: CadModelBase | null; partsWithoutShape: number | null } = {
+    base: null,
+    partsWithoutShape: 0,
+  };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
@@ -297,20 +315,23 @@ const makeModels = () => {
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
-          if (input.source._tag === "synced") stored.base = input.source.base;
+          if (input.source._tag === "synced")
+            Object.assign(stored, { base: input.source.base, partsWithoutShape: 0 });
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId, base }) =>
+      dropSynced: ({ threadId, base, partsWithoutShape }) =>
         Effect.sync(() => {
           drops.push(threadId);
-          stored.base = base;
+          Object.assign(stored, { base, partsWithoutShape });
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       dropLocal: () => Effect.void,
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
           onshapePath: null,
-          ...(stored.base?.elementId === base?.elementId &&
+          partsWithoutShape: stored.partsWithoutShape ?? 0,
+          ...(stored.partsWithoutShape === 0 &&
+          stored.base?.elementId === base?.elementId &&
           stored.base?.microversionId === base?.microversionId
             ? ({ synced: "same", storedAt: `${saves.length + drops.length}` } as const)
             : ({ synced: "other", storedAt: null } as const)),
@@ -914,21 +935,176 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
-    it.effect("reads faces and edges again, both lighter, when either is too large", () =>
+    // Ways the shape can go wrong: a level that Onshape lacks is taken for an empty Part Studio; parts
+    // without a shape are not told, or never asked for again; an empty one is told to lack parts; slow or
+    // refused edges hold up the faces; edges of another level drift off them; a limit is passed over.
+    const drawn = (world: { readonly models: ReturnType<typeof makeModels> }) =>
+      world.models.saves.map(({ facesGlb, edgesJson }) => [
+        new TextDecoder().decode(facesGlb).split("/").at(-1),
+        edgesJson && new TextDecoder().decode(edgesJson).split("/").at(-1),
+      ]);
+    const asked = (world: { readonly onshape: ReturnType<typeof makeOnshape> }, ending: string) =>
+      world.onshape.calls.filter((call) => call.path.endsWith(ending)).map(detailOf);
+    const partsWithoutShape = (world: { readonly mirror: CadMirror.CadMirror["Service"] }) =>
+      world.mirror.status({ threadId }).pipe(
+        Stream.runHead,
+        Effect.map((status) => Option.getOrThrow(status).copy?.partsWithoutShape),
+      );
+
+    it.effect("draws the best level that Onshape has, and asks for the edges of no other", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
+        yield* world.import();
+        expect(drawn(world)).toEqual([["gltf FINE", "tessellatededges FINE"]]);
+        expect(yield* partsWithoutShape(world)).toBe(0);
+        world.onshape.edit(base);
+        world.onshape.lacks = new Set(["FINE"]);
+        yield* world.sync();
+        expect(drawn(world)[1]).toEqual(["gltf 0.15 rad", null]);
+        world.onshape.edit(base);
+        world.onshape.lacks = new Set(["FINE", "0.15 rad", "MEDIUM"]);
+        yield* world.sync();
+        expect(drawn(world)[2]).toEqual(["gltf COARSE", null]);
+        expect(new Set(asked(world, "/tessellatededges"))).toEqual(new Set(["FINE"]));
+      }),
+    );
+
+    it.effect("draws faces that are too large lighter, and fails when all of them are", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const tooLarge = new OnshapeTooLargeError({ limitBytes: 1 });
+        let heavy = ["FINE", "0.15 rad"];
         world.onshape.fails = (call) =>
-          call.path.endsWith("/tessellatededges") &&
-          call.query?.["precomputedLevelOfDetail"] === "FINE"
-            ? new OnshapeTooLargeError({ limitBytes: 1 })
-            : null;
+          call.path.endsWith("/gltf") && heavy.includes(detailOf(call)) ? tooLarge : null;
         world.onshape.status = (path) => (path.startsWith("/parts/") ? 403 : 200);
         yield* world.import();
-        const [saved] = world.models.saves;
-        expect(new TextDecoder().decode(saved?.facesGlb)).toMatch(/gltf MEDIUM$/);
-        expect(new TextDecoder().decode(saved?.edgesJson)).toMatch(/edges MEDIUM$/);
-        expect(saved?.partColors).toEqual(new Map());
-        expect(saved?.solidParts).toEqual(new Map());
+        expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
+        expect(world.models.saves[0]).toMatchObject({
+          partColors: new Map(),
+          solidParts: new Map(),
+        });
+        heavy = [...heavy, "MEDIUM", "COARSE"];
+        world.onshape.edit(base);
+        expect(yield* Effect.flip(world.sync())).toEqual(tooLarge);
+        expect(world.models.drops).toEqual([]);
+        // Refused at one level, it can still be there at the next.
+        heavy = ["FINE"];
+        world.onshape.refuses = new Set(["0.15 rad"]);
+        yield* world.sync();
+        expect(drawn(world).at(-1)).toEqual(["gltf MEDIUM", null]);
+        // The same when it takes too long there.
+        const silent = new OnshapeUnavailableError({ maybeSent: true });
+        world.onshape.edit(base);
+        world.onshape.lacks = new Set(["FINE"]);
+        world.onshape.fails = (call) => (detailOf(call) === "0.15 rad" ? silent : null);
+        yield* world.sync();
+        expect(drawn(world).at(-1)).toEqual(["gltf MEDIUM", null]);
+        expect(world.models.saves).toHaveLength(3);
+        world.onshape.lacks = new Set(["FINE", "MEDIUM", "COARSE"]);
+        world.onshape.edit(base);
+        expect(yield* Effect.flip(world.sync())).toEqual(silent);
+      }),
+    );
+
+    it.effect.each([
+      ["never come", null],
+      ["are too large", new OnshapeTooLargeError({ limitBytes: 1 })],
+      ["fail", new OnshapeUnavailableError({ maybeSent: true })],
+    ] as const)("shows the faces when the edges %s", ([, refusal]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const isEdges = (path: string) => path.endsWith("/tessellatededges");
+        world.onshape.fails = ({ path }) => (isEdges(path) ? refusal : null);
+        const reached = yield* Deferred.make<void>();
+        world.onshape.before = (path) => {
+          if (path.endsWith("/gltf")) return Deferred.succeed(reached, undefined);
+          return isEdges(path) && refusal === null ? Effect.never : Effect.void;
+        };
+        const importing = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(reached);
+        yield* TestClock.adjust("30 seconds");
+        yield* Fiber.join(importing);
+        expect(drawn(world)).toEqual([["gltf FINE", null]]);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect("leaves time for the next level when Onshape hangs on one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.lacks = new Set(["FINE"]);
+        const reached = yield* Deferred.make<void>();
+        let calls = 0;
+        world.onshape.before = (path) => {
+          if (!path.endsWith("/gltf") || (calls += 1) !== 2) return Effect.void;
+          return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
+        };
+        const importing = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(reached);
+        // A branch's shape has two minutes in all.
+        yield* TestClock.adjust("61 seconds");
+        yield* Fiber.join(importing);
+        expect(asked(world, "/gltf")).toEqual(["FINE", "0.15 rad", "MEDIUM"]);
+        expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect("keeps the old copy when Onshape limits the edges", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        world.onshape.edit([variable]);
+        const limited = new OnshapeBlockedError({ reason: "limited" });
+        world.onshape.fails = ({ path }) => (path.endsWith("/tessellatededges") ? limited : null);
+        expect(yield* Effect.flip(world.sync())).toEqual(limited);
+        expect(world.models.saves).toHaveLength(1);
+      }),
+    );
+
+    it.effect.each([
+      ["no level", 200, new Set(["FINE", "0.15 rad", "MEDIUM", "COARSE"])],
+      ["nothing", 400, new Set<string>()],
+    ] as const)("tells how many parts have no shape, and asks again (%s)", ([, status, lacks]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.lacks = lacks;
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? status : 200);
+        yield* world.import();
+        expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
+        // Also the one of an unknown kind, but not the curve.
+        expect(yield* partsWithoutShape(world)).toBe(4);
+        // Nothing changed in Onshape, and by now it can draw them.
+        world.onshape.lacks = new Set();
+        world.onshape.status = () => 200;
+        yield* world.sync();
+        expect(drawn(world)).toEqual([["gltf FINE", "tessellatededges FINE"]]);
+        expect(yield* partsWithoutShape(world)).toBe(0);
+        const reads = asked(world, "/gltf").length;
+        yield* world.sync();
+        expect(asked(world, "/gltf")).toHaveLength(reads);
+      }),
+    );
+
+    it.effect("asks again after Onshape refused both the shape and the list of parts", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.status = (path) =>
+          path.endsWith("/gltf") ? 400 : path.startsWith("/parts/") ? 403 : 200;
+        yield* world.import();
+        expect(world.models.saves).toEqual([]);
+        world.onshape.status = () => 200;
+        yield* world.sync();
+        expect(drawn(world)).toEqual([["gltf FINE", "tessellatededges FINE"]]);
+      }),
+    );
+
+    it.effect("fails when Onshape gives no shape and does not say whether there are parts", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const silent = new OnshapeUnavailableError({ maybeSent: true });
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? 400 : 200);
+        world.onshape.fails = ({ path }) => (path.startsWith("/parts/") ? silent : null);
+        expect(yield* Effect.flip(world.import())).toEqual(silent);
+        expect(world.models.drops).toEqual([]);
       }),
     );
 
@@ -986,10 +1162,15 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const world = yield* makeWorld;
         world.onshape.status = (path) => (path.endsWith("/gltf") ? status : 200);
         world.onshape.emptyShapes = true;
+        world.onshape.hasParts = false;
         yield* world.import();
         expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
         expect(world.models.saves).toEqual([]);
         expect(world.models.drops).toEqual([threadId]);
+        expect(yield* partsWithoutShape(world)).toBe(0);
+        // Known to be empty, it is not asked for again.
+        yield* world.sync();
+        expect(asked(world, "/gltf")).toHaveLength(1);
       }),
     );
 
@@ -1051,7 +1232,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.import();
         const before = yield* world.draft;
         world.onshape.edit([variable]);
-        world.onshape.status = (path) => (path.endsWith("/tessellatededges") ? 500 : 200);
+        world.onshape.status = (path) => (path.endsWith("/gltf") ? 500 : 200);
         expect((yield* Effect.flip(world.sync()))._tag).toBe("OnshapeUnavailableError");
         expect(yield* world.draft).toEqual(before);
         expect(world.models.saves).toHaveLength(1);
