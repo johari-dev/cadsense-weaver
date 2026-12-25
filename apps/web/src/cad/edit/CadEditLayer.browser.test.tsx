@@ -2043,7 +2043,7 @@ it("asks about features only on a part Onshape has never seen", async () => {
   });
   await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
   // There is no Main to choose.
-  await screen.getByRole("button", { name: "Add hole" }).click({ force: true });
+  await screen.getByRole("button", { name: "Add fillet" }).click({ force: true });
   await expect
     .element(screen.getByRole("alert"))
     .toMatchTextContent(/once this part has been merged there/);
@@ -2069,7 +2069,7 @@ it("edits sizes on this computer's shape, and lets none of its ids out", async (
   await using panel = await openWithChat();
   const { asked, screen, server, viewer } = panel;
   await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
-  for (const name of ["Add hole", "Extrude a face", "Add fillet", "Add chamfer"]) {
+  for (const name of ["Add fillet", "Add chamfer"]) {
     const off = screen.getByRole("button", { name });
     await expect.element(off).toHaveAttribute("aria-disabled", "true");
     // Forced, because a click otherwise waits until the button is no longer off.
@@ -2262,6 +2262,83 @@ it("tells of a feature that nobody has a name for by its id, cut to fit", async 
   expect(asked[0]!.record.features).toEqual([
     { featureId: "F".repeat(300), name: "F".repeat(200) },
   ]);
+});
+
+it("adds a hole on this computer's shape by the face's name, and only where that is certain", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  const whole: CadLocalResult = {
+    ...rebuiltHere(server),
+    features: server.features.map(({ featureId }) => ({
+      featureId,
+      status: "OK",
+      message: null,
+      parameterId: null,
+    })),
+    stop: null,
+    namedFaces: [
+      {
+        faceId: "T65",
+        face: `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`,
+        part: `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`,
+      },
+    ],
+  };
+  const hole = screen.getByRole("button", { name: "Add hole" });
+  const refused = async (shows: CadLocalResult, reason: RegExp) => {
+    await screen.rerender(panel.panel({ shows }));
+    await expect.element(hole).toHaveAttribute("aria-disabled", "true");
+    await hole.click({ force: true });
+    await expect.element(screen.getByRole("alert")).toMatchTextContent(reason);
+    await screen.getByRole("button", { name: "Dismiss" }).click();
+  };
+  await refused(rebuiltHere(server), /could not build all of the draft/);
+  await refused(
+    { ...whole, draftRevision: whole.draftRevision - 1 },
+    /has changed since this shape/,
+  );
+  // Also from a server that does not name any yet.
+  const { namedFaces: _names, ...unnamed } = whole;
+  await refused({ ...whole, namedFaces: [] }, /has no face that this tool can use yet/);
+  await refused(unnamed, /has no face that this tool can use yet/);
+
+  await screen.rerender(panel.panel({ shows: whole }));
+  await expect.element(hole).not.toHaveAttribute("aria-disabled", "true");
+  // Edges have no name that Onshape is known to take.
+  await expect
+    .element(screen.getByRole("button", { name: "Add fillet" }))
+    .toHaveAttribute("aria-disabled", "true");
+  // Picked first, a face without a name is refused as soon as the tool opens.
+  const top = { normal: [0, 0, 1], point: [0.02, 0.01, 0.012] } as const;
+  await viewer.click({ ...top, id: "T99" });
+  await hole.click();
+  await expect.element(screen.getByText(/^This face cannot be used yet/)).toBeVisible();
+  await viewer.click({ ...top, id: "T99" });
+  await expect.element(screen.getByText(/^This face cannot be used yet/)).toBeVisible();
+  await viewer.click({ ...top, id: "T65" });
+  await expect.element(screen.getByText(/^This face cannot be used yet/)).not.toBeInTheDocument();
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+
+  // The agent edits before the user is done.
+  const before = server.features;
+  await act(() => server.save("agent", change(before, BORE, "holeDiameterV3", "9 mm")));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(/^The draft has changed since/)).toBeVisible();
+  expect(server.features).toHaveLength(before.length);
+
+  // On the new shape, with the face picked before the tool.
+  await userEvent.keyboard("{Escape}");
+  await screen.rerender(
+    panel.panel({ shows: { ...whole, draftRevision: server.state.draft.revision } }),
+  );
+  await viewer.click({ ...top, id: "T65" });
+  await hole.click();
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.features.length).toBe(before.length + 2);
+  const saved = JSON.stringify(server.features.slice(-2));
+  expect(saved).toContain(JSON.stringify(`query=${whole.namedFaces![0]!.face};`).slice(1, -1));
+  expect(saved).not.toMatch(/T65|JHD/);
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

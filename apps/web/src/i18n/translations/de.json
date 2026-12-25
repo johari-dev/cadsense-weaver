@@ -8227,5 +8227,10 @@
   "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
   "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
   "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden.",
-  "a4245f5eb5270bca": "Ein Schnitt durch das Teil"
+  "a4245f5eb5270bca": "Ein Schnitt durch das Teil",
+  "13637234b136936e": "Der Entwurf wurde seitdem geändert. Schließe dies und wähle die Fläche auf der neuen Form noch einmal.",
+  "1c29588db7bc3623": "Der Entwurf wurde geändert, seit diese Form gebaut wurde. Versuche es noch einmal, wenn die neue da ist.",
+  "41e939bc5d50f7de": "Dieser Computer konnte nicht den ganzen Entwurf bauen, deshalb lässt sich seiner Form nichts hinzufügen.",
+  "0ffaf0f03ad5f732": "Diese Fläche geht noch nicht. Wähle auf einer Form von diesem Computer die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann.",
+  "21ce29ba6958c96a": "Diese Form hat noch keine Fläche, die dieses Werkzeug verwenden kann. Hier geht nur der Anfang oder das Ende der Extrusion, mit der ein Teil begann."
 }

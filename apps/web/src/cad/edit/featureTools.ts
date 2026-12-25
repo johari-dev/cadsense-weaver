@@ -63,6 +63,8 @@ export type ToolProblem =
   | "comma"
   | "position"
   | "face-in-use"
+  | "unnamed-face"
+  | "draft-moved"
   | "variable-below"
   | "depth"
   | "depth-unit";
@@ -148,6 +150,12 @@ export const moveHole = (
   return { ...tool, spot, unread, pick: { ...pick, point } };
 };
 
+/** The face and part a tool works on, as its feature names them. */
+const pickedOn = ({ id, partId, named }: CadEditPick) =>
+  named === undefined
+    ? { face: { id }, part: { id: partId } }
+    : { face: { query: named.face }, part: { query: named.part } };
+
 /** Whether a new feature that is not in Onshape yet would share this face with the tool's own. */
 const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
   if (tool.kind !== "extrude" && tool.kind !== "hole") return false;
@@ -175,11 +183,9 @@ const SIZE_PROBLEMS = { empty: "size", "needs-unit": "size-unit", comma: "comma"
 const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "comma" } as const;
 
 /**
- * The first input that is missing, or the operations that add the finished feature.
- *
- * Picked ids are the ones in the picture, which is the model as last synced, and any new feature that
- * touches a face or edge gives it another id. So what holds a pick goes right after the last synced
- * feature, behind new sketches and variables because those touch nothing. A hole refers to its sketch, so it can go last.
+ * The first input that is missing, or the operations that add the finished feature. Picked ids are the
+ * synced model's, and new features change them, so what holds one goes right after the last synced feature.
+ * A hole goes last, by its sketch, and so does what holds a `named` face, after the features that made it.
  */
 export const finishTool = (
   tool: FeatureTool,
@@ -198,7 +204,9 @@ export const finishTool = (
   const next = unsynced.findIndex(
     ({ featureType }) => featureType !== "newSketch" && featureType !== "assignVariable",
   );
-  const pickPlace = next === -1 ? features.length : lastSynced + 1 + next;
+  // A face with a name keeps it, and the features that made it have to come first.
+  const isNamed = "pick" in tool && tool.pick?.named !== undefined;
+  const pickPlace = next === -1 || isNamed ? features.length : lastSynced + 1 + next;
   const beforePick = features[pickPlace - 1]?.featureId ?? null;
 
   const picked = tool.kind === "fillet" || tool.kind === "chamfer" ? tool.picks : tool.pick;
@@ -207,7 +215,7 @@ export const finishTool = (
   const size = readSize(tool.size);
   if ("problem" in size) return { problem: SIZE_PROBLEMS[size.problem] };
 
-  if (isFaceInUse(tool, unsynced)) return { problem: "face-in-use" };
+  if (!isNamed && isFaceInUse(tool, unsynced)) return { problem: "face-in-use" };
   const above = tool.kind === "hole" ? features : features.slice(0, pickPlace);
   const depthText = tool.kind === "hole" && !tool.through ? tool.depth : "";
   const missing = undefinedVariable(draft, above, `${size.expression} ${depthText}`);
@@ -236,8 +244,7 @@ export const finishTool = (
         operations: [
           add(
             newExtrude(named(features, "Extrude"), {
-              faceId: tool.pick!.id,
-              partId: tool.pick!.partId,
+              ...pickedOn(tool.pick!),
               depth: size.expression,
               operation: tool.operation,
             }),
@@ -256,9 +263,8 @@ export const finishTool = (
         { featureId: newFeatureId(), name: `${holeName.name} point` },
         holeName,
         {
-          faceId: tool.pick!.id,
+          ...pickedOn(tool.pick!),
           spot: tool.spot!,
-          partId: tool.pick!.partId,
           diameter: size.expression,
           depth: depth?.expression ?? null,
         },
@@ -266,8 +272,8 @@ export const finishTool = (
       const isLastSynced = lastSynced === features.length - 1;
       return {
         operations: [
-          add(sketch, features[lastSynced]?.featureId ?? null),
-          add(hole, isLastSynced ? sketch.featureId : features.at(-1)!.featureId),
+          add(sketch, features[isNamed ? features.length - 1 : lastSynced]?.featureId ?? null),
+          add(hole, isNamed || isLastSynced ? sketch.featureId : features.at(-1)!.featureId),
         ],
       };
     }
