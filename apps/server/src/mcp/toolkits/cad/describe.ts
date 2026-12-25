@@ -1,4 +1,5 @@
 import type { CadDraft, CadVariableStudio, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
@@ -44,7 +45,7 @@ export const featureLine = (
   const sizes = firstFew(sizesOf(feature), MAX_SIZES);
   const marks = [...(feature.suppressed === true ? ["suppressed"] : []), ...notes];
   return [
-    `${index + 1}. ${feature.featureId} ${feature.featureType} "${feature.name}"`,
+    `${index + 1}. ${feature.featureId} ${feature.featureType} "${shownName(feature)}"`,
     ...(sizes === "" ? [] : [sizes]),
     ...(marks.length === 0 ? [] : [`[${marks.join(", ")}]`]),
   ].join(" ");
@@ -52,7 +53,7 @@ export const featureLine = (
 
 const textsOf = (feature: OnshapeFeature) =>
   new Map([
-    ["name", feature.name],
+    ["name", shownName(feature)],
     ["suppressed", String(feature.suppressed === true)],
     ...allInputs(feature).flatMap(({ name, parameter }): ReadonlyArray<[string, string]> => {
       const text = inputText(parameter);
@@ -99,13 +100,15 @@ export const changeLines = ({
         ];
   });
   const features = operations.map((operation) => {
-    if (operation._tag === "delete-feature")
-      return `Deleted "${base.get(operation.featureId)?.name ?? operation.featureId}"`;
+    if (operation._tag === "delete-feature") {
+      const deleted = base.get(operation.featureId);
+      return `Deleted "${deleted === undefined ? operation.featureId : shownName(deleted)}"`;
+    }
     const { feature } = operation;
     const before = base.get(feature.featureId);
     return operation._tag === "add-feature" || before === undefined
-      ? `Added ${feature.featureType} "${feature.name}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
-      : `Edited "${before.name}" ${editsBetween(before, feature)}`;
+      ? `Added ${feature.featureType} "${shownName(feature)}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
+      : `Edited "${shownName(before)}" ${editsBetween(before, feature)}`;
   });
   return [...values, ...features];
 };

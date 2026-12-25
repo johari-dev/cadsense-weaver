@@ -1,4 +1,5 @@
 import type { CadOperation, CadPlan, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -89,12 +90,14 @@ export function cadChanges(
   return operations.map((operation): CadChange => {
     switch (operation._tag) {
       case "add-feature": {
-        const { featureId, name } = operation.feature;
+        const { featureId } = operation.feature;
+        const name = shownName(operation.feature);
         return { featureId, kind: "added", name, values: [], suppressed: null, other: false };
       }
       case "delete-feature": {
         const { featureId } = operation;
-        const name = base.get(featureId)?.name ?? featureId;
+        const deleted = base.get(featureId);
+        const name = deleted === undefined ? featureId : shownName(deleted);
         return { featureId, kind: "deleted", name, values: [], suppressed: null, other: false };
       }
       case "update-feature": {
@@ -103,7 +106,7 @@ export function cadChanges(
         const change = {
           featureId: feature.featureId,
           kind: "edited",
-          name: feature.name,
+          name: shownName(feature),
         } as const;
         if (before === undefined) return { ...change, values: [], suppressed: null, other: true };
         const old = expressionsOf(before);
@@ -112,7 +115,7 @@ export function cadChanges(
           return from === undefined || from === to ? [] : [{ field: id, from, to }];
         });
         if (before.name !== feature.name) {
-          values.push({ field: "name", from: before.name, to: feature.name });
+          values.push({ field: "name", from: shownName(before), to: shownName(feature) });
         }
         const isSuppressed = feature.suppressed ?? false;
         const suppressed = isSuppressed === (before.suppressed ?? false) ? null : isSuppressed;

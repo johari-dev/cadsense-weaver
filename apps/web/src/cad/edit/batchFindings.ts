@@ -1,4 +1,5 @@
 import type { CadBatch, CadDraft } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
 import { applyOperations } from "./cadFeatures";
@@ -114,7 +115,8 @@ export const misplacedHoles = async (
   const spots = readSpots();
   const holes = batch.plan.operations.flatMap((operation) => {
     if (operation._tag !== "add-feature") return [];
-    const { featureId, name, suppressed } = operation.feature;
+    const { featureId, suppressed } = operation.feature;
+    const name = shownName(operation.feature);
     const spot = spots[featureId];
     const builtId = batch.featureIds[featureId];
     return suppressed === true || spot === undefined || builtId === undefined

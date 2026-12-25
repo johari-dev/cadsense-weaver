@@ -9,6 +9,7 @@ import type {
   ScopedThreadRef,
   CadVariableStudio,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import {
   CylinderIcon,
   DiamondIcon,
@@ -655,7 +656,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     return (
       <CadSizeField
         key={`${feature.featureId} ${size.key}`}
-        featureName={feature.name}
+        featureName={shownName(feature)}
         onLost={reportLost}
         onTyping={startTyping}
         onSizeChange={(expression) =>
@@ -729,7 +730,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             size="xs"
             variant="outline"
           >
-            {gt`Repeats ${{ name: source.name }}`}
+            {gt`Repeats ${{ name: shownName(source) }}`}
           </Button>
         ))}
         {local !== null ? (
@@ -835,7 +836,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           >
             {selected === undefined ? null : actions(selected)}
             {askButton({
-              label: selected === undefined ? gt`Face` : gt`Face of ${{ name: selected.name }}`,
+              label:
+                selected === undefined ? gt`Face` : gt`Face of ${{ name: shownName(selected) }}`,
               found: [{ kind: "face", id: selection.pick.id, featureIds: [] }],
               featureIds: selection.pick.featureIds ?? [],
               clickedAt: selection.pick.point,
@@ -880,7 +882,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               {/* First, because a size saved by pressing one of these adds notes below. */}
               <div className="flex gap-0.5">
                 {actions(feature)}
-                {askButton({ label: feature.name, found: [], featureIds: [feature.featureId] })}
+                {askButton({
+                  label: shownName(feature),
+                  found: [],
+                  featureIds: [feature.featureId],
+                })}
               </div>
               {renderSizes(feature)}
             </>
@@ -1118,9 +1124,11 @@ function PickedFace(props: {
 }) {
   const { feature, makers } = props;
   const gt = useGT();
-  const nameOf = (id: string) =>
-    [...props.workingFeatures, ...props.modelFeatures].find(({ featureId }) => featureId === id)
-      ?.name ?? id;
+  const nameOf = (id: string) => {
+    const known = [...props.workingFeatures, ...props.modelFeatures];
+    const maker = known.find(({ featureId }) => featureId === id);
+    return maker === undefined ? id : shownName(maker);
+  };
   return (
     <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl">
       {makers.length === 0 ? (
@@ -1134,7 +1142,9 @@ function PickedFace(props: {
         </>
       ) : makers.length === 1 ? (
         <span className={cn("px-1.5", feature?.suppressed === true && "line-through")}>
-          {feature?.name ?? gt`Made by ${{ name: nameOf(makers[0]!) }}, which the draft deletes`}
+          {feature === undefined
+            ? gt`Made by ${{ name: nameOf(makers[0]!) }}, which the draft deletes`
+            : shownName(feature)}
         </span>
       ) : (
         <fieldset className="flex flex-wrap items-center gap-0.5">
@@ -1223,7 +1233,7 @@ function DeleteDialog(props: {
   const { deleting } = props;
   const gt = useGT();
   const list = (features: ReadonlyArray<OnshapeFeature>) => {
-    const names = features.slice(0, NAMED_DEPENDENTS).map(({ name }) => name);
+    const names = features.slice(0, NAMED_DEPENDENTS).map(shownName);
     const more = features.length - names.length;
     return more > 0
       ? gt`${{ names: names.join(", ") }} and ${{ count: more }} more`
@@ -1240,7 +1250,7 @@ function DeleteDialog(props: {
         {deleting === null ? null : (
           <>
             <AlertDialogHeader>
-              <AlertDialogTitle>{gt`Delete ${{ name: deleting.feature.name }}?`}</AlertDialogTitle>
+              <AlertDialogTitle>{gt`Delete ${{ name: shownName(deleting.feature) }}?`}</AlertDialogTitle>
               <AlertDialogDescription>
                 {deleting.dependents.length === 0
                   ? null

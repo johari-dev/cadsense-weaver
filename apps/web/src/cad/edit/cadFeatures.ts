@@ -5,6 +5,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
@@ -724,14 +725,14 @@ export type DraftStep =
   | { readonly kind: "size"; readonly name: string; readonly size: FeatureSize };
 
 const editStep = (before: OnshapeFeature, after: OnshapeFeature): DraftStep => {
-  const { name } = after;
+  const name = shownName(after);
   // Same content in another place in the list.
   if (Equal.equals(before, after)) return { kind: "edit", name };
   if (Equal.equals({ ...before, suppressed: after.suppressed }, after)) {
     return { kind: after.suppressed === true ? "suppress" : "unsuppress", name };
   }
-  if (Equal.equals({ ...before, name }, after))
-    return { kind: "rename", from: before.name, to: name };
+  if (Equal.equals({ ...before, name: after.name }, after))
+    return { kind: "rename", from: shownName(before), to: name };
   const old = new Map(sizesOf(before).sizes.map(({ key, expression }) => [key, expression]));
   const [size, ...rest] = sizesOf(after).sizes.filter(
     ({ key, expression }) => old.get(key) !== expression,
@@ -762,12 +763,14 @@ export const draftStep = (
       operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
     const previous = old.get(featureId);
     if (operation._tag === "delete-feature") {
-      changed.set(featureId, { kind: "delete", name: previous!.name });
+      changed.set(featureId, { kind: "delete", name: shownName(previous!) });
     } else {
       const { feature } = operation;
       changed.set(
         featureId,
-        previous === undefined ? { kind: "add", name: feature.name } : editStep(previous, feature),
+        previous === undefined
+          ? { kind: "add", name: shownName(feature) }
+          : editStep(previous, feature),
       );
     }
   }
@@ -786,7 +789,7 @@ export const draftStep = (
     );
     const hole = pair.find(({ featureType }) => featureType === "hole");
     if (hole !== undefined && pair.some(({ featureType }) => featureType === "newSketch")) {
-      return { kind, name: hole.name };
+      return { kind, name: shownName(hole) };
     }
   }
   return changed.size === 1 ? step : { kind: "several", count: changed.size };

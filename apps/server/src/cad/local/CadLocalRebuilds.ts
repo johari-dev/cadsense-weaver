@@ -13,6 +13,7 @@ import {
   type OnshapeFeatureId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -120,10 +121,12 @@ const leftOutOf = (draft: CadDraft, built: ReadonlySet<OnshapeFeatureId>, hasSha
     if (operation._tag === "delete-feature") {
       const { featureId } = operation;
       if (hasShape && !isAfterMissing(featureId)) return [];
-      const name = draft.baseFeatures.find((one) => one.featureId === featureId)?.name ?? featureId;
+      const deleted = draft.baseFeatures.find((one) => one.featureId === featureId);
+      const name = deleted === undefined ? featureId : shownName(deleted);
       return [{ featureId, name, change: "deleted" }];
     }
-    const { featureId, name } = operation.feature;
+    const { featureId } = operation.feature;
+    const name = shownName(operation.feature);
     if (hasShape && built.has(featureId)) return [];
     return [{ featureId, name, change: operation._tag === "add-feature" ? "added" : "edited" }];
   });
