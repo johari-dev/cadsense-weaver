@@ -94,8 +94,10 @@ export const CadBoughtPart = Schema.Struct({
   source: CadShapeSource,
   partId: TrimmedNonEmptyString,
   name: PartName,
-  /** Empty when Onshape did not name the tab. */
+  /** The tab it is in. */
   tab: Schema.String,
+  /** What its owner called the version. */
+  version: Schema.String,
 });
 export type CadBoughtPart = typeof CadBoughtPart.Type;
 
@@ -103,7 +105,10 @@ export type CadBoughtPart = typeof CadBoughtPart.Type;
 export const CadBoughtAnswer = Schema.Union([
   Schema.TaggedStruct("loaded", { part: CadBoughtPart }),
   Schema.TaggedStruct("choose", {
+    /** To the version that these are from, because a newer one can call other parts by these ids. */
+    url: Schema.String,
     tab: Schema.String,
+    version: Schema.String,
     parts: Schema.Array(CadBoughtPart.mapFields(({ partId, name }) => ({ partId, name }))),
   }),
 ]);

@@ -28,7 +28,8 @@ const paths = (...shapes: ReadonlyArray<string>) => shapes.map((shape) => new Re
 const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
   GET: paths(
     `/documents/d/${ID}/w/${ID}/(?:currentmicroversion|documenthistory)`,
-    `/documents/d/${ID}/m/${ID}/elements`,
+    `/documents/d/${ID}/[vm]/${ID}/elements`,
+    `/documents/d/${ID}/versions`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
     `/assemblies/d/${ID}/w/${ID}/e/${ID}`,
     `/parts/d/${ID}/[vm]/${ID}/e/${ID}`,

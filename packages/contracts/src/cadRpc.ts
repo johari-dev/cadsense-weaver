@@ -83,8 +83,10 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "unknown-placed-part",
     "not-placeable",
     "placed-part-gone",
-    "not-a-fixed-version",
+    "no-version",
+    "tab-not-in-version",
     "has-configurations",
+    "of-this-document",
     "no-such-part",
     "too-many-parts",
 
@@ -130,10 +132,14 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
       case "placed-part-gone":
         return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
 
-      case "not-a-fixed-version":
-        return "This link leads to a document that can still change. Copy the link of one of its versions.";
+      case "no-version":
+        return "This document has no version, so its parts can still change. Its owner has to make one.";
+      case "tab-not-in-version":
+        return "This tab is newer than the version of its document.";
       case "has-configurations":
         return "Parts with configurations cannot be placed yet.";
+      case "of-this-document":
+        return "This part is in the assembly's own document, so it is not a bought one.";
       case "no-such-part":
         return "This link leads to no solid part.";
       case "too-many-parts":
@@ -629,7 +635,7 @@ const CadSubscribePlacingRpc = Rpc.make(CAD_WS_METHODS.subscribePlacing, {
 });
 
 /**
- * Reads a part of another document at the version its link names. Only for a click of the user: no agent may
+ * Reads a part of another document at the version its link names, or else at the newest one. Only for a click of the user: no agent may
  * load what the user never chose. Without `partId`, the answer to a link with several parts is to choose.
  */
 const CadLoadBoughtPartRpc = Rpc.make(CAD_WS_METHODS.loadBoughtPart, {

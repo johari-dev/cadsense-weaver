@@ -28,14 +28,26 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
           "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
         ),
       );
-    case "not-a-fixed-version":
+    case "no-version":
       return resolve(
         msg(
-          "This link leads to a document that can still change. In Onshape, open one of its versions and copy that link.",
+          "This document has no version yet, so the part could still change. Whoever owns it can make one in Onshape.",
+        ),
+      );
+    case "tab-not-in-version":
+      return resolve(
+        msg(
+          "This tab is newer than the document's last version. Whoever owns it can make a new one in Onshape.",
         ),
       );
     case "has-configurations":
       return resolve(msg("Weaver cannot place a part with configurations yet."));
+    case "of-this-document":
+      return resolve(
+        msg(
+          "This part is in the robot's own document. Open it in Weaver, then place it from there.",
+        ),
+      );
     case "no-such-part":
       return resolve(msg("This link leads to no solid part."));
     case "too-many-parts":
