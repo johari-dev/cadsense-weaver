@@ -21,6 +21,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
@@ -146,18 +147,21 @@ function OpenedRobot(props: {
   );
   const batch = batchQuery.data;
   // What others changed, for as long as the user has that before them on the card.
-  const marked =
+  const changed =
     batch?.state._tag === "ready-to-merge" &&
     isOfRobot(batch, assembly) &&
-    canSendWith(copy, assembly)
+    copy !== null &&
+    canSendWith(copy, assembly) &&
+    !isOfOtherPart(batch, copy)
       ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
           change === "gone" ? [] : pieceId,
         )
       : [];
-  const mayBeSent =
-    batch !== null &&
-    isOfRobot(batch, assembly) &&
-    (batch.mayBeInMain || batch.state._tag === "merged-unverified");
+  // Not before the robot has them as they are now.
+  const pieces = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+  const isNewest = !status.isLoading && status.robot?.revision === status.revision;
+  const marked = isNewest ? changed.filter((id) => pieces.has(id)) : [];
+  const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
     ? drawnNew
@@ -408,6 +412,7 @@ function OpenedRobot(props: {
             syncing={props.syncing}
             batchQuery={batchQuery}
             newParts={newParts}
+            showsChanges={marked.length > 0 && marked.length === changed.length}
           />
         </div>
       )}

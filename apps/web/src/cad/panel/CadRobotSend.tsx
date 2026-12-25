@@ -46,6 +46,8 @@ export function RobotSend(props: {
   readonly syncing: boolean;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly newParts: Pick<NewParts, "placing" | "look" | "asOnScreen">;
+  /** All that others changed is marked on the model. */
+  readonly showsChanges: boolean;
 }) {
   const { threadRef, assembly, copy, batchQuery, newParts } = props;
   const { placing } = newParts;
@@ -58,7 +60,7 @@ export function RobotSend(props: {
   const latest = batchQuery.data;
   const actions = useCadActions(
     threadRef,
-    `${user}:${latest?.batchId}:${latest?.state._tag}:${placing?.revision}`,
+    `${user}:${latest?.batchId}:${latest?.state._tag}`,
     latest && hasBranches(latest) ? `${user}:${latest.batchId}` : undefined,
   );
   const draftQuery = useEnvironmentQuery(
@@ -80,6 +82,11 @@ export function RobotSend(props: {
   const isSignedOut = session?._tag === "signed-out";
   const notices = (
     <>
+      {isOther ? (
+        <p>
+          <T>These changes are for another Part Studio, not for the part you have open.</T>
+        </p>
+      ) : null}
       {isSignedOut ? (
         <p className="flex flex-wrap items-center gap-2">
           <T>You are signed out of Onshape.</T>
@@ -138,7 +145,7 @@ export function RobotSend(props: {
           unreadableEdits={copy.workingFilesProblem !== null}
           notices={notices}
           rebuiltModel={NO_MODEL}
-          robot={{ placing }}
+          robot={{ placing, showsChanges: props.showsChanges }}
           onDismiss={() => setDismissed(dismissalOf(batch))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
         />

@@ -1301,6 +1301,15 @@ it("N16 what others changed is orange while the card says so, with the robot fad
     .toBeVisible();
   expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"], marked: ["bumper"] });
   await shot("robot-new-orange");
+  // While a newer robot loads, nothing on screen is known to be what they changed.
+  const { status } = world.assembly;
+  await act(() =>
+    app.cad.set({ assembly: { ...world.assembly, status: { ...status, isLoading: true } } }),
+  );
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  expect(page.getByText(/orange/).elements()).toEqual([]);
+  expect(app.asked.focus?.marked).toBeUndefined();
+  await act(() => app.cad.set({ assembly: world.assembly }));
   await button("Show the robot").click();
   expect(app.asked.focus?.marked).toEqual(["bumper"]);
   expect(app.asked.focus?.clear).toContain("arm p1");
@@ -1324,10 +1333,14 @@ it("sends a number that was still being typed, and nothing when an agent was fas
   await button("Apply").click();
   await expect.element(button("Apply")).toBeDisabled();
   expect(sent(app, "apply")).toEqual([]);
+  app.cad.refuse(new CadRequestError({ reason: "draft-changed" }));
   answer.resolve();
   await vi.waitFor(() =>
     expect(sent(app, "apply")).toMatchObject([{ input: { placing: { revision: 8 } } }]),
   );
+  // The new number is no reason to forget what became of the send.
+  await expect.element(page.getByRole("alert").first()).toBeVisible();
+  app.cad.refuse(null);
 
   app.cad.refuseNextPlacing();
   await moved("Up").fill("30");
@@ -1355,12 +1368,15 @@ it("does not go on with a send whose parts have changed, nor merge without a wor
 it("does not call parts unsent while nobody knows if their merge arrived", async () => {
   const world = sendable(BRACES);
   const lost = { _tag: "interrupted", during: "merging" } as CadBatchState;
-  const batch = { ...sentBatch(world, null, lost), mayBeInMain: true as const };
+  const batch = sentBatch(world, null, lost);
   await using app = await openRobot({ ...world, batch });
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
   await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
   expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
+  const gone = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
+  await act(() => app.cad.set({ batch: { ...batch, state: gone } }));
+  await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   // The same assembly in another workspace is another robot.
   const { on } = world.placing;
   const workspaceId = OnshapeWorkspaceId.make(id("5"));

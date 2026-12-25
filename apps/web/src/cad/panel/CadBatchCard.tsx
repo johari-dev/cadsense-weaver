@@ -54,7 +54,11 @@ interface BatchCardProps {
   readonly notices: ReactNode;
   readonly rebuiltModel: RebuiltModel;
   /** Only where the card is beside the robot, with its new parts as they are now. */
-  readonly robot?: { readonly placing: CadPlacing | null };
+  readonly robot?: {
+    readonly placing: CadPlacing | null;
+    /** All that others changed is marked on the model. */
+    readonly showsChanges: boolean;
+  };
 }
 
 type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
@@ -693,7 +697,7 @@ function ReadyToMerge(
       {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
       {props.placed ? (
-        <PlacedCheck {...props.placed} isBesideRobot={props.robot !== undefined} />
+        <PlacedCheck {...props.placed} showsChanges={props.robot?.showsChanges === true} />
       ) : null}
       {hasNewerPlaces(props) ? (
         <p className="text-warning-foreground">
@@ -723,8 +727,8 @@ function PlacedCheck({
   changedSinceSync,
   alsoChanged,
   maybeDifferent,
-  isBesideRobot,
-}: CadPlacedCheck & { readonly isBesideRobot: boolean }) {
+  showsChanges,
+}: CadPlacedCheck & { readonly showsChanges: boolean }) {
   const gt = useGT();
   const listed = useListed();
   const namesOf = (changes: typeof alsoChanged) => listed(changes.map(({ name }) => name));
@@ -763,8 +767,7 @@ function PlacedCheck({
             changed.length === 0
               ? null
               : gt`Somebody changed ${{ names: namesOf(changed) }} on the robot since your last sync.`,
-            // Only there can the user see it.
-            changed.length === 0 || !isBesideRobot ? null : gt`What changed is orange now.`,
+            changed.length === 0 || !showsChanges ? null : gt`What changed is orange now.`,
             gone.length === 0
               ? null
               : gt`Somebody took ${{ names: namesOf(gone) }} off the robot since your last sync.`,
@@ -1276,7 +1279,10 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
         >
           <p>
             {cadFailureText(failure.error, messages)}{" "}
-            {failure.during === "checking" && !hasNewerChanges(batch, props.draft) ? (
+            {/* New parts go onto the branch only after its features were checked. */}
+            {failure.during === "checking" &&
+            batch.plan.placed === undefined &&
+            !hasNewerChanges(batch, props.draft) ? (
               <T>Every change is on the temporary branch, and trying again goes on from there.</T>
             ) : (
               <MainUntouched />

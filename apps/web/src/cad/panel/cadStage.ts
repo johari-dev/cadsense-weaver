@@ -46,6 +46,14 @@ export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state
 /** Main may not hold the draft's version of everything, or may hold something nobody checked. */
 export const isMixedMerge = ({ state }: CadBatch) => "unchecked" in state && state.unchecked;
 
+/** A merge of it was sent, and nobody has seen yet whether main has it. */
+export const mayHaveLanded = ({ state, mayBeInMain }: CadBatch) =>
+  mayBeInMain === true ||
+  state._tag === "merging" ||
+  state._tag === "merged-unverified" ||
+  (state._tag === "interrupted" && state.during === "merging") ||
+  (state._tag === "discarded" && state.mayBeInMain);
+
 /** Someone else's save went into the merge. Unknown, so false, when Onshape's answer was lost. */
 export const isSavedMeanwhile = ({ state, checkedAgainst }: CadBatch) =>
   "mergedInto" in state && state.mergedInto !== null && state.mergedInto !== checkedAgainst;
