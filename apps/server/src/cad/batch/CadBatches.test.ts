@@ -2025,7 +2025,7 @@ scenario(
           suppress("Mixed", true),
           renameFeature("Vgap", "#Clearance"),
           addLast(namedVariable("new-play", "play", "1 mm", "#Play")),
-          addLast(feature("new-hole", "hole", "#featureName", [])),
+          addLast(feature("new-hole", "hole", "#featureName", [quantity("depth", "2 mm")])),
         ),
       );
       yield* applyAndMerge(world);
@@ -2036,7 +2036,7 @@ scenario(
   [
     ...plate,
     // Onshape works this name out and keeps it in no parameter.
-    feature("Bore", "hole", "#featureName", []),
+    feature("Bore", "hole", "#featureName", [quantity("depth", "1 mm")]),
     extrude("Mixed", "Boss #depth, #10 and ##2", "Sketch", "2 mm"),
     namedVariable("Vgap", "gap", "5 mm", TEMPLATE),
   ],
