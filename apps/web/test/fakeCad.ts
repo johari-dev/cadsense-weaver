@@ -16,6 +16,7 @@ import {
   type CadRestoreMilestoneInput,
   type CadSaveMilestoneInput,
   type CadBatchState,
+  type CadBoughtAnswer,
   type CadBoughtPart,
   type CadDraft,
   type CadDraftVersion,
@@ -30,6 +31,7 @@ import {
   CadNotAvailableError,
   type CadOpenAssemblyInput,
   type CadOperation,
+  CadPlacedId,
   type CadPlacing,
   type CadPlacingEdit,
   type CadReadDraftVersionInput,
@@ -46,6 +48,7 @@ import {
   OnshapeMicroversionId,
   type OnshapeSession,
   OnshapeUserId,
+  OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
