@@ -634,7 +634,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     });
 
     it("asks again who signed in when the user returns to the page after a challenge", () => {
-      const noticed = { whileStopped: signedOut, openedAgain: true, signedIn: true };
+      const noticed = { meanwhile: signedOut, openedAgain: true, signedIn: true };
       // Also when Onshape's refusal arrives only after the user is back.
       expect(shared.challenged).toEqual({ stopped: noticed, waiting: noticed });
     });

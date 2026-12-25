@@ -23,8 +23,9 @@ export const make = () => {
 
   return {
     /**
-     * Runs `send` unless calls are stopped, and stops them when it reports a block or a limit. One that
-     * was sent before the user last acted is what they acted on, so it does not stop calls again.
+     * Runs `send` unless calls are stopped, and stops them when it reports a block or a limit. A block
+     * without an end does not, if the user acted while `send` ran: the next call finds out whether it
+     * still holds.
      */
     guard: Effect.fnUntraced(function* <A, E, R>(endpoint: string, send: Effect.Effect<A, E, R>) {
       if (stopped !== undefined) return yield* stopped;

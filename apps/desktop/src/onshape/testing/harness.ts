@@ -1326,7 +1326,7 @@ const play = async () => {
             ),
           );
         }
-        const whileStopped = await read(MICROVERSION);
+        const meanwhile = await read(MICROVERSION);
         opening.window.hide();
         const openedAgain = run(profile.openSignIn);
         // By then the app knows that the user is back.
@@ -1336,7 +1336,7 @@ const play = async () => {
         );
         answer();
         await until("the page to close", () => opening.window.isDestroyed());
-        return { whileStopped, openedAgain: await openedAgain, signedIn: await signedIn };
+        return { meanwhile, openedAgain: await openedAgain, signedIn: await signedIn };
       };
       const stopped = await returnToPage("stopped");
       await run(profile.signOut);
