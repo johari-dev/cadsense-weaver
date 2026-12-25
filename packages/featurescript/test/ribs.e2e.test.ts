@@ -112,7 +112,9 @@ describe("ribbed plates", () => {
         const round = rebuild([...features, rounded(`${r} mm`, edge)]);
         expect(round.why, where).toBe("");
         const taken = sharp.volumes[0]! - round.volumes[0]!;
-        expect(taken / 6, where).toBeCloseTo(between(a, ra, b, rb, r, corner), 5);
+        // The kernel builds a round to 0.0001 mm.
+        const wrong = Math.abs(taken / 6 - between(a, ra, b, rb, r, corner));
+        expect(wrong, where).toBeLessThan(1e-4 * Math.PI * r);
       }
   });
 
@@ -123,22 +125,26 @@ describe("ribbed plates", () => {
     expect(why).toBe("");
     expect(run.features).toHaveLength(features.length);
     const sharp = rebuild(features.slice(0, -1));
-    const uprightEdges = (of: typeof run, ids: ReadonlySet<string>) =>
-      [...of.geometry!.entities.values()].filter((entity) => {
-        if (entity.type !== "EDGE" || !ids.has(entity.body)) return false;
-        const curve = new of.oc!.BRepAdaptor_Curve(of.oc!.TopoDS.Edge(entity.shape));
-        const along = curve.EvalD1(curve.FirstParameter()).D1;
-        return Math.abs(along.X()) > 0.999 * along.Magnitude();
-      }).length;
     const pockets = (of: typeof run) =>
       new Set(
         [...of.geometry!.entities.values()]
           .filter((e) => e.type === "BODY" && e.bodyType === "SOLID" && e.createdBy[0] !== "apC")
           .map((e) => e.id),
       );
-    const corners = uprightEdges(sharp.run, pockets(sharp.run));
-    // Every corner became a round with an edge on either side.
-    expect(uprightEdges(run, pockets(run))).toBe(2 * corners);
+    const inPockets = (of: typeof run, type: "EDGE" | "FACE") => {
+      const ids = pockets(of);
+      return [...of.geometry!.entities.values()].filter((e) => e.type === type && ids.has(e.body));
+    };
+    const corners = inPockets(sharp.run, "EDGE").filter(({ shape }) => {
+      const curve = new sharp.run.oc!.BRepAdaptor_Curve(sharp.run.oc!.TopoDS.Edge(shape));
+      const along = curve.EvalD1(curve.FirstParameter()).D1;
+      return Math.abs(along.X()) > 0.999 * along.Magnitude();
+    });
+    // Every corner became one more wall.
+    expect(corners.length).toBeGreaterThan(90);
+    expect(inPockets(run, "FACE")).toHaveLength(
+      inPockets(sharp.run, "FACE").length + corners.length,
+    );
     expect(volumes.length).toBe(sharp.volumes.length);
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
   });
