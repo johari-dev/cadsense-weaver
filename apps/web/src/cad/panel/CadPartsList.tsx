@@ -156,7 +156,9 @@ export function CadPartsList(props: {
               <span className="flex-1">
                 {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
               </span>
-              <span className="tabular-nums">{newPieces.length}</span>
+              {newPieces.length === 0 ? null : (
+                <span className="tabular-nums">{newPieces.length}</span>
+              )}
             </h3>
             <ul>
               {newRows.map((row) => (
@@ -180,7 +182,7 @@ export function CadPartsList(props: {
                       aria-pressed={props.pickedBought === id}
                       onClick={() => props.onPickBought(id)}
                       className={cn(
-                        "flex min-h-6.5 w-full items-center gap-1.5 pr-2.5 pl-7.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                        "flex min-h-6.5 w-full items-center gap-1.5 pr-2.5 pl-6.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                         props.pickedBought === id ? "bg-accent" : "hover:bg-accent/50",
                       )}
                     >
