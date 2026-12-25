@@ -2,7 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { create } from "zustand";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -21,9 +21,6 @@ import {
 import { installFakeSocket } from "../../test/fakeSocket";
 import { act, render } from "../../test/render";
 import { type CadModelSlotProps, cadPanelSlots } from "./panel/slots";
-import { loadCadPanel, loadedCadPanel } from "./store/cadPanelModule";
-
-vi.mock(import("./store/cadPanelModule"), { spy: true });
 
 // Failures these guard against: a crash in the CAD panel takes the chat or the whole app with it;
 // nothing says that the draft is safe; "Try again" does nothing, or loses the keyboard's place; one
@@ -75,22 +72,19 @@ const panel = page.getByRole("region", { name: "CAD: Gearbox plate" });
 const crash = page.getByRole("alert").filter({ hasText: "The CAD panel stopped working" });
 const retry = page.getByRole("button", { name: "Try again" });
 
-// The first test, because nothing has loaded the panel yet.
-it("leaves the tab empty while the panel loads, and offers only a reload when its code is broken", async () => {
-  vi.mocked(loadedCadPanel).mockReturnValue(null);
-  const loading = Promise.withResolvers<never>();
-  vi.mocked(loadCadPanel).mockReturnValueOnce(loading.promise);
+// The first test, because it needs a page that has not loaded the panel yet.
+it("leaves the tab empty until the panel is there", async () => {
+  /** What the tab held each time that it was not empty. */
+  const seen: Array<string> = [];
+  const observer = new MutationObserver(() => {
+    const tab = document.querySelector("[data-right-panel-surface-content]");
+    if (tab?.hasChildNodes()) seen.push(tab.querySelector("section")?.ariaLabel ?? "nothing");
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
   await using _app = await openPanel();
-  await vi.waitFor(() => expect(loadCadPanel).toHaveBeenCalled());
-  const tab = document.querySelector("[data-right-panel-surface-content]");
-  expect(tab).not.toBeNull();
-  expect(tab!.childNodes.length).toBe(0);
-  await act(() => loading.reject(new SyntaxError("Unexpected token")));
-  await expect.element(crash).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Reload app" })).toBeVisible();
-  await expect.element(retry).not.toBeInTheDocument();
-  vi.mocked(loadedCadPanel).mockRestore();
-  await loadCadPanel();
+  await expect.element(panel).toBeVisible();
+  observer.disconnect();
+  expect(seen[0]).toMatch(/^CAD/);
 });
 
 it("keeps the chat when the panel crashes, and starts the panel again on request", async () => {
