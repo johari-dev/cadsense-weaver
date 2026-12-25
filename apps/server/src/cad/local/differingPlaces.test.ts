@@ -181,6 +181,59 @@ it("names the corners that a plate has lost to bores nobody meant to be there", 
   for (const { material } of back.places) assert.strictEqual(material, "more");
 });
 
+it("tells an ordinary hole as one place, with its feature", async () => {
+  const hole = extruded("hole", [circle("c", [0, 0], 6)], 6, "REMOVE");
+  const { places, placeCount } = placesOf(
+    await shapeOf(...PLATE),
+    await shapeOf(...PLATE, ...hole),
+  );
+  assert.strictEqual(placeCount, 1);
+  const [place] = places;
+  assert.deepEqual(inMillimeters(place!), { middle: [0, 0, 3], size: [6, 6, 6] });
+  assert.closeTo(place!.off * 1000, 3, 0.2);
+  assert.strictEqual(place!.material, "less");
+  assert.deepEqual(place!.featureIds.map(String), ["hole"]);
+  assert.strictEqual(place!.faceIds.length, 1);
+});
+
+it("tells a wider bore for itself, also around something else that is new", async () => {
+  const sheet = extruded("sheet", box("side", [-60, -40], [60, 40]), 0.3);
+  const bore = (diameter: number) =>
+    extruded("bore", [circle("c", [0, 0], diameter)], 0.3, "REMOVE");
+  const pin = extruded("pin", [circle("p", [0, 0], 5)], 0.3);
+  const here = await shapeOf(...sheet, ...bore(20));
+  for (const [others, count] of [
+    [[], 1],
+    [pin, 2],
+  ] as const) {
+    const { places, placeCount } = placesOf(here, await shapeOf(...sheet, ...bore(21), ...others));
+    assert.strictEqual(placeCount, count);
+    const [ring] = places;
+    assert.strictEqual(ring!.material, "less");
+    assert.isBelow(ring!.off, 0.0006);
+    assert.deepEqual(inMillimeters(ring!).size.slice(0, 2), [21, 21]);
+    if (count === 2) assert.strictEqual(places[1]!.material, "more");
+  }
+});
+
+it("measures a notch in a corner, and leaves out the side that it only shortens", async () => {
+  const strip = extruded("strip", box("side", [0, 0], [1000, 50]), 0.3);
+  const here = await shapeOf(...strip);
+  for (const [long, deep] of [
+    [60, 1],
+    [3, 1],
+  ] as const) {
+    const notch = extruded("notch", box("n", [-5, -5], [long, deep]), 0.3, "REMOVE");
+    const { places, placeCount } = placesOf(here, await shapeOf(...strip, ...notch));
+    assert.strictEqual(placeCount, 1);
+    const { min, max, featureIds, material } = places[0]!;
+    assert.closeTo((max[0] - min[0]) * 1000, long, 0.5);
+    assert.closeTo((max[1] - min[1]) * 1000, deep, 0.5);
+    assert.strictEqual(material, "less");
+    assert.notInclude(featureIds.map(String), "strip");
+  }
+});
+
 it("says how far a hole is off, and where it was", async () => {
   const withHole = (at: Point, diameter: number) =>
     shapeOf(...PLATE, ...extruded("hole", [circle("c", at, diameter)], 6, "REMOVE"));
