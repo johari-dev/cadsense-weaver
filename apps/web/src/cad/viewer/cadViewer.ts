@@ -108,6 +108,7 @@ export function createCadViewer(): CadViewer {
     }
   });
 
+  let isClay = false;
   let sizes: { readonly view: Window; readonly observer: ResizeObserver } | null = null;
   /**
    * Follows the canvas to the window it is in now, a thread pop-out's or the main one, because an
@@ -214,6 +215,12 @@ export function createCadViewer(): CadViewer {
     setView: (view) => send({ type: "view", view, animate: animates() }),
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
+    setClay: (on) => {
+      if (on === isClay) return;
+      isClay = on;
+      send({ type: "clay", on });
+    },
+    isClay: () => isClay,
     outlineOf: (faceId) => call("outlineOf", { faceId }),
     select: (ids) => send({ type: "select", ids }),
     setFocus: (focus) => send({ type: "focus", focus }),

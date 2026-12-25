@@ -1,5 +1,6 @@
 import type {
   CadCamera,
+  CadCapture,
   CadCrossing,
   CadFeatureBounds,
   CadFocus,
@@ -35,7 +36,7 @@ export interface CadViewerCalls {
     output: ReadonlyArray<ReadonlyArray<CadCrossing>> | null;
   };
   outlineOf: { input: { faceId: string }; output: ReadonlyArray<ReadonlyArray<Vec3>> | null };
-  capture: { input: null; output: { image: ImageBitmap; camera: CadCamera } | null };
+  capture: { input: null; output: CadCapture | null };
 }
 export type CadViewerCall = {
   [Name in keyof CadViewerCalls]: {
@@ -58,6 +59,7 @@ export type CadViewerMessage =
   | { type: "view"; view: CadStandardView | "fit"; animate: boolean }
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
+  | { type: "clay"; on: boolean }
   | { type: "select"; ids: ReadonlyArray<string> }
   | { type: "focus"; focus: CadFocus | null }
   | { type: "places"; places: CadPlaces | null }

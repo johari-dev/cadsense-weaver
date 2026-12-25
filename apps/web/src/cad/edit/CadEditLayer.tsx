@@ -138,6 +138,9 @@ const TOOL_ICONS = [
   ["chamfer", DiamondIcon],
 ] as const satisfies ReadonlyArray<readonly [FeatureToolKind, LucideIcon]>;
 
+/** How far around a click on an edge, in CSS pixels, to look for the faces beside it. */
+const BESIDE_PX = 6;
+
 /** The last thing clicked for the tool, where its form goes. */
 const lastPick = (tool: FeatureTool): CadEditPick | null =>
   tool.kind === "fillet" || tool.kind === "chamfer" ? (tool.picks.at(-1) ?? null) : tool.pick;
@@ -210,7 +213,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
   if (open !== null && (props.measuring || readOnly || open.modelVersion !== modelVersion))
     setOpen(null);
-  const canCircle = props.toolbar && shows === "synced" && !props.measuring;
+  const canCircle = props.toolbar && shows !== "batch" && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   /** How many size fields have text that is not saved yet. */
   const [typing, setTyping] = useState(0);
@@ -310,7 +313,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     viewer?.select(pickedIds(started));
   };
   const toggleCircle = () => {
-    if (local !== null) return refuseOnLocal();
     props.onStopMeasuring();
     select(null);
     closeTool();
@@ -319,11 +321,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const askInChat = (selected: CadSelected, request?: string) =>
     ask?.(cadContextRecord(selected, draft, local, props.robot), request) ?? false;
   const askButton = (selected: CadSelected) => {
-    const isKnown =
-      local === null
-        ? selected.found.length === 0 || shows === "synced"
-        : selected.featureIds.length > 0;
-    if (ask === null || !isKnown) return null;
+    // The agent does not have the faces and edges of a batch's shape.
+    if (ask === null || (selected.found.length > 0 && shows === "batch")) return null;
     return (
       <IconButton
         icon={MessageSquareIcon}
@@ -339,6 +338,30 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (next === null) viewer?.select([]);
     else if (next.from === "model") viewer?.select([next.pick.id]);
     else lightUp(next.featureId);
+  };
+  /** Without an id, the features on both sides are all there is to say about an edge. */
+  const findBeside = async (pick: CadEditPick) => {
+    const at = viewer?.project(pick.point) ?? null;
+    if (viewer === null || at === null) return;
+    const [left, right] = [at.x - BESIDE_PX, at.x + BESIDE_PX];
+    const [top, bottom] = [at.y - BESIDE_PX, at.y + BESIDE_PX];
+    const around = [
+      { x: left, y: top },
+      { x: right, y: top },
+      { x: right, y: bottom },
+      { x: left, y: bottom },
+    ];
+    const found = await viewer.pickInside(around).catch(() => []);
+    // The view turned on, so this is what is there now, not what was beside the edge.
+    const now = viewer.project(pick.point);
+    if (now === null || Math.hypot(now.x - at.x, now.y - at.y) > 1) return;
+    const featureIds = found.flatMap((one) => (one.partId === pick.partId ? one.featureIds : []));
+    // Something else can be picked by now.
+    setSelection((last) =>
+      last?.from === "model" && last.pick === pick
+        ? { ...last, pick: { ...pick, featureIds } }
+        : last,
+    );
   };
   const onPick = useEffectEvent((clicked: CadEditPick | null) => {
     if (props.measuring) return;
@@ -366,6 +389,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         ? null
         : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, modelVersion },
     );
+    if (local !== null && pick?.kind === "edge") void findBeside(pick);
   });
   const showSelection = useEffectEvent(() => {
     if (selection?.from === "list") lightUp(selection.featureId);
@@ -776,7 +800,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ) : null}
       {viewer !== null &&
       ask !== null &&
-      shows === "synced" &&
+      shows !== "batch" &&
       selection?.from === "model" &&
       selection.pick.kind === "edge" ? (
         <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
@@ -792,8 +816,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               ? null
               : askButton({
                   label: gt`Edge`,
-                  found: [{ kind: "edge", id: selection.pick.id }],
-                  featureIds: [],
+                  found: [{ kind: "edge", id: selection.pick.id, featureIds: [] }],
+                  featureIds: selection.pick.featureIds ?? [],
+                  clickedAt: selection.pick.point,
                 })}
           </div>
         </ModelAnchor>
@@ -811,8 +836,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             {selected === undefined ? null : actions(selected)}
             {askButton({
               label: selected === undefined ? gt`Face` : gt`Face of ${{ name: selected.name }}`,
-              found: [{ kind: "face", id: selection.pick.id }],
+              found: [{ kind: "face", id: selection.pick.id, featureIds: [] }],
               featureIds: selection.pick.featureIds ?? [],
+              clickedAt: selection.pick.point,
             })}
           </PickedFace>
           {selected === undefined ? null : renderSizes(selected)}
@@ -910,7 +936,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         {props.toolbar ? (
           <div
             aria-label={gt`Model tools`}
-            className="pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
+            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
             onKeyDown={moveAlong}
             role="toolbar"
           >
@@ -924,7 +950,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               <ToolButton
                 active={circling !== null}
                 disabled={viewer === null || shows === "batch"}
-                isOff={local !== null}
                 icon={LassoIcon}
                 label={gt`Circle an area to ask about`}
                 onClick={toggleCircle}

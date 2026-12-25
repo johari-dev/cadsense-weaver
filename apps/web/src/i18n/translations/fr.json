@@ -4778,6 +4778,7 @@
   "6fda358c2ed072bc": "Chargement des pièces",
   "10e59031b1fc5944": "Chargement du dernier modèle",
   "a309d533bcc3f0ae": "Mesurer",
+  "0ec382906f3a7bab": "Vue argile",
   "8a3b77f5ea3eb3f7": "Vues",
   "8843cf37b4cbf2ad": "Entre centres",
   "c8ddc6f50f377d91": "Aire",
@@ -8269,5 +8270,6 @@
   "845bf824a0703849": "Votre pièce a été envoyée dans un autre document que celui du robot. Abandonnez cet envoi à côté de la pièce, puis envoyez-la d'ici.",
   "392e065b22df15f5": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
   "6f8245f58e16d864": "Pour les envoyer, ouvrez une de vos pièces de ce robot.",
-  "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle."
+  "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle.",
+  "a4245f5eb5270bca": "Une coupe à travers la pièce"
 }

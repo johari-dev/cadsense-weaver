@@ -23,6 +23,8 @@ export interface CadLook {
    * already multiplied by `exposure`, into linear display color.
    */
   readonly shader: string;
+  /** The one matte material of every part in the clay view, whatever color it has. */
+  readonly clay: { readonly color: string; readonly roughness: number };
   /** Darkens creases closer together than `radius`, in model diagonals. */
   readonly occlusion: { readonly radius: number; readonly strength: number };
   readonly edges: {
@@ -113,6 +115,7 @@ export const CAD_LOOK: CadLook = {
       v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
       return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * v, 0.0, 1.0);
     }`,
+  clay: { color: "#cfcac2", roughness: 0.85 },
   occlusion: { radius: 0.03, strength: 1 },
   edges: { color: "#05070a", opacity: 0.8, fullAtSize: 65, faintest: 0.12 },
   rim: { color: "#a3a9b4", opacity: 0.45, width: 1 },

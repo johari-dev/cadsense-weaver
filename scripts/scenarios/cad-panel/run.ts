@@ -1202,6 +1202,37 @@ const seesLocalShape = async (page: Page) => {
   await panel().getByText("Not checked by Onshape").waitFor();
   await seesLiveModel(page);
 };
+/**
+ * Draws around the bore, which goes through the middle of the boss, and asks the agent about it. Gives
+ * what the agent was told of the top of the boss, and the middle of that in millimeters.
+ */
+const circleBore = async (page: Page) => {
+  await button("Circle an area to ask about").click();
+  const { x, y } = await boreOnScreen();
+  const outline = Array.from({ length: 17 }, (_, at) => (at / 8) * Math.PI).map(
+    (angle) => [x + 45 * Math.cos(angle), y + 45 * Math.sin(angle)] as const,
+  );
+  await page.mouse.move(...outline[0]!);
+  await page.mouse.down();
+  for (const point of outline) await page.mouse.move(...point);
+  await page.mouse.up();
+  await sees(/^Faces: \d+, edges: \d+$/);
+  await page.keyboard.type("Look at this spot, it is too bulky");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("composer-editor").getByText("Circled area").waitFor();
+  await sendMessage(".");
+  await page.getByText("I looked at the spot.").first().waitFor({ timeout: 60_000 });
+  const told =
+    (await page
+      .getByText(/^on .+: middle .+; reaches X/)
+      .first()
+      .textContent()) ?? "";
+  const middle = /: middle ([-\d., ]+);/.exec(told)?.[1]?.split(", ").map(Number) ?? [];
+  // It is 27 mm high there, and in the middle of the part.
+  const isRight = [0, 0, 27].every((value, axis) => Math.abs(middle[axis]! - value) < 2);
+  if (!isRight) throw new Error(`The agent was told ${told}`);
+  return { told, middle: middle.join(", ") };
+};
 const sendTo = async (link: string) => {
   await panel().getByLabel("Onshape Part Studio link").fill(link);
   await button("Send").click();
@@ -1420,6 +1451,19 @@ chapter("A part from nothing", async () => {
       .waitFor();
     return [check("Asked of Onshape so far", onshape.asked() - before.calls, 0)];
   });
+  await step(
+    "An area circled on it reaches the agent, with what made it and where",
+    async (page) => {
+      const calls = onshape.asked();
+      const { told, middle } = await circleBore(page);
+      check("What made the face", told.startsWith("on a face made by Boss (own-boss): "), true);
+      NodeFS.copyFileSync(
+        NodePath.join(home.project, "spot.jpg"),
+        NodePath.join(report.folder, "agent-local-spot.jpg"),
+      );
+      return [`Its middle: ${middle}`, check("Asked of Onshape", onshape.asked() - calls, 0)];
+    },
+  );
   await step("It is all there after a restart", async () => {
     await running.kill();
     running = await start();
@@ -1734,24 +1778,14 @@ chapter("The whole robot", async () => {
   });
   await step("The agent hears where an area was circled, also on the robot", async (page) => {
     await seesLiveModel(page);
-    await button("Circle an area to ask about").click();
-    const { x, y } = await boreOnScreen();
-    const outline = Array.from({ length: 17 }, (_, at) => (at / 8) * Math.PI).map(
-      (angle) => [x + 45 * Math.cos(angle), y + 45 * Math.sin(angle)] as const,
-    );
-    await page.mouse.move(...outline[0]!);
-    await page.mouse.down();
-    for (const point of outline) await page.mouse.move(...point);
-    await page.mouse.up();
-    await sees(/^Faces: \d+, edges: \d+$/);
-    await page.keyboard.type("Look at this spot, it is too bulky");
-    await page.keyboard.press("Enter");
-    await page.getByTestId("composer-editor").getByText("Circled area").waitFor();
     const before = onshape.asked();
-    await sendMessage(".");
-    await page.getByText("I looked at the spot.").first().waitFor({ timeout: 60_000 });
-    await agentSaid(page, /^on face \S+ of part \S+: middle [-\d., ]+; reaches X/);
-    await agentSaid(page, /on the robot.*: middle .+ for ".+"; middle .+ for ".+"/);
+    const { told } = await circleBore(page);
+    check("The face, by its id", /^on face \S+ of part \S+: /.test(told), true);
+    check(
+      "Where both copies are",
+      /on the robot.*: middle .+ for ".+"; middle .+ for ".+"/.test(told),
+      true,
+    );
     NodeFS.copyFileSync(
       NodePath.join(home.project, "spot.jpg"),
       NodePath.join(report.folder, "agent-spot.jpg"),

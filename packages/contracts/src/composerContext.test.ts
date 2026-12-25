@@ -131,6 +131,13 @@ describe("CadContextRecord", () => {
     expect(decodeCad({ ...knownRecords.cad, spots: [spot] }).spots).toEqual([spot]);
     const partly = { ...spot, min: [2.5, null, 6], max: [22.5, null, 6] };
     expect(decodeCad({ ...knownRecords.cad, spots: [partly] }).spots).toEqual([partly]);
+    const local = {
+      ...spot,
+      partId: null,
+      faceId: null,
+      madeBy: [{ featureId: "F1", name: "Boss" }],
+    };
+    expect(decodeCad({ ...knownRecords.cad, spots: [local] }).spots).toEqual([local]);
     expect(decodeCad(knownRecords.cad)).not.toHaveProperty("spots");
   });
 });

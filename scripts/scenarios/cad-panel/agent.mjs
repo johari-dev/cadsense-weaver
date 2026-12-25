@@ -142,7 +142,7 @@ const runTurn = async (threadId, turnId, prompt) => {
     const many = /place (\d+) of (.+) on the robot/i.exec(prompt);
     // "Look at this spot", with an area that the user circled.
     const spot = /look at this spot/i.test(prompt)
-      ? /^on (?:face|a cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
+      ? /^on (?:a )?(?:face|cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
       : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {

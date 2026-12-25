@@ -4740,6 +4740,7 @@
   "6fda358c2ed072bc": "Cargando piezas",
   "10e59031b1fc5944": "Cargando el modelo más reciente",
   "a309d533bcc3f0ae": "Medir",
+  "0ec382906f3a7bab": "Vista de arcilla",
   "8a3b77f5ea3eb3f7": "Vistas",
   "8843cf37b4cbf2ad": "Entre centros",
   "c8ddc6f50f377d91": "Área",
@@ -8227,5 +8228,6 @@
   "845bf824a0703849": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
-  "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella."
+  "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
+  "a4245f5eb5270bca": "Un corte a través de la pieza"
 }

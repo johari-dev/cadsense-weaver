@@ -20,6 +20,8 @@ const COLORS = {
   green: [0, 128, 0],
   blue: [0, 0, 255],
   black: [0, 0, 0],
+  /** What every model looks like in the clay view. */
+  clay: [200, 200, 200],
 } as const;
 type Color = keyof typeof COLORS;
 
@@ -52,8 +54,13 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
   let color: Color | null = null;
   let shown: string | null = null;
   let blank = false;
+  let isClay = false;
   let answers: Promise<void> = Promise.resolve();
   const uploads = new Set<string>();
+  const paint = (painted: Color) => {
+    context.fillStyle = `rgb(${COLORS[painted].join()})`;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  };
   const when = async (check: () => boolean) => {
     while (!check()) await frame();
   };
@@ -101,12 +108,30 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
       camera = (next !== "current" ? next : blank ? null : camera) ?? view(0);
       blank = false;
       shown = modelId;
-      context.fillStyle = color = model.color;
-      context.fillRect(0, 0, canvas.width, canvas.height);
+      color = model.color;
+      paint(isClay ? "clay" : color);
       await answers;
     },
     setSection: vi.fn<CadViewer["setSection"]>(),
-    capture: async () => camera && { image: await createImageBitmap(canvas), camera },
+    capture: async () => {
+      if (camera === null || color === null) return null;
+      const at = camera;
+      const taken = (isClay ? [color, "clay" as const] : [color]).map((look) => {
+        paint(look);
+        return createImageBitmap(canvas);
+      });
+      const [first, second] = await Promise.all(taken);
+      return second
+        ? { image: second, inColor: first!, camera: at }
+        : { image: first!, inColor: null, camera: at };
+    },
+    setClay: (on) => {
+      isClay = on;
+      if (color === null) return;
+      paint(on ? "clay" : color);
+      for (const listener of settled) listener();
+    },
+    isClay: () => isClay,
     suspend: () => {},
     resume: () => {},
     camera: () => camera,
@@ -281,6 +306,20 @@ async function setUp(options: { readonly limit?: number } = {}) {
       };
     },
     show: (source: CadModelSource, revision = "1") => show(source, revision),
+    /** The color of the thread's thumbnail. */
+    tile: (id: string) =>
+      new Promise<Color | undefined>((resolve) => {
+        const stop = store.watchTile(thread(id), synced, "1", (tile) => {
+          if (tile === null) return;
+          const pixel = new OffscreenCanvas(1, 1).getContext("2d")!;
+          pixel.drawImage(tile, -tile.width / 2, -tile.height / 2);
+          const middle = pixel.getImageData(0, 0, 1, 1).data.slice(0, 3).join();
+          stop();
+          resolve(
+            (Object.keys(COLORS) as Array<Color>).find((name) => COLORS[name].join() === middle),
+          );
+        });
+      }),
     close: () => opened!.close(),
     /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
     answerAtOnce: () => void (answersAtOnce = true),
@@ -330,6 +369,41 @@ it("shows a prepared still at once and then the live model at the same view", as
   expect(await app.until("live")).toEqual(["red"]);
   expect(app.states).toEqual(["loading", "still", "live"]);
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(2) });
+});
+
+it("switches threads without a flash of color in the clay view, and keeps thumbnails in color", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  const visit = async (id: string) => {
+    app.open(id);
+    const pictures = await app.until("live");
+    await app.saved();
+    return pictures;
+  };
+  await visit("b");
+  await visit("a");
+  app.fake.viewer.setClay(true);
+  await app.saved();
+  // The one on screen was taken anew at once, and the other's is from before, for this one visit.
+  expect(await visit("b")).toEqual(["blue", "clay"]);
+  expect(await visit("a")).toEqual(["clay"]);
+  expect(await visit("b")).toEqual(["clay"]);
+  expect(await visit("a")).toEqual(["clay"]);
+  expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
+
+  // After a restart too, from the database. The new viewer starts out in color.
+  app.restart();
+  expect(await visit("a")).toEqual([null, "clay", "red"]);
+  expect(await visit("a")).toEqual(["red"]);
+  app.fake.viewer.setClay(true);
+  expect(await visit("b")).toEqual([null, "clay"]);
+  await visit("a");
+  expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
+  app.fake.viewer.setClay(false);
+  await app.saved();
+  expect(await visit("b")).toEqual(["clay", "blue"]);
+  expect(await visit("a")).toEqual(["red"]);
+  expect(await visit("b")).toEqual(["blue"]);
 });
 
 it("never shows the still of a model that has changed", async () => {

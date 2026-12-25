@@ -42,6 +42,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
+import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
@@ -1166,6 +1167,50 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(label).toHaveTextContent("From OnshapeWithout your changes");
   await expect.element(page.getByText(/you see the part as it is in Onshape/)).toBeVisible();
+});
+
+it("keeps the shape and the request about it when the last change is taken back", async () => {
+  const before = { ...draft, revision: 61 };
+  await using app = await openPanel({ draft: before, ...rebuilt(rebuiltHere(61)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+  await button("Circle an area to ask about").click();
+  const { x, y, width, height } = app.panel
+    .element()
+    .querySelector("canvas")!
+    .getBoundingClientRect();
+  const middle = { x: x + width / 2, y: y + height * 0.4 };
+  await drawAround(middle, { x: middle.x + 40, y: middle.y + 40 });
+  const request = page.getByRole("textbox", { name: "Request" });
+  await expect.element(request).toHaveFocus();
+  await userEvent.keyboard("Too bulky");
+  await act(() => app.cad.set({ draft: draftOf([], 62), ...rebuilt(rebuiltHere(62)) }));
+  // Time for the panel to go to another shape, if it were to.
+  await expect.element(button(/changes?$/)).not.toBeInTheDocument();
+  await expect.element(request).toHaveValue("Too bulky");
+  expect(app.model()).toBe("local");
+  // It shows what the draft no longer has.
+  await expect.element(label).toHaveTextContent("On this computerWithout your latest changes");
+  // A sync that keeps the history drops this computer's result until the next one is there.
+  const synced = { ...draftOf([], 62), revision: 65 };
+  await act(() => app.cad.set({ draft: synced, ...rebuilt(null, 65) }));
+  await act(() => app.cad.set({ shapeStoredAt: "2026-03-18T09:00:00.000Z" }));
+  await expect.element(request).toHaveValue("Too bulky");
+  expect(app.model()).toBe("local");
+
+  // A sync that discards the changes starts the draft over, and there is nothing left to ask about.
+  const startedOver = { ...draftOf([], 66), historySince: 66 };
+  await act(() => app.cad.set({ draft: startedOver, ...rebuilt(rebuiltHere(62)) }));
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(request).not.toBeInTheDocument();
+  // Nor does the next edit bring it back, for as long as its own shape is being built.
+  const next = { ...draft, revision: 67, historySince: 66 };
+  await act(() => app.cad.set({ draft: next, ...rebuilt(rebuiltHere(62), 67) }));
+  await expect.element(button("3 changes")).toBeVisible();
+  await expect.element(now).not.toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("synced");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(67))));
+  await expect.poll(app.model, SLOW).toBe("local");
 });
 
 it("Y3 asks for Onshape's shape again once a sync has brought it back", async () => {
