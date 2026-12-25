@@ -2,6 +2,7 @@ import {
   type CadDraft,
   type CadDraftVersion,
   type CadDraftVersionSummary,
+  type CadNamedFace,
   CadRequestError,
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
@@ -36,6 +37,11 @@ export interface CadEditPick {
    * Empty or absent when nobody knows, which must be shown as unknown.
    */
   readonly featureIds?: ReadonlyArray<string>;
+  /**
+   * On this computer's own shape: how a feature names the face and its part, because Onshape does not
+   * know the ids.
+   */
+  readonly named?: Pick<CadNamedFace, "face" | "part">;
 }
 
 export interface CadBounds {

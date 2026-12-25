@@ -261,6 +261,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       features: notBuiltFrom(0),
       stop: { ...ended, featureId: features[0]?.featureId ?? null },
       modelId: null,
+      namedFaces: [],
     };
     const at = features.findIndex((feature) => feature.featureId === featureId);
     if (at <= 0) return at === 0 ? nothing : { ...nothing, stop: ended };
@@ -377,6 +378,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       // Without a feature to blame, nothing that was built can be relied on.
       leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
       modelId: isTrusted ? modelId : null,
+      ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
     } satisfies CadLocalResult;
   });
 

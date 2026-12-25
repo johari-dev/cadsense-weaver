@@ -55,7 +55,11 @@ export const problemsByFeature = (
   );
 };
 
-type HoleSpot = Pick<CadEditPick, "point"> & { readonly normal: CadEditPick["point"] };
+type HoleSpot = Pick<CadEditPick, "point"> & {
+  readonly normal: CadEditPick["point"];
+  /** The face has a name that follows it, so that a size changed since can move it. */
+  readonly faceMayMove?: boolean;
+};
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
 const KEPT_SPOTS = 200;
@@ -74,7 +78,9 @@ const readSpots = (): Readonly<Record<string, HoleSpot>> => {
  */
 export const rememberHole = (featureId: string, pick: CadEditPick) => {
   if (!pick.normal) return;
-  const spots = { ...readSpots(), [featureId]: { point: pick.point, normal: pick.normal } };
+  const { point, normal, named } = pick;
+  const spot: HoleSpot = { point, normal, ...(named !== undefined && { faceMayMove: true }) };
+  const spots = { ...readSpots(), [featureId]: spot };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
@@ -127,6 +133,6 @@ export const misplacedHoles = async (
   );
   if (built.length > 0 && built.every(({ box }) => box === null)) return null;
   return built
-    .filter(({ box, spot }) => box === null || !isHoleAt(box, spot, faceMoved))
+    .filter(({ box, spot }) => box === null || !isHoleAt(box, spot, faceMoved || spot.faceMayMove))
     .map(({ name }) => name);
 };
