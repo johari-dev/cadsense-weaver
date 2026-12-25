@@ -151,6 +151,18 @@ describe("sketches on a face", () => {
     );
     expect(rebuild([...block, points, faces]).volumes.at(-1)).toBeCloseTo(60 * 40 * 6, 4);
     expect(rebuild([...pocketed, points, faces]).why).toMatch(/fills the holes of the face/);
+    // Nor by another way to the same faces.
+    for (const pick of [
+      'qOwnedByBody(qCreatedBy(makeId("Points"), EntityType.BODY), EntityType.FACE)',
+      'qAdjacent(qCreatedBy(makeId("Points"), EntityType.EDGE), AdjacencyType.EDGE, EntityType.FACE)',
+    ])
+      expect(
+        rebuild([...pocketed, points, extrude("Boss", "NEW", written("entities", pick))]).why,
+      ).toMatch(/fills the holes of the face/);
+    // What the sketch drew itself is still its own.
+    const drawnDisc = sketch("Points", blockTop, [circle("disc", [30, 5], 3)]);
+    const disc = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
+    expect(rebuild([...pocketed, drawnDisc, disc]).volumes.at(-1)).toBeCloseTo(Math.PI * 9 * 6, 6);
     // A single line, but the pick takes the outline's edges along.
     const path = feature("Copies", "linearPattern", [
       choice("patternType", "PatternType", "PART"),
@@ -161,13 +173,62 @@ describe("sketches on a face", () => {
     ]);
     const drawn = sketch("Points", blockTop, [line("way", [5, 5], [25, 5])]);
     expect(rebuild([...block, drawn, path]).why).toMatch(/finds \d+|several|exactly one/i);
+    // One edge, but which way it runs isn't known, just as for the part's own.
+    const triangle = [
+      sketch("Block_sketch", TOP, [
+        line("a", [0, 0], [60, 0]),
+        line("b", [60, 0], [0, 40]),
+        line("c", [0, 40], [0, 0]),
+      ]),
+      extrude("Block", "NEW"),
+    ];
+    const along = feature("Copies", "linearPattern", [
+      choice("patternType", "PatternType", "PART"),
+      written("entities", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+      written("directionOne", 'qLargest(qCreatedBy(makeId("Points"), EntityType.EDGE))'),
+      amount("distance", "80 mm"),
+      amount("instanceCount", "2"),
+    ]);
+    expect(rebuild([...triangle, points, along]).why).toMatch(/Which way Onshape takes/);
     // A sketch on a region of another sketch.
     const nested = [
-      sketch("Region", TOP, rectangle("r", 0, 0, 60, 40)),
-      sketch("Points", 'qSketchRegion(makeId("Region"))', [point("a", 30, 5)]),
+      sketch("Region", blockTop, rectangle("r", 10, 10, 40, 20)),
+      sketch("Points", 'qSketchRegion(makeId("Region"))', [point("a", 30, 15)]),
     ];
     expect(rebuild([...block, ...nested, holes(everyPoint)]).why).toMatch(
       /another sketch's region/,
     );
+    expect(rebuild([...block, ...nested, holes(drawnPoints)]).why).toBe("");
+  });
+
+  it("stops where only the local kernel ends an edge", () => {
+    // Half an ellipse. OpenCascade cuts it where its parameter starts too, at the end of its axis.
+    for (const xDir of [1, -1]) {
+      const { geometry, ...rest } = circle("e", [0, 0], 30);
+      const ellipse = {
+        ...rest,
+        geometry: { ...geometry, btType: "BTCurveGeometryEllipse-115", minorRadius: 0.02, xDir },
+      };
+      const whole = [sketch("Block_sketch", TOP, [ellipse]), extrude("Block", "NEW")];
+      const half = [
+        ...whole,
+        sketch("Cut_sketch", TOP, rectangle("r", -40, -30, 40, 60)),
+        extrude("Cut", "REMOVE"),
+      ];
+      const points = sketch("Points", blockTop, [point("a", 10, 0)]);
+      const every = rebuild([...half, points, holes(everyPoint)]).why;
+      // A line across the whole one, on its face and beside it in a sketch of its own.
+      const across = line("across", [0, -35], [0, 35]);
+      for (const crossed of [
+        sketch("Points", blockTop, [across]),
+        sketch("Points", TOP, [ellipse, across]),
+      ])
+        expect(rebuild([...whole, crossed, holes(everyPoint)]).why).toMatch(
+          /where the local kernel/,
+        );
+      if (xDir === 1) expect(every).toMatch(/where the local kernel does/);
+      else expect(every).toBe("");
+      expect(rebuild([...half, points, holes(drawnPoints)]).why).toBe("");
+    }
   });
 });

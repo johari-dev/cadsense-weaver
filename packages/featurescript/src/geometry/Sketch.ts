@@ -324,11 +324,18 @@ export type SketchConstraint = {
   | { readonly type: "ANGLE"; readonly angle: number }
 );
 
-/** Why Onshape may not count all of a sketch's outline, or its faces alone, as made by the sketch. */
+/** What isn't known about the outline a face draws into a sketch, with the reasons. */
 export interface OutlineUnsure {
+  /** Whether it's drawn in at all. */
   readonly all?: string;
-  readonly faces?: string;
+  /** Whether the holes of the face are regions. */
+  readonly holes?: string;
+  /** Where OpenCascade ends an edge and Onshape may not. */
+  readonly cuts?: readonly Vec3[];
 }
+
+/** How near a vertex of a sketch's regions is to a cut of its outline to be it, in meters. */
+const ON_CUT = 1e-7;
 
 /** An unsolved sketch: entities in plane coordinates and constraints, added to the context by `skSolve`. */
 export class Sketch {
@@ -344,7 +351,6 @@ export class Sketch {
    * (`qSketchRegion` leaves it out).
    */
   readonly outline: ReadonlyMap<string, Shape>;
-  /** What isn't known about that outline, for picks of everything the sketch made (see `Origin`). */
   readonly unsure: OutlineUnsure;
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
@@ -745,6 +751,38 @@ export function addSketch(
     for (const edge of subShapes(oc, face, "EDGE"))
       for (const vertex of subShapes(oc, edge, "VERTEX"))
         atVertex.set(vertex, new Set([...(atVertex.get(vertex) ?? []), ...cutFrom(edge)]));
+  const { all, holes, cuts = [] } = sketch.unsure;
+  const pointOf = (vertex: Shape): Vec3 => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
+  const onOutline = (id: string) => sketch.outline.has(id);
+  // A closed curve other than a circle starts somewhere here, which shows once another crosses it.
+  const starts = [...bounding.map(({ edge }) => edge), ...sketch.outline.values()].flatMap((edge) =>
+    oc.BRep_Tool.IsClosed(edge) &&
+    curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Circle"
+      ? subShapes(oc, edge, "VERTEX").map(pointOf)
+      : [],
+  );
+  const isCut = (vertex: Shape) => {
+    const at = pointOf(vertex);
+    const isAt = (cut: Vec3) => Math.hypot(...cut.map((c, i) => c - at[i]!)) < ON_CUT;
+    const from = [...(atVertex.get(vertex) ?? [])];
+    // Another curve there makes it a corner after all.
+    return (from.length === 1 && starts.some(isAt)) || (from.every(onOutline) && cuts.some(isAt));
+  };
+  /** Why Onshape may not have this part of the regions. */
+  const unsureOf = (shape: Shape, type: EntityType): string | undefined => {
+    const from =
+      type === "VERTEX"
+        ? [...(atVertex.get(shape) ?? [])]
+        : (type === "EDGE" ? [shape] : subShapes(oc, shape, "EDGE")).flatMap(cutFrom);
+    if (all && from.some(onOutline)) return all;
+    if (holes && (type === "BODY" || (type === "FACE" && (loopOf?.get(shape) ?? null) === null)))
+      return holes;
+    const ends =
+      type === "VERTEX" ? [shape] : type === "EDGE" ? subShapes(oc, shape, "VERTEX") : [];
+    return ends.some(isCut)
+      ? "Whether Onshape ends an edge of this sketch where the local kernel does isn't known."
+      : undefined;
+  };
   const sheet = {
     shape: compound(oc, regions.faces),
     bodyType: "SHEET" as const,
@@ -759,9 +797,7 @@ export function addSketch(
             ? cutFrom(shape)
             : [...new Set(subShapes(oc, shape, "EDGE").flatMap(cutFrom))],
       ...(type === "FACE" && loopOf ? { loop: loopOf.get(shape) ?? null } : {}),
-      ...((unsure) => (unsure ? { unsure } : {}))(
-        sketch.unsure.all ?? (type === "FACE" ? sketch.unsure.faces : undefined),
-      ),
+      ...((unsure) => (unsure ? { unsure } : {}))(unsureOf(shape, type)),
     }),
   };
   return addBodies(oc, drawn, [sheet, ...points]).state;

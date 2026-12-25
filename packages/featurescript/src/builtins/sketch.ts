@@ -13,7 +13,8 @@ import {
 } from "../geometry/Sketch.ts";
 import { checkConstraint, solveConstraints } from "../geometry/SketchSolver.ts";
 import type { Entity } from "../geometry/Model.ts";
-import { ShapeSet, subShapes, type Oc, type Shape } from "../geometry/occt.ts";
+import { seamCuts } from "../geometry/Query.ts";
+import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsBuiltin, FsMap, untag, type FsValue } from "../runtime/Value.ts";
@@ -220,17 +221,32 @@ function outlineOf(
         outline.set(entity.id, entity.shape);
   }
   const faces = on.filter(({ type, construction }) => type === "FACE" && !construction);
-  const unsure = faces.some(({ sketch }) => sketch !== null)
-    ? {
+  const drawn = faces.some(({ sketch }) => sketch !== null);
+  const holed = faces.some(({ shape }) => subShapes(oc, shape, "WIRE").length > 1);
+  const cuts = faces.flatMap((face) => {
+    const body = model.geometry.entities.get(face.body);
+    const curved = [...outline.values()].some(
+      (edge) => curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Line",
+    );
+    if (!body || !curved) return [];
+    const seams = seamCuts(oc, body);
+    return subShapes(oc, face.shape, "VERTEX")
+      .filter((vertex) => seams.has(vertex))
+      .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
+  });
+  return {
+    outline,
+    unsure: {
+      ...(drawn && {
         all: "Whether Onshape draws the outline of another sketch's region into a sketch isn't known.",
-      }
-    : faces.some(({ shape }) => subShapes(oc, shape, "WIRE").length > 1)
-      ? {
-          faces:
-            "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.",
-        }
-      : {};
-  return { outline, unsure };
+      }),
+      ...(holed && {
+        holes:
+          "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.",
+      }),
+      cuts,
+    },
+  };
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */

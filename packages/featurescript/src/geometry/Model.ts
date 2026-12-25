@@ -122,8 +122,8 @@ export interface Origin {
    */
   readonly loop?: number | null;
   /**
-   * For what a sketch's regions are made of: why it isn't known whether Onshape counts it when a pick
-   * asks for everything the sketch made.
+   * For what a sketch's regions are made of: why it isn't known whether Onshape has it too. A pick
+   * that comes to it stops.
    */
   readonly unsure?: string;
 }
