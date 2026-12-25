@@ -42,16 +42,23 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
     for (const edge of edges) fillet.Add(radius, oc.TopoDS.Edge(edge));
     return { shape: fillet.Shape(), history: historyOf(oc, fillet) };
   };
-  if (!upright(oc, shape, edges)) return round(shape, edges, radius, null);
-  const plainly = (shape: Shape, edges: readonly Shape[], radius: number, length: number) => {
+  const corners = upright(oc, shape, edges);
+  if (!corners) return round(shape, edges, radius, null);
+  const plainly = (
+    shape: Shape,
+    corners: readonly Corner[],
+    radius: number,
+    length: number,
+  ): Rounded | null => {
     try {
-      const made = round(shape, edges, radius, length);
-      return isPlain(oc, shape, edges, made) ? kept(oc, made) : null;
+      const edges = corners.map(({ edge }) => edge);
+      const made = kept(oc, round(shape, edges, radius, length));
+      return isPlain(oc, shape, corners, radius, made) ? made : null;
     } catch {
       return null;
     }
   };
-  const direct = plainly(shape, edges, radius, LENGTH);
+  const direct = plainly(shape, corners, radius, LENGTH);
   if (direct) return direct;
   const scaled = (shape: Shape, by: number): Rounded => {
     const scale = new oc.gp_Trsf();
@@ -60,13 +67,20 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
     return { shape: made.Shape(), history: historyOf(oc, made) };
   };
   const large = scaled(shape, 1000);
+  const enlarged = edges.flatMap((edge) => imagesOf(large.history, edge));
   const made = plainly(
     large.shape,
-    edges.flatMap((edge) => imagesOf(large.history, edge)),
+    upright(oc, large.shape, enlarged) ?? [],
     radius * 1000,
     LENGTH * 1000,
   );
-  if (!made) return round(shape, edges, radius, null);
+  if (!made) {
+    // It may still build, like a round that takes a whole wall away, but not through something else.
+    const other = round(shape, edges, radius, null);
+    const rooms = roomsOf(oc, corners, radius, kept(oc, other));
+    if (rooms.includes("taken")) throw new Error("Something else is in the way of a round.");
+    return other;
+  }
   const back = scaled(made.shape, 1 / 1000);
   return {
     shape: back.shape,
@@ -74,128 +88,166 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
   };
 }
 
+/** A straight edge between two walls that run along it. */
+interface Corner {
+  readonly edge: Shape;
+  readonly walls: readonly [Shape, Shape];
+}
+
 /**
- * Whether `edges` are corners like those of a plate's pockets: straight, each between two walls
- * that are flat or cylinders, ending on flat faces, and no two meeting. A ball rolls along such an
- * edge as a cylinder.
+ * `edges` as corners like those of a plate's pockets, or null if one isn't: straight, each between
+ * two walls that are flat or cylinders, ending on flat faces square to it, and no two meeting. A
+ * ball rolls along such an edge as a cylinder as long as the edge.
  */
-function upright(oc: Oc, shape: Shape, edges: readonly Shape[]): boolean {
+function upright(oc: Oc, shape: Shape, edges: readonly Shape[]): readonly Corner[] | null {
   const chosen = new ShapeSet<true>(oc);
-  const ends = new ShapeSet<true>(oc);
+  /** Which way the edge at each end runs. */
+  const ends = new ShapeSet<Vec3>(oc);
   for (const edge of edges) {
-    if (curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Line") return false;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+    if (curveKind(curve) !== "Line") return null;
+    const along = xyz(curve.Line().Direction());
     chosen.set(edge, true);
     for (const end of subShapes(oc, edge, "VERTEX")) {
-      if (ends.has(end)) return false;
-      ends.set(end, true);
+      if (ends.has(end)) return null;
+      ends.set(end, along);
     }
   }
-  const walls = new ShapeSet<number>(oc);
+  const walls = new ShapeSet<readonly Shape[]>(oc);
   for (const face of subShapes(oc, shape, "FACE")) {
     const along = subShapes(oc, face, "EDGE").filter((edge) => chosen.has(edge));
+    const normal = flatNormal(oc, face);
     const kind = surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true));
-    if (along.length > 0 && kind !== "Plane" && kind !== "Cylinder") return false;
-    for (const edge of along) walls.set(edge, (walls.get(edge) ?? 0) + 1);
-    if (kind === "Plane") continue;
+    if (along.length > 0 && !normal && kind !== "Cylinder") return null;
+    for (const edge of along) walls.set(edge, [...(walls.get(edge) ?? []), face]);
     // Any face an edge ends on without running along it.
     const beside = new ShapeSet<true>(oc);
     for (const edge of along)
       for (const end of subShapes(oc, edge, "VERTEX")) beside.set(end, true);
-    if (subShapes(oc, face, "VERTEX").some((end) => ends.has(end) && !beside.has(end)))
-      return false;
+    for (const end of subShapes(oc, face, "VERTEX")) {
+      const way = ends.get(end);
+      if (!way || beside.has(end)) continue;
+      if (!normal || Math.abs(dot(normal, way)) < 1 - 1e-12) return null;
+    }
   }
-  return edges.every((edge) => walls.get(edge) === 2);
+  const corners = edges.flatMap((edge): Corner[] => {
+    const [one, other, ...more] = walls.get(edge) ?? [];
+    return one && other && more.length === 0 ? [{ edge, walls: [one, other] }] : [];
+  });
+  return corners.length === edges.length ? corners : null;
 }
 
 /**
- * Whether `made` is `shape` with every face still there and one new one for each of `edges`, and
+ * Whether `made` is `shape` with every face still there and one new one for each of `corners`, and
  * nothing else of the shape where a corner was: OpenCascade rounds past a slot there without a word.
  */
-function isPlain(oc: Oc, shape: Shape, edges: readonly Shape[], made: Rounded): boolean {
+function isPlain(
+  oc: Oc,
+  shape: Shape,
+  corners: readonly Corner[],
+  radius: number,
+  made: Rounded,
+): boolean {
+  if (corners.length === 0) return false;
   if (!new oc.BRepCheck_Analyzer(made.shape, true, false).IsValid()) return false;
   const faces = new ShapeSet<true>(oc);
   for (const face of subShapes(oc, made.shape, "FACE")) faces.set(face, true);
   const before = subShapes(oc, shape, "FACE");
-  const { history } = kept(oc, made);
-  if (subShapes(oc, made.shape, "FACE").length !== before.length + edges.length) return false;
-  if (
-    !before.every(
-      (face) => imagesOf(history, face).filter((image) => faces.has(image)).length === 1,
-    )
-  )
-    return false;
-  const boxed = before.map((face) => ({ face, box: boxOf(oc, face), ends: endsOf(oc, face) }));
-  return edges.every((edge) => {
-    const [round, ...more] = history.generated(edge).filter((face) => faces.has(face));
-    return round !== undefined && more.length === 0 && isClear(oc, edge, round, boxed);
-  });
+  return (
+    subShapes(oc, made.shape, "FACE").length === before.length + corners.length &&
+    before.every(
+      (face) => imagesOf(made.history, face).filter((image) => faces.has(image)).length === 1,
+    ) &&
+    roomsOf(oc, corners, radius, made).every((room) => room === "free")
+  );
 }
-
-function boxOf(oc: Oc, shape: Shape, by = 0) {
-  const box = new oc.Bnd_Box();
-  oc.BRepBndLib.Add(shape, box, false);
-  box.Enlarge(by);
-  return box;
-}
-const endsOf = (oc: Oc, shape: Shape) => {
-  const ends = new ShapeSet<true>(oc);
-  for (const end of subShapes(oc, shape, "VERTEX")) ends.set(end, true);
-  return ends;
-};
 
 /**
- * Whether no face lies between `edge` and the `round` it became, or in the round's way, but the
- * walls and ends that meet at the edge.
+ * Whether anything else is where each of `corners` became a round in `made`: whether a face touches
+ * the round without meeting it, or a point lies between the round and where the edge was. It's
+ * "unknown" where the corner didn't become the one round that touches both walls.
  */
-function isClear(
+function roomsOf(
   oc: Oc,
-  edge: Shape,
-  round: Shape,
-  faces: readonly {
-    readonly face: Shape;
-    readonly box: ReturnType<typeof boxOf>;
-    readonly ends: ShapeSet<true>;
-  }[],
-): boolean {
-  const meeting = subShapes(oc, edge, "VERTEX");
-  const [from, to] = meeting.map((end) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end))));
-  if (!from || !to) return false;
-  const along = unit(minus(to, from));
-  /** The point of the edge's line beside `point`. */
-  const besideOf = (point: Vec3): Vec3 => {
-    const t = dot(minus(point, from), along);
-    return [from[0] + t * along[0], from[1] + t * along[1], from[2] + t * along[2]];
+  corners: readonly Corner[],
+  radius: number,
+  made: Rounded,
+): readonly ("free" | "taken" | "unknown")[] {
+  const boxOf = (face: Shape) => {
+    const box = new oc.Bnd_Box();
+    oc.BRepBndLib.Add(face, box, false);
+    return box;
   };
-  const cornersOf = (shape: Shape) =>
-    subShapes(oc, shape, "VERTEX").map((end) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end))));
-  // Nothing of the corner is farther from its edge than where the round meets the walls.
-  const reach = Math.max(
-    ...cornersOf(round).map((corner) => Math.hypot(...minus(corner, besideOf(corner)))),
-  );
-  const near = boxOf(oc, edge, reach);
-  const own = faces.filter(({ ends }) => meeting.some((end) => ends.has(end)));
-  return faces.every((one) => {
-    if (own.includes(one) || near.IsOut(one.box)) return true;
-    if (distance(oc, one.face, edge) > reach) return true;
-    if (distance(oc, one.face, round) < TOUCHING) return false;
-    // It's in the corner if nothing stands between it and the edge.
-    return !cornersOf(one.face).some((corner) => {
-      const beside = besideOf(corner);
-      const way = minus(beside, corner);
-      if (Math.hypot(...way) > reach) return false;
-      const at = (t: number) =>
-        new oc.gp_Pnt(corner[0] + way[0] * t, corner[1] + way[1] * t, corner[2] + way[2] * t);
-      const path = new oc.BRepBuilderAPI_MakeEdge(at(1e-3), at(1 - 1e-3)).Edge();
-      const start = new oc.BRepBuilderAPI_MakeVertex(at(0)).Vertex();
-      return [round, ...own.map(({ face }) => face)].every(
-        // The way runs along a wall that the corner is on, like the mouth of a hole.
-        (wall) => distance(oc, start, wall) < TOUCHING || distance(oc, path, wall) > TOUCHING,
-      );
+  const faces = subShapes(oc, made.shape, "FACE").map((face) => ({ face, box: boxOf(face) }));
+  const present = new ShapeSet<true>(oc);
+  for (const { face } of faces) present.set(face, true);
+  const pointOf = (end: Shape): Vec3 => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end)));
+  const points = subShapes(oc, made.shape, "VERTEX").map(pointOf);
+  // Sizes come in meters or millimeters.
+  const touching = radius * 1e-4;
+  return corners.map(({ edge, walls }) => {
+    const [round, ...more] = made.history.generated(edge).filter((face) => present.has(face));
+    const [from, to] = subShapes(oc, edge, "VERTEX").map(pointOf);
+    if (!round || more.length > 0 || !from || !to) return "unknown";
+    const along = unit(minus(to, from));
+    const length = dot(minus(to, from), along);
+    /** `point` seen along the edge, from the edge. */
+    const seen = (point: Vec3): Vec3 => {
+      const away = minus(point, from);
+      const t = dot(away, along);
+      return [away[0] - t * along[0], away[1] - t * along[1], away[2] - t * along[2]];
+    };
+    // The round's middle lies as far from where it meets the walls, on the other side of them.
+    const met = subShapes(oc, round, "VERTEX").map((end) => seen(pointOf(end)));
+    const a = met[0];
+    const b = a && met.toSorted((p, q) => size(minus(q, a)) - size(minus(p, a)))[0];
+    if (!a || !b) return "unknown";
+    const half = scale(minus(b, a), 0.5);
+    const middle: Vec3 = [a[0] + half[0], a[1] + half[1], a[2] + half[2]];
+    const beyond = Math.sqrt(radius ** 2 - dot(half, half));
+    if (!(beyond > 0) || size(half) < touching) return "unknown";
+    // At a right angle to the line between the two, and away from the edge.
+    const square = unit(cross(along, half));
+    const center = minus(middle, scale(square, -Math.sign(dot(square, middle)) * beyond));
+    const sides = walls.map((wall) => {
+      const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(wall), true);
+      const normal = flatNormal(oc, wall);
+      if (normal) return (point: Vec3) => dot(normal, point);
+      const axis = seen(xyz(surface.Cylinder().Axis().Location()));
+      return (point: Vec3) => size(minus(point, axis)) - surface.Cylinder().Radius();
     });
+    if (sides.some((side) => Math.abs(Math.abs(side(center)) - radius) > touching))
+      return "unknown";
+    const within = (point: Vec3) => {
+      const t = dot(minus(point, from), along);
+      if (t < -touching || t > length + touching) return false;
+      const flat = seen(point);
+      const out = minus(flat, center);
+      if (size(out) < radius + touching) return false;
+      // Between the ways to where the round meets the walls, and on its side of both.
+      const [toA, toB] = [minus(a, center), minus(b, center)];
+      const turn = Math.sign(dot(cross(toA, toB), along));
+      return (
+        dot(cross(toA, out), along) * turn > 0 &&
+        dot(cross(out, toB), along) * turn > 0 &&
+        sides.every((side) => side(flat) * Math.sign(side(center)) > -touching)
+      );
+    };
+    if (points.some(within)) return "taken";
+    const own = new ShapeSet<true>(oc);
+    for (const end of subShapes(oc, round, "VERTEX")) own.set(end, true);
+    const box = boxOf(round);
+    return faces.some(
+      (one) =>
+        !box.IsOut(one.box) &&
+        !one.face.IsSame(round) &&
+        !subShapes(oc, one.face, "VERTEX").some((end) => own.has(end)) &&
+        distance(oc, one.face, round) < touching,
+    )
+      ? "taken"
+      : "free";
   });
 }
-/** Nearer than this, in meters, two faces touch. */
-const TOUCHING = 1e-7;
 
 /** `made` with a history that holds on to what's still there: OpenCascade calls everything a fillet doesn't touch deleted. */
 function kept(oc: Oc, made: Rounded): Rounded {
@@ -258,13 +310,30 @@ export function narrowWall(
         // Side by side for a part of their length, not one after the other.
         if (Math.abs(along) > a.half + b.half - TOUCHING) continue;
         const width = Math.hypot(...apart.map((c, k) => c - along * a.along[k]!));
-        if (width > TOUCHING && width < (a.start + b.start) * (1 - 1e-9))
-          return { width, at: a.at };
+        if (width < TOUCHING || width > (a.start + b.start) * (1 - 1e-9)) continue;
+        // The wall is between them, not a gap in it: there's some halfway, where they're side by side.
+        const from = Math.max(-a.half, along - b.half);
+        const to = Math.min(a.half, along + b.half);
+        const across = minus(apart, scale(a.along, along));
+        const halfway = a.at.map(
+          (c, k) => c + across[k]! / 2 + (a.along[k]! * (from + to)) / 2,
+        ) as unknown as Vec3;
+        const there = new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt(...halfway)).Vertex();
+        if (distance(oc, face, there) < TOUCHING) return { width, at: a.at };
       }
   }
   return null;
 }
+/** Nearer than this, in meters, two things touch. */
+const TOUCHING = 1e-7;
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const size = (v: Vec3) => Math.hypot(...v);
+const scale = (v: Vec3, by: number): Vec3 => [v[0] * by, v[1] * by, v[2] * by];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const unit = (v: Vec3): Vec3 => {
   const length = Math.hypot(...v);

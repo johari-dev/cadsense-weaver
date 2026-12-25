@@ -231,5 +231,75 @@ describe("ribbed plates", () => {
     const wide = rebuild([...step, rounded("1.6 mm", upright)]);
     expect(wide.why).toMatch(/only 3 mm apart, near \(.*\) mm, so rounds of 1\.6 mm run into/);
     expect(wide.volumes[0]).toBeCloseTo((30 * 20 + 20 * 3) * 6, 6);
+    // A gap of 1 mm fits its rounds, which start away from each other; the 1.3 mm tab doesn't.
+    const tab = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [0, 0],
+          [22, 0],
+          [22, 20],
+          [14.3, 20],
+          [14.3, 25],
+          [13, 25],
+          [13, 20],
+          [7, 20],
+          [7, 15],
+          [6, 15],
+          [6, 20],
+          [0, 20],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+    ];
+    const tops = [
+      [6, 17],
+      [7, 17],
+      [13, 22],
+      [14.3, 22],
+    ].map(
+      ([x, y]) =>
+        `qContainsPoint(qCreatedBy(makeId("Block"), EntityType.EDGE), vector(${x}, ${y}, 6) * millimeter)`,
+    );
+    expect(rebuild([...tab, rounded("0.8 mm", `qUnion([${tops.join()}])`)]).why).toMatch(
+      /only 1\.3 mm apart/,
+    );
+  });
+
+  it("stops where a round meets something buried in the block", () => {
+    // Beside a corner, across its round.
+    const buried = (at: number, radius: number) => {
+      const cut = extrude("Cut", "REMOVE", "4 mm");
+      return [
+        sketch(
+          "Block_sketch",
+          outline([
+            [0, 0],
+            [20, 0],
+            [20, 20],
+            [0, 20],
+          ]),
+        ),
+        extrude("Block", "NEW", "6 mm"),
+        sketch("Cut_sketch", [circle("c", [at, at], radius)]),
+        {
+          ...cut,
+          parameters: [
+            ...cut.parameters,
+            flag("startOffset", true),
+            choice("startOffsetBound", "StartOffsetType", "BLIND"),
+            amount("startOffsetDistance", "1 mm"),
+            flag("startOffsetOppositeDirection", false),
+          ],
+        },
+        rounded("4 mm", `qContainsPoint(${upright}, vector(0, 0, 0.5) * millimeter)`),
+      ];
+    };
+    const corner = (4 - Math.PI) * 4 * 6;
+    expect(rebuild(buried(1.17, 0.4)).why).not.toBe("");
+    expect(rebuild(buried(0.6, 0.2)).why).not.toBe("");
+    const clear = rebuild(buried(2, 0.4));
+    expect(clear.why).toBe("");
+    expect(clear.volumes[0]).toBeCloseTo(2400 - corner - Math.PI * 0.16 * 4, 3);
   });
 });
