@@ -1059,6 +1059,7 @@ function DraftControls(props: {
             operations={draft.operations}
             baseFeatures={draft.baseFeatures}
             values={valueChanges(draft.variableStudios, draft.variableChanges)}
+            looks={draft.partLooks}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}

@@ -1,6 +1,7 @@
 import type {
   CadLocalFeature,
   CadLocalStop,
+  CadPartLook,
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
@@ -15,6 +16,7 @@ import {
   tessellate,
 } from "@t3tools/featurescript";
 
+import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 
@@ -43,6 +45,8 @@ export interface DraftToBuild {
   readonly references: ReadonlyArray<readonly [string, string]>;
   /** Features that fail in Onshape too, and are unchanged since. */
   readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
+  /** Names and colors of what comes out. A part without a name is called after the feature that made it. */
+  readonly looks: ReadonlyArray<CadPartLook>;
 }
 
 export interface BuiltDraft {
@@ -206,7 +210,7 @@ export const makeBuilder = (
 ) => {
   let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
 
-  return ({ draft, features, variables, references, mayFail }: DraftToBuild): BuiltDraft => {
+  return ({ draft, features, variables, references, mayFail, looks }: DraftToBuild): BuiltDraft => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
     const sketchReferences: SketchReferences = new Map(references);
     // Of two with one name the last counts, whether it can be read or not.
@@ -293,6 +297,12 @@ export const makeBuilder = (
         reused,
       };
     }
-    return { features: states, stop, model, reused };
+    const order = features.map(({ featureId }) => featureId);
+    return {
+      features: states,
+      stop,
+      model: model && withLooks(model, looks, order),
+      reused,
+    };
   };
 };

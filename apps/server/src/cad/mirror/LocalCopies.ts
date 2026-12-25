@@ -5,6 +5,7 @@ import {
   CadDraft,
   type CadDraftAuthor,
   CadDraftVersionSummary,
+  type CadPartLook,
   CadManifest,
   CadRequestError,
   NonNegativeInt,
@@ -44,6 +45,7 @@ const StoredCopy = Schema.Struct({
   /** Neither is in a copy that an older Weaver saved. */
   variableStudios: CadDraft.fields.variableStudios.pipe(Schema.withDecodingDefault(noneYet)),
   variableChanges: CadDraft.fields.variableChanges.pipe(Schema.withDecodingDefault(noneYet)),
+  partLooks: CadDraft.fields.partLooks,
   /** False when a table that can be changed could not be reached, or an older Weaver did not look. */
   tablesRead: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   faceMakersKnown: Schema.Boolean,
@@ -56,11 +58,15 @@ type StoredCopy = typeof StoredCopy.Type;
 
 const decodeStoredCopy = decodeJsonResult(StoredCopy);
 const Features = Schema.Array(OnshapeFeature);
-/** A version without changed values is its feature list alone, as it was before there were any. */
+/** A version of features alone is its feature list, as it was before there was anything else. */
 const decodeVersion = decodeJsonResult(
   Schema.Union([
     Features,
-    Schema.Struct({ features: Features, variableChanges: CadDraft.fields.variableChanges }),
+    Schema.Struct({
+      features: Features,
+      variableChanges: CadDraft.fields.variableChanges,
+      partLooks: CadDraft.fields.partLooks,
+    }),
   ]),
 );
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
@@ -99,6 +105,7 @@ export interface OpenCopy extends Pick<
   | "variableTables"
   | "variableStudios"
   | "variableChanges"
+  | "partLooks"
   | "tablesRead"
   | "faceMakersKnown"
   | "history"
@@ -128,6 +135,7 @@ export type NextCopy = Pick<
   | "variableTables"
   | "variableStudios"
   | "variableChanges"
+  | "partLooks"
   | "tablesRead"
   | "faceMakersKnown"
 >;
@@ -160,7 +168,13 @@ const stepsFrom = (
 const versionText = (
   features: ReadonlyArray<OnshapeFeature>,
   variableChanges: CadDraft["variableChanges"],
-) => JSON.stringify(variableChanges.length === 0 ? features : { features, variableChanges });
+  partLooks: ReadonlyArray<CadPartLook>,
+) =>
+  JSON.stringify(
+    variableChanges.length === 0 && partLooks.length === 0
+      ? features
+      : { features, variableChanges, ...(partLooks.length > 0 && { partLooks }) },
+  );
 const render = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const storageFailed = (cause: unknown) =>
   Effect.logError("The CAD local copy could not be read or saved.", { cause }).pipe(
@@ -339,14 +353,14 @@ export const make = Effect.gen(function* () {
     wanted: StoredCopy,
     author: CadDraftAuthor,
   ) {
-    const { baseFeatures, variableChanges } = wanted;
+    const { baseFeatures, variableChanges, partLooks = [] } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
     const next = { ...wanted, workingFeatures };
-    const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges);
+    const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges, partLooks);
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
     // Written even when it exists: an equal version may have been saved while ids were missing.
-    yield* writeAtomically(file, versionText(workingFeatures, variableChanges)).pipe(
+    yield* writeAtomically(file, versionText(workingFeatures, variableChanges, partLooks)).pipe(
       Effect.catch(storageFailed),
     );
     const savedAt = DateTime.formatIso(yield* DateTime.now);
@@ -503,6 +517,7 @@ export const make = Effect.gen(function* () {
       variableTables: next.variableTables,
       variableStudios: next.variableStudios,
       variableChanges: next.variableChanges,
+      ...(next.partLooks && next.partLooks.length > 0 && { partLooks: next.partLooks }),
       tablesRead: next.tablesRead,
       faceMakersKnown: next.faceMakersKnown,
       history: history === "continue" ? (previous?.history ?? []) : [],

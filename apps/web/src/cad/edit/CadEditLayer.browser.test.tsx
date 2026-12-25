@@ -57,6 +57,7 @@ const NEW = OnshapeFeatureId.make("New1");
 type Features = ReadonlyArray<OnshapeFeature>;
 type Author = "user" | "agent";
 type Values = CadDraft["variableChanges"];
+type Looks = NonNullable<CadDraft["partLooks"]>;
 
 const id = "0123456789abcdef01234567";
 const savedAt = "2026-12-23T06:00:00.000Z";
@@ -66,9 +67,8 @@ const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 /** The server's side of the draft: one list, a revision that goes up, and every version kept. */
 class StandInServer {
   readonly #listeners = new Set<() => void>();
-  readonly #versions: Array<{ features: Features; values: Values; author: Author }> = [
-    { features: bracket, values: [], author: "user" },
-  ];
+  readonly #versions: Array<{ features: Features; values: Values; looks: Looks; author: Author }> =
+    [{ features: bracket, values: [], looks: [], author: "user" }];
   #tables: Partial<Pick<CadDraft, "variableStudios" | "variableTables">> = {};
   #historyStart = 1;
   /** The server drops old versions, except the synced one. */
@@ -82,7 +82,7 @@ class StandInServer {
   state = this.#read();
 
   #read() {
-    const { features, values } = this.#versions.at(-1)!;
+    const { features, values, looks } = this.#versions.at(-1)!;
     return {
       draft: makeDraft({
         manifest: !this.inOnshape
@@ -104,6 +104,7 @@ class StandInServer {
         variableStudios: [],
         ...this.#tables,
         variableChanges: values,
+        partLooks: looks,
         revision: this.#versions.length,
         operations: this.seesNoChange ? [] : draftOperations(bracket, features),
         historySince: 1,
@@ -120,10 +121,10 @@ class StandInServer {
   #history(): ReadonlyArray<CadDraftVersionSummary> {
     const entries: Array<CadDraftVersionSummary> = [];
     const at = (revision: number | null) => entries.find((entry) => entry.revision === revision);
-    for (const [index, { features, values, author }] of this.#versions.entries()) {
+    for (const [index, { features, values, looks, author }] of this.#versions.entries()) {
       const revision = index + 1;
       if (revision < this.#historyStart) continue;
-      const contentId = JSON.stringify([features, values]);
+      const contentId = JSON.stringify([features, values, looks]);
       const last = entries.at(-1);
       const undone = at(last?.undoTo ?? null);
       const redone = at(last?.redoTo ?? null);
@@ -151,8 +152,8 @@ class StandInServer {
       .toReversed();
   }
 
-  save(author: Author, features: Features, values = this.values) {
-    this.#versions.push({ author, features, values });
+  save(author: Author, features: Features, values = this.values, looks = this.looks) {
+    this.#versions.push({ author, features, values, looks });
     if (!this.late) this.deliver("draft", "history");
   }
 
@@ -177,7 +178,7 @@ class StandInServer {
 
   /** The history starts over, and the revision does not. */
   sync(features: Features) {
-    this.#versions.push({ author: "user", features, values: [] });
+    this.#versions.push({ author: "user", features, values: [], looks: [] });
     this.#historyStart = this.#versions.length;
   }
 
@@ -189,6 +190,10 @@ class StandInServer {
 
   get values(): Values {
     return this.#versions.at(-1)!.values;
+  }
+
+  get looks(): Looks {
+    return this.#versions.at(-1)!.looks;
   }
 
   /** A fresh page: nothing is left but what the server saved. */
@@ -203,10 +208,17 @@ class StandInServer {
 
   readonly readVersion = async (revision: number) => {
     const version = this.#versions[revision - 1];
-    return version ? { workingFeatures: version.features, variableChanges: version.values } : null;
+    if (version === undefined) return null;
+    const { features, values, looks } = version;
+    return { workingFeatures: features, variableChanges: values, partLooks: looks };
   };
 
-  readonly updateDraft: UpdateDraft = async ({ revision, operations, variableChanges }) => {
+  readonly updateDraft: UpdateDraft = async ({
+    revision,
+    operations,
+    variableChanges,
+    partLooks,
+  }) => {
     await this.gate;
     if (revision !== this.revision) {
       return AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" })));
@@ -220,7 +232,7 @@ class StandInServer {
           studio.variables.some((row) => row.name === name && row.expression !== expression),
       ),
     );
-    this.save("user", operations.reduce(applyOne, this.features), values);
+    this.save("user", operations.reduce(applyOne, this.features), values, partLooks);
     return AsyncResult.success({ revision: this.revision });
   };
 }
@@ -732,6 +744,27 @@ it("keeps what was typed when the draft changes while it is being saved", async 
     .toHaveTextContent("The draft just changed somewhere else. Check it, then try again.");
   await expect.element(size).toHaveValue("9 mm");
   expect(expressionIn(panel.server.features, BASE, "depth")).toBe("14 mm");
+});
+
+it("undoes and redoes the names and colors that an agent gave", async () => {
+  await page.viewport(900, 700);
+  const server = new StandInServer();
+  const looks: Looks = [
+    {
+      madeBy: OnshapeFeatureId.make(BASE),
+      nth: 0,
+      name: "Tower bracket",
+      color: [1, 2, 3],
+      given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+    },
+  ];
+  await act(() => server.save("agent", server.features, server.values, looks));
+  await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);
+  await screen.getByRole("button", { name: "Undo: Names and colors of parts" }).click();
+  await expect.poll(() => server.looks).toEqual([]);
+  await screen.getByRole("button", { name: "Redo: Names and colors of parts" }).click();
+  await expect.poll(() => server.looks).toEqual(looks);
+  expect(server.features).toEqual(bracket);
 });
 
 it("undoes your edit and the agent's by name, also after a reload", async () => {
@@ -2680,6 +2713,7 @@ it("P15 P16 shows the new value beside a long formula, and a size that is gone",
     <div className="w-75">
       <CadChangeList
         operations={[]}
+        looks={undefined}
         baseFeatures={[]}
         values={valueChanges([table], [span("2 mm")], [gone])}
       />

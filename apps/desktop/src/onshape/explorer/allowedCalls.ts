@@ -17,6 +17,9 @@ const PLACEHOLDERS: Readonly<Record<string, RegExp>> = {
   vmid: ID,
   /** The characters Onshape uses. A dot, a backslash or a `%` could make a server read another path. */
   fid: /^[A-Za-z0-9_+/-]+$/,
+  /** A part, by its id. */
+  iden: /^p$/,
+  pid: /^[A-Za-z0-9_+/-]+$/,
 };
 
 /** The only call whose body is a list. */
@@ -39,6 +42,8 @@ const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: st
   ["POST", TABLE_WRITE],
   // Puts copies of parts on an assembly.
   ["POST", "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances"],
+  // Names and colors a part.
+  ["POST", "/metadata/d/{did}/{wvm}/{wvmid}/e/{eid}/{iden}/{pid}"],
   // Computes without changing the document.
   ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript"],
   ["POST", "/documents/{did}/workspaces/{wid}/merge"],
@@ -71,8 +76,8 @@ const matchTemplate = (template: string, path: string): MatchedOperation["parame
     }
     const value = decodeSegment(actual[index] ?? "");
     if (value === null || !PLACEHOLDERS[name]?.test(value)) return null;
-    // Only a feature's id needs encoding. Other spellings of a call could pass for another endpoint.
-    if (name !== "fid" && value !== actual[index]) return null;
+    // Only the id of a feature or a part needs encoding. Other spellings of a call could pass for another endpoint.
+    if (name !== "fid" && name !== "pid" && value !== actual[index]) return null;
     parameters[name] = value;
   }
   return parameters;

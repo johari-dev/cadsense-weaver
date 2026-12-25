@@ -36,6 +36,7 @@ import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
+import { looksIn } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -244,6 +245,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly variables: BuildRequest["variables"];
     readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
     readonly sketchText: BuildRequest["sketchText"];
+    readonly looks: BuildRequest["looks"];
   }
 
   /** Builds the unedited part and compares it with Onshape's shape. */
@@ -252,7 +254,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     modelPath: string,
     base: Base,
   ) {
-    const request = { ...base.request, draft: threadId, modelPath };
+    const request = { ...base.request, looks: [], draft: threadId, modelPath };
     const first = yield* builder.build(request);
     // A crash can be chance.
     const last =
@@ -286,7 +288,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     modelPath: string,
     { mayFail, sketchText }: BaseRequest,
     draft: CadDraft,
-  ): ToBuild => {
+  ): Omit<ToBuild, "looks"> => {
     const inBase = wordlessReferences(draft.baseFeatures);
     const inDraft = wordlessReferences(draft.workingFeatures);
     const changed = changedIds(draft);
@@ -354,9 +356,28 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     base: Base,
     draft: CadDraft,
   ) {
-    const { onshape } = base.request;
+    const { onshape, features: baseFeatures } = base.request;
     yield* judgeBase(threadId, modelPath, base);
-    const built = yield* build(toBuild(threadId, modelPath, base.request, draft));
+    // As Onshape had them at the last sync. Only their look would be missing, so nothing fails for it.
+    const lastLooks =
+      typeof onshape?.path === "string"
+        ? yield* readModelHeader(onshape.path).pipe(
+            Effect.map((header) =>
+              looksIn(
+                header,
+                baseFeatures.map(({ featureId }) => featureId),
+              ),
+            ),
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read the names of a part.", { cause }).pipe(
+                Effect.as([]),
+              ),
+            ),
+          )
+        : [];
+    const looks = [...lastLooks, ...(draft.partLooks ?? [])];
+    const built = yield* build({ ...toBuild(threadId, modelPath, base.request, draft), looks });
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
@@ -611,6 +632,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const built = yield* builder.build({
         ...request,
         draft: threadId,
+        looks: [],
         onshape: { path: onshapePath, asksWhere: true },
       });
       if (built.type === "ended")

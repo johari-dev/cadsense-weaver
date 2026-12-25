@@ -23,7 +23,7 @@ const areClose = (one: ReadonlyArray<number>, other: ReadonlyArray<number>, by: 
 const isSamePlace = (one: CadPlace | null, other: CadPlace | null) =>
   one === null || other === null ? one === other : areClose(one, other, SAME_PLACE);
 
-const isSameBox = (one: Box, other: Box) =>
+export const isSameBox = (one: Box, other: Box) =>
   areClose(one.min, other.min, SAME_BOX) && areClose(one.max, other.max, SAME_BOX);
 
 /** Which part it is. Of the document's own, whichever version, because that one changes with every write. */

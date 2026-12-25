@@ -174,6 +174,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         Layer.succeed(CadModels.CadModels)({
           read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
+          lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
           shapesOf: (threadId) =>

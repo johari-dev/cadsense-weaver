@@ -8,6 +8,7 @@ import {
   type CadLocalCopyStatus,
   type CadLocalError,
   type CadManifest,
+  type CadPartLook,
   type CadMilestone,
   type CadMilestoneDraft,
   CadMilestoneId,
@@ -164,9 +165,26 @@ const noted = (unseenReferences: References) =>
 const operationsOf = (copy: Pick<CadDraft, "baseFeatures" | "workingFeatures">) =>
   diffFeatures(copy.baseFeatures, copy.workingFeatures);
 
+const looksOf = ({ partLooks = [] }: Pick<CadDraft, "partLooks">) => partLooks;
+/** The last for each body counts. Without its feature there is no body, and undo brings both back. */
+const looksOn = (features: CadDraft["workingFeatures"], looks: ReadonlyArray<CadPartLook>) => {
+  const known = new Set(features.map(({ featureId }) => featureId));
+  const byBody = new Map(looks.map((look) => [`${look.nth} ${look.madeBy}`, look]));
+  return [...byBody.values()].flatMap(({ madeBy, nth, name, color, given }): Array<CadPartLook> => {
+    if (!known.has(madeBy) || (name === undefined && color === undefined)) return [];
+    // Always in the order in which it is read back, or the same look would be another version of the draft.
+    const what = { ...(name !== undefined && { name }), ...(color && { color }) };
+    const { count, min, max } = given;
+    return [{ madeBy, nth, ...what, given: { count, min, max } }];
+  });
+};
+
 /** Edits the draft had to refuse count too: replacing the working file takes it away from whoever is fixing it. */
 const hasEdits = (copy: LocalCopies.OpenCopy) =>
-  copy.hasRefusedEdits || operationsOf(copy).length > 0 || copy.variableChanges.length > 0;
+  copy.hasRefusedEdits ||
+  operationsOf(copy).length > 0 ||
+  copy.variableChanges.length > 0 ||
+  looksOf(copy).length > 0;
 
 /** Edits, or versions with another content that undo or redo still leads to. */
 const holdsWork = (copy: LocalCopies.OpenCopy) =>
@@ -198,6 +216,7 @@ const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   variableTables: copy.variableTables,
   variableStudios: copy.variableStudios,
   variableChanges: copy.variableChanges,
+  ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
   revision: copy.revision,
   historySince: historySinceOf(copy),
   operations: operationsOf(copy),
@@ -418,6 +437,7 @@ const make = Effect.gen(function* () {
         baseFeatures,
         workingFeatures: baseFeatures,
         variableChanges: [],
+        partLooks: [],
         unseen: {},
         history: "start over",
       } as const;
@@ -435,6 +455,7 @@ const make = Effect.gen(function* () {
           baseFeatures: withIdsFrom(features, known),
           workingFeatures: copy.workingFeatures,
           variableChanges: copy.variableChanges,
+          partLooks: looksOf(copy),
           // At another version, someone may have changed what this base does not know.
           unseen: joinReferences([
             copy.manifest?.unseenReferences,
@@ -459,7 +480,7 @@ const make = Effect.gen(function* () {
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
-      const { baseFeatures, workingFeatures, variableChanges, unseen, history } =
+      const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
       if (shape !== null) {
         yield* models.save({
@@ -482,6 +503,7 @@ const make = Effect.gen(function* () {
           variableTables,
           variableStudios,
           variableChanges,
+          partLooks,
           tablesRead,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
@@ -641,6 +663,7 @@ const make = Effect.gen(function* () {
             manifest: { ...manifest, syncedAt },
             workingFeatures: latest.baseFeatures,
             variableChanges: [],
+            partLooks: [],
           },
           { author: "user", history: "start over" },
         );
@@ -655,7 +678,7 @@ const make = Effect.gen(function* () {
   });
 
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
-    function* ({ threadId, revision, operations, variableChanges: wanted }, author) {
+    function* ({ threadId, revision, operations, variableChanges: wanted, partLooks }, author) {
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
         if (copy.revision !== revision) return yield* refuse("draft-changed");
@@ -671,7 +694,12 @@ const make = Effect.gen(function* () {
         return yield* copies.save(
           threadId,
           copy,
-          { ...copy, workingFeatures: workingFeatures.success, variableChanges },
+          {
+            ...copy,
+            workingFeatures: workingFeatures.success,
+            variableChanges,
+            partLooks: looksOn(workingFeatures.success, partLooks ?? looksOf(copy)),
+          },
           { author, history: "continue" },
         );
       }).pipe((edit) => copyLock.withLock(threadId, edit));
@@ -700,8 +728,8 @@ const make = Effect.gen(function* () {
       const { history, baseFeatures } = yield* openExisting(threadId);
       const version = history.find((candidate) => candidate.revision === revision);
       if (version === undefined) return yield* refuse("unknown-version");
-      const { features, variableChanges } = yield* copies.readVersion(threadId, version.contentId);
-      return { ...version, workingFeatures: regainIds(baseFeatures, features), variableChanges };
+      const { features, ...others } = yield* copies.readVersion(threadId, version.contentId);
+      return { ...version, workingFeatures: regainIds(baseFeatures, features), ...others };
     }).pipe((read) => copyLock.withLock(threadId, read));
   });
 
@@ -724,7 +752,8 @@ const make = Effect.gen(function* () {
           canMove: copy.baseFeatures.length === 0,
         },
         draftRevision: copy.revision,
-        operationCount: operationsOf(copy).length + copy.variableChanges.length,
+        operationCount:
+          operationsOf(copy).length + copy.variableChanges.length + looksOf(copy).length,
         ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
@@ -808,7 +837,11 @@ const make = Effect.gen(function* () {
     yield* kept
       .add(copies.milestonesDirectory(threadId), {
         milestone,
-        draft: { baseFeatures, workingFeatures },
+        draft: {
+          baseFeatures,
+          workingFeatures,
+          ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
+        },
         ...(changes.length > 0 && { variables: { studios, changes } }),
         ...(manifest?.unseenReferences && { unseenReferences: manifest.unseenReferences }),
       })
@@ -865,10 +898,11 @@ const make = Effect.gen(function* () {
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(
-      Effect.map(({ draft: { baseFeatures, workingFeatures, variableChanges } }) => ({
+      Effect.map(({ draft: { baseFeatures, workingFeatures, variableChanges, partLooks } }) => ({
         baseFeatures,
         workingFeatures,
         variableChanges,
+        ...(partLooks && { partLooks }),
       })),
       // Milestones outlive a damaged copy.
       Effect.catch(() =>
@@ -893,7 +927,12 @@ const make = Effect.gen(function* () {
       const all = yield* kept
         .list(copies.milestonesDirectory(threadId), baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
-      const present = contentIdOf(copy.baseFeatures, copy.workingFeatures, copy.variableChanges);
+      const present = contentIdOf(
+        copy.baseFeatures,
+        copy.workingFeatures,
+        copy.variableChanges,
+        looksOf(copy),
+      );
       // The draft was made on the milestone's base. What that did not know, or only this one does not,
       // may be someone else's by the time it is known.
       const [unknownThen, unknownNow] = [found.draft, copy].map(({ baseFeatures }) =>

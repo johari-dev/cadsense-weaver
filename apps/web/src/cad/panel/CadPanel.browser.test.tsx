@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CadBatchId,
+  type CadDraft,
   type CadBatchFailure,
   type CadBatchState,
   CAD_WS_METHODS,
@@ -1954,6 +1955,57 @@ it("does not call a merge failed when only its answer was lost", async () => {
 
   await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
   await expect.element(page.getByText("This cannot be cancelled.")).toBeVisible();
+});
+
+it("lists, counts and sends names and colors of parts, and says which one goes to none", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const color = [110, 115, 120] as const;
+  const partLooks: CadDraft["partLooks"] = [
+    { madeBy: OnshapeFeatureId.make("plate"), nth: 0, name: "Side plate", color, given },
+    { madeBy: OnshapeFeatureId.make("bore"), nth: 0, color: [1, 2, 3], given },
+  ];
+  const looked = { ...draftOf([], 903), partLooks };
+  using cad = installFakeCad({ session: signedIn, draft: looked });
+  await using _app = await openPanel(WIDE);
+  await button("2 changes").click();
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes.getByText("Side plate")).toBeVisible();
+  await expect.element(changes.getByText("New name and color")).toBeVisible();
+  // One without a name of its own goes by the feature that makes it.
+  await expect.element(changes.getByText("Bearing bore")).toBeVisible();
+  await expect.element(changes.getByText("New color")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/names-and-colors.png" });
+  await button("Apply").click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "apply" }]));
+
+  const { plan } = batchOf({ _tag: "checking" });
+  const lost = { madeBy: OnshapeFeatureId.make("bore"), nth: 0, name: "Bearing bore" };
+  const looks = { count: 1, missing: [lost] };
+  const ready = batchOf(
+    { _tag: "ready-to-merge", problems: [], looks },
+    {
+      batchId: CadBatchId.make("batch-names"),
+      plan: { ...plan, draftRevision: 903, operations: [], partLooks },
+    },
+  );
+  await act(() => cad.set({ batch: ready }));
+  await expect.element(page.getByText(/could not tell which: Bearing bore\./)).toBeVisible();
+  await button("Merge 1 change").click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question.getByText("Side plate")).toBeVisible();
+  await expect.element(question.getByText("Bearing bore")).not.toBeInTheDocument();
+  await question.getByRole("button", { name: "Cancel" }).click();
+
+  // The merge left one behind. Whoever syncs then has to know that it goes from the draft as well.
+  const unverified = { _tag: "merged-unverified", ...merge, lacksLooks: true } as const;
+  await act(() => cad.set({ batch: { ...ready, state: unverified } }));
+  await expect.element(page.getByText(/has not seen every name and color/)).toBeVisible();
+  await button("Sync").click();
+  await expect
+    .element(question.getByText(/Your draft still has it, and syncing drops it\./))
+    .toBeVisible();
 });
 
 // At the end, because after two losses in a row the app waits before it connects again, and a click

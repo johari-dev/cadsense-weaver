@@ -43,6 +43,29 @@ export const CadVariableChange = Schema.Struct({
 });
 export type CadVariableChange = typeof CadVariableChange.Type;
 
+const Corner = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+const Channel = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
+/**
+ * The name and color that one of the part's bodies gets, which Onshape keeps apart from the features. The
+ * body is named as for a placed part: the earliest feature that made any of it, and its number among those.
+ */
+export const CadPartLook = Schema.Struct({
+  madeBy: OnshapeFeatureId,
+  nth: NonNegativeInt,
+  /** Onshape allows no more. */
+  name: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /** sRGB red, green and blue. */
+  color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
+  /**
+   * How many bodies the feature made when this was given, and the box around this one, in meters. Nobody can
+   * tell without it which one it is after the next edit.
+   */
+  given: Schema.Struct({ count: NonNegativeInt, min: Corner, max: Corner }),
+});
+export type CadPartLook = typeof CadPartLook.Type;
+/** One for each body at most. Absent when there are none, and from a server that knows none. */
+const partLooks = Schema.optionalKey(Schema.Array(CadPartLook));
+
 /** The local copy a user and an agent edit together. */
 export const CadDraft = Schema.Struct({
   /** Null for a part that was started here and has never been in Onshape. */
@@ -56,6 +79,7 @@ export const CadDraft = Schema.Struct({
   variableStudios: Schema.Array(CadVariableStudio),
   /** In the order of their rows. Apart from `operations`, because they go to other tabs. */
   variableChanges: Schema.Array(CadVariableChange),
+  partLooks,
   /** Goes up with every edit, sync and import, and never restarts within a thread. Writers send the one they read, so no one overwrites an edit unseen. */
   revision: NonNegativeInt,
   /** The revision that the history began with. It begins anew when a sync or import brings other features. */
@@ -96,6 +120,7 @@ export const CadDraftVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
   workingFeatures: CadDraft.fields.workingFeatures,
   variableChanges: CadDraft.fields.variableChanges,
+  partLooks,
 });
 export type CadDraftVersion = typeof CadDraftVersion.Type;
 
@@ -106,6 +131,8 @@ export const CadPlan = Schema.Struct({
   operations: Schema.Array(CadOperation),
   /** Sent before the operations, which may need them. Absent when there are none. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
+  /** Sent once the operations are checked. */
+  partLooks,
   /** The parts that go on the assembly, after all else. Absent when there are none. */
   placed: Schema.optionalKey(
     Schema.Struct({
@@ -218,6 +245,7 @@ export const CadBatchFailure = Schema.Union([
       "variables",
       "operation",
       "place",
+      "look",
       "check",
       "merge",
       "discard",
@@ -303,6 +331,8 @@ const mergedFields = {
    * merge, or Onshape's answer was lost.
    */
   unchecked: Schema.Boolean,
+  /** Main does not have all names and colors that were sent, or did not show them. The draft has them still. */
+  lacksLooks: Schema.optionalKey(Schema.Literal(true)),
 };
 
 /** What a send does to the assemblies of the same document that use this Part Studio. */
@@ -330,6 +360,16 @@ export const CadPieceChange = Schema.Struct({
   change: Schema.Literals(["added", "gone", "moved", "replaced"]),
 });
 export type CadPieceChange = typeof CadPieceChange.Type;
+
+/** The names and colors on the checked branch. */
+export const CadLooksCheck = Schema.Struct({
+  count: NonNegativeInt,
+  /** Parts that Onshape does not have, or that could not be told apart. A merge leaves these as they are. */
+  missing: Schema.Array(
+    Schema.Struct({ madeBy: OnshapeFeatureId, nth: NonNegativeInt, name: Schema.String }),
+  ),
+});
+export type CadLooksCheck = typeof CadLooksCheck.Type;
 
 /** What became of the placed parts on the branch. Each is the right part at the right place there. */
 export const CadPlacedCheck = Schema.Struct({
@@ -369,6 +409,8 @@ export const CadBatchState = Schema.Union([
     placed: Schema.optionalKey(CadPlacedCheck),
     /** Absent only in a batch of an older version, which did not compare them. */
     shape: Schema.optionalKey(CadShapeCheck),
+    /** Absent when no part gets a name or a color. */
+    looks: Schema.optionalKey(CadLooksCheck),
   }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),

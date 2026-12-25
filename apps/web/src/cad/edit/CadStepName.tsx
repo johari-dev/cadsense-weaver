@@ -7,6 +7,8 @@ const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string =
   switch (step.kind) {
     case "none":
       return gt`No changes`;
+    case "looks":
+      return gt`Names and colors of parts`;
     case "several":
       return gt`${plural(
         { count: step.count },

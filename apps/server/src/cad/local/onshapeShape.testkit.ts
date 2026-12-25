@@ -31,7 +31,14 @@ const builtHere = async (
   const variables = variableTables.flatMap((table) =>
     table.variableStudioReference ? table.variables : [],
   );
-  const draft = { draft: "onshape", features, variables, references: references(), mayFail: [] };
+  const draft = {
+    draft: "onshape",
+    features,
+    variables,
+    references: references(),
+    mayFail: [],
+    looks: [],
+  };
   return build(draft).model;
 };
 

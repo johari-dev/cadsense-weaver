@@ -127,6 +127,7 @@ const shapeOf = async (...features: ReadonlyArray<object>) => {
     features: decodeFeatures(features),
     references: [],
     variables: [],
+    looks: [],
     mayFail: [],
   });
   assert.isNull(stop, JSON.stringify(stop));

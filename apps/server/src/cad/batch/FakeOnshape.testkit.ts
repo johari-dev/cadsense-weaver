@@ -44,7 +44,42 @@ interface Workspace {
   /** What was put on each assembly, by its tab. */
   readonly robots: Robots;
   readonly originRobots: Robots;
+  /** What somebody has set, by the part's id. */
+  readonly looks: Looks;
+  readonly originLooks: Looks;
 }
+
+export interface FakeLook {
+  readonly name?: string;
+  readonly appearance?: Schema.JsonObject;
+}
+type Looks = Readonly<Record<string, FakeLook>>;
+/** As recorded from real Onshape. */
+const NAME = "57f3fb8efa3416c06701d60d";
+const APPEARANCE = "57f3fb8efa3416c06701d60c";
+const decodeLookCall = Schema.decodeUnknownSync(
+  Schema.Struct({
+    jsonType: Schema.Literal("metadata-part"),
+    partId: Schema.String,
+    properties: Schema.NonEmptyArray(
+      Schema.Union([
+        Schema.Struct({
+          propertyId: Schema.Literal(NAME),
+          value: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+        }),
+        Schema.Struct({
+          propertyId: Schema.Literal(APPEARANCE),
+          value: Schema.Struct({
+            isGenerated: Schema.Literal(false),
+            opacity: Schema.Int,
+            color: Schema.Struct({ red: Schema.Int, green: Schema.Int, blue: Schema.Int }),
+          }),
+        }),
+      ]),
+    ),
+  }),
+  { onExcessProperty: "error" },
+);
 
 /** A piece at the top of an assembly that has a place. */
 export interface FakeCopy {
@@ -208,6 +243,7 @@ const isRigid = (rows: ReadonlyArray<number>) =>
       return Math.abs(dot - (one === other ? 1 : 0)) < 1e-9;
     }),
   );
+export const isSetLook = (call: OnshapeCall) => call.path.startsWith("/metadata/");
 export const isInsert = (call: OnshapeCall) => call.path.endsWith("/transformedinstances");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
@@ -276,6 +312,7 @@ export const makeFakeOnshape = (
   let onWrite: (call: OnshapeCall) => void = () => undefined;
   let warp: (copies: ReadonlyArray<FakeCopy>) => ReadonlyArray<FakeCopy> = (copies) => copies;
   let mergesRobots = true;
+  let mergesLooks = true;
 
   /**
    * What saving does to a feature: new node ids, filled-in ids, frozen picks, and dropped queries. Picks
@@ -426,6 +463,7 @@ export const makeFakeOnshape = (
     tables: Tables = {},
     history: Workspace["history"] = [],
     robots: Robots = {},
+    looks: Looks = {},
   ) => {
     const workspace: Workspace = {
       id,
@@ -438,6 +476,8 @@ export const makeFakeOnshape = (
       originTables: tables,
       robots,
       originRobots: robots,
+      looks,
+      originLooks: looks,
     };
     workspaces.set(id, workspace);
     return workspace;
@@ -523,6 +563,7 @@ export const makeFakeOnshape = (
           from.tables,
           from.history,
           from.robots,
+          from.looks,
         ),
       );
     }
@@ -628,7 +669,20 @@ export const makeFakeOnshape = (
         const isMain = call.path.endsWith("e".repeat(24));
         const at = [...workspaces.values()].find((one) => one.microversion === pinned)!;
         const ids = isMain ? partsIn(at.studio) : ["JHD"];
-        return ok(ids.map((partId) => ({ partId, name: "Part 1", bodyType: "solid" })));
+        const usual = {
+          color: { red: 150, green: 160, blue: 170 },
+          opacity: 255,
+          isGenerated: true,
+        };
+        return ok(
+          ids.map((partId, index) => ({
+            partId,
+            name: `Part ${index + 1}`,
+            appearance: usual,
+            bodyType: "solid",
+            ...(isMain && at.looks[partId]),
+          })),
+        );
       }
       const accept = "accept" in call ? call.accept : undefined;
       return accept === undefined
@@ -705,6 +759,27 @@ export const makeFakeOnshape = (
       save(workspace, studio, { ...workspace.tables, [tab]: next }, setsTable(tab));
       return { status: 204, headers: {} };
     }
+    if (isSetLook(call)) {
+      const partId = decodeURIComponent(call.path.split("/p/")[1]!);
+      const sent = decodeLookCall(body);
+      if (sent.partId !== partId || !partsIn(studio).includes(partId))
+        return refuse(404, "Not found.");
+      const look: FakeLook = Object.fromEntries(
+        sent.properties.map(({ propertyId, value }) =>
+          propertyId === NAME ? ["name", value] : ["appearance", value],
+        ),
+      );
+      // Seen on real Onshape: one entry, also for both at once, with the name before it and without the tab.
+      const was = workspace.looks[partId]?.name ?? `Part ${partsIn(studio).indexOf(partId) + 1}`;
+      const looks = { ...workspace.looks, [partId]: { ...workspace.looks[partId], ...look } };
+      save({ ...workspace, looks }, studio, workspace.tables, `Change metadata : ${was}`);
+      const properties = sent.properties.map(({ propertyId }) => ({
+        status: "SUCCEEDED",
+        propertyId,
+        errorMessage: "",
+      }));
+      return ok({ status: "SUCCEEDED", properties });
+    }
     if (isInsert(call)) {
       const assembly = /\/e\/([0-9a-f]{24})\//.exec(call.path)![1]!;
       const { transformGroups } = decodeInsertCall(body);
@@ -724,7 +799,8 @@ export const makeFakeOnshape = (
         const isOwn = elementId === "e".repeat(24) && versionId === undefined;
         return {
           id: `M${nextHex()}`,
-          name: `${partId} <1>`,
+          // The part's name as it is then, or its id where nobody gave it one.
+          name: `${(isOwn && workspace.looks[partId]?.name) || partId} <1>`,
           partId,
           transform,
           ...(!isOwn && { source: { documentId, elementId, ...(versionId && { versionId }) } }),
@@ -787,7 +863,15 @@ export const makeFakeOnshape = (
             ]),
           )
         : workspace.robots;
-      const result = save({ ...workspace, robots }, merged(studio, branch), tables, what);
+      // Seen on real Onshape: the branch's names and colors come along.
+      const isNew = (partId: string) => !sameJson(branch.looks[partId], branch.originLooks[partId]);
+      const looks = mergesLooks
+        ? {
+            ...workspace.looks,
+            ...Object.fromEntries(Object.entries(branch.looks).filter(([id]) => isNew(id))),
+          }
+        : workspace.looks;
+      const result = save({ ...workspace, robots, looks }, merged(studio, branch), tables, what);
       return ok({
         overwrittenElements: [],
         sourceDocumentMicroversionId: branch.microversion,
@@ -911,6 +995,7 @@ export const makeFakeOnshape = (
     }
     const where = call.path.includes(mainId) ? "main" : "branch";
     if (isInsert(call)) return `put parts on an assembly (${where})`;
+    if (isSetLook(call)) return `name or color a part (${where})`;
     if (isCreateBranch(call)) return "create the temporary branch";
     if (isDeleteBranch(call)) return `delete workspace (${where})`;
     if (isMerge(call)) return "MERGE the branch into main";
@@ -1031,6 +1116,15 @@ export const makeFakeOnshape = (
     warpInserts: (change: typeof warp) => void (warp = change),
     /** A merge brings the features, and nothing of what is on the assemblies. */
     forgetRobotsInMerges: () => void (mergesRobots = false),
+    /** A merge leaves the names and colors behind. Never seen, and assumed by nobody. */
+    forgetLooksInMerges: () => void (mergesLooks = false),
+    /** Someone else names or colors a part in Onshape. */
+    editLook: (workspaceId: OnshapeWorkspaceId, partId: string, look: FakeLook) => {
+      const workspace = workspaces.get(workspaceId)!;
+      const looks = { ...workspace.looks, [partId]: { ...workspace.looks[partId], ...look } };
+      save({ ...workspace, looks }, workspace.studio, workspace.tables, "Change metadata : Part 1");
+      events.push("Someone else: names or colors a part");
+    },
     rememberRobotsInMerges: () => void (mergesRobots = true),
     /** Someone takes every copy out of the assemblies, in main and so on every new branch. */
     emptyAssemblies: () => {
@@ -1051,6 +1145,7 @@ export const makeFakeOnshape = (
         main.tables,
         [],
         main.robots,
+        main.looks,
       );
     },
     removeWorkspace: (id: OnshapeWorkspaceId) => {

@@ -19,7 +19,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { moveAlong } from "../moveAlong";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
@@ -37,6 +37,7 @@ import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
+import { noteRobotView, robotViewOf } from "./robotOrPart";
 import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
@@ -46,6 +47,16 @@ import { type CadActions, useCadActions } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
 const NO_ROBOT = "none";
+
+/** Whether a view of the whole box from before leaves out a good part of the one now. */
+const outgrows = (now: CadShownModel, before: CadShownModel) => {
+  const across = Math.hypot(...before.max.map((end, axis) => end - before.min[axis]!));
+  const beyond = now.max.flatMap((end, axis) => [
+    end - before.max[axis]!,
+    before.min[axis]! - now.min[axis]!,
+  ]);
+  return Math.max(...beyond) > across / 4;
+};
 
 /** The thread's assembly, to look at. The model fills the panel and everything else floats over it. */
 export function CadRobot(props: {
@@ -312,38 +323,41 @@ function OpenedRobot(props: {
     return () => viewer?.setPickMode("geometry");
   }, [viewer, measuring]);
 
-  /** Whether the user has turned or moved it. Until then a robot that grows is framed anew. */
-  const isViewTheirs = useRef(false);
+  const { documentId, elementId } = assembly.ref;
+  const viewed = `${scopedThreadKey(props.threadRef)} ${documentId} ${elementId}`;
   const root = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas is no React element, and can be turned while its next file loads, when there is no viewer to ask
   useEffect(() => {
     const panel = root.current?.closest("section");
-    const take = ({ target }: Event) => {
-      if ((target as Element).tagName === "CANVAS") isViewTheirs.current = true;
-    };
-    panel?.addEventListener("pointerdown", take);
-    panel?.addEventListener("wheel", take, { passive: true });
-    return () => {
-      panel?.removeEventListener("pointerdown", take);
-      panel?.removeEventListener("wheel", take);
-    };
-  }, []);
+    const take = () => noteRobotView(viewed, { isTheirs: true });
+    panel?.addEventListener(CAMERA_MOVED_BY_USER, take);
+    return () => panel?.removeEventListener(CAMERA_MOVED_BY_USER, take);
+  }, [viewed]);
   const { robot } = status;
-  const last = useRef(robot);
+  /** Frames a robot that has grown, until the user has turned or moved it. */
   const frameAnew = useEffectEvent(() => {
-    const before = last.current;
-    last.current = robot;
-    const hasGrown =
-      before?.isWhole === false &&
-      before.revision === robot?.revision &&
-      before.modelId !== robot.modelId;
-    if (hasGrown && !isViewTheirs.current) viewer?.setView("fit");
+    // The next file is still on its way.
+    if (viewer === null && robot !== null) return;
+    const { isTheirs, isFraming, last } = robotViewOf(viewed);
+    const box = viewer?.model() ?? null;
+    const isSame = last !== null && last.robot?.modelId === robot?.modelId;
+    if (!isSame) noteRobotView(viewed, { last: { robot, box } });
+    if (viewer === null || last === null || isTheirs) return;
+    const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
+    // As when a sync brings the shapes that Onshape did not give before.
+    const isLarger = box !== null && (last.box === null || outgrows(box, last.box));
+    if (!isFraming && (isSame || !(isGrowing || isLarger))) return;
+    noteRobotView(viewed, { isFraming: true });
+    viewer.setView("fit");
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer keeps its view for every new file, and draws outside React
   useEffect(() => {
-    if (viewer !== null) frameAnew();
+    // Whoever leaves before the camera is there finds it framed when they come back.
+    const stop = viewer?.onCameraSettled(() => noteRobotView(viewed, { isFraming: false }));
+    frameAnew();
+    return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
-  }, [viewer, robot?.modelId]);
+  }, [viewer, viewed, robot?.modelId]);
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);

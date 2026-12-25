@@ -54,11 +54,13 @@ import {
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import {
+  CAMERA_MOVED_BY_USER,
   type CadFocus,
   type CadPick,
   type CadPlaces,
   type CadViewer,
   CadViewerError,
+  type Vec3,
 } from "../viewer/cadViewerTypes";
 import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
@@ -157,6 +159,7 @@ let shownIn: Window = window;
 
 /** All that the panel asks of the viewer, and a way to click on the model. */
 const makeViewer = () => {
+  const settled = new Set<() => void>();
   const asked = {
     lit: [] as ReadonlyArray<string>,
     mode: "geometry",
@@ -165,6 +168,8 @@ const makeViewer = () => {
     places: null as CadPlaces | null,
     /** How often the whole model was framed. */
     fits: 0,
+    /** How far each file reaches from the origin, in meters. Else 1 each way. */
+    sizes: {} as Record<string, Vec3>,
   };
   let onSelect: ((pick: CadPick | null) => void) | null = null;
   const viewer = {
@@ -182,7 +187,14 @@ const makeViewer = () => {
     },
     // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
     project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
-    model: () => ({ min: [0, 0, 0], max: [1, 1, 1], hasUnknownBodies: false }),
+    model: () => {
+      const max = asked.sizes[asked.models.at(-1)!] ?? [1, 1, 1];
+      return { min: [0, 0, 0], max, hasUnknownBodies: false };
+    },
+    onCameraSettled: (listener) => {
+      settled.add(listener);
+      return () => void settled.delete(listener);
+    },
     onViewChange: () => () => {},
     setMeasuring: () => {},
     onMeasure: () => () => {},
@@ -199,8 +211,11 @@ const makeViewer = () => {
     );
   };
   const turn = () =>
-    viewer.canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  return { viewer, asked, click, turn };
+    viewer.canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
+  const settle = () => {
+    for (const listener of settled) listener();
+  };
+  return { viewer, asked, click, turn, settle };
 };
 
 async function openRobot(
@@ -213,7 +228,7 @@ async function openRobot(
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([at]));
   const cad = stack.use(installFakeCad(world));
-  const { viewer, asked, click, turn } = makeViewer();
+  const { viewer, asked, click, turn, settle } = makeViewer();
   const shipped = { ...cadPanelSlots };
   stack.defer(() => void Object.assign(cadPanelSlots, shipped));
   Object.assign(cadPanelSlots, {
@@ -262,7 +277,7 @@ async function openRobot(
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() => useRightPanelStore.getState().open(ref, "cad"));
-  return Object.assign(stack, { cad, asked, click, turn, viewer });
+  return Object.assign(stack, { cad, asked, click, turn, settle, viewer });
 }
 
 installFakeSocket();
@@ -542,6 +557,102 @@ it("R5.12 leaves the view alone when a whole robot is replaced after a sync", as
   const after = robot();
   await act(() => app.cad.set({ assembly: after }));
   await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(after.status.robot!.modelId));
+  expect(app.asked.fits).toBe(0);
+});
+
+/** The same robot, drawn from this file with these shapes. */
+const drawnAs = (
+  { status, pieces }: ReturnType<typeof robot>,
+  modelId: string | null,
+  shapes: CadAssemblyStatus["shapes"],
+) => ({
+  pieces,
+  status: { ...status, shapes, robot: modelId ? { ...status.robot!, modelId } : null },
+});
+
+const [EMPTY, FULL] = [
+  ["empty", "empty", "ready"],
+  ["ready", "ready", "ready"],
+] as const;
+/** Leaves the panel and comes back to this robot. */
+const leaveFor = async (
+  app: Awaited<ReturnType<typeof openRobot>>,
+  assembly: ReturnType<typeof robot>,
+) => {
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await act(() => useRightPanelStore.getState().close(ref));
+  await expect.element(list).not.toBeInTheDocument();
+  await act(() => app.cad.set({ assembly }));
+  await act(() => useRightPanelStore.getState().open(ref, "cad"));
+  await expect.element(list).toBeVisible();
+  await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId));
+};
+
+it("R5.20 frames the robot when a sync makes it much larger, unless the user turned it", async () => {
+  const whole = robot();
+  await using app = await openRobot({ assembly: drawnAs(whole, "motor", EMPTY) });
+  Object.assign(app.asked.sizes, {
+    // Not much longer than before, but twice as high.
+    most: [1, 1, 2],
+    all: [1.2, 1.1, 2.1],
+    again: [1, 1, 2],
+    small: [0.1, 0.1, 0.1],
+    large: [1, 1, 2],
+  });
+  await expect.element(list).toBeVisible();
+  const shows = async (modelId: string, fits: number) => {
+    const before = app.asked.fits;
+    await act(() => useLate.setState({ late: modelId }));
+    await act(() => app.cad.set({ assembly: drawnAs(whole, modelId, FULL) }));
+    await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(modelId));
+    // Not the file that is still on screen.
+    expect(app.asked.fits).toBe(before);
+    await act(() => useLate.setState({ late: null }));
+    await vi.waitFor(() => expect(app.asked.fits).toBe(fits));
+    await act(() => app.settle());
+  };
+  await shows("most", 1);
+  // A little more is no reason to move the view.
+  await shows("all", 1);
+  await act(() => app.cad.set({ assembly: drawnAs(whole, null, ["empty", "empty", "empty"]) }));
+  await shows("again", 2);
+  await shows("small", 2);
+  app.turn();
+  await shows("large", 2);
+});
+
+it("R5.21 frames a robot that grew while the panel was closed, and not one that is the same", async () => {
+  const whole = robot();
+  const small = drawnAs(whole, "motor", EMPTY);
+  await using app = await openRobot({ assembly: small });
+  Object.assign(app.asked.sizes, { all: [5, 5, 5], next: [5, 5, 5] });
+  await expect.element(list).toBeVisible();
+  await leaveFor(app, small);
+  expect(app.asked.fits).toBe(0);
+  const all = drawnAs(whole, "all", FULL);
+  await leaveFor(app, all);
+  await vi.waitFor(() => expect(app.asked.fits).toBe(1));
+  // They left before the camera was there, also when another file of the same size came meanwhile.
+  await leaveFor(app, all);
+  await vi.waitFor(() => expect(app.asked.fits).toBe(2));
+  const next = drawnAs(whole, "next", FULL);
+  await leaveFor(app, next);
+  await vi.waitFor(() => expect(app.asked.fits).toBe(3));
+  await act(() => app.settle());
+  await leaveFor(app, next);
+  expect(app.asked.fits).toBe(3);
+});
+
+it("R5.22 keeps a view that the user chose, also after they went away and came back", async () => {
+  const whole = robot();
+  const small = drawnAs(whole, "motor", EMPTY);
+  await using app = await openRobot({ assembly: small });
+  Object.assign(app.asked.sizes, { all: [5, 5, 5], next: [5, 5, 5] });
+  await expect.element(list).toBeVisible();
+  app.turn();
+  await leaveFor(app, small);
+  await act(() => app.cad.set({ assembly: drawnAs(whole, "all", FULL) }));
+  await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe("all"));
   expect(app.asked.fits).toBe(0);
 });
 

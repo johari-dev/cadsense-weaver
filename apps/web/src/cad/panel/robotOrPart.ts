@@ -3,6 +3,7 @@ import type { CadAssemblyStatus, CadLocalCopyStatus, ScopedThreadRef } from "@t3
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
+import type { CadShownModel } from "../viewer/cadViewerTypes";
 import { readLocalStorageValue, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const RobotOrPart = Schema.Literals(["robot", "part"]);
@@ -45,8 +46,29 @@ const keep = (key: string, change: Partial<Kept>) => {
     // The way between the two has to work also where nothing more can be saved.
   }
 };
+interface RobotView {
+  /** The user has turned, moved or zoomed it, so the app never frames it anew. */
+  readonly isTheirs: boolean;
+  /** The app has begun to frame it, and the camera is not there yet. */
+  readonly isFraming: boolean;
+  /** The file that was on screen last, and the box around it. Both are null when there was nothing. */
+  readonly last: {
+    readonly robot: CadAssemblyStatus["robot"];
+    readonly box: CadShownModel | null;
+  } | null;
+}
+const NOT_SEEN: RobotView = { isTheirs: false, isFraming: false, last: null };
+/**
+ * By thread and assembly, for as long as the app runs. The store keeps the camera while the panel shows the
+ * part or another thread, so this has to outlive that too.
+ */
+const robotViews = new Map<string, RobotView>();
+export const robotViewOf = (key: string) => robotViews.get(key) ?? NOT_SEEN;
+export const noteRobotView = (key: string, change: Partial<RobotView>) =>
+  void robotViews.set(key, { ...robotViewOf(key), ...change });
 /** As after a restart of the app. For tests. */
 export const __forgetKeptViews = () => {
+  robotViews.clear();
   atFirst.clear();
   useKept.setState({}, true);
 };

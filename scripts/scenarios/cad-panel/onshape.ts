@@ -129,7 +129,7 @@ const newHoles = (features: Features) =>
   });
 
 /** The recorded bracket is 80 mm wide and 12 mm thick, with an 8 mm bore. This moves its points to match. */
-const shapeOf = (part: Features, sealsHoles: boolean) => {
+const shapeOf = (part: Features, sealsHoles: boolean, name = bracket.name) => {
   const features = asRecorded(part);
   const wider = (sizeOf(features, "width") - 80) / 2000;
   const thicker = (sizeOf(features, "thickness") - 12) / 1000;
@@ -194,7 +194,7 @@ const shapeOf = (part: Features, sealsHoles: boolean) => {
     });
     faces.push({ id: `NEW${featureId}`, appearance: null, facets });
   }
-  const body = { id: bracket.body, name: bracket.name, appearance: null, faces };
+  const body = { id: bracket.body, name, appearance: null, faces };
   return {
     glb: () => syntheticGlb({ facetPoints: points.map(vector), bodies: [body] }),
     edges: {
@@ -311,9 +311,15 @@ export const start = async (options: {
   const { fake } = documents[DID]!;
   /** Every state that ever was, since the app reads the model at a fixed one. */
   const states = new Map<string, Features>();
+  /** What the bracket was called and looked like in each. */
+  const looks = new Map<string, Fake.FakeLook | undefined>();
   const remember = () => {
     for (const [documentId, { fake }] of Object.entries(documents)) {
-      for (const { microversion, studio, tables } of [fake.main(), ...fake.branches()]) {
+      for (const { microversion, studio, tables, looks: now } of [
+        fake.main(),
+        ...fake.branches(),
+      ]) {
+        looks.set(`${documentId} ${microversion}`, now[bracket.body]);
         states.set(`${documentId} ${microversion}`, withSharedSizes(studio.features, tables));
       }
     }
@@ -358,6 +364,7 @@ export const start = async (options: {
       const { name, fake } = documents[documentId]!;
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
+      const look = looks.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
       if (itsRobot !== undefined && request.method === "GET" && path.startsWith("/assemblies/")) {
         const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1] ?? "";
@@ -388,9 +395,22 @@ export const start = async (options: {
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");
           const appearance = { color: { red, green, blue }, opacity: 255 };
-          return answer([{ partId: bracket.body, bodyType: "solid", appearance }]);
+          return answer(
+            features.length === 0
+              ? []
+              : [
+                  {
+                    partId: bracket.body,
+                    name: bracket.name,
+                    bodyType: "solid",
+                    appearance,
+                    ...look,
+                  },
+                ],
+          );
         }
-        if (path.endsWith("/tessellatededges")) return answer(shapeOf(features, sealsHoles).edges);
+        if (path.endsWith("/tessellatededges"))
+          return answer(shapeOf(features, sealsHoles, look?.name).edges);
         if (path.endsWith("/gltf") && withholdsShape) {
           const message = "An illegal argument was provided, check your request.";
           return site.json(response, 400, { message, status: 400 }, headers);
@@ -401,7 +421,7 @@ export const start = async (options: {
             "x-api-version": "v17",
             ...headers,
           });
-          return void response.end(shapeOf(features, sealsHoles).glb());
+          return void response.end(shapeOf(features, sealsHoles, look?.name).glb());
         }
         if (path.endsWith("/featurescript")) {
           if (!refusesScripts) return answer(faceMakers(features));
