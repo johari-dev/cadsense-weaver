@@ -6,6 +6,7 @@ import {
   OnshapeUnavailableError,
   type OnshapeUserId,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -53,6 +54,8 @@ const DETAILS = [
   { precomputedLevelOfDetail: "MEDIUM" },
   { precomputedLevelOfDetail: "COARSE" },
 ] as const;
+/** Large tabs took up to 25 seconds. A branch's shape has two minutes for this and the levels after it. */
+const TOLERANCE_WAIT = "1 minute";
 /** After the faces are here. Without the edges, lines are worked out from the faces. */
 const EDGES_WAIT = "10 seconds";
 
@@ -167,6 +170,10 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
   for (const detail of DETAILS) {
     const answer = yield* readBoth(detail).pipe(
+      Effect.timeoutOrElse({
+        duration: detail === BY_TOLERANCE ? TOLERANCE_WAIT : Duration.infinity,
+        orElse: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+      }),
       Effect.catchTags({
         OnshapeTooLargeError: (error) => Effect.succeed(error),
         // Working it out can take too long for a level that is ready to be read.

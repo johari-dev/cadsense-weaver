@@ -1028,6 +1028,26 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
     );
 
+    it.effect("leaves time for the next level when Onshape hangs on one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.lacks = new Set(["FINE"]);
+        const reached = yield* Deferred.make<void>();
+        let calls = 0;
+        world.onshape.before = (path) => {
+          if (!path.endsWith("/gltf") || (calls += 1) !== 2) return Effect.void;
+          return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
+        };
+        const importing = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(reached);
+        // A branch's shape has two minutes in all.
+        yield* TestClock.adjust("61 seconds");
+        yield* Fiber.join(importing);
+        expect(asked(world, "/gltf")).toEqual(["FINE", "0.15 rad", "MEDIUM"]);
+        expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
     it.effect("keeps the old copy when Onshape limits the edges", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
