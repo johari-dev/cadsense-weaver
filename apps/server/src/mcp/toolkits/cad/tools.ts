@@ -118,7 +118,8 @@ const CadEdit = Schema.Union([
     }),
     number: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000 })).annotate({
-        description: "Which one, if the feature makes several. cad_check lists them. Default: 1.",
+        description:
+          "Which one, if the feature makes several. Then name them only once cad_check lists them, or the name goes to none. Default: 1.",
       }),
     ),
     name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),

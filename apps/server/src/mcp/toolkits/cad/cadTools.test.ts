@@ -312,7 +312,7 @@ live("names and colors a part, says which there are, and which name goes to none
     const { parts, problems } = yield* agent.call("cad_check");
     expect(problems).toEqual([]);
     expect(parts).toEqual([
-      expect.stringMatching(/^NO PART is number 1 of feature .*"A hole" goes to none/),
+      expect.stringMatching(/^NO PART is surely number 1 of feature .*"A hole" goes to none/),
       `"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`,
     ]);
     const { mirror } = agent.copies;
