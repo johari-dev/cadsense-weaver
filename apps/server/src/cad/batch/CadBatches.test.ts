@@ -2120,6 +2120,34 @@ scenario(
   [...plate, feature("Bore", "hole", "#featureName, deep", [quantity("depth", "1 mm")])],
 );
 
+scenario(
+  "R1 a name is a copy's only when a feature of that type has it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(
+        all(
+          renameFeature("Boss", "#depth"),
+          addLast(namedVariable("new-wall", "wall", "6 mm", "wall")),
+          addLast(extrude("new-copy", "Boss #depth, #10 and ##2", "Sketch", "4 mm")),
+          addLast(extrude("new-holes", "Holes for #10", "Sketch", "1 mm")),
+        ),
+      );
+      yield* applyAndMerge(world);
+      const shown = onshape.namesShown();
+      assert.include(shown, "#depth");
+      assert.deepEqual(shown.slice(-3), ["#wall = 6 mm", "Boss 4 mm, ? and #2", "Holes for #10"]);
+    }),
+  [
+    ...plate,
+    variable("Vdepth", "depth", "8 mm"),
+    extrude("Wall", "wall", "Sketch", "2 mm"),
+    extrude("Mixed", "Boss #depth, #10 and ##2", "Sketch", "2 mm"),
+    // As an older version sent it.
+    extrude("Holes", "Holes for #10", "Sketch", "2 mm"),
+  ],
+);
+
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
   Effect.gen(function* () {
     world.change(all(setValue("Fillet", "radius", "4 mm"), renameFeature("Boss", "Raised")));

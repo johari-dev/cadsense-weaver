@@ -68,11 +68,12 @@ export const templateOf = (feature: Feature): string => {
 const wordsIn = (template: string) =>
   [...template.matchAll(/##|#(\w+)/g)].flatMap(([, word]) => (word === undefined ? [] : [word]));
 
-/** Whether Onshape would show a `?` in this name, read as a template. */
+/** Whether Onshape would show only `?` for what this name, read as a template, asks for. */
 export const showsNoValue = (feature: Feature): boolean => {
   const known = new Set([
     ...parametersOf(feature).keys(),
     ...wordsIn(ONSHAPE_TEMPLATES.get(feature.featureType) ?? ""),
   ]);
-  return wordsIn(feature.name).some((word) => !known.has(word));
+  const words = wordsIn(feature.name);
+  return words.length > 0 && !words.some((word) => known.has(word));
 };

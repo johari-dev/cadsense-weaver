@@ -7,7 +7,13 @@ import {
   type OnshapeFeature,
   type OnshapeFeatureId,
 } from "@t3tools/contracts";
-import { isOldVariable, showsNoValue, shownName, templateOf } from "@t3tools/shared/cadNames";
+import {
+  isNamedAfterVariable,
+  isOldVariable,
+  showsNoValue,
+  shownName,
+  templateOf,
+} from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -135,14 +141,16 @@ export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) 
 
 /**
  * The name for Onshape of a feature that the draft adds or renames. One copied from a feature of `base` is
- * in Onshape's form already, unless it would show a `?`: then it only reads like that one.
+ * in Onshape's form already, unless all it would show is a `?`: then it only reads like that one.
  */
-export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) =>
-  base.some(({ name }) => name === feature.name) &&
-  !isOldVariable(feature) &&
-  !showsNoValue(feature)
-    ? feature.name
-    : templateOf(feature);
+export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) => {
+  const { name, featureType } = feature;
+  const isCopy =
+    !isNamedAfterVariable(feature) &&
+    !showsNoValue(feature) &&
+    base.some((one) => one.name === name && one.featureType === featureType);
+  return isCopy ? name : templateOf(feature);
+};
 
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
 export type BatchStep = { readonly operationIndex: number } &
