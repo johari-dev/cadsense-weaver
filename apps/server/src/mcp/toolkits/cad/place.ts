@@ -17,7 +17,6 @@ import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
-import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -144,7 +143,7 @@ export const asPlaceable = (parts: ReadonlyArray<CadBoughtPart>) =>
 const findPlaceable = (
   wanted: string,
   { pieces, sources }: CadAssembly,
-  bodies: ReadonlyArray<Pick<DraftBody, "name" | "part">>,
+  others: ReadonlyArray<{ readonly name: string; readonly part: CadPlaceablePart | null }>,
 ) => {
   // Two long names can look the same in the list, where they are cut off.
   const isSame = (name: string) =>
@@ -163,7 +162,7 @@ const findPlaceable = (
       found.set(JSON.stringify(part), { name: withoutNumber(name), part });
     }
   if (!byId)
-    for (const { name, part } of bodies)
+    for (const { name, part } of others)
       if (part && isSame(name)) found.set(JSON.stringify(part), { name, part });
   return [...found.values()];
 };

@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
@@ -234,6 +235,7 @@ const connect = Effect.fn("connect")(function* (
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
+            loadShape: () => Effect.die("An agent loads nothing."),
             status: ({ threadId }) =>
               Stream.sync(() => {
                 const status = threadId === mine ? (world?.status ?? null) : THEIRS.status;
@@ -249,6 +251,13 @@ const connect = Effect.fn("connect")(function* (
                       revision: 7,
                       assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
                     }),
+          }),
+          Layer.succeed(CadBoughtParts.CadBoughtParts)({
+            // L9
+            load: () => Effect.die("An agent loads nothing."),
+            forget: () => Effect.die("An agent forgets nothing."),
+            status: () => Stream.die("unused"),
+            read: ({ threadId }) => Effect.succeed(threadId === mine ? (world?.bought ?? []) : []),
           }),
           Layer.succeed(CadPictures.CadPictures)({
             draw: (modelId, request) =>

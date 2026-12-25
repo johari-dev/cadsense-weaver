@@ -1,0 +1,249 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { type CadBoughtPart, type OnshapeUserId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadBoughtParts from "./CadBoughtParts.ts";
+
+// The failures (L1 to L15) are in the lane's list for bought parts.
+
+const id = (digit: string) => digit.repeat(24);
+const mine = ThreadId.make("mine");
+const other = ThreadId.make("other");
+const link = (at: string, rest = "") =>
+  `https://cad.onshape.com/documents/${id("d")}/${at}/e/${id("e")}${rest}`;
+const LINK = link(`v/${id("5")}`);
+/** As in lane I's recording, line 996. */
+const part = (partId: string, name: string, more: object = {}) => ({
+  name,
+  partId,
+  bodyType: "solid",
+  elementId: id("e"),
+  microversionId: id("1"),
+  isHidden: false,
+  configurationId: null,
+  ...more,
+});
+
+const makeWorld = Effect.gen(function* () {
+  const onshape = {
+    parts: [part("JHD", "Gas spring")] as ReadonlyArray<unknown>,
+    status: 200,
+    shape: "ready" as "ready" | "empty" | "failed",
+    session: { _tag: "signed-in", accountId: id("c"), name: "Someone" } as object,
+    calls: [] as Array<string>,
+    shapes: [] as Array<string>,
+  };
+  const bridge = OnshapeBridge.OnshapeBridge.of({
+    call: ({ method, path }) =>
+      Effect.sync(() => {
+        onshape.calls.push(`${method} ${path}`);
+        const body = path.startsWith("/parts/")
+          ? onshape.parts
+          : [{ id: id("e"), name: "Springs", elementType: "PARTSTUDIO" }];
+        return { status: onshape.status, headers: {}, body };
+      }),
+    session: Stream.suspend(() => Stream.make(onshape.session as never)),
+  });
+  const context = yield* Effect.context<Layer.Services<typeof CadBoughtParts.layer>>().pipe(
+    Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
+    Effect.provideService(CadAssemblies.CadAssemblies, {
+      loadShape: ({ source, accountId }: { source: object; accountId: OnshapeUserId }) =>
+        Effect.sync(() => {
+          onshape.shapes.push(JSON.stringify({ source, accountId }));
+          return onshape.shape;
+        }),
+    } as never),
+  );
+  /** A second time is as after a restart. */
+  const start = Layer.build(Layer.fresh(CadBoughtParts.layer)).pipe(
+    Effect.map(Context.get(CadBoughtParts.CadBoughtParts)),
+    Effect.provide(context),
+  );
+  return { onshape, start, bought: yield* start };
+});
+const scenario = <E>(
+  title: string,
+  run: (
+    world: Effect.Success<typeof makeWorld>,
+  ) => Effect.Effect<void, E, Scope.Scope | FileSystem.FileSystem | ServerConfig.ServerConfig>,
+) =>
+  it.effect(title, () =>
+    Effect.flatMap(makeWorld, run).pipe(
+      Effect.scoped,
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "cad-bought-parts-test-" }).pipe(
+          Layer.provideMerge(NodeCrypto.layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+const reasonOf = <A, R>(load: Effect.Effect<A, { readonly _tag: string }, R>) =>
+  load.pipe(
+    Effect.flip,
+    Effect.map((error) => ("reason" in error ? error.reason : error._tag)),
+  );
+const names = (parts: ReadonlyArray<CadBoughtPart>) => parts.map(({ name }) => name);
+
+scenario(
+  "L1 L13 keeps a part at the link's version, for this chat, also after a restart",
+  (world) =>
+    Effect.gen(function* () {
+      const { bought, onshape } = world;
+      const answer = yield* bought.load({ threadId: mine, url: LINK });
+      const source = {
+        documentId: id("d"),
+        elementId: id("e"),
+        microversionId: id("1"),
+        versionId: id("5"),
+        configuration: "default",
+      };
+      const loaded = { source, partId: "JHD", name: "Gas spring", tab: "Springs" };
+      assert.deepEqual(answer, { _tag: "loaded", part: loaded } as never);
+      assert.deepEqual(onshape.calls, [
+        `GET /parts/d/${id("d")}/v/${id("5")}/e/${id("e")}`,
+        `GET /documents/d/${id("d")}/m/${id("1")}/elements`,
+      ]);
+      assert.deepEqual(onshape.shapes, [JSON.stringify({ source, accountId: id("c") })]);
+      const again = yield* world.start;
+      assert.deepEqual(yield* again.read({ threadId: mine }), [loaded] as never);
+      assert.deepEqual(yield* again.read({ threadId: other }), []);
+    }),
+);
+
+scenario(
+  "L1 L5 L8 a link that leads to no fixed part is refused before anything is read",
+  (world) =>
+    Effect.gen(function* () {
+      const { bought, onshape } = world;
+      const load = (url: string) => reasonOf(bought.load({ threadId: mine, url }));
+      for (const at of [`w/${id("9")}`, `m/${id("1")}`])
+        assert.strictEqual(yield* load(link(at)), "not-a-fixed-version");
+      assert.strictEqual(yield* load(`${LINK}?configuration=Size%3D20`), "has-configurations");
+      for (const url of [
+        "motor",
+        LINK.replace("cad.onshape.com", "cad.onshape.com.example"),
+        LINK.replace("https:", "http:"),
+        LINK.replace(id("e"), "../../x"),
+        `https://cad.onshape.com/documents/${id("d")}`,
+      ])
+        assert.strictEqual(yield* load(url), "not-a-part-studio");
+      onshape.session = { _tag: "signed-out" };
+      assert.strictEqual(yield* load(LINK), "OnshapeSignedOutError");
+      assert.deepEqual(onshape.calls, []);
+      // What the browser adds by itself is no reason.
+      onshape.session = { _tag: "signed-in", accountId: id("c"), name: "Someone" };
+      yield* bought.load({ threadId: mine, url: `${LINK}?configuration=default&renderMode=0` });
+    }),
+);
+
+scenario("L4 L6 asks which one when there are several, and offers solid parts only", (world) =>
+  Effect.gen(function* () {
+    const { bought, onshape } = world;
+    onshape.parts = [
+      part("JHD", "Gear 20T"),
+      part("JHH", "Gear 40T"),
+      part("JHL", "Outline", { bodyType: "sheet" }),
+      part("JHP", "Helper", { isHidden: true }),
+    ];
+    const answer = yield* bought.load({ threadId: mine, url: LINK });
+    assert.deepEqual(answer, {
+      _tag: "choose",
+      tab: "Springs",
+      parts: [
+        { partId: "JHD", name: "Gear 20T" },
+        { partId: "JHH", name: "Gear 40T" },
+      ],
+    });
+    assert.deepEqual(yield* bought.read({ threadId: mine }), []);
+    assert.deepEqual(onshape.shapes, []);
+    const load = (partId: string) => bought.load({ threadId: mine, url: LINK, partId });
+    assert.strictEqual(yield* reasonOf(load("JHL")), "no-such-part");
+    yield* load("JHH");
+    assert.deepEqual(names(yield* bought.read({ threadId: mine })), ["Gear 40T"]);
+    onshape.parts = [part("JHL", "Outline", { bodyType: "sheet" })];
+    assert.strictEqual(yield* reasonOf(bought.load({ threadId: mine, url: LINK })), "no-such-part");
+  }),
+);
+
+scenario("L10 L12 has a part once however often it is loaded, and each version apart", (world) =>
+  Effect.gen(function* () {
+    const { bought } = world;
+    const load = (url: string) => bought.load({ threadId: mine, url });
+    yield* Effect.all([load(LINK), load(LINK)], { concurrency: 2 });
+    yield* load(link(`v/${id("6")}`));
+    yield* load(LINK);
+    const parts = yield* bought.read({ threadId: mine });
+    assert.deepEqual(
+      parts.map(({ source }) => source.versionId as string),
+      [id("6"), id("5")],
+    );
+    const [first] = parts;
+    yield* bought.forget({ threadId: mine, source: first!.source, partId: first!.partId });
+    assert.lengthOf(yield* bought.read({ threadId: mine }), 1);
+  }),
+);
+
+scenario("L7 L8 a part that cannot be read or has no shape is not in the list", (world) =>
+  Effect.gen(function* () {
+    const { bought, onshape } = world;
+    const load = reasonOf(bought.load({ threadId: mine, url: LINK }));
+    onshape.shape = "failed";
+    assert.strictEqual(yield* load, "no-model");
+    onshape.shape = "empty";
+    assert.strictEqual(yield* load, "no-such-part");
+    onshape.shape = "ready";
+    for (const [status, reason] of [
+      [403, "not-a-part-studio"],
+      [404, "not-a-part-studio"],
+      [503, "OnshapeUnavailableError"],
+    ] as const) {
+      onshape.status = status;
+      assert.strictEqual(yield* load, reason);
+    }
+    onshape.status = 200;
+    onshape.parts = [{ name: 5 }];
+    assert.strictEqual(yield* load, "OnshapeUnavailableError");
+    assert.deepEqual(yield* bought.read({ threadId: mine }), []);
+  }),
+);
+
+scenario(
+  "L13 L15 tells its readers, cuts long names, and never takes a broken file for none",
+  (world) =>
+    Effect.gen(function* () {
+      const { bought, onshape } = world;
+      const heard = yield* Queue.unbounded<ReadonlyArray<CadBoughtPart>>();
+      yield* bought.status({ threadId: mine }).pipe(
+        Stream.runForEach((parts) => Queue.offer(heard, parts)),
+        Effect.forkScoped,
+      );
+      assert.deepEqual(yield* Queue.take(heard), []);
+      onshape.parts = [part("JHD", ` ${"x".repeat(500)}`)];
+      yield* bought.load({ threadId: other, url: LINK });
+      yield* bought.load({ threadId: mine, url: LINK });
+      assert.deepEqual(names(yield* Queue.take(heard)), ["x".repeat(200)]);
+
+      const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const folder = `${stateDir}/cad-assemblies/bought`;
+      for (const file of yield* fs.readDirectory(folder))
+        yield* fs.writeFileString(`${folder}/${file}`, "{");
+      assert.strictEqual(yield* reasonOf(bought.read({ threadId: mine })), "storage-failed");
+      assert.strictEqual(
+        yield* reasonOf(bought.load({ threadId: mine, url: LINK })),
+        "storage-failed",
+      );
+    }),
+);

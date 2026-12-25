@@ -82,23 +82,22 @@ const VersionIds = Schema.Struct({
 const decodeVersionIds = Schema.decodeUnknownOption(VersionIds);
 
 /** The version of a tab that a browser address leads to, whatever kind of tab that is. */
-const parsePartLink = (url: string) =>
-  Effect.gen(function* () {
-    const address = URL.parse(url);
-    const ids =
-      address?.origin === "https://cad.onshape.com"
-        ? LINK_PATH.exec(address.pathname)?.groups
-        : undefined;
-    const tab = Option.getOrNull(decodeVersionIds(ids));
-    if (address === null || ids === undefined || tab === null)
-      return yield* refuse("not-a-part-studio");
-    // Its default size could be a wrong gear, and nobody would be told.
-    const configuration = address.searchParams.get("configuration") ?? "";
-    if (configuration !== "" && configuration !== "default")
-      return yield* refuse("has-configurations");
-    if (ids.kind !== "v") return yield* refuse("not-a-fixed-version");
-    return { documentId: tab.documentId, versionId: tab.at, elementId: tab.elementId };
-  });
+const parsePartLink = Effect.fn("parsePartLink")(function* (url: string) {
+  const address = URL.parse(url);
+  const ids =
+    address?.origin === "https://cad.onshape.com"
+      ? LINK_PATH.exec(address.pathname)?.groups
+      : undefined;
+  const tab = Option.getOrNull(decodeVersionIds(ids));
+  if (address === null || ids === undefined || tab === null)
+    return yield* refuse("not-a-part-studio");
+  // Its default size could be a wrong gear, and nobody would be told.
+  const configuration = address.searchParams.get("configuration") ?? "";
+  if (configuration !== "" && configuration !== "default")
+    return yield* refuse("has-configurations");
+  if (ids.kind !== "v") return yield* refuse("not-a-fixed-version");
+  return { documentId: tab.documentId, versionId: tab.at, elementId: tab.elementId };
+});
 
 const Part = Schema.Struct({
   partId: Schema.String.check(Schema.isMinLength(1)),
@@ -243,10 +242,16 @@ const make = Effect.gen(function* () {
       (effect) => lock.withLock(threadId, effect),
     );
 
+  const forget: CadBoughtParts["Service"]["forget"] = Effect.fn("CadBoughtParts.forget")(
+    function* ({ threadId, ...part }) {
+      const isIt = isPart(part);
+      yield* change(threadId, (before) => Effect.succeed(before.filter((one) => !isIt(one))));
+    },
+  );
+
   return CadBoughtParts.of({
     load,
-    forget: ({ threadId, ...part }) =>
-      change(threadId, (before) => Effect.succeed(before.filter((one) => !isPart(part)(one)))),
+    forget,
     read,
     status: ({ threadId }) =>
       Stream.unwrap(
