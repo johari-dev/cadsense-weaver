@@ -467,8 +467,21 @@ export function replaceBodies(
   replacement: Replacement,
 ): { state: GeometryState; ids: string[] } {
   const consumed = new Set(replacement.consumed);
-  const historyFor = (entity: Entity) =>
-    replacement.historyFor?.(entity.body) ?? replacement.history;
+  /** What became of each old entity, asked of the kernel once: a cut can leave many bodies. */
+  const fates = new Map<string, { generated: Shape[]; modified: Shape[]; deleted: boolean }>();
+  const fateOf = ({ id, body, shape }: Entity) => {
+    let fate = fates.get(id);
+    if (!fate) {
+      const history = replacement.historyFor?.(body) ?? replacement.history;
+      fate = {
+        generated: history.generated(shape),
+        modified: history.modified(shape),
+        deleted: history.deleted(shape),
+      };
+      fates.set(id, fate);
+    }
+    return fate;
+  };
   // In creation order, so when entities merge into one shape the oldest keeps its id, however
   // earlier operations happened to reinsert them. A cut's targets come before its tools: a tool's
   // face lying against a target's doesn't take that one over.
@@ -509,7 +522,7 @@ export function replaceBodies(
   const images: Shape[] = [];
   for (const entity of old) {
     if (!replacement.keepIds.includes(entity.body)) continue;
-    for (const image of [entity.shape, ...historyFor(entity).modified(entity.shape)]) {
+    for (const image of [entity.shape, ...fateOf(entity).modified]) {
       if (!inAnyResult.has(image)) continue;
       const bodies = imageBodies.get(image);
       if (bodies) bodies.add(entity.body);
@@ -522,8 +535,19 @@ export function replaceBodies(
   // A body's own image in one result makes that result continue it. An image several bodies made
   // (coincident faces) counts too, unless one of those bodies continues in another result: that's
   // two bodies touching (the plates), not one made of both (identical cubes united).
-  const holdersOf = (image: Shape) =>
-    presentIn.flatMap((set, index) => (set.has(image) ? [index] : []));
+  const holders = new ShapeSet<number[]>(oc);
+  topologies.forEach(({ faces, edges, vertices }, index) => {
+    for (const shape of [...faces, ...edges, ...vertices])
+      holders.set(shape, [...(holders.get(shape) ?? []), index]);
+  });
+  const holdersOf = (image: Shape) => holders.get(image) ?? [];
+  /** By result, the old entities something is left of there. */
+  const leftIn: Entity[][] = topologies.map(() => []);
+  for (const entity of old) {
+    const { generated, modified } = fateOf(entity);
+    const where = new Set([entity.shape, ...modified, ...generated].flatMap(holdersOf));
+    for (const index of where) leftIn[index]!.push(entity);
+  }
   const ownSources = presentIn.map(() => new Set<string>());
   for (const image of images) {
     const bodies = imageBodies.get(image)!;
@@ -596,10 +620,7 @@ export function replaceBodies(
   const splitEntities = new Set(
     old
       .filter(
-        (entity) =>
-          historyFor(entity)
-            .modified(entity.shape)
-            .filter((shape) => inAnyResult.has(shape)).length > 1,
+        (entity) => fateOf(entity).modified.filter((shape) => inAnyResult.has(shape)).length > 1,
       )
       .map((entity) => entity.id),
   );
@@ -696,9 +717,9 @@ export function replaceBodies(
     const ageOf = ({ body }: Entity) => state.entities.get(body)?.order ?? 0;
     if (replacement.boolean === "join") {
       const joined = new ShapeSet<Entity[]>(oc);
-      for (const entity of old)
+      for (const entity of leftIn[index]!)
         if (entity.type === "FACE" || entity.type === "EDGE") {
-          const modified = historyFor(entity).modified(entity.shape);
+          const { modified } = fateOf(entity);
           for (const shape of modified.length ? modified : [entity.shape])
             if (present.has(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
         }
@@ -718,16 +739,16 @@ export function replaceBodies(
     const carryOn = (shape: Shape, entity: Entity) => {
       if (present.has(shape)) continues.set(shape, [...(continues.get(shape) ?? []), entity]);
     };
-    for (const entity of old) {
+    for (const entity of leftIn[index]!) {
       // Parts cut one by one have nothing to do with each other.
       const piece = pieces[index];
       if (piece && kept(entity.body) && !piece.has(entity.body)) continue;
-      const history = historyFor(entity);
-      for (const shape of history.generated(entity.shape)) cameFrom(shape, entity);
+      const fate = fateOf(entity);
+      for (const shape of fate.generated) cameFrom(shape, entity);
       // A shape still in the result wasn't deleted, whatever the history says: OpenCascade's
       // fillet and chamfer report every edge and face they don't touch as deleted.
-      if (history.deleted(entity.shape) && !present.has(entity.shape)) continue;
-      const allModified = history.modified(entity.shape).filter((shape) => inAnyResult.has(shape));
+      if (fate.deleted && !present.has(entity.shape)) continue;
+      const allModified = fate.modified.filter((shape) => inAnyResult.has(shape));
       // A tool's face that's unchanged in several parts is listed once for each.
       const modified = allModified.filter(
         (shape, i) =>

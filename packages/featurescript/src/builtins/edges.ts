@@ -9,6 +9,7 @@ import {
   type Oc,
   type Shape,
   type SurfaceKind,
+  ShapeSet,
 } from "../geometry/occt.ts";
 
 /** Edge and face math shared by the evaluators: parameters along edges, face normals, adjacency. */
@@ -243,10 +244,18 @@ export function faceNormalOnEdge(oc: Oc, face: Shape, edge: Shape, u: number): V
 }
 
 /** The faces of `body` that `edge` bounds, in the body's own orientation. */
-export const facesAround = (oc: Oc, body: Entity, edge: Shape): Shape[] =>
-  subShapes(oc, body.shape, "FACE").filter((face) =>
-    subShapes(oc, face, "EDGE").some((candidate) => candidate.IsSame(edge)),
-  );
+export function facesAround(oc: Oc, body: Entity, edge: Shape): readonly Shape[] {
+  let around = edgeFaces.get(body.shape);
+  if (!around) {
+    edgeFaces.set(body.shape, (around = new ShapeSet<Shape[]>(oc)));
+    for (const face of subShapes(oc, body.shape, "FACE"))
+      for (const bound of subShapes(oc, face, "EDGE"))
+        around.set(bound, [...(around.get(bound) ?? []), face]);
+  }
+  return around.get(edge) ?? [];
+}
+/** The faces around each edge, by body shape. Shapes are never changed in place. */
+const edgeFaces = new WeakMap<Shape, ShapeSet<Shape[]>>();
 
 /** The edge's two faces turn by less than this (radians) where std calls the edge smooth. */
 const SMOOTH_ANGLE = 1e-7;
