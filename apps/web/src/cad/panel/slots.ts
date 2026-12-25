@@ -28,6 +28,13 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
  */
 export type CadModelPhase = "loading" | "still" | "live" | "empty" | "failed";
 
+/** Why a model could not be shown, once the store has given up on it. */
+export interface CadModelFailure {
+  readonly error: unknown;
+  /** Starts over. */
+  readonly retry: () => void;
+}
+
 /** A shape, and what the panel says about it. */
 export interface CadShapeFacts {
   readonly source: CadModelSource;
@@ -51,11 +58,13 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
+   * `failure` is there while the phase is `failed`.
    */
   readonly children: (
     phase: CadModelPhase,
     viewer: CadViewer | null,
     onScreen: Facts | null,
+    failure: CadModelFailure | null,
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;

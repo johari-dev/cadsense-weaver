@@ -35,7 +35,7 @@ const useCrash = create<{ readonly error: Error | null }>(() => ({ error: null }
 function Model({ children }: CadModelSlotProps) {
   const { error } = useCrash();
   if (error !== null) throw error;
-  return <>{children("live", null, null)}</>;
+  return <>{children("live", null, null, null)}</>;
 }
 
 const thread = threadWithHistory("thread-crash", 1);

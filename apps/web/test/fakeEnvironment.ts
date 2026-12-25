@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ServerConfig,
   ThreadId,
   TurnItemId,
@@ -221,6 +222,14 @@ function run(
   } satisfies OrchestrationV2Run;
 }
 
+/** What the list of threads says about each. An agent goes on working beside its request. */
+const AGENT_STATES = {
+  running: { status: "running", request: null },
+  user_input: { status: "running", request: "user_input" },
+  command: { status: "running", request: "command" },
+  queued: { status: "queued", request: null },
+} as const;
+
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
@@ -241,6 +250,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  /** Its agent is at work, has a question or needs an approval meanwhile, or waits for its turn. */
+  readonly agent?: keyof typeof AGENT_STATES;
   /** When the user last wrote in it. */
   readonly lastMessageAt?: DateTime.Utc;
 }
@@ -277,6 +288,7 @@ const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSub
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
+  const agent = thread.agent && AGENT_STATES[thread.agent];
   return {
     id: thread.id,
     projectId: PROJECT_ID,
@@ -298,10 +310,16 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: thread.agent && latest ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
-    pendingRuntimeRequest: null,
+    status: agent?.status ?? (latest ? "completed" : "idle"),
+    pendingRuntimeRequest: agent?.request
+      ? {
+          id: RuntimeRequestId.make(`${thread.id}-request`),
+          kind: agent.request,
+          createdAt: AT,
+        }
+      : null,
     latestVisibleMessage: null,
     latestUserMessageAt: thread.lastMessageAt ?? AT,
     hasActionableProposedPlan: false,
@@ -636,6 +654,16 @@ export function noteUserMessage(threadId: ThreadId, at: string): void {
   threads = threads.map((thread) =>
     thread.id === threadId ? { ...thread, lastMessageAt: DateTime.makeUnsafe(at) } : thread,
   );
+  publishSnapshots();
+}
+
+/** The agent begins or ends its work, as far as the list of threads tells. */
+export function noteAgent(threadId: ThreadId, next?: FakeThread["agent"]): void {
+  threads = threads.map((thread) => {
+    if (thread.id !== threadId) return thread;
+    const { agent: _before, ...idle } = thread;
+    return next ? { ...idle, agent: next } : idle;
+  });
   publishSnapshots();
 }
 
