@@ -397,7 +397,8 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
   expect(await visit("a")).toEqual([null, "clay", "red"]);
   expect(app.fake.captures).toBe(1);
   app.fake.viewer.setClay(true);
-  expect(await visit("b")).toEqual(["clay"]);
+  expect(await visit("b")).toEqual([null, "clay"]);
+  expect(app.fake.captures).toBe(1);
   await visit("a");
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
   app.fake.viewer.setClay(false);
