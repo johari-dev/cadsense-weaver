@@ -4,7 +4,7 @@ import type {
   CadLocalCopyStatus,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
+import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -19,7 +19,9 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
+import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -139,13 +141,26 @@ function OpenedRobot(props: {
     focusViewer();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the ids are a new list in every render
   }, [viewer, clear.join("\n")]);
+  const [onlyOne, ...others] = newParts.parts.filter(({ placedId }) => selected.includes(placedId));
+  const own = onlyOne && others.length === 0 ? drawn.get(onlyOne.placedId) : undefined;
+  const move = useMovePart(newParts, onlyOne && own ? { part: onlyOne, own } : null);
   const places = placesOf(newParts.parts, drawn);
-  const placeParts = useEffectEvent(() => viewer?.setPlaces(places.size === 0 ? null : places));
+  // Apart from the others, which stay as they are for as long as one is dragged.
+  const held = own && move !== null ? combined(move.place, own) : null;
+  const placeParts = useEffectEvent(() =>
+    viewer?.setPlaces(
+      places.size === 0
+        ? null
+        : move === null || held === null
+          ? places
+          : new Map(places).set(move.id, held),
+    ),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places])]);
+  }, [viewer, JSON.stringify([...places]), move?.id, held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
@@ -254,20 +269,16 @@ function OpenedRobot(props: {
           pieces={newPieces}
           picked={pickedNew}
           drawn={drawn}
-          onTakeBack={() =>
-            void newParts.edit(
-              pickedNew.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-            )
-          }
-        />
+          onTakeBack={() => void newParts.takeBack(pickedNew)}
+        >
+          {move === null ? null : (
+            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
+          )}
+        </NewPartCard>
       )}
       <MovedTooLate
         parts={newParts.movedTooLate}
-        onRead={() =>
-          void newParts.edit(
-            newParts.movedTooLate.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
-          )
-        }
+        onRead={() => void newParts.takeBack(newParts.movedTooLate)}
       />
       {newParts.broken === null ? null : (
         <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
@@ -308,6 +319,9 @@ function OpenedRobot(props: {
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
       {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+      {move !== null && viewer !== null && !measuring ? (
+        <MoveArrows key={move.id} viewer={viewer} move={move} />
+      ) : null}
       {isListOpen ? (
         <CadPartsList
           assembly={assembly}

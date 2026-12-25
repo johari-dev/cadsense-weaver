@@ -1,6 +1,7 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import { EyeIcon, LaptopIcon, MessageSquareIcon, Redo2Icon, Undo2Icon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
@@ -62,6 +63,8 @@ export function NewPartCard(props: {
   readonly picked: NewParts["parts"];
   readonly drawn: ReturnType<typeof drawnParts>;
   readonly onTakeBack: () => void;
+  /** To move the only one that is picked. */
+  readonly children: ReactNode;
 }) {
   const { picked, pieces, drawn, assembly } = props;
   const gt = useGT();
@@ -76,29 +79,32 @@ export function NewPartCard(props: {
       : gt`${{ count }} × ${{ name: withoutNumber(piece.name) }}`;
   const isByAgent = picked.every(({ placedBy }) => placedBy === "agent");
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
-      <div role="status" className="min-w-0">
-        <p className="font-medium wrap-anywhere">{title}</p>
-        <p className="text-muted-foreground">
-          <T>New, not sent.</T> {isByAgent ? <T>Placed by the agent.</T> : null}
-        </p>
-        {ids.some((id) => drawn.has(id)) ? null : (
-          <p className="text-warning-foreground">
-            <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
+    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-2 px-3 py-2")}>
+      <div className="flex items-center gap-3">
+        <div role="status" className="min-w-0 flex-1">
+          <p className="font-medium wrap-anywhere">{title}</p>
+          <p className="text-muted-foreground">
+            <T>New, not sent.</T> {isByAgent ? <T>Placed by the agent.</T> : null}
           </p>
+          {ids.some((id) => drawn.has(id)) ? null : (
+            <p className="text-warning-foreground">
+              <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
+            </p>
+          )}
+        </div>
+        {ask === null ? null : (
+          <IconButton
+            icon={MessageSquareIcon}
+            label={gt`Ask about this`}
+            onClick={() => ask(newPartContextRecord(ids, assembly, title))}
+          />
         )}
+        <Button size="xs" variant="outline" className="shrink-0" onClick={props.onTakeBack}>
+          <Undo2Icon aria-hidden />
+          {gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
+        </Button>
       </div>
-      {ask === null ? null : (
-        <IconButton
-          icon={MessageSquareIcon}
-          label={gt`Ask about this`}
-          onClick={() => ask(newPartContextRecord(ids, assembly, title))}
-        />
-      )}
-      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onTakeBack}>
-        <Undo2Icon aria-hidden />
-        {gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
-      </Button>
+      {props.children}
     </div>
   );
 }

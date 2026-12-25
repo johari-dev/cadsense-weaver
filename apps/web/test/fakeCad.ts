@@ -311,6 +311,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let losesAnswers = false;
   let refusesSaves = false;
   let refusesPlacing = false;
+  let placingEdits = 0;
+  let placingAnswers = Promise.resolve();
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -364,6 +366,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       refusesPlacing = false;
       if (isRefused || placing?.revision !== revision || placing.on.elementId !== on.elementId)
         return Effect.fail(new CadRequestError({ reason: "places-changed" }));
+      placingEdits += 1;
       (steps ?? placedBefore).push(placing.parts);
       if (steps === null) placedAfter.length = 0;
       const parts = change(placing.parts);
@@ -375,7 +378,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         canUndo: placedBefore.length > 0,
         canRedo: placedAfter.length > 0,
       };
-      return SubscriptionRef.update(world, (state) => ({ ...state, placing: next })).pipe(
+      const answers = placingAnswers;
+      return Effect.promise(() => answers).pipe(
+        Effect.andThen(SubscriptionRef.update(world, (state) => ({ ...state, placing: next }))),
         Effect.as(next),
       );
     });
@@ -625,6 +630,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     },
     /** Fails every later call to Onshape with this, until null. */
     /** Somebody else changes the placed parts just before the next edit of them. */
+    placingEdits: () => placingEdits,
+    /** Edits of the placed parts get their answers only once `until` is over. */
+    answerPlacing: (until: Promise<void>) => {
+      placingAnswers = until;
+    },
     refuseNextPlacing: () => {
       refusesPlacing = true;
     },
