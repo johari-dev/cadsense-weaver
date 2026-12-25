@@ -290,10 +290,11 @@ const make = Effect.gen(function* () {
             Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
             Effect.tapError((error) =>
               Effect.sync(() => {
-                // The lines can also be worked out from the faces. Any other refusal is about more.
+                // Without the edges or a shape by tolerance, `readGeometry` has another way.
                 const isExtra =
                   error._tag === "OnshapeUnavailableError" &&
-                  call.path.endsWith("/tessellatededges");
+                  (call.path.endsWith("/tessellatededges") ||
+                    call.query?.["angleTolerance"] !== undefined);
                 if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
               }),
             ),
@@ -568,8 +569,6 @@ const make = Effect.gen(function* () {
         Effect.catch(storageFailed),
       );
       if (!parts.some((part) => part.partId === partId)) {
-        // Or another try would find the same file, and never ask Onshape again.
-        yield* fs.remove(yield* fileOf("shapes", keyOf(source))).pipe(Effect.ignore({ log: true }));
         return false;
       }
       // Gone already only if the disk is full of others.

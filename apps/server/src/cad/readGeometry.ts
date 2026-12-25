@@ -46,9 +46,10 @@ export const readBytes = Effect.fnUntraced(function* (
  * all of them for every tab: a large imported one can lack FINE for good. By tolerance it works them out
  * for any tab: at most 0.15 rad between two flat ones, and 0.1 mm off the true face.
  */
+const BY_TOLERANCE = { angleTolerance: "0.15", chordTolerance: "0.0001" };
 const DETAILS = [
   { precomputedLevelOfDetail: "FINE" },
-  { angleTolerance: "0.15", chordTolerance: "0.0001" },
+  BY_TOLERANCE,
   { precomputedLevelOfDetail: "MEDIUM" },
   { precomputedLevelOfDetail: "COARSE" },
 ] as const;
@@ -163,10 +164,15 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
         drawableCount: drawable.length,
       })),
     );
-  let tooLarge: OnshapeTooLargeError | null = null;
+  let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
   for (const detail of DETAILS) {
     const answer = yield* readBoth(detail).pipe(
-      Effect.catchTags({ OnshapeTooLargeError: (error) => Effect.succeed(error) }),
+      Effect.catchTags({
+        OnshapeTooLargeError: (error) => Effect.succeed(error),
+        // Working it out can take too long for a level that is ready to be read.
+        OnshapeUnavailableError: (error) =>
+          detail === BY_TOLERANCE ? Effect.succeed(error) : Effect.fail(error),
+      }),
     );
     if (answer === "no such level") {
       yield* Effect.logInfo("Onshape lacks a level of detail of a tab.", { elementId, ...detail });
@@ -190,9 +196,9 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       );
       return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0 };
     }
-    tooLarge = answer;
+    failure = answer;
   }
-  if (tooLarge !== null) return yield* tooLarge;
+  if (failure !== null) return yield* failure;
   // Whether something is missing depends on the list, so without it nobody can tell.
   const partsWithoutShape = yield* listParts.pipe(
     Effect.map(({ drawableCount }) => drawableCount),

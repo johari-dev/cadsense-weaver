@@ -263,8 +263,8 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
-/** The cosine of 40 degrees. A curve turns less than that from one flat piece to the next. */
-const CORNER = 0.766;
+/** The cosine of 20 degrees. A curve turns less than that from one flat piece to the next. */
+const CORNER = 0.94;
 /**
  * The edges of a body, worked out from its faces: a side of a triangle that no other triangle of its face
  * has is on an edge. For when Onshape does not tell the edges in time. They lie on the faces exactly, and

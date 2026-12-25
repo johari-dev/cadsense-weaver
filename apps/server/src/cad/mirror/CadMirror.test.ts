@@ -992,6 +992,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.refuses = new Set(["0.15 rad"]);
         yield* world.sync();
         expect(drawn(world).at(-1)).toEqual(["gltf MEDIUM", null]);
+        // The same when it takes too long there.
+        const silent = new OnshapeUnavailableError({ maybeSent: true });
+        world.onshape.edit(base);
+        world.onshape.lacks = new Set(["FINE"]);
+        world.onshape.fails = (call) => (detailOf(call) === "0.15 rad" ? silent : null);
+        yield* world.sync();
+        expect(drawn(world).at(-1)).toEqual(["gltf MEDIUM", null]);
+        expect(world.models.saves).toHaveLength(3);
+        world.onshape.lacks = new Set(["FINE", "MEDIUM", "COARSE"]);
+        world.onshape.edit(base);
+        expect(yield* Effect.flip(world.sync())).toEqual(silent);
       }),
     );
 
