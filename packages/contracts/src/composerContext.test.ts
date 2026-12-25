@@ -129,6 +129,8 @@ describe("CadContextRecord", () => {
   it("keeps where an area was circled, and reads a message from before that", () => {
     const decodeCad = Schema.decodeUnknownSync(CadContextRecord);
     expect(decodeCad({ ...knownRecords.cad, spots: [spot] }).spots).toEqual([spot]);
+    const partly = { ...spot, min: [2.5, null, 6], max: [22.5, null, 6] };
+    expect(decodeCad({ ...knownRecords.cad, spots: [partly] }).spots).toEqual([partly]);
     expect(decodeCad(knownRecords.cad)).not.toHaveProperty("spots");
   });
 });

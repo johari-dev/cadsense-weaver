@@ -376,6 +376,18 @@ describe("provider projection", () => {
     expect(told).toContain("that middle is not on it");
     expect(told).toContain("on a cut through part JHD");
     expect([flat, holed, cut].join()).not.toContain("undefined");
+    // Along Z it is too thin in the picture, and the last one cannot be measured at all.
+    const thin = tell([
+      { ...spot, min: [2.5, -10, null], max: [22.5, 10, null] },
+      { ...spot, min: [null, null, null], max: [null, null, null] },
+    ]);
+    expect(thin).toContain(
+      "reaches X 2.5..22.5, Y -10..10; how far along Z could not be told from the user's view, so do not guess it",
+    );
+    expect(thin).toContain(
+      "6; how far along X, Y, Z could not be told from the user's view, so do not guess it; on the robot",
+    );
+    expect(thin).not.toContain("null");
     // A message from before places were sent, and one about a picked face.
     expect(tell()).toContain("faces: JUC");
     expect(tell()).not.toMatch(/by hand|undefined|middle/);

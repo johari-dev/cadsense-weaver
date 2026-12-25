@@ -54,10 +54,14 @@ export interface CadSpot {
   readonly middle: Vec3;
   /** False where the surface has a hole there, ends, or is behind something. */
   readonly isMiddleOnIt: boolean;
-  /** The box around what can be seen of it inside the outline. */
-  readonly min: Vec3;
-  readonly max: Vec3;
+  /**
+   * The box around what can be seen of it inside the outline. Null along an axis where the picture is too
+   * coarse to tell, as across a thin face or along one seen nearly edge-on.
+   */
+  readonly min: CadReach;
+  readonly max: CadReach;
 }
+type CadReach = readonly [number | null, number | null, number | null];
 
 /** Hides everything on the side of the plane that `normal` points to. */
 export interface CadSection {
@@ -229,8 +233,7 @@ export interface CadViewer {
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
   ): Promise<ReadonlyArray<CadFound>>;
   /**
-   * Where such an outline is on each surface in sight inside it, the largest in the picture first. Sizes
-   * are within a few percent. Behind see-through parts, the first other surface is listed as well.
+   * Where such an outline is on each surface in sight inside it, the largest in the picture first. Behind see-through parts, the first other surface is listed as well.
    */
   spotsInside(
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,

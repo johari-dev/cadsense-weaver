@@ -391,6 +391,23 @@ function robotPartLines({ source, robotPart }: CadContextRecord): ReadonlyArray<
   ];
 }
 
+/** How far a circled spot reaches, and along which axes nobody knows. */
+function reachLines(min: CadCircledSpot["min"], max: CadCircledSpot["max"]): ReadonlyArray<string> {
+  const axes = ["X", "Y", "Z"];
+  const known = axes.flatMap((axis, i) =>
+    min[i] === null || max[i] === null ? [] : [`${axis} ${min[i]}..${max[i]}`],
+  );
+  const unknown = axes.filter((_, i) => min[i] === null || max[i] === null);
+  return [
+    ...(known.length > 0 ? [`reaches ${known.join(", ")}`] : []),
+    ...(unknown.length > 0
+      ? [
+          `how far along ${unknown.join(", ")} could not be told from the user's view, so do not guess it`,
+        ]
+      : []),
+  ];
+}
+
 function circledLines({ spots }: CadContextRecord): ReadonlyArray<string> {
   if (spots === undefined) return [];
   const at = (point: CadCircledSpot["middle"]) => point.join(", ");
@@ -400,7 +417,7 @@ function circledLines({ spots }: CadContextRecord): ReadonlyArray<string> {
       ({ partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max, onRobot, moreOnRobot }) =>
         [
           `on ${faceId === null ? `a cut through part ${partId} that the user's section view made, which is no face of the model` : `face ${faceId} of part ${partId}`}: middle ${at(middle)}`,
-          `reaches ${["X", "Y", "Z"].map((axis, i) => `${axis} ${min[i]}..${max[i]}`).join(", ")}`,
+          ...reachLines(min, max),
           ...(isSeeThrough ? ["it is see-through, so the user may mean what is behind it"] : []),
           ...(isMiddleOnIt
             ? []
