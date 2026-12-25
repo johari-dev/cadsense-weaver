@@ -58,8 +58,8 @@ export const problemsByFeature = (
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
   /**
-   * For a face with a name, which a size changed since can move: a digest of the draft that it was
-   * picked on. While that is what the hole is built on, the face is where it was.
+   * For a face with a name, which other changes can move or cut away: a digest of the draft that it was
+   * picked on. Only while nothing but the hole was added to that, the face is where it was.
    */
   readonly pickedOn?: string;
 };
@@ -132,6 +132,8 @@ export const misplacedHoles = async (
 ): Promise<ReadonlyArray<string> | null> => {
   const spots = readSpots();
   const { operations, variableChanges } = batch.plan;
+  // Main can have moved on between the sync and Apply, and brings its own changes.
+  const isSameMain = batch.checkedAgainst === batch.plan.source.microversionId;
   const isOnlyAdded = operations.every(({ _tag }) => _tag === "add-feature");
   const holes = operations.flatMap((operation, index) => {
     if (operation._tag !== "add-feature") return [];
@@ -140,11 +142,9 @@ export const misplacedHoles = async (
     const builtId = batch.featureIds[featureId];
     if (suppressed === true || spot === undefined || builtId === undefined) return [];
     // The sketch with its point comes right before it.
-    const before = operations.slice(0, index - 1);
-    const faceMoved =
-      spot.pickedOn === undefined
-        ? !isOnlyAdded
-        : spot.pickedOn !== digestOf(before, variableChanges);
+    const others = operations.filter((_, at) => at !== index && at !== index - 1);
+    const isSame = isSameMain && spot.pickedOn === digestOf(others, variableChanges);
+    const faceMoved = spot.pickedOn === undefined ? !isOnlyAdded : !isSame;
     return [{ name, spot, builtId, faceMoved }];
   });
   const built = await Promise.all(
