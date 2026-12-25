@@ -10,10 +10,10 @@ import {
   OnshapeUnavailableError,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { withPlainName } from "../featureNames.ts";
 import { sameJson } from "../mirror/featureList.ts";
 
 /**
@@ -249,13 +249,17 @@ const nameShown = (feature: OnshapeFeature) =>
     if (id === undefined) return text.slice(1);
     // A variable's value stands in the parameter for its kind.
     const isValue = feature.featureType === "assignVariable" && id === "value";
-    const value = valueOf(feature, isValue ? "lengthValue" : id);
-    return typeof value === "string" ? value : "?";
+    const kinds = ["lengthValue", "angleValue", "numberValue", "anyValue"];
+    const [value] = (isValue ? kinds : [id]).flatMap((key) => valueOf(feature, key) ?? []);
+    return value === undefined ? "?" : String(value);
   });
 
 const asRead = (workspace: Workspace): Workspace => ({
   ...workspace,
-  studio: { ...workspace.studio, features: workspace.studio.features.map(withPlainName) },
+  studio: {
+    ...workspace.studio,
+    features: workspace.studio.features.map((one) => ({ ...one, name: shownName(one) })),
+  },
 });
 
 export const makeFakeOnshape = (

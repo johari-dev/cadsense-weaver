@@ -104,6 +104,10 @@
       "types": "./src/cadAssembly.ts",
       "import": "./src/cadAssembly.ts"
     },
+    "./cadNames": {
+      "types": "./src/cadNames.ts",
+      "import": "./src/cadNames.ts"
+    },
     "./cadVariables": {
       "types": "./src/cadVariables.ts",
       "import": "./src/cadVariables.ts"

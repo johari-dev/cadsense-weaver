@@ -7,17 +7,15 @@ import {
   type OnshapeFeature,
   type OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { shownName, showsNoValue, templateOf } from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
-
-import { plainName } from "../featureNames.ts";
 
 import {
   hasQuery,
   isAsAnswered,
   isEdited,
   isJsonObject,
-  isSameName,
   isSketchNumber,
   sameFeatureJson,
 } from "./sameFeatureJson.ts";
@@ -108,9 +106,7 @@ const fieldsOf = (...features: ReadonlyArray<OnshapeFeature>): ReadonlyArray<Fie
 
 const read = (feature: OnshapeFeature, field: Field): Json | undefined =>
   field.in === "feature"
-    ? field.name === "name"
-      ? plainName(feature)
-      : feature[field.name]
+    ? feature[field.name]
     : parametersOf(feature).find((parameter) => parameterId(parameter) === field.name);
 
 const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): OnshapeFeature => {
@@ -133,12 +129,18 @@ const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): 
 const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
   fieldsOf(base, working).filter((field) => isEdited(read(base, field), read(working, field)));
 
-/**
- * Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters.
- * A name with a `#` always goes along: an older version of Weaver may have sent it so that Onshape shows `?`.
- */
+/** Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters. */
 export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) =>
-  !to.name.includes("#") && editedFields(from, to).every((field) => field.in === "parameters");
+  editedFields(from, to).every((field) => field.in === "parameters");
+
+/**
+ * The name for Onshape of a feature that the draft adds or renames. One copied from a feature of `base` is
+ * in Onshape's form already, and shows of its parameters what that one does.
+ */
+export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) =>
+  base.some(({ name }) => name === feature.name) && !showsNoValue(feature)
+    ? feature.name
+    : templateOf(feature);
 
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
 export type BatchStep = { readonly operationIndex: number } & (
@@ -291,7 +293,8 @@ export const planSteps = (input: {
   input.operations.forEach((operation, operationIndex) => {
     if (operation._tag === "add-feature") {
       if (hasPickWithoutIds(operation.feature)) hasMissingPick = true;
-      steps.push({ _tag: "add", operationIndex, feature: operation.feature });
+      const feature = { ...operation.feature, name: nameToSend(operation.feature, input.base) };
+      steps.push({ _tag: "add", operationIndex, feature });
       return;
     }
     const featureId =
@@ -299,7 +302,7 @@ export const planSteps = (input: {
     const base = baseById.get(featureId);
     const main = mainById.get(featureId);
     if (base === undefined) return;
-    const conflict = { featureId, name: base.name };
+    const conflict = { featureId, name: shownName(base) };
 
     if (operation._tag === "delete-feature") {
       if (main === undefined) return;
@@ -324,9 +327,10 @@ export const planSteps = (input: {
     let to = main;
     let hidesReferences = false;
     for (const field of editedFields(base, local)) {
+      const isName = field.in === "feature" && field.name === "name";
       const values = {
         base: read(base, field),
-        local: read(local, field),
+        local: isName ? nameToSend(local, input.base) : read(local, field),
         main: read(main, field),
       };
       const isChangedInMain = !sameFeatureJson(values.base, values.main);
@@ -336,18 +340,25 @@ export const planSteps = (input: {
           _tag: "same-field",
           ...conflict,
           field: field.name,
-          ...(values.base === undefined ? {} : { base: values.base }),
-          ...(values.local === undefined ? {} : { local: values.local }),
-          ...(values.main === undefined ? {} : { main: values.main }),
+          ...(isName
+            ? { base: shownName(base), local: shownName(local), main: shownName(main) }
+            : {
+                ...(values.base === undefined ? {} : { base: values.base }),
+                ...(values.local === undefined ? {} : { local: values.local }),
+                ...(values.main === undefined ? {} : { main: values.main }),
+              }),
         });
       }
       // Someone may have pointed them elsewhere, and this would undo that without a word.
       hidesReferences ||= isMainUnread && holds(values.main, isEmptyReference);
-      // A new name as the user wrote it, not as it is compared.
-      const isName = field.in === "feature" && field.name === "name";
-      to = write(to, field, isName ? local.name : values.local);
+      to = write(to, field, values.local);
     }
     if (to === main) return;
+    // An older version sent it so that Onshape shows a `?`. Only a variable is worth a call that replaces
+    // the feature. Any other is put right when that call is needed anyway.
+    const isRepaired = to.featureType === "assignVariable" || !changesOnlyParameters(main, to);
+    if (to.name === main.name && showsNoValue(to) && isRepaired)
+      to = { ...to, name: templateOf(to) };
     const filled = withReferences(to, main, base, isMainUnread);
     if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
@@ -515,6 +526,13 @@ const isBlank = (value: Json | undefined) => typeof value !== "string" || value.
  */
 const keptOnlyIds = (answer: JsonObject) => isBlank(answer.queryString) && hasIds(answer);
 
+/** The step landed before an update of Weaver, with a name that Onshape shows as `?`. */
+const isSentByOlderVersion = (sent: JsonObject, stored: JsonObject) => {
+  if (typeof sent.name !== "string" || typeof stored.name !== "string") return false;
+  const before = { ...stored, name: stored.name };
+  return "featureType" in sent && showsNoValue(before) && templateOf(before) === sent.name;
+};
+
 /**
  * The first place where Onshape did not store what was sent, or null. It adds fields of its own, so
  * only the ones we sent count, and it recomputes a quantity's `value` and `units` from its
@@ -553,7 +571,7 @@ const findDifference = (
     const isStored =
       key === "nodeId" ||
       isSketchNumber(key, sent, stored) ||
-      isSameName(key, sent, stored) ||
+      (key === "name" && isSentByOlderVersion(sent, stored)) ||
       (key === "queryString" && (isBlank(value) || (isInConstraint && keptOnlyIds(stored)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));
@@ -568,16 +586,13 @@ const findDifference = (
 };
 
 /** Leaves out lists and objects, which can be a whole sketch. */
-const mismatchIn = (
-  { featureId, name }: OnshapeFeature,
-  difference: Difference | null,
-): CadMismatch => {
+const mismatchIn = (feature: OnshapeFeature, difference: Difference | null): CadMismatch => {
   const { expected, actual } = difference ?? {};
   const isShort = (value: Json | undefined): value is string | number | boolean | null =>
     value !== undefined && (value === null || typeof value !== "object");
   return {
-    featureId,
-    name,
+    featureId: feature.featureId,
+    name: shownName(feature),
     field: difference?.field ?? null,
     ...(isShort(expected) ? { expected } : {}),
     ...(isShort(actual) ? { actual } : {}),

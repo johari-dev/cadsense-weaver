@@ -34,6 +34,7 @@ import {
   type OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -55,7 +56,6 @@ import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
-import { plainName, withPlainName } from "../featureNames.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -238,7 +238,7 @@ const everyKindInMain = [
 const summary = (features: ReadonlyArray<OnshapeFeature>) =>
   features.map(
     (one) =>
-      `${one.name} ${valueOf(one, "lengthValue") ?? valueOf(one, "depth") ?? valueOf(one, "radius") ?? ""}`,
+      `${shownName(one)} ${valueOf(one, "lengthValue") ?? valueOf(one, "depth") ?? valueOf(one, "radius") ?? ""}`,
   );
 const describeState = (state: CadBatchState) => JSON.stringify(state);
 
@@ -331,7 +331,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     historySince = revision;
     const { onshape: target, documentId, elementId } = places[place];
     const main = target.main();
-    const features = target.readMain().map(withPlainName);
+    const features = target.readMain();
     const manifest: CadManifest = {
       formatVersion: 1,
       name: "Plate",
@@ -770,11 +770,6 @@ const startWorld = Effect.fn("startWorld")(function* (
         manifest: { ...manifest, unseenReferences },
       };
     },
-    /** As if the last sync had been made by a version that kept Onshape's templates. */
-    forgetPlainNames: () => {
-      const baseFeatures = places[place].onshape.readMain();
-      draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
-    },
     /** As if the last sync had read a list without ids, and could fill in all but those of `only`. */
     forgetIds: (only?: string) => {
       const baseFeatures = draft.baseFeatures.map((one) =>
@@ -941,7 +936,7 @@ const checkInvariants = (world: World) => {
     assert.isFalse(calls.some(isDeleteBranch), "M7: discarded without a click");
   }
   // In both together, because a part belongs to one Part Studio.
-  const names = [onshape, elsewhere].flatMap((each) => each.main().studio.features.map(plainName));
+  const names = [onshape, elsewhere].flatMap((each) => summary(each.main().studio.features));
   assert.strictEqual(new Set(names).size, names.length, "R9: a feature landed twice");
   assert.isTrue(
     calls.every((call) => call.accountId === accountId),
@@ -1827,12 +1822,14 @@ scenario("R9 the answer to a new name shows another feature, so it counts as los
 );
 
 /** The same variable with another name for its feature, as an agent or Onshape itself may give it. */
-const namedVariable = (id: string, name: string, value: string, shown: string) => ({
+const namedVariable = (id: string, name: string, value: string, given: string) => ({
   ...variable(id, name, value),
-  name: shown,
+  name: given,
 });
 const TEMPLATE = "###name = #value";
-const namesOf = (features: ReadonlyArray<OnshapeFeature>) => features.map(({ name }) => name);
+const namesIn = (features: ReadonlyArray<OnshapeFeature>) => features.map(shownName);
+const updateCalls = ({ onshape }: World) =>
+  onshape.calls.filter(isUpdate).map(({ path }) => path.split("/features/")[1]);
 
 scenario("R1 names with a # look in Onshape's list as they do in Weaver", (world) =>
   Effect.gen(function* () {
@@ -1843,34 +1840,27 @@ scenario("R1 names with a # look in Onshape's list as they do in Weaver", (world
         addLast(namedVariable("new-wall", "wall", "6 mm", "wall")),
         addLast(namedVariable("new-gap", "gap", "7 mm", "Gap for #10")),
         addLast(extrude("new-holes", "Holes for #10 and ##", "Sketch", "1 mm")),
-        // A parameter of that name exists, but these are the user's words.
+        // It has a parameter of that name, but these are the user's words.
         addLast(extrude("new-depth", "Boss of #depth", "Sketch", "1 mm")),
-        renameFeature("Boss", "#8 boss ##"),
+        renameFeature("Boss", "#8 boss"),
       ),
     );
+    const words = ["Gap for #10", "Holes for #10 and ##"];
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-    assert.deepEqual(onshape.namesShown(), [
-      // Sent by an older version, and not sent again.
-      "?",
-      "Sketch 1",
-      "Extrude 1",
-      "Fillet 1",
-      "#8 boss ##",
-      "#rib = 5 mm",
-      "#wall = 6 mm",
-      "Gap for #10",
-      "Holes for #10 and ##",
-      "Boss of #depth",
-    ]);
-    assert.deepEqual(namesOf(world.draft().workingFeatures).slice(4), [
-      "#8 boss ##",
-      "#rib",
-      "#wall",
-      "Gap for #10",
-      "Holes for #10 and ##",
-      "Boss of #depth",
-    ]);
+    // The first was sent by an older version, and not again.
+    const old = ["?", "Sketch 1", "Extrude 1", "Fillet 1", "#8 boss"];
+    const sizes = ["#rib = 5 mm", "#wall = 6 mm"];
+    assert.deepEqual(onshape.namesShown(), [...old, ...sizes, ...words, "Boss of #depth"]);
+    const inWeaver = namesIn(world.draft().workingFeatures).slice(4);
+    assert.deepEqual(inWeaver, ["#8 boss", "#rib", "#wall", ...words, "Boss of #depth"]);
     assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+
+    // Later sizes leave the names alone.
+    const { featureId } = world.draft().workingFeatures.at(-1)!;
+    world.change(setValue(featureId, "depth", "9 mm"));
+    yield* applyAndMerge(world);
+    assert.strictEqual(onshape.namesShown().at(-1), "Boss of #depth");
+    assert.strictEqual(updateCalls(world).at(-1), "updates");
   }),
 );
 
@@ -1879,38 +1869,91 @@ scenario("R1 a variable from an older version gets its name when it is sent agai
     world.change(setValue("Vheight", "lengthValue", "35 mm"));
     yield* applyAndMerge(world);
     assert.strictEqual(world.onshape.namesShown()[0], "#height = 35 mm");
-    assert.strictEqual(world.draft().workingFeatures[0]?.name, "#height");
+    assert.strictEqual(namesIn(world.draft().workingFeatures)[0], "#height");
+    world.change(setValue("Vheight", "lengthValue", "36 mm"));
+    yield* applyAndMerge(world);
+    assert.deepEqual(updateCalls(world), ["featureid/Vheight", "updates"]);
   }),
 );
 
+const LABELS = [TEMPLATE, "Space = #value", "##10", "#name", "gap"];
 scenario(
-  "R1 L1 a variable made in Onshape keeps its name, and that is no conflict",
+  "R1 names given to variables in Onshape stay as they are when a value changes",
+  (world) =>
+    Effect.gen(function* () {
+      world.change((features) =>
+        LABELS.reduce((list, _, at) => setValue(`V${at}`, "lengthValue", "9 mm")(list), features),
+      );
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.onshape.namesShown().slice(0, LABELS.length), [
+        "#gap0 = 9 mm",
+        "Space = 9 mm",
+        "#10",
+        "gap3",
+        "gap",
+      ]);
+      assert.deepEqual(
+        updateCalls(world),
+        LABELS.map(() => "updates"),
+      );
+    }),
+  [...LABELS.map((label, at) => namedVariable(`V${at}`, `gap${at}`, "2 mm", label)), ...plate],
+);
+
+scenario(
+  "L1 a variable gets another name in the draft, and its feature another one in main",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
-      assert.strictEqual(world.draft().baseFeatures[0]?.name, "#height");
-      // A copy from before Weaver knew of templates.
-      world.forgetPlainNames();
-      world.change(all(remove("Vold"), setValue("Vheight", "lengthValue", "35 mm")));
-      onshape.edit(onshape.mainId, "radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
-      const { state } = yield* applyAndMerge(world);
-      assert.strictEqual(state._tag, "merged", describeState(state));
-      assert.deepEqual(onshape.namesShown().slice(0, 2), ["#height = 35 mm", "Sketch 1"]);
+      world.change((features) =>
+        features.map((one) =>
+          one.featureId === "Vgap" ? withParameter(one, "name", { value: "space" }) : one,
+        ),
+      );
+      onshape.edit(onshape.mainId, "names it Clearance", renameFeature("Vgap", "Clearance"));
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.strictEqual(onshape.namesShown()[0], "Clearance");
     }),
+  [namedVariable("Vgap", "gap", "2 mm", TEMPLATE), ...plate],
+);
+
+scenario(
+  "L1 L2 names that differ only in how many # they have are not the same",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(all(renameFeature("Boss", "Boss #"), remove("Pad")));
+      const other = renameFeature("Pad", "Pad ##10");
+      onshape.edit(onshape.mainId, "writes ##10", other);
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "conflicted");
+      yield* world.discard;
+      world.sync();
+      world.change(renameFeature("Boss", "Boss #"));
+      yield* applyAndMerge(world);
+      assert.include(onshape.namesShown(), "Boss #");
+    }),
+  // In Onshape's list: "Boss ##", and "Pad #10" as an older version sent it.
   [
-    namedVariable("Vheight", "height", "20 mm", TEMPLATE),
-    namedVariable("Vold", "old", "1 mm", TEMPLATE),
-    ...plate.slice(1),
+    ...plate.map((one) => (one.featureId === "Boss" ? { ...one, name: "Boss ####" } : one)),
+    extrude("Pad", "Pad #10", "Sketch", "2 mm"),
   ],
 );
 
 scenario(
-  "R1 a name that shows a parameter on purpose goes on doing so",
+  "R1 a name that shows a parameter goes on doing so, also in a copy",
   (world) =>
     Effect.gen(function* () {
-      world.change(all(suppress("Bore", true), setValue("Named", "depth", "3 mm")));
+      world.change(
+        all(
+          suppress("Bore", true),
+          setValue("Named", "depth", "3 mm"),
+          addLast(extrude("new-copy", "Pad #depth, ##2", "Sketch", "4 mm")),
+        ),
+      );
       yield* applyAndMerge(world);
-      assert.deepEqual(world.onshape.namesShown().slice(-2), ["Bore ⌀8", "Pad 3 mm, #2"]);
+      const shown = world.onshape.namesShown().slice(-3);
+      assert.deepEqual(shown, ["Bore ⌀8", "Pad 3 mm, #2", "Pad 4 mm, #2"]);
     }),
   [
     ...plate,
@@ -1919,6 +1962,15 @@ scenario(
     ]),
     extrude("Named", "Pad #depth, ##2", "Sketch", "2 mm"),
   ],
+);
+
+scenario("GO an older version sent a variable, and this one checks and merges it", (world) =>
+  Effect.gen(function* () {
+    world.change(addLast(variable("new-rib", "rib", "5 mm")));
+    world.onshape.storeAs(TEMPLATE, (usual) => ({ ...usual, name: "#rib" }));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(world.onshape.namesShown().at(-1), "?");
+  }),
 );
 
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>
@@ -3232,7 +3284,10 @@ scenario("AP every refused change is named after one send", (world) =>
 const decodeAdd = Schema.decodeUnknownSync(
   Schema.Struct({ body: Schema.Struct({ feature: Schema.Record(Schema.String, Schema.Json) }) }),
 );
-const addedName = (call: object) => plainName(decodeAdd(call).body.feature);
+const addedName = (call: object) => {
+  const { feature } = decodeAdd(call).body;
+  return shownName({ ...feature, name: String(feature.name) });
+};
 const refuseAdd = ({ onshape }: World, name: string, status = 400) =>
   onshape.interfere({
     on: (call) => isAdd(call) && addedName(call) === name,
