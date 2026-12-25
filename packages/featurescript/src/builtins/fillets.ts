@@ -1,6 +1,7 @@
 import { chainHistory, flatNormal, historyOf, imagesOf, type History } from "../geometry/Model.ts";
 import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
+import { normalNear } from "./faceEdit.ts";
 
 interface Rounded {
   readonly shape: Shape;
@@ -81,27 +82,25 @@ export function narrowWall(
 ): { readonly width: number; readonly at: Vec3 } | null {
   const chosen = new ShapeSet<true>(oc);
   for (const edge of edges) chosen.set(edge, true);
-  /** The rounded edges along each flat face, and the normals of the faces that meet at each edge. */
-  const walls: { readonly normal: Vec3; readonly along: Shape[] }[] = [];
-  const meeting = new ShapeSet<(Vec3 | null)[]>(oc);
+  /** The rounded edges along each flat face, and the faces that meet at each edge. */
+  const walls: { readonly face: Shape; readonly normal: Vec3; readonly along: Shape[] }[] = [];
+  const meeting = new ShapeSet<Shape[]>(oc);
   for (const face of subShapes(oc, shape, "FACE")) {
     const normal = flatNormal(oc, face);
     const along = subShapes(oc, face, "EDGE").filter((edge) => chosen.has(edge));
-    for (const edge of along) meeting.set(edge, [...(meeting.get(edge) ?? []), normal]);
-    if (normal && along.length > 1) walls.push({ normal: [...normal], along });
+    for (const edge of along) meeting.set(edge, [...(meeting.get(edge) ?? []), face]);
+    if (normal && along.length > 1) walls.push({ face, normal: [...normal], along });
   }
-  for (const { normal, along } of walls) {
+  for (const { face, normal, along } of walls) {
     const lines = along.flatMap((edge) => {
       const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
       if (curveKind(curve) !== "Line") return [];
-      const { Point, D1 } = curve.EvalD1(curve.FirstParameter());
-      const others = (meeting.get(edge) ?? []).filter(
-        (n) => n && n.some((c, i) => c !== normal[i]),
-      );
-      const other = others[0];
+      const { Point, D1 } = curve.EvalD1((curve.FirstParameter() + curve.LastParameter()) / 2);
+      const other = (meeting.get(edge) ?? []).find((one) => !one.IsSame(face));
       if (!other) return [];
+      const beside = normalNear(oc, other, xyz(Point)).normal;
       // How far from the edge the round starts: the walls turn by the angle between their normals.
-      const cosine = Math.max(-1, Math.min(1, dot(normal, other)));
+      const cosine = Math.max(-1, Math.min(1, dot(normal, beside)));
       return [
         { at: xyz(Point), along: unit(xyz(D1)), start: radius * Math.tan(Math.acos(cosine) / 2) },
       ];
