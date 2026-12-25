@@ -136,6 +136,10 @@ const runTurn = async (threadId, turnId, prompt) => {
     const look = /look at (.+) on the robot/i.exec(prompt);
     // "Place the part on the robot at 140, 80, 350 and -140, 80, 350": the open one, or one by its name.
     const place = /place (.+) on the robot at (.+)/i.exec(prompt);
+    // "Look at this spot", with an area that the user circled.
+    const spot = /look at this spot/i.test(prompt)
+      ? /^on (?:face|a cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
+      : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
     if (size) {
       const [, name, value] = size;
@@ -182,6 +186,15 @@ const runTurn = async (threadId, turnId, prompt) => {
       const { revision } = await use("cad_read", {});
       await use("cad_milestone", { revision, name });
       await say(`I saved the milestone ${name}.`);
+    } else if (spot) {
+      const [line, middle] = spot;
+      const { notes } = await use("cad_view", {
+        views: ["isometric", "top"],
+        mark: middle.split(",").map(Number),
+      });
+      const file = NodePath.join(folders.get(threadId), "spot.jpg");
+      await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
+      await say(["I looked at the spot.", line, ...notes].join("\n\n"));
     } else if (look) {
       const [, name] = look;
       const { parts } = await use("cad_read_robot", { search: name });

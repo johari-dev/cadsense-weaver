@@ -1,5 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
+  CadAssembly,
   CadAssemblyModelFile,
   CadBatch,
   CadDraft,
@@ -89,6 +90,8 @@ export interface CadEditSlotProps {
   readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
+  /** The robot the part is open beside, null without one or while it is not known. */
+  readonly robot: CadAssembly | null;
   readonly updateDraft: (
     input: CadUpdateDraftInput,
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;

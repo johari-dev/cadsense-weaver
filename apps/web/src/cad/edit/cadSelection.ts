@@ -1,10 +1,13 @@
 import {
   type CadAssembly,
+  type CadCircledSpot,
   type CadContextRecord,
   type CadDraft,
   type CadLocalResult,
+  type CadPartStudioRef,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -14,7 +17,7 @@ import { randomUUID } from "~/lib/utils";
 
 import { missingFeatures } from "../panel/cadStage";
 import { groupOf, nameAmong, type PickedPart, studioOf } from "../panel/robotRows";
-import type { CadEditFound } from "./cadEditing";
+import type { CadEditFound, CadEditSpot, Vec3 } from "./cadEditing";
 
 /** The most a record holds, from its schema in contracts. */
 const MAX_FEATURES = 50;
@@ -22,6 +25,8 @@ const MAX_IDS = 100;
 const MAX_ID_LENGTH = 64;
 const MAX_PIECES = 20;
 const MAX_PIECE_ID_LENGTH = 1_000;
+const MAX_SPOTS = 5;
+const MAX_COPIES = 3;
 /** One id outside the schema would cost the message its whole record. */
 const fits = (id: string) => id !== "" && id.trim() === id && id.length <= MAX_ID_LENGTH;
 
@@ -30,17 +35,77 @@ export interface CadSelected {
   readonly label: string;
   readonly found: ReadonlyArray<Pick<CadEditFound, "kind" | "id">>;
   readonly featureIds: ReadonlyArray<string>;
+  /** Where a circled area is, the largest surfaces first. */
+  readonly spots?: ReadonlyArray<CadEditSpot>;
 }
+
+/** To a tenth, which is finer than anybody draws. */
+const toMillimeters = (point: Vec3): Vec3 => {
+  // Adding 0 turns -0 into 0.
+  const [x, y, z] = point.map((meters) => Math.round(meters * 1e4) / 10 + 0) as [
+    number,
+    number,
+    number,
+  ];
+  return [x, y, z];
+};
+
+/** `transform` goes column by column. */
+const moved = (transform: ReadonlyArray<number>, [x, y, z]: Vec3): Vec3 => {
+  const along = (row: number) =>
+    transform[row]! * x + transform[4 + row]! * y + transform[8 + row]! * z + transform[12 + row]!;
+  return [along(0), along(1), along(2)];
+};
+
+/** Where each copy of a part is on the robot. Of another configuration it has another shape, so not those. */
+const copiesOf = (partId: string, source: CadPartStudioRef, robot: CadAssembly) =>
+  robot.pieces.flatMap((piece) => {
+    const { shape, state, transform, path } = piece;
+    const studio = studioOf(robot, piece);
+    const isCopy =
+      shape?.partId === partId &&
+      robot.sources[shape.source]?.configuration === "default" &&
+      studio?.elementId === source.elementId &&
+      studio.documentId === source.documentId &&
+      studio.workspaceId === source.workspaceId;
+    const isThere = state === "shown" || state === "hidden";
+    return isCopy && isThere && transform !== null ? [{ id: pieceId(path), transform }] : [];
+  });
+
+const circledSpot = (
+  { partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max }: CadEditSpot,
+  source: CadPartStudioRef,
+  robot: CadAssembly | null,
+): CadCircledSpot => {
+  const copies = robot === null ? [] : copiesOf(partId, source, robot);
+  const told = copies.filter(({ id }) => id.length <= MAX_PIECE_ID_LENGTH).slice(0, MAX_COPIES);
+  return {
+    partId,
+    faceId,
+    isSeeThrough,
+    middle: toMillimeters(middle),
+    isMiddleOnIt,
+    min: toMillimeters(min),
+    max: toMillimeters(max),
+    onRobot: told.map(({ id, transform }) => ({
+      pieceId: id,
+      middle: toMillimeters(moved(transform, middle)),
+    })),
+    moreOnRobot: copies.length - told.length,
+  };
+};
 
 /**
  * The chat's record of a selection. It is the only way an agent learns what the user pointed at.
  * `local` is this computer's rebuild when that is on screen. Onshape does not know its faces and
- * edges, so their ids are left out and the record says which shape it was.
+ * edges, so their ids are left out and the record says which shape it was. `robot` is what the part is open
+ * beside.
  */
 export function cadContextRecord(
-  { label, found: picked, featureIds }: CadSelected,
+  { label, found: picked, featureIds, spots: circled = [] }: CadSelected,
   draft: CadDraft,
   local: CadLocalResult | null,
+  robot: CadAssembly | null,
 ): CadContextRecord {
   const found = local === null ? picked : [];
   const wanted = new Set(featureIds);
@@ -59,6 +124,13 @@ export function cadContextRecord(
     ...new Set(named.flatMap((each) => (each.kind === kind ? each.id : []))),
   ];
   const [faceIds, edgeIds] = [idsOf("face"), idsOf("edge")];
+  const spots =
+    source === null || local !== null
+      ? []
+      : circled
+          .filter(({ partId, faceId }) => fits(partId) && (faceId === null || fits(faceId)))
+          .slice(0, MAX_SPOTS)
+          .map((spot) => circledSpot(spot, source, robot));
   const kept = {
     features: features.slice(0, MAX_FEATURES),
     faceIds: faceIds.filter(fits).slice(0, MAX_IDS),
@@ -76,6 +148,7 @@ export function cadContextRecord(
     })),
     faceIds: kept.faceIds,
     edgeIds: kept.edgeIds,
+    ...(spots.length > 0 && { spots }),
     ...(local !== null && picked.length > 0
       ? {
           localShape: {

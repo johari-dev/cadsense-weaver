@@ -49,6 +49,17 @@ export type CadEditFound = Pick<CadEditPick, "id" | "partId"> & {
   readonly featureIds: ReadonlyArray<string>;
 };
 
+/** Where a circled area is on one surface, in meters. */
+export interface CadEditSpot extends CadBounds {
+  readonly partId: string;
+  /** Null for the cut face of a section, which is no face of the model. */
+  readonly faceId: string | null;
+  readonly isSeeThrough: boolean;
+  readonly middle: Vec3;
+  /** False where the surface has a hole there, ends, or is behind something. */
+  readonly isMiddleOnIt: boolean;
+}
+
 /** CSS pixels from the canvas's top left. */
 export interface ScreenPoint {
   readonly x: number;
@@ -92,6 +103,10 @@ export interface CadEditViewer {
   readonly pickInside: (
     outline: ReadonlyArray<ScreenPoint>,
   ) => Promise<ReadonlyArray<CadEditFound>>;
+  /** Where the outline is on each surface in sight inside it, the largest first. */
+  readonly spotsInside: (
+    outline: ReadonlyArray<ScreenPoint>,
+  ) => Promise<ReadonlyArray<CadEditSpot>>;
   /** Null when the model has no such part. */
   readonly crossings: (
     partId: string,

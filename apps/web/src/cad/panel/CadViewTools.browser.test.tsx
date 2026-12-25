@@ -444,6 +444,15 @@ it.each([
   expect(app.chat()?.threadContexts).toMatchObject([
     { kind: "cad", features: [{ featureId: "plate" }], source: { microversionId: SYNCED } },
   ]);
+  // The outline went around the middle of the plate's top, in the viewer and in the message.
+  const [record] = app.chat()!.threadContexts;
+  const spots = record?.kind === "cad" ? record.spots : undefined;
+  expect(spots).toHaveLength(1);
+  const { middle: spot, min, max } = spots![0]!;
+  for (const [axis, value] of [0, 0, 15].entries())
+    expect(Math.abs(spot[axis]! - value)).toBeLessThan(1);
+  expect(max[0] - min[0]).toBeGreaterThan(1);
+  expect(Math.abs((max[0] - min[0]) / (max[1] - min[1]) - 1)).toBeLessThan(0.15);
   expect(app.isPanelOpen()).toBe(true);
 });
 

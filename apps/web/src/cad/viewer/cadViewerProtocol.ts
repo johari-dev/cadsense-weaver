@@ -11,6 +11,7 @@ import type {
   CadPlaces,
   CadSection,
   CadShownModel,
+  CadSpot,
   CadStandardView,
   CadViewerFailure,
   Vec3,
@@ -23,6 +24,10 @@ export interface CadViewerCalls {
   pickInside: {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadFound>;
+  };
+  spotsInside: {
+    input: { outline: ReadonlyArray<{ x: number; y: number }> };
+    output: ReadonlyArray<CadSpot>;
   };
   boundsOf: { input: { featureId: string }; output: CadFeatureBounds | null };
   crossings: {

@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import {
+  type CadAssembly,
   type CadBatch,
   type CadBatchId,
   type CadLocalCopyStatus,
@@ -87,6 +88,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
+  const pieces = useEnvironmentQuery(
+    assembly === null ? null : cadEnvironment.assemblyPieces(target),
+  ).data;
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
@@ -340,6 +344,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 ? (assembly.robot?.placed.length ?? 0)
                 : 0
             }
+            robot={pieces?.assembly ?? null}
             isAskingForLink={isAsking}
             onAskForLink={(after) => askForLink(after ?? null)}
             onStopAsking={stopAsking}
@@ -551,6 +556,8 @@ function OpenedPartStudio(props: {
   readonly onMerging: (isMerging: boolean) => void;
   /** New parts on the thread's robot, which are not sent from here. */
   readonly newOnRobot: number;
+  /** The robot the part is open beside, null without one or while it is not known. */
+  readonly robot: CadAssembly | null;
   /** The user is choosing a place, so nothing may go to the one saved before. */
   readonly isAskingForLink: boolean;
   /** At once, or when this batch is discarded. */
@@ -834,6 +841,7 @@ function OpenedPartStudio(props: {
             return cutting;
           }}
           onHoldModel={props.onHoldModel}
+          robot={props.robot}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}

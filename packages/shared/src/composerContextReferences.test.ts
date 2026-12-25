@@ -1,10 +1,11 @@
 import {
   ComposerContextId,
-  type ComposerContextRecord,
+  ComposerContextRecord,
   EnvironmentId,
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";
@@ -22,6 +23,7 @@ import {
   toComposerContextId,
 } from "./composerContextReferences.ts";
 
+const decodeRecord = Schema.decodeUnknownSync(ComposerContextRecord);
 const ctx = (value: string) => value as ComposerContextId;
 
 describe("href codec", () => {
@@ -316,6 +318,67 @@ describe("provider projection", () => {
     expect(projected).not.toContain("Open part");
     expect(projected).not.toContain("a new part");
     expect(projected.split("</context>")).toHaveLength(2);
+  });
+
+  it("tells the agent where an area was circled, and how little a hand-drawn circle says", () => {
+    const id = "0123456789abcdef01234567";
+    const spot = {
+      partId: "JHD",
+      faceId: "JUC",
+      isSeeThrough: false,
+      middle: [12.5, 0, 6],
+      isMiddleOnIt: true,
+      min: [2.5, -10, 6],
+      max: [22.5, 10, 6],
+      onRobot: [
+        { pieceId: "arm p2", middle: [112.5, 0, 306] },
+        { pieceId: "arm p3", middle: [-112.5, 0, 306] },
+      ],
+      moreOnRobot: 2,
+    } as const;
+    const tell = (spots?: ReadonlyArray<unknown>) =>
+      projectComposerContextForProvider({
+        text: "[Circled area](t3-context://v1/cad/cad_1) too bulky here",
+        records: [
+          decodeRecord({
+            version: 1,
+            kind: "cad",
+            contextId: "cad_1",
+            label: "Circled area",
+            source: { documentId: id, workspaceId: id, elementId: id, microversionId: id },
+            features: [],
+            faceIds: ["JUC"],
+            edgeIds: [],
+            leftOut: 0,
+            ...(spots && { spots }),
+          }),
+        ],
+      });
+    const told = tell([
+      spot,
+      { ...spot, faceId: "JXK", isMiddleOnIt: false, onRobot: [], moreOnRobot: 0 },
+      { ...spot, faceId: null, isSeeThrough: true, onRobot: [], moreOnRobot: 0 },
+    ]);
+    expect(told).toContain("drew around it by hand");
+    expect(told).toContain("not dimensions");
+    expect(told).toContain("without the draft's changes");
+    expect(told).toContain(
+      "on face JUC of part JHD: middle 12.5, 0, 6; reaches X 2.5..22.5, Y -10..10, Z 6..6",
+    );
+    expect(told).toContain(
+      'on the robot, in its own mm, as last synced: middle 112.5, 0, 306 for "arm p2"; middle -112.5, 0, 306 for "arm p3"; and 2 more copies',
+    );
+    const [flat, holed, cut] = told.split("\n").filter((line) => line.startsWith("on "));
+    expect(flat).not.toContain("not on");
+    expect(flat).not.toContain("see-through");
+    expect(cut).toContain("it is see-through, so the user may mean what is behind it");
+    expect(holed).toContain("face JXK");
+    expect(told).toContain("that middle is not on it");
+    expect(told).toContain("on a cut through part JHD");
+    expect([flat, holed, cut].join()).not.toContain("undefined");
+    // A message from before places were sent, and one about a picked face.
+    expect(tell()).toContain("faces: JUC");
+    expect(tell()).not.toMatch(/by hand|undefined|middle/);
   });
 
   it("keeps fenced context link examples literal while projecting prose references", () => {

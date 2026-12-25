@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
-const Millimeters = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+/** Along X, Y and Z. */
+export const CadMillimeters = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 
 /** Where a picture is taken from. What a camera leaves out is chosen to fit what is drawn. */
 export const CadPictureCamera = Schema.Struct({
@@ -11,7 +12,7 @@ export const CadPictureCamera = Schema.Struct({
     description: "Degrees above the horizon. 90 looks straight down.",
   }),
   target: Schema.optionalKey(
-    Millimeters.annotate({ description: "Point in the middle of the picture, in mm." }),
+    CadMillimeters.annotate({ description: "Point in the middle of the picture, in mm." }),
   ),
   distance: Schema.optionalKey(
     Schema.Finite.check(Schema.isGreaterThan(0)).annotate({
@@ -45,6 +46,8 @@ export interface CadPictureRequest {
   /** Says what blue stands for. Printed only when something is. */
   readonly highlightCaption: string;
   readonly names: boolean;
+  /** A point in mm to draw a ring around, over whatever is in front of it. */
+  readonly mark?: typeof CadMillimeters.Type;
   /** Printed above the views, so the picture says what it is wherever it ends up. */
   readonly caption: ReadonlyArray<{ readonly text: string; readonly warning: boolean }>;
   /** No view after the first starts unless it should be done by then, so a huge model still gets an answer. */
@@ -60,7 +63,7 @@ export const CadPictureResult = Schema.Union([
     /** One for each view drawn. Fewer than asked when a large model ran out of time. */
     cameras: Schema.Array(CadPictureCamera),
     /** Of everything drawn, along X, Y and Z, in mm. */
-    size: Millimeters,
+    size: CadMillimeters,
     parts: Schema.Array(Schema.Struct({ partId: Schema.String, name: Schema.String })),
     /** How many parts the shape has, drawn or not. */
     partsInShape: Schema.Int,

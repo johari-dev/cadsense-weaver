@@ -1138,7 +1138,7 @@ const sendTo = async (link: string) => {
 const writesTo = (document: typeof onshape.fake) =>
   document.calls.filter(({ method }) => method !== "GET").length;
 
-const agentSaid = (page: Page, text: string) => page.getByText(text).first().waitFor();
+const agentSaid = (page: Page, text: string | RegExp) => page.getByText(text).first().waitFor();
 /** Its shape is on screen, and the label says whose it is. */
 const seesMilestone = async (page: Page, name: string) => {
   await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
@@ -1624,14 +1624,40 @@ chapter("The whole robot", async () => {
     await row(/^Drive motor/).click();
     await sees("4 × Drive motor");
   });
-  await step("The bracket opens from the robot, to be changed as ever", async () => {
+  await step("The bracket opens from the robot", async () => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await button("Open part").click();
     await button("14 features").waitFor();
     await sees("2 pieces in it");
-    await draftSize("width", "90 mm");
   });
+  await step("The agent hears where an area was circled, also on the robot", async (page) => {
+    await seesLiveModel(page);
+    await button("Circle an area to ask about").click();
+    const { x, y } = await boreOnScreen();
+    const outline = Array.from({ length: 17 }, (_, at) => (at / 8) * Math.PI).map(
+      (angle) => [x + 45 * Math.cos(angle), y + 45 * Math.sin(angle)] as const,
+    );
+    await page.mouse.move(...outline[0]!);
+    await page.mouse.down();
+    for (const point of outline) await page.mouse.move(...point);
+    await page.mouse.up();
+    await sees(/^Faces: \d+, edges: \d+$/);
+    await page.keyboard.type("Look at this spot, it is too bulky");
+    await page.keyboard.press("Enter");
+    await page.getByTestId("composer-editor").getByText("Circled area").waitFor();
+    const before = onshape.asked();
+    await sendMessage(".");
+    await page.getByText("I looked at the spot.").first().waitFor({ timeout: 60_000 });
+    await agentSaid(page, /^on face \S+ of part \S+: middle [-\d., ]+; reaches X/);
+    await agentSaid(page, /on the robot.*: middle .+ for ".+"; middle .+ for ".+"/);
+    NodeFS.copyFileSync(
+      NodePath.join(home.project, "spot.jpg"),
+      NodePath.join(report.folder, "agent-spot.jpg"),
+    );
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
+  await step("It can be changed as ever", () => draftSize("width", "90 mm"));
   await step("Back at the robot, another part would drop that change, so Weaver asks", async () => {
     await button("Back to Practice robot").click();
     await parts().getByRole("searchbox").fill("battery");

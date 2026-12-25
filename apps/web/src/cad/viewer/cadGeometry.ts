@@ -342,7 +342,7 @@ export interface CadHit {
 
 /**
  * What a ray meets first in the view as drawn. `edgeReach` is how far from an edge still counts as
- * on it, per unit of depth.
+ * on it, per unit of depth. With 0 there are only faces and cut faces.
  */
 export function pickModel(
   geometry: CadGeometry,
@@ -465,7 +465,7 @@ export function pickModel(
     return { entity, depth, pick };
   };
 
-  if (view.mode === "geometry") {
+  if (view.mode === "geometry" && view.edgeReach > 0) {
     // An edge of the surface under the pointer can be a little behind the point under it.
     const front = cutPart === null ? (surface?.depth ?? Infinity) : near;
     const limit = front * (1 + 4 * reach);

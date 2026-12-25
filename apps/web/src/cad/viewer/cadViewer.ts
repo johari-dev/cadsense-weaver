@@ -196,6 +196,8 @@ export function createCadViewer(): CadViewer {
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
+    spotsInside: (outline) =>
+      call("spotsInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),

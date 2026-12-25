@@ -317,6 +317,19 @@ live("shows the synced shape of its own thread, and says it has everything", () 
   }),
 );
 
+live("marks a spot, and says what the mark is", () =>
+  Effect.gen(function* () {
+    const { look, call } = yield* connect();
+    const plain = yield* look();
+    expect(plain.request).not.toHaveProperty("mark");
+    expect(plain.caption).not.toContain("ring");
+    const view = yield* look({ mark: [12.5, 0, 6] });
+    expect(view.request.mark).toEqual([12.5, 0, 6]);
+    expect(view.caption).toContain("Pink ring: 12.5, 0, 6 mm");
+    expect((yield* call({ mark: [12.5, 0] })).isError).toBe(true);
+  }),
+);
+
 live("names every draft change the synced shape lacks, in the text and on the picture", () =>
   Effect.gen(function* () {
     const { look, edit } = yield* connect();

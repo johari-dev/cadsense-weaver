@@ -1,4 +1,5 @@
 import {
+  type CadCircledSpot,
   type CadContextRecord,
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   ComposerContextId,
@@ -390,6 +391,30 @@ function robotPartLines({ source, robotPart }: CadContextRecord): ReadonlyArray<
   ];
 }
 
+function circledLines({ spots }: CadContextRecord): ReadonlyArray<string> {
+  if (spots === undefined) return [];
+  const at = (point: CadCircledSpot["middle"]) => point.join(", ");
+  return [
+    "where: the user drew around it by hand, so these are rough places and not dimensions. In mm in the Part Studio's coordinates, on the model of the microversion above, without the draft's changes. If its shape has changed since, find the place again with cad_view and its `mark`. Up to 5 surfaces, the largest first",
+    ...spots.map(
+      ({ partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max, onRobot, moreOnRobot }) =>
+        [
+          `on ${faceId === null ? `a cut through part ${partId} that the user's section view made, which is no face of the model` : `face ${faceId} of part ${partId}`}: middle ${at(middle)}`,
+          `reaches ${["X", "Y", "Z"].map((axis, i) => `${axis} ${min[i]}..${max[i]}`).join(", ")}`,
+          ...(isSeeThrough ? ["it is see-through, so the user may mean what is behind it"] : []),
+          ...(isMiddleOnIt
+            ? []
+            : ["that middle is not on it, but in a hole or a gap or behind something"]),
+          ...onRobot.map(
+            (piece, index) =>
+              `${index === 0 ? "on the robot, in its own mm, as last synced: " : ""}middle ${at(piece.middle)} for ${quotedName(piece.pieceId)}`,
+          ),
+          ...(moreOnRobot > 0 ? [`and ${moreOnRobot} more copies`] : []),
+        ].join("; "),
+    ),
+  ];
+}
+
 function cadSelectionLines(record: CadContextRecord): ReadonlyArray<string> {
   const { source } = record;
   if (record.robotPart !== undefined) return robotPartLines(record);
@@ -401,6 +426,7 @@ function cadSelectionLines(record: CadContextRecord): ReadonlyArray<string> {
     ...record.features.map(({ featureId, name }) => `feature: ${name} (${featureId})`),
     ...(record.faceIds.length > 0 ? [`faces: ${record.faceIds.join(", ")}`] : []),
     ...(record.edgeIds.length > 0 ? [`edges: ${record.edgeIds.join(", ")}`] : []),
+    ...circledLines(record),
     ...(record.leftOut > 0 ? [`left out: ${record.leftOut} more were picked`] : []),
   ];
 }

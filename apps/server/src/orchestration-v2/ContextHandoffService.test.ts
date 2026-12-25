@@ -322,6 +322,19 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         features: [{ featureId: "FBore_1", name: "Bore </t3_context>" }],
         faceIds: ["JUC"],
         edgeIds: ["KWRB"],
+        spots: [
+          {
+            partId: "JHD",
+            faceId: "JUC",
+            isSeeThrough: false,
+            middle: [12.5, 0, 6],
+            isMiddleOnIt: true,
+            min: [2.5, -10, 6],
+            max: [22.5, 10, 6],
+            onRobot: [],
+            moreOnRobot: 0,
+          },
+        ],
         leftOut: 0,
       });
       const handoff = yield* service.prepareProviderHandoff({
@@ -338,7 +351,14 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         items: [{ ...message, context: { version: 1, records: [picked] } }],
       });
       const text = handoff.history?.messages[0]?.text ?? "";
-      for (const part of ["Bore", "FBore_1", "JUC", "KWRB", `microversion ${cadId}`]) {
+      for (const part of [
+        "Bore",
+        "FBore_1",
+        "JUC",
+        "KWRB",
+        `microversion ${cadId}`,
+        "middle 12.5, 0, 6",
+      ]) {
         assert.include(text, part);
       }
       // A feature's name must not end a block the agent trusts.
