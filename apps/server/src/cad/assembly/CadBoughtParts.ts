@@ -1,0 +1,264 @@
+import {
+  type CadBoughtAnswer,
+  CadBoughtPart,
+  type CadError,
+  type CadLocalError,
+  CadRequestError,
+  type CadShapeSource,
+  type CadThreadInput,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeMicroversionId,
+  OnshapeUnavailableError,
+  type OnshapeUserId,
+  OnshapeVersionId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as CadAssemblies from "./CadAssemblies.ts";
+
+/** More would be a mistake, and agents read the list. */
+const MAX_PARTS = 100;
+const MAX_NAME = 200;
+
+/**
+ * Parts of other documents that the user has loaded from links, to be placed on an assembly. Each thread has
+ * its own list. Only `load` contacts Onshape, and only a click of the user may call it.
+ */
+export class CadBoughtParts extends Context.Service<
+  CadBoughtParts,
+  {
+    /**
+     * Reads the part at the version that the link names, with its shape, and keeps it. Without `partId`, a link
+     * to several parts changes nothing and names them. Loaded again, a part is in the list once.
+     */
+    readonly load: (
+      input: CadThreadInput & { readonly url: string; readonly partId?: CadBoughtPart["partId"] },
+    ) => Effect.Effect<CadBoughtAnswer, CadError>;
+    /** Takes it off the list. Copies that are placed stay, and so does its shape. */
+    readonly forget: (
+      input: CadThreadInput & Pick<CadBoughtPart, "source" | "partId">,
+    ) => Effect.Effect<void, CadLocalError>;
+    /** The newest is last. */
+    readonly read: (
+      input: CadThreadInput,
+    ) => Effect.Effect<ReadonlyArray<CadBoughtPart>, CadLocalError>;
+    /** The current list first, then the newest one after changes. */
+    readonly status: (
+      input: CadThreadInput,
+    ) => Stream.Stream<ReadonlyArray<CadBoughtPart>, CadLocalError>;
+  }
+>()("t3/cad/assembly/CadBoughtParts") {}
+
+const Saved = Schema.fromJsonString(
+  Schema.Struct({ formatVersion: Schema.Literal(1), parts: Schema.Array(CadBoughtPart) }),
+);
+const decodeSaved = Schema.decodeUnknownEffect(Saved);
+const encodeSaved = Schema.encodeEffect(Saved);
+
+const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
+
+const LINK_PATH =
+  /^\/documents\/(?<documentId>[^/]+)\/(?<kind>[wvm])\/(?<at>[^/]+)\/e\/(?<elementId>[^/]+)\/?$/;
+const VersionIds = Schema.Struct({
+  documentId: OnshapeDocumentId,
+  at: OnshapeVersionId,
+  elementId: OnshapeElementId,
+});
+const decodeVersionIds = Schema.decodeUnknownOption(VersionIds);
+
+/** The version of a tab that a browser address leads to, whatever kind of tab that is. */
+const parsePartLink = (url: string) =>
+  Effect.gen(function* () {
+    const address = URL.parse(url);
+    const ids =
+      address?.origin === "https://cad.onshape.com"
+        ? LINK_PATH.exec(address.pathname)?.groups
+        : undefined;
+    const tab = Option.getOrNull(decodeVersionIds(ids));
+    if (address === null || ids === undefined || tab === null)
+      return yield* refuse("not-a-part-studio");
+    // Its default size could be a wrong gear, and nobody would be told.
+    const configuration = address.searchParams.get("configuration") ?? "";
+    if (configuration !== "" && configuration !== "default")
+      return yield* refuse("has-configurations");
+    if (ids.kind !== "v") return yield* refuse("not-a-fixed-version");
+    return { documentId: tab.documentId, versionId: tab.at, elementId: tab.elementId };
+  });
+
+const Part = Schema.Struct({
+  partId: Schema.String.check(Schema.isMinLength(1)),
+  name: Schema.String,
+  bodyType: Schema.String,
+  microversionId: OnshapeMicroversionId,
+  isHidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+});
+const decodeParts = Schema.decodeUnknownEffect(Schema.Array(Part));
+const decodeTabs = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+);
+
+const make = Effect.gen(function* () {
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const assemblies = yield* CadAssemblies.CadAssemblies;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const lock = yield* KeyedLock.make<ThreadId>();
+  const changes = yield* PubSub.unbounded<ThreadId>();
+
+  const storageFailed = (cause: unknown) =>
+    Effect.logError("Could not keep the bought parts of a thread.", { cause }).pipe(
+      Effect.andThen(Effect.fail(refuse("storage-failed"))),
+    );
+  const fileOf = (threadId: ThreadId) =>
+    digest
+      .digestHex(Digest.sha256, new TextEncoder().encode(threadId))
+      .pipe(Effect.map((hash) => path.join(stateDir, "cad-assemblies", "bought", `${hash}.json`)));
+  const loadList = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const file = yield* fileOf(threadId);
+    const parts = (yield* fs.exists(file))
+      ? (yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))).parts
+      : [];
+    return { file, parts };
+  }, Effect.catch(storageFailed));
+  const change = Effect.fnUntraced(
+    function* (
+      threadId: ThreadId,
+      next: (
+        parts: ReadonlyArray<CadBoughtPart>,
+      ) => Effect.Effect<ReadonlyArray<CadBoughtPart>, CadRequestError>,
+    ) {
+      const { file, parts } = yield* loadList(threadId);
+      const contents = encodeSaved({ formatVersion: 1, parts: yield* next(parts) });
+      yield* contents.pipe(
+        Effect.flatMap((text) => writeFileStringAtomically({ filePath: file, contents: text })),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.catch(storageFailed),
+      );
+      yield* PubSub.publish(changes, threadId);
+    },
+    Effect.uninterruptible,
+    (effect, threadId) => lock.withLock(threadId, effect),
+  );
+  const isPart =
+    ({ source, partId }: Pick<CadBoughtPart, "source" | "partId">) =>
+    (one: CadBoughtPart) =>
+      one.partId === partId &&
+      one.source.documentId === source.documentId &&
+      one.source.versionId === source.versionId &&
+      one.source.elementId === source.elementId &&
+      one.source.configuration === source.configuration;
+
+  const get = Effect.fnUntraced(function* (accountId: OnshapeUserId, path: string) {
+    const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
+    if (status === 200) return body;
+    // Missing, private and of another kind all mean that the link does not lead to parts.
+    if (status >= 400 && status < 500) return yield* refuse("not-a-part-studio");
+    return yield* new OnshapeUnavailableError({ maybeSent: true });
+  });
+
+  const load: CadBoughtParts["Service"]["load"] = Effect.fn("CadBoughtParts.load")(function* ({
+    threadId,
+    url,
+    partId,
+  }) {
+    const { documentId, versionId, elementId } = yield* parsePartLink(url);
+    const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+    const listed = yield* get(
+      accountId,
+      `/parts/d/${documentId}/v/${versionId}/e/${elementId}`,
+    ).pipe(
+      Effect.flatMap(decodeParts),
+      Effect.catchTags({
+        SchemaError: (cause) =>
+          Effect.logError("Onshape listed parts in a way we do not understand.", { cause }).pipe(
+            Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+          ),
+      }),
+    );
+    const solids = listed.filter(({ bodyType, isHidden }) => bodyType === "solid" && !isHidden);
+    const [first] = solids;
+    if (first === undefined) return yield* refuse("no-such-part");
+    const { microversionId } = first;
+    const tabs = yield* get(
+      accountId,
+      `/documents/d/${documentId}/m/${microversionId}/elements`,
+    ).pipe(
+      Effect.flatMap(decodeTabs),
+      // Only for its name, which is not worth losing the part for.
+      Effect.catch((error) =>
+        Effect.logWarning("Onshape did not name a tab.", { error }).pipe(Effect.as([])),
+      ),
+    );
+    const tab = tabs.find(({ id }) => id === elementId)?.name ?? "";
+    const parts = solids.map((one) => ({
+      partId: one.partId,
+      name: one.name.trim().slice(0, MAX_NAME).trim() || "Part",
+    }));
+    const chosen = partId === undefined ? parts : parts.filter((one) => one.partId === partId);
+    const [wanted] = chosen;
+    if (wanted === undefined) return yield* refuse("no-such-part");
+    if (chosen.length > 1) return { _tag: "choose", tab, parts };
+
+    const source: CadShapeSource = {
+      documentId,
+      elementId,
+      microversionId,
+      versionId,
+      configuration: "default",
+    };
+    const state = yield* assemblies.loadShape({ threadId, accountId, source });
+    if (state === "empty") return yield* refuse("no-such-part");
+    if (state === "failed") return yield* refuse("no-model");
+    const part: CadBoughtPart = { source, ...wanted, tab };
+    yield* change(threadId, (before) => {
+      const others = before.filter((one) => !isPart(part)(one));
+      return others.length >= MAX_PARTS
+        ? Effect.fail(refuse("too-many-parts"))
+        : Effect.succeed([...others, part]);
+    });
+    return { _tag: "loaded", part };
+  });
+
+  const read: CadBoughtParts["Service"]["read"] = ({ threadId }) =>
+    loadList(threadId).pipe(
+      Effect.map(({ parts }) => parts),
+      (effect) => lock.withLock(threadId, effect),
+    );
+
+  return CadBoughtParts.of({
+    load,
+    forget: ({ threadId, ...part }) =>
+      change(threadId, (before) => Effect.succeed(before.filter((one) => !isPart(part)(one)))),
+    read,
+    status: ({ threadId }) =>
+      Stream.unwrap(
+        Effect.map(PubSub.subscribe(changes), (announced) =>
+          Stream.fromSubscription(announced).pipe(
+            Stream.filter((changed) => changed === threadId),
+            Stream.merge(Stream.make(threadId)),
+            Stream.mapEffect(() => read({ threadId })),
+          ),
+        ),
+      ),
+  });
+});
+
+export const layer = Layer.effect(CadBoughtParts, make);

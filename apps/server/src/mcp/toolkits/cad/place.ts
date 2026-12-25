@@ -1,5 +1,6 @@
 import {
   type CadAssembly,
+  type CadBoughtPart,
   type CadPlace,
   type CadPlaceablePart,
   type CadPlacing,
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
@@ -67,6 +69,7 @@ const CadPlaceTool = Tool.make("cad_place", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
   ],
 })
   .annotate(Tool.Title, "Place parts on the robot")
@@ -130,6 +133,13 @@ export const wordsOfPlace = (place: ReadonlyArray<number>) => {
 
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 
+/** What the user has loaded from links, as parts to place. */
+export const asPlaceable = (parts: ReadonlyArray<CadBoughtPart>) =>
+  parts.map(({ name, source, partId }) => ({
+    name,
+    part: { _tag: "known", source, partId } as const,
+  }));
+
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
 const findPlaceable = (
   wanted: string,
@@ -165,13 +175,17 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const assemblies = yield* CadAssemblies.CadAssemblies;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const placed = yield* CadPlacedParts.CadPlacedParts;
+      const bought = yield* CadBoughtParts.CadBoughtParts;
       const { threadId } = thread;
       const { assembly } = yield* assemblies.read({ threadId });
       const before = yield* placed.read({ threadId });
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
       const bodies = edits.some(({ action }) => action === "place")
-        ? yield* drawing.bodies({ threadId })
+        ? [
+            ...(yield* drawing.bodies({ threadId })),
+            ...asPlaceable(yield* bought.read({ threadId })),
+          ]
         : [];
       const idOf = Effect.fnUntraced(function* (id: string) {
         const known = before.parts.find(({ placedId }) => placedId === id);

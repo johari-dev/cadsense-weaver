@@ -86,6 +86,16 @@ export class CadAssemblies extends Context.Service<
     readonly shapeOf: (
       input: CadThreadInput & { readonly source: CadShapeSource },
     ) => Effect.Effect<string | null, CadLocalError>;
+    /**
+     * Reads one shape from Onshape, unless it is here already, so that `shapeOf` has it. For a part that is
+     * not of the assembly. The error is what would end every other read too.
+     */
+    readonly loadShape: (
+      input: CadThreadInput & {
+        readonly accountId: OnshapeUserId;
+        readonly source: CadShapeSource;
+      },
+    ) => Effect.Effect<Shape["state"], CadError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
       input: CadThreadInput,
@@ -532,6 +542,12 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const loadShape: CadAssemblies["Service"]["loadShape"] = ({ threadId, accountId, source }) =>
+    findShape(threadId, accountId, source).pipe(
+      Effect.map(({ state }) => state),
+      Effect.catchTags({ LoadStopped: ({ error }) => Effect.fail(error) }),
+    );
+
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
     function* ({ threadId }) {
       const opened = yield* find(threadId);
@@ -576,7 +592,16 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return CadAssemblies.of({ open, sync, read, drawWith, shapeOf, readModel, status });
+  return CadAssemblies.of({
+    open,
+    sync,
+    read,
+    drawWith,
+    shapeOf,
+    loadShape,
+    readModel,
+    status,
+  });
 });
 
 export const layer = Layer.effect(CadAssemblies, make);

@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as CadAssemblies from "./assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "./assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadPlacedSends from "./assembly/CadPlacedSends.ts";
@@ -78,6 +79,7 @@ export const layer = Layer.mergeAll(
       const assemblies = yield* CadAssemblies.CadAssemblies;
       const placed = yield* CadPlacedParts.CadPlacedParts;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      const bought = yield* CadBoughtParts.CadBoughtParts;
       return CadAssemblyRpcGroup.of({
         [CAD_WS_METHODS.openAssembly]: (input) => assemblies.open(input),
         [CAD_WS_METHODS.syncAssembly]: (input) => assemblies.sync(input),
@@ -88,6 +90,9 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.stepPlacing]: (input) => placed.step(input),
         [CAD_WS_METHODS.subscribePlacing]: (input) =>
           Stream.merge(placed.status(input), drawing.follow(input)),
+        [CAD_WS_METHODS.loadBoughtPart]: (input) => bought.load(input),
+        [CAD_WS_METHODS.forgetBoughtPart]: (input) => bought.forget(input),
+        [CAD_WS_METHODS.subscribeBoughtParts]: (input) => bought.status(input),
       });
     }),
   ),
@@ -98,6 +103,7 @@ export const layerServices = CadBatches.layer.pipe(
   Layer.provideMerge(CadPlacedSends.layer),
   Layer.provideMerge(CadPlacedDrawing.layer),
   Layer.provideMerge(CadPlacedParts.layer),
+  Layer.provideMerge(CadBoughtParts.layer),
   Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadLocalRebuilds.layer)),
   Layer.provideMerge(CadMirror.layer),
   Layer.provideMerge(CadModels.layer),

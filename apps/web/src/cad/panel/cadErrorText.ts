@@ -28,6 +28,18 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
           "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
         ),
       );
+    case "not-a-fixed-version":
+      return resolve(
+        msg(
+          "This link leads to a document that can still change. In Onshape, open one of its versions and copy that link.",
+        ),
+      );
+    case "has-configurations":
+      return resolve(msg("Weaver cannot place a part with configurations yet."));
+    case "no-such-part":
+      return resolve(msg("This link leads to no solid part."));
+    case "too-many-parts":
+      return resolve(msg("Too many parts are loaded already. Remove some first."));
     case "assembly-elsewhere":
       return resolve(
         msg(

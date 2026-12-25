@@ -639,7 +639,7 @@ const CadLoadBoughtPartRpc = Rpc.make(CAD_WS_METHODS.loadBoughtPart, {
     partId: Schema.optionalKey(CadBoughtPart.fields.partId),
   }),
   success: CadBoughtAnswer,
-  error: Schema.Union([CadError, CadLocalError]),
+  error,
 });
 
 /** Takes it off the list. Copies that are placed stay. */
