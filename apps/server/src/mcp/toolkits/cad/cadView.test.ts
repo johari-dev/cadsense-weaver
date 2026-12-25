@@ -97,6 +97,10 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
       CadLocalError
     >,
     rebuilds: 0,
+    /** The same for a milestone, given the draft it was. */
+    rebuildMilestone: (_draft: CadDraft): Effect.Effect<CadLocalResult, CadLocalError> =>
+      Effect.die("Looking at the draft rebuilds no milestone."),
+    milestonesBuilt: [] as Array<string>,
     rebuiltRevision: -1,
     /** Why saved working files were refused. */
     problem: null as string | null,
@@ -159,7 +163,13 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
-            rebuildMilestone: () => Effect.die("Looking shows the draft, never a milestone."),
+            rebuildMilestone: (input) =>
+              Effect.andThen(
+                Effect.sync(() => world.milestonesBuilt.push(input.milestoneId)),
+                Effect.flatMap(copies.mirror.milestoneDraft(input), (read) =>
+                  world.rebuildMilestone(read.draft),
+                ),
+              ),
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;
@@ -260,6 +270,10 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
         };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
+    keep: Effect.fn("keep")(function* (name: string, threadId = mine) {
+      const { revision } = yield* copies.mirror.readDraft({ threadId });
+      return yield* copies.mirror.saveMilestone({ threadId, revision, name }, "agent");
+    }),
     startPart: copies.mirror.startPart({ threadId: mine }, "user"),
   };
 });
@@ -914,5 +928,110 @@ live("tells a thread without a Part Studio what to do", () =>
     const result = yield* call();
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("Only the user can import one");
+  }),
+);
+
+// Milestones, by the failures 34 to 44 in the lane's list.
+
+const asKept = (draft: CadDraft) =>
+  Effect.succeed(rebuilt(draft, undefined, { modelId: `milestone at ${draft.revision}` }));
+
+live("shows a milestone as what it is, and says what changed in the draft since", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world, keep } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const { revision } = yield* draft;
+    yield* keep("Thick plate");
+    world.rebuildMilestone = asKept;
+    const same = yield* look({ milestone: "Thick plate" });
+    expect(same.notes).toEqual([
+      `The draft, now at revision ${revision}, has the same features and sizes.`,
+    ]);
+
+    yield* edit(resize("9 mm"), remove(plateIds.group));
+    const view = yield* look({ milestone: " Thick plate " });
+    expect(view.modelId).toBe(`milestone at ${revision}`);
+    expect(view.draftRevision).toBe(revision);
+    for (const text of [view.shape, view.caption]) {
+      expect(text).toMatch(/^MILESTONE "Thick plate", saved .*not the draft as it is now/);
+      expect(text).toContain("ONSHAPE HAS NOT CHECKED IT");
+    }
+    expect(view.caption).toContain("Every change in the milestone is in this picture.");
+    // From the milestone's 7 mm, not from the 6 mm in Onshape.
+    const { notes } = view;
+    expect(notes).toEqual([expect.stringMatching(/^Changed in the draft since.*Edited "Plate"/)]);
+    expect(notes[0]).toMatch(/7 mm.*9 mm/);
+    expect(notes[0]).toContain('Deleted "Group"');
+    expect(notes[0]).not.toContain("6 mm");
+    // Blue would say that these changed since.
+    expect(view.request.highlight).toEqual([]);
+    expect(world.rebuilds).toBe(0);
+    expect((yield* draft).revision).toBe(revision + 1);
+  }),
+);
+
+live("shows the last of two milestones with one name, and lists the names for a wrong one", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, world, keep } = yield* connect();
+    world.rebuildMilestone = asKept;
+    const none = yield* call({ milestone: "Frame" });
+    expect(none.isError).toBe(true);
+    expect(none.content[0]?.text).toContain("none with a name is saved");
+
+    yield* keep("Theirs", other);
+    yield* keep("Frame");
+    yield* edit(resize("7 mm"));
+    const last = yield* keep("Frame");
+    yield* keep("Frame with holes");
+    yield* look({ milestone: "Frame" });
+    expect(world.milestonesBuilt).toEqual([last.milestoneId]);
+
+    const wrong = (yield* call({ milestone: "Theirs" })).content[0]?.text;
+    expect(wrong).toContain('no milestone "Theirs"');
+    expect(wrong).toContain('"Frame with holes"');
+    const both = yield* call({ milestone: "Frame", onshape: true });
+    expect(both.isError).toBe(true);
+    expect(world.milestonesBuilt).toHaveLength(1);
+  }),
+);
+
+live("says what is not in a milestone's shape, or why it has none", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, world, keep } = yield* connect();
+    yield* edit(resize("7 mm"), rename(plateIds.loft, "Long neck"));
+    yield* keep("Start");
+    world.rebuildMilestone = (draft) => Effect.succeed(rebuilt(draft, plateIds.edges));
+    const { caption, notShown } = yield* look({ milestone: "Start" });
+    expect(notShown).toEqual([expect.stringContaining('Edited "Neck"')]);
+    expect(caption).toContain("NOT SHOWN, 1 milestone change");
+    expect(caption).toContain('NOT BUILT, so not in this shape, 3 features: "Slot edges"');
+    expect(caption).not.toContain("Every change");
+
+    const stop = { featureId: null, reason: "not-compared", message: "Of an older part." } as const;
+    world.rebuildMilestone = (draft) =>
+      Effect.succeed(rebuilt(draft, undefined, { stop, modelId: null }));
+    const older = yield* call({ milestone: "Start" });
+    expect(older.isError).toBe(true);
+    expect(older.content[0]?.text).toContain('no shape to show of the milestone "Start"');
+    expect(older.content[0]?.text).toContain("Of an older part.");
+  }),
+);
+
+live("stops the rebuild of a milestone that takes too long", () =>
+  Effect.gen(function* () {
+    const { call, world, keep } = yield* connect();
+    yield* keep("Start");
+    const [asked, ended] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    world.rebuildMilestone = () =>
+      Effect.andThen(Deferred.succeed(asked, undefined), Effect.never).pipe(
+        Effect.onInterrupt(() => Deferred.succeed(ended, undefined)),
+      );
+    const looking = yield* Effect.forkChild(call({ milestone: "Start" }));
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("40 seconds");
+    const result = yield* Fiber.join(looking);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("needs too long");
+    yield* Deferred.await(ended);
   }),
 );

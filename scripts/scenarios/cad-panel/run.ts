@@ -1228,6 +1228,21 @@ chapter("Milestones", async () => {
     await seesLocalShape(page);
     return [check("The draft's thickness", await sizeInDraft(page, "#thk"), 20)];
   });
+  await step(
+    "The agent sees the first one as it was, and hears what changed since",
+    async (page) => {
+      await sendMessage("Look at the milestone Plate");
+      await agentSaid(page, /^MILESTONE "Plate", saved .*not the draft as it is now/);
+      await agentSaid(page, /^Changed in the draft since.*80 mm.*100 mm.*12 mm.*20 mm/);
+      NodeFS.copyFileSync(
+        NodePath.join(home.project, "milestone.jpg"),
+        NodePath.join(report.folder, "agent-milestone.jpg"),
+      );
+      // The draft on screen is still the draft.
+      await seesLocalShape(page);
+      return [check("The draft's width", await sizeInDraft(page, "#width"), 100)];
+    },
+  );
   await step("The first one shows its own shape, and what changed since", async (page) => {
     await button("Plate, a milestone").click();
     const compared = panel().getByRole("region", { name: "Plate compared with now" });
