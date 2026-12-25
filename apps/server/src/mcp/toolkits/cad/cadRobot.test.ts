@@ -288,6 +288,8 @@ const connect = Effect.fn("connect")(function* (
             sketchText: () => Effect.die("unused"),
             status: () => Stream.die("unused"),
             milestones: () => Stream.die("unused"),
+            requests: () => Stream.die("unused"),
+            wentBackTo: () => Effect.succeed(null),
             readDraft: () =>
               world?.draft
                 ? Effect.succeed(world.draft)

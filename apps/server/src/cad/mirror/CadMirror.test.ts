@@ -3535,6 +3535,74 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
   );
 
+  it.effect("Q11 the state before a message is that of its first saved edit, or none", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, fs, path } = world;
+      yield* world.import();
+      // The state is kept, and then the disk is full for the draft.
+      request.now = MessageId.make("first");
+      const steps = world.disk.steps;
+      const folder = path.join(path.dirname(world.directory), "requests");
+      world.disk.fails = (step) => step > steps + 3;
+      yield* Effect.exit(addFeature(mirror, "Lost"));
+      world.disk.fails = () => false;
+      expect(yield* fs.exists(folder)).toBe(true);
+      expect(namesIn((yield* mirror.readDraft({ threadId })).workingFeatures)).not.toContain(
+        "Lost",
+      );
+      const { revision } = yield* mirror.readDraft({ threadId });
+      yield* mirror.updateDraft(
+        {
+          threadId,
+          revision,
+          operations: [{ _tag: "add-feature", feature: added("By hand"), afterFeatureId: null }],
+        },
+        "user",
+      );
+      yield* addFeature(mirror, "One");
+      const stateOf = (message: string) =>
+        Effect.map(mirror.readMilestone(before(message)), (one) => namesIn(one.workingFeatures));
+      expect(yield* stateOf("first")).toEqual(["By hand", ...namesIn(base)]);
+
+      // It cannot be kept at the first edit, so the second one must not pass for that.
+      request.now = MessageId.make("second");
+      yield* fs.rename(folder, `${folder}-away`);
+      yield* fs.writeFileString(folder, "in the way");
+      yield* addFeature(mirror, "Two");
+      yield* fs.remove(folder);
+      yield* fs.rename(`${folder}-away`, folder);
+      yield* addFeature(mirror, "Three");
+      expect(yield* Effect.flip(stateOf("second"))).toMatchObject({ reason: "unknown-milestone" });
+      expect(yield* requestsIn(mirror)).toEqual([["first", 1, true]]);
+    }),
+  );
+
+  it.effect("Q12 undo of the first edit takes its message out, and another order counts", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.startPart();
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      yield* mirror.updateDraft(
+        { threadId, revision, operations: [{ _tag: "delete-feature", featureId: id("One") }] },
+        "user",
+      );
+      expect(yield* requestsIn(mirror)).toEqual([["first", 1, false]]);
+      yield* addFeature(mirror, "One");
+      yield* addFeature(mirror, "Two");
+      request.now = MessageId.make("second");
+      const listed = yield* world.readWorking;
+      expect(listed.features).toHaveLength(2);
+      yield* world.editWorking((features) => features.toReversed());
+      expect(yield* requestsIn(mirror)).toEqual([
+        ["first", 2, true],
+        ["second", 1, true],
+      ]);
+    }),
+  );
+
   it.effect("Q10 keeps the present again when the milestone that had it is damaged", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -3546,11 +3614,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       expect(yield* milestonesIn(mirror)).toHaveLength(1);
       const folder = path.join(path.dirname(world.directory), "milestones");
       const [name] = yield* fs.readDirectory(folder);
-      yield* fs.writeFileString(path.join(folder, name!), "{");
+      // Still a milestone, but not the one it was.
+      const text = yield* fs.readFileString(path.join(folder, name!));
+      yield* fs.writeFileString(path.join(folder, name!), text.replaceAll('"One"', '"Other"'));
       yield* goBackTo(mirror, before("first").milestoneId);
       const saved = yield* milestonesIn(yield* world.restart);
-      expect(saved).toMatchObject([{ name: null }]);
-      const { milestoneId } = saved[0]!;
+      expect(saved).toMatchObject([{ name: "Rough" }, { name: null }]);
+      const { milestoneId } = saved[1]!;
       const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
       expect(namesIn(workingFeatures)).toEqual(["One", ...namesIn(base)]);
     }),

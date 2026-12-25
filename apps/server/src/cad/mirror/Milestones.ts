@@ -218,8 +218,13 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const has = (folder: string, milestoneId: CadMilestoneId) =>
-    Effect.map(nameOf(folder, milestoneId), (name) => name !== undefined);
+  const remove = Effect.fn("Milestones.remove")(function* (
+    folder: string,
+    milestoneId: CadMilestoneId,
+  ) {
+    const name = yield* nameOf(folder, milestoneId);
+    if (name !== undefined) yield* fs.remove(path.join(folder, name));
+  });
 
-  return { list, read, add, has };
+  return { list, read, add, remove };
 });

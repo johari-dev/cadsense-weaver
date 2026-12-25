@@ -90,6 +90,7 @@ type Kept = Pick<
   | "variableChanges"
   | "partLooks"
   | "history"
+  | "requests"
 >;
 
 /** A document can have many tabs, and a sync does not wait for all of them. */
@@ -168,6 +169,8 @@ export class CadMirror extends Context.Service<
         ) & {
           /** The milestone that holds what the draft was until then. */
           readonly present: StoredSummary;
+          /** The draft that this made. Of any other one it says nothing. */
+          readonly revision: number;
         })
       | null
     >;
@@ -239,16 +242,20 @@ const countChanged = <A>(
 };
 
 type Content = Pick<Kept, "baseFeatures" | "workingFeatures" | "variableChanges" | "partLooks">;
+const contentOf = (one: Content) =>
+  contentIdOf(one.baseFeatures, one.workingFeatures, one.variableChanges, looksOf(one));
 /** How many things differ in `next`. Null when a sync brought changes of its own between the two. */
 const changesSince = (one: Content, next: Content) =>
   sameFeatureJson(one.baseFeatures, next.baseFeatures)
     ? diffFeatures(one.workingFeatures, next.workingFeatures).length +
-      countChanged(
-        one.variableChanges,
-        next.variableChanges,
-        ({ elementId, name }) => `${elementId} ${name}`,
-      ) +
-      countChanged(looksOf(one), looksOf(next), ({ madeBy, nth }) => `${nth} ${madeBy}`)
+        countChanged(
+          one.variableChanges,
+          next.variableChanges,
+          ({ elementId, name }) => `${elementId} ${name}`,
+        ) +
+        countChanged(looksOf(one), looksOf(next), ({ madeBy, nth }) => `${nth} ${madeBy}`) ||
+      // Only the order of new features is another, which can still build another shape.
+      Number(contentOf(one) !== contentOf(next))
     : null;
 
 /** Edits, or versions with another content that undo or redo still leads to. */
@@ -937,28 +944,34 @@ const make = Effect.gen(function* () {
   /**
    * Keeps the draft as it was before the agent's first edit for a message, which the user can go back to,
    * and counts what it has changed since. The caller holds the thread's lock. An edit is worth more than
-   * the way back, so it goes on without.
+   * the way back, so it goes on without, and then no later edit may pass for the first one.
    */
   const noteRequest = Effect.fn("CadMirror.noteRequest")(
     function* (threadId: ThreadId, copy: Kept, next: Kept, messageId: MessageId | null) {
       if (messageId === null) return null;
       const folder = copies.requestsDirectory(threadId);
       const id = Milestones.requestStateId(messageId);
-      if (!(yield* kept.has(folder, id)))
+      if (!copy.requests.some((one) => one.messageId === messageId)) {
+        // One that is there already is from an edit that was never saved.
+        yield* kept.remove(folder, id);
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
+      }
       const before = yield* kept.read(folder, id);
-      if (before === null) return null;
+      if (before === null) return { messageId, changes: null };
       const { draft, variables } = before;
       return {
         messageId,
         changes: changesSince({ ...draft, variableChanges: variables?.changes ?? [] }, next),
       };
     },
-    Effect.catch((cause) =>
-      Effect.logError("The CAD draft before a message could not be kept.", { cause }).pipe(
-        Effect.as(null),
+    (note, _threadId, _copy, _next, messageId) =>
+      note.pipe(
+        Effect.catch((cause) =>
+          Effect.logError("The CAD draft before a message could not be kept.", { cause }).pipe(
+            Effect.as(messageId && { messageId, changes: null }),
+          ),
+        ),
       ),
-    ),
   );
 
   const findMilestone = Effect.fn("CadMirror.findMilestone")(function* ({
@@ -1065,20 +1078,30 @@ const make = Effect.gen(function* () {
       ]);
       const same = all.find((one) => one.contentId === present)?.milestone;
       // Read again: the list can be older than some damage to the file.
-      const isKept =
-        same !== undefined &&
+      const contentOf = (stored: Milestones.StoredMilestone) => {
+        const { workingFeatures, variableChanges, partLooks } = Milestones.draftOn(
+          stored,
+          baseOf(copy),
+        );
+        return contentIdOf(copy.baseFeatures, workingFeatures, variableChanges, partLooks);
+      };
+      // Read again: the list can be older than some damage to the file.
+      const reread =
+        same &&
         (yield* kept
           .read(copies.milestonesDirectory(threadId), same.milestoneId)
-          .pipe(Effect.orElseSucceed(() => null))) !== null;
-      const { milestoneId: keptIn } = isKept ? same : yield* keep(threadId, copy, null, "user");
+          .pipe(Effect.orElseSucceed(() => null)));
+      const { milestoneId: keptIn } =
+        same && reread && contentOf(reread) === present
+          ? same
+          : yield* keep(threadId, copy, null, "user");
       const target = Milestones.draftOn(found, baseOf(copy));
-      const isSame =
-        contentIdOf(
-          copy.baseFeatures,
-          target.workingFeatures,
-          target.variableChanges,
-          target.partLooks,
-        ) === present;
+      const wanted = contentOf(found);
+      /** A milestone from before Weaver noted it says nothing, but the version may still be known. */
+      const held =
+        found.requests ??
+        copy.history.find((version) => version.contentId === wanted)?.requests ??
+        [];
       return yield* copies.save(
         threadId,
         copy,
@@ -1090,8 +1113,8 @@ const make = Effect.gen(function* () {
         {
           author: "user",
           history: "continue",
-          ...(!isSame && {
-            wentBack: { to: milestoneId, requests: found.requests ?? [], keptIn },
+          ...(wanted !== present && {
+            wentBack: { to: milestoneId, requests: held, keptIn },
           }),
         },
       );
@@ -1139,6 +1162,7 @@ const make = Effect.gen(function* () {
     function* ({ threadId }) {
       const copy = yield* open(threadId);
       if (!copy?.wentBack) return null;
+      const { revision } = copy;
       const { to, keptIn } = copy.wentBack;
       const { milestone: present } = yield* findMilestone({ threadId, milestoneId: keptIn });
       const request = copy.requests.find(
@@ -1149,9 +1173,10 @@ const make = Effect.gen(function* () {
           _tag: "message" as const,
           text: yield* asked.textOf(threadId, request.messageId),
           present,
+          revision,
         };
       const { milestone } = yield* findMilestone({ threadId, milestoneId: to });
-      return { _tag: "milestone" as const, milestone, present };
+      return { _tag: "milestone" as const, milestone, present, revision };
     },
     (read, { threadId }) => copyLock.withLock(threadId, read),
     Effect.catch((cause) =>

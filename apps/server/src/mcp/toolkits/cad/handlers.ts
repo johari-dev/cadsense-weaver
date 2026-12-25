@@ -60,11 +60,11 @@ const quoted = (text: string) => {
   return `"${line.length > MAX_QUOTED ? `${line.slice(0, MAX_QUOTED)}…` : line}"`;
 };
 
-/** Why the draft is not as the agent left it, when the user went back and nobody edited it since. */
-const goingBack = Effect.gen(function* () {
+/** Why the draft is not as the agent left it, when the user went back and that made this very revision. */
+const goingBack = Effect.fnUntraced(function* (revision?: number) {
   const mirror = yield* CadMirror.CadMirror;
   const to = yield* mirror.wentBackTo({ threadId: yield* threadId });
-  if (to === null) return null;
+  if (to === null || to.revision !== (revision ?? to.revision)) return null;
   const where =
     to._tag === "milestone"
       ? `to the milestone ${quoted(milestoneName(to.milestone))}`
@@ -76,7 +76,7 @@ const goingBack = Effect.gen(function* () {
 const refusal = Effect.fnUntraced(function* (error: CadLocalError) {
   const failure = toFailure(error);
   if (error._tag !== "CadRequestError" || error.reason !== "draft-changed") return yield* failure;
-  const why = yield* goingBack;
+  const why = yield* goingBack();
   return yield* why === null ? failure : invalid(`${failure.message} ${why}`);
 });
 
@@ -237,8 +237,11 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
-        if (feature === undefined) return yield* invalid(`The draft has no feature ${featureId}.`);
-        const why = yield* goingBack;
+        const why = yield* goingBack(revision);
+        if (feature === undefined)
+          return yield* invalid(
+            [`The draft has no feature ${featureId}.`, why].filter((one) => one !== null).join(" "),
+          );
         return {
           revision,
           ...featurePage(feature, cursor),
@@ -271,7 +274,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
-      const warnings = [workingFilesProblem, yield* goingBack].filter((one) => one !== null);
+      const warnings = [workingFilesProblem, yield* goingBack(revision)].filter(
+        (one) => one !== null,
+      );
       const failed = workingFeatures.filter(
         (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
       );

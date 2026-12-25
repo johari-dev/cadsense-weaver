@@ -434,7 +434,9 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         ? [...new Set([...before, made.id])]
         : (next.history.find((version) => version.contentId === contentId)?.requests ?? before));
     const requests = (
-      made ? [...next.requests.filter((one) => one !== known), made] : next.requests
+      known === undefined
+        ? [...next.requests, ...(made ? [made] : [])]
+        : next.requests.map((one) => (one === known && made ? made : one))
     )
       .map((one) =>
         wentBack && before.includes(one.id) && !held.includes(one.id)
@@ -442,6 +444,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           : one,
       )
       .slice(-MAX_REQUESTS);
+    const ids = new Set(requests.map(({ id }) => id));
+    const isKnown = (id: number) => ids.has(id);
     const all = [
       {
         revision: next.revision,
@@ -450,9 +454,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         contentId,
         ...steps,
         ...(variableChanges.length > 0 && { changesVariables: true as const }),
-        ...(held.length > 0 && { requests: held }),
+        // Said also when there are none, unlike in a version from before Weaver noted it.
+        requests: held.filter(isKnown),
       },
-      ...next.history,
+      ...next.history.map((version) =>
+        version.requests?.every(isKnown) === false
+          ? { ...version, requests: version.requests.filter(isKnown) }
+          : version,
+      ),
     ];
     // The oldest entry is the copy as synced or started, which undo must always be able to reach.
     const history =
@@ -509,7 +518,18 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     copy: StoredCopy,
   ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
     yield* restoreBase(paths, copy);
-    const parsed = yield* readWorkingFile(paths);
+    const savedTime = fs.stat(paths.workingFeatures).pipe(
+      Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+    let savedAt = yield* savedTime;
+    let parsed = yield* readWorkingFile(paths);
+    // Saved once more meanwhile, so the text may be from either time.
+    for (let looks = 0, now = yield* savedTime; now !== savedAt && looks < 3; looks += 1) {
+      savedAt = now;
+      parsed = yield* readWorkingFile(paths);
+      now = yield* savedTime;
+    }
     if (parsed === null) return { ...copy, ...(yield* writeFiles(paths, copy)) };
 
     const refuse = (problem: string): OpenCopy => ({
@@ -545,10 +565,6 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       revision: copy.revision + 1,
       replacedText: digest(text),
     };
-    const savedAt = yield* fs.stat(paths.workingFeatures).pipe(
-      Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
-      Effect.orElseSucceed(() => undefined),
-    );
     const request = yield* options.beforeFilesEdit(
       threadId,
       copy,
