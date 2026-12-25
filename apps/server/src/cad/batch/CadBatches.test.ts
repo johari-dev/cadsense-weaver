@@ -8390,19 +8390,27 @@ for (const [title, edit, shape] of [
     addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")),
     { _tag: "not-compared", reason: "newer-main" },
   ],
+  [
+    "a pick that has nothing but its id changed in main",
+    drawnWith("JB"),
+    { _tag: "not-compared", reason: "newer-main" },
+  ],
 ] as const) {
-  scenario(`S3 S5 ${title} before the send`, (world) =>
-    Effect.gen(function* () {
-      const { onshape, comparing } = world;
-      world.change(setValue("Fillet", "radius", "4 mm"));
-      onshape.edit(onshape.mainId, "saves", edit);
-      yield* world.apply;
-      assert.deepInclude((yield* world.settled).state, { _tag: "ready-to-merge", shape });
-      assert.deepEqual(
-        comparing.asked.map(({ isOnNewerMain }) => isOnNewerMain),
-        shape._tag === "same" ? [true] : [],
-      );
-    }),
+  scenario(
+    `S3 S5 ${title} before the send`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, comparing } = world;
+        world.change(setValue("Fillet", "radius", "4 mm"));
+        onshape.edit(onshape.mainId, "saves", edit);
+        yield* world.apply;
+        assert.deepInclude((yield* world.settled).state, { _tag: "ready-to-merge", shape });
+        assert.deepEqual(
+          comparing.asked.map(({ isOnNewerMain }) => isOnNewerMain),
+          shape._tag === "same" ? [true] : [],
+        );
+      }),
+    [...plate, drawnSketch],
   );
 }
 

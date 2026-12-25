@@ -1,6 +1,7 @@
 import type { CadShapeCheck, CadShapePlace, OnshapeFeatureId } from "@t3tools/contracts";
 
 import {
+  type Chord,
   compareParts,
   measureModel,
   type Part,
@@ -18,8 +19,10 @@ const NEAR_METERS = 5e-4;
 const FACE_SHARE = 0.5;
 /** Nobody looks at more. */
 const MAX_PLACES = 50;
-/** For what a place looks like, so many spots of it are enough. */
+/** So many spots of a place tell whether there is less or more, */
 const MAX_SPOTS = 40;
+/** and so many how far off it is. */
+const MAX_DISTANCES = 400;
 /** Not along any edge that a person would draw, so that it hardly ever meets one. */
 const RAY: Vector = [0.4361, 0.2917, 0.8513];
 
@@ -39,7 +42,8 @@ interface Patch {
   readonly corners: readonly [Vector, Vector, Vector];
   readonly middle: Vector;
   readonly part: Part;
-  readonly face: number;
+  /** Null for a piece of an edge. */
+  readonly face: number | null;
   readonly isOnshapes: boolean;
 }
 
@@ -82,8 +86,7 @@ const patchesOf = (
       (a[1] + b[1] + c[1]) / 3,
       (a[2] + b[2] + c[2]) / 3,
     ];
-    if (other.holds(centerOf(whole), slack) && whole.every((corner) => other.holds(corner, 0)))
-      continue;
+    // Never by its corners alone: a hole can be in the middle of one.
     const open = [whole];
     for (let corners = open.pop(); corners !== undefined; corners = open.pop()) {
       const [a, b, c] = corners;
@@ -104,8 +107,48 @@ const patchesOf = (
     }
   }
   const isWholeFace = ({ part, face }: Patch) =>
-    (areas.get(part)?.get(face) ?? 0) >= FACE_SHARE * part.faces[face]!.area;
+    face !== null && (areas.get(part)?.get(face) ?? 0) >= FACE_SHARE * part.faces[face]!.area;
   return { patches, isWholeFace };
+};
+
+/**
+ * The edges that only one side has, for shapes with the same surface: one of them is split along other
+ * lines. Of all, if even those agree, as for a solid and its skin.
+ */
+const edgesOf = (ours: ReadonlyArray<Part>, theirs: ReadonlyArray<Part>, size: number) => {
+  /** In pieces no longer than `size`. */
+  const patchesAlong =
+    (part: Part, isOnshapes: boolean) =>
+    ({ from, to }: Chord): ReadonlyArray<Patch> => {
+      const count = Math.max(1, Math.ceil(lengthOf(from, to) / size));
+      const at = (index: number) =>
+        from.map(
+          (value, axis) => value + (index / count) * (to[axis]! - value),
+        ) as unknown as Vector;
+      return Array.from({ length: count }, (_, index) => {
+        const [start, end] = [at(index), at(index + 1)];
+        const middle = middleOf(start, end);
+        return { corners: [start, end, end], middle, part, face: null, isOnshapes };
+      });
+    };
+  const read = theirs.map((part) => ({ part, by: ours.map((one) => readEdges(one, part)) }));
+  const known = treeOf(read.flatMap(({ by }) => by.flatMap(({ edges }) => edges)));
+  const all = {
+    ours: ours.flatMap((part) => part.drawn().chords.flatMap(patchesAlong(part, false))),
+    theirs: theirs.flatMap((part) => part.drawn().chords.flatMap(patchesAlong(part, true))),
+  };
+  const only = [
+    ...all.ours.filter(({ corners, middle }) =>
+      [...corners, middle].some((at) => !known.holds(at, 0)),
+    ),
+    ...read.flatMap(({ part, by }) =>
+      part
+        .drawn()
+        .chords.filter((chord) => by.every(({ unread }) => unread.includes(chord)))
+        .flatMap(patchesAlong(part, true)),
+    ),
+  ];
+  return only.length > 0 ? only : [...all.ours, ...all.theirs];
 };
 
 const areaOf = ([a, b, c]: Patch["corners"]) => {
@@ -250,7 +293,9 @@ export const differingPlaces = (
   );
   const [ourBare, theirBare] = [treeOf(here.pieces), treeOf(there.pieces)];
 
-  const places = togetherOf([...onlyHere.patches, ...onlyThere.patches], size).map((group) => {
+  const surfaces = [...onlyHere.patches, ...onlyThere.patches];
+  const found = surfaces.length > 0 ? surfaces : edgesOf(difference.ours, difference.theirs, size);
+  const places = togetherOf(found, size).map((group) => {
     const spots = some(group, MAX_SPOTS);
     // Surface that only Onshape has lies in our material where it took some away, and outside where it
     // has more. Surface that only we have tells the same the other way round.
@@ -261,7 +306,7 @@ export const differingPlaces = (
     const features = new Set<OnshapeFeatureId>();
     for (const patch of group) {
       const { part, face, isOnshapes } = patch;
-      if (!(isOnshapes ? onlyThere : onlyHere).isWholeFace(patch)) continue;
+      if (face === null || !(isOnshapes ? onlyThere : onlyHere).isWholeFace(patch)) continue;
       if (isOnshapes) faces.add(part.faceIds[face]!);
       for (const featureId of part.faceFeatureIds[face]!) features.add(featureId);
     }
@@ -272,7 +317,7 @@ export const differingPlaces = (
           group[0]!.middle[axis],
         ),
       ) as unknown as Vector;
-    const distances = spots.map(({ middle, isOnshapes }) =>
+    const distances = some(group, MAX_DISTANCES).map(({ middle, isOnshapes }) =>
       isOnshapes ? distanceTo(here, ourBare, middle) : distanceTo(there, theirBare, middle),
     );
     const [min, max] = [box(Math.min), box(Math.max)];
@@ -282,30 +327,25 @@ export const differingPlaces = (
       max,
       // With no other part left, all of it is gone or new.
       off: Number.isFinite(furthest) ? furthest : lengthOf(min, max),
-      material: !areSolid
-        ? "other"
-        : less >= 0.9 * spots.length
-          ? "less"
-          : less <= 0.1 * spots.length
-            ? "more"
-            : "other",
+      material:
+        !areSolid || surfaces.length === 0
+          ? "other"
+          : less >= 0.9 * spots.length
+            ? "less"
+            : less <= 0.1 * spots.length
+              ? "more"
+              : "other",
       faceIds: [...faces],
       featureIds: [...features],
     } satisfies CadShapePlace;
   });
   const sizeOf = ({ min, max }: CadShapePlace) => lengthOf(min, max);
-  const { at, by } = difference.first;
-  const found: ReadonlyArray<CadShapePlace> =
-    places.length > 0 || at === null
-      ? places
-      : // The surfaces agree, and only the lines on them do not.
-        [{ min: at, max: at, off: by ?? 0, material: "other", faceIds: [], featureIds: [] }];
   return {
     how: difference.first.text,
     places: {
       _tag: "differs",
-      places: found.toSorted((one, other) => sizeOf(other) - sizeOf(one)).slice(0, MAX_PLACES),
-      placeCount: found.length,
+      places: places.toSorted((one, other) => sizeOf(other) - sizeOf(one)).slice(0, MAX_PLACES),
+      placeCount: places.length,
       parts: { here: ours.length, onshape: theirs.length },
     },
   };

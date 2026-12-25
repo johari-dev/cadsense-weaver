@@ -87,7 +87,7 @@ const SIDES = [
 ] as const;
 
 /** A straight piece of an edge that may be round. Its two ends are on the true edge. */
-interface Chord {
+export interface Chord {
   readonly from: Vector;
   readonly to: Vector;
   /** Of the edge over it, at most. */

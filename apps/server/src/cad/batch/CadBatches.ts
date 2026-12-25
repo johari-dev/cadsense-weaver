@@ -73,6 +73,7 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
+import { isAsAnswered } from "./sameFeatureJson.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
 import {
   changesBetween,
@@ -1444,7 +1445,8 @@ const make = Effect.gen(function* () {
     const { source, operations, variableChanges = [] } = batch.plan;
     if (onshape === null) return { _tag: "not-compared", reason: "no-shape" };
     const isOnNewerMain = batch.checkedAgainst !== source.microversionId;
-    if (isOnNewerMain && (start === null || !sameFeaturesButForIds(start, baseFeatures)))
+    // A pick that has only ids says nothing else, so those have to be the very same.
+    if (isOnNewerMain && !isAsAnswered(baseFeatures, start ?? undefined))
       return { _tag: "not-compared", reason: "newer-main" };
     const check = yield* rebuilds.compareSent({
       threadId,

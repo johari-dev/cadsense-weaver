@@ -2123,8 +2123,13 @@ live("tells what became of the last send, and where Onshape built something else
     const { manifest, revision } = yield* agent.copies.mirror.readDraft({ threadId: mine });
     const sentLines = Effect.map(agent.call("cad_check"), ({ sent }) => sent);
     expect(yield* sentLines).toBeUndefined();
-    const send = (state: CadBatchState, elementId = manifest!.source.elementId) =>
+    const send = (
+      state: CadBatchState,
+      elementId = manifest!.source.elementId,
+      unsure: Pick<CadBatch, "mayBeInMain"> = {},
+    ) =>
       agent.send({
+        ...unsure,
         batchId: CadBatchId.make("sent"),
         plan: {
           source: { ...manifest!.source, elementId },
@@ -2177,6 +2182,12 @@ live("tells what became of the last send, and where Onshape built something else
       `Onshape has less material around (120, 44.3, 3) mm, in a box of 29 x 28.6 x 6 mm, up to 14.3 mm off. Made by "Plate" (${plateIds.plate}).`,
     );
     expect(lines).toContain("19 more places are not shown.");
+
+    // After a merge whose answer got lost, main may have all of it.
+    send(ready(differs), undefined, { mayBeInMain: true });
+    const unsure = (yield* sentLines)!;
+    expect(unsure[0]).toContain("nobody knows whether main has it");
+    expect(unsure.join(" ")).not.toMatch(/not merged|discard/);
 
     // Of another part, whose branch is still open.
     send(ready(differs), OnshapeElementId.make("f".repeat(24)));
