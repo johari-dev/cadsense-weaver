@@ -399,12 +399,11 @@ const make = Effect.gen(function* () {
    */
   const askWhenQuiet: (signIn: SignedIn) => Effect.Effect<void> = Effect.fnUntraced(
     function* (signIn) {
-      if ((yield* Clock.currentTimeMillis) - lastHeard < askWhenQuietFor) return;
-      const asking = yield* confirm(signIn).pipe(
-        confirming.withPermits(1),
-        Effect.ignore,
-        Effect.forkIn(scope),
-      );
+      // Either way, in case the computer's clock was set back.
+      const quietFor = Math.abs((yield* Clock.currentTimeMillis) - lastHeard);
+      if (quietFor < askWhenQuietFor) return;
+      // Without the permit, so that no call has to wait for an answer that may never come.
+      const asking = yield* confirm(signIn).pipe(Effect.ignore, Effect.forkIn(scope));
       yield* Fiber.join(asking);
     },
   );
@@ -427,7 +426,8 @@ const make = Effect.gen(function* () {
     if (!(yield* isCurrent(signIn))) return;
     const upTo = signInWindow === null ? timesOpened : confirmedUpTo;
     yield* check;
-    confirmedUpTo = upTo;
+    // A question from before the page last opened may be the later one to end.
+    confirmedUpTo = Math.max(confirmedUpTo, upTo);
     lastHeard = yield* Clock.currentTimeMillis;
   });
 

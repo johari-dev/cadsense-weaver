@@ -1423,6 +1423,15 @@ const play = async () => {
         }
       });
 
+      // Nobody who comes back now may have to wait for a question that gets no answer.
+      const asked = Promise.withResolvers<() => void>();
+      site.replies.set(SESSION_INFO, (request) => asked.resolve(() => request.socket.destroy()));
+      const hangUp = await asked.promise;
+      const started = Date.now();
+      const answer = await read(MICROVERSION);
+      const whileAsking = { answer, prompt: Date.now() - started < 5_000 };
+      hangUp();
+
       site.replies.set(SESSION_INFO, (_request, response) => site.json(response, 500, {}));
       const failing = await questionsDuring(wait);
       site.replies.clear();
@@ -1440,10 +1449,12 @@ const play = async () => {
       await sleep(1_000);
 
       site.revokeAll();
-      const ended = { sessions: await sessionsSeen(3), saved: saved() };
+      const ended = await sessionsSeen(3);
+      await until("the saved copy to go", () => !saved());
       const afterEnd = await questionsDuring(wait);
       return {
         questions: { signedOut, afterSignIn, busy, failing, again, limited, afterEnd },
+        whileAsking,
         sessions,
         limit,
         ended,

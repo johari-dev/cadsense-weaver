@@ -571,13 +571,14 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     });
 
     it("asks now and then who is signed in while nothing else reaches Onshape", () => {
-      const { questions, sessions, next } = keeper.idle;
+      const { questions, whileAsking, sessions, next } = keeper.idle;
       // Three seconds each, with a question after 900 ms without a new cookie.
       for (const count of [questions.afterSignIn, questions.again, next.questions]) {
         expect(count).toBeGreaterThanOrEqual(1);
         expect(count).toBeLessThanOrEqual(4);
       }
       expect(questions).toMatchObject({ signedOut: 0, busy: 0, limited: 0, afterEnd: 0 });
+      expect(whileAsking).toMatchObject({ answer: answerFor("ada"), prompt: true });
       // An answer that says nothing about the sign-in changes nothing, and is asked for again.
       expect(questions.failing).toBeGreaterThanOrEqual(2);
       expect(sessions).toEqual([{ _tag: "signed-out" }, ada]);
@@ -586,10 +587,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     it("notices by itself that the sign-in has ended, and leaves room for the next", () => {
       const { limit, ended, next } = keeper.idle;
       expect(limit).toMatchObject({ error: "OnshapeBlockedError" });
-      expect(ended).toEqual({
-        sessions: [{ _tag: "signed-out" }, ada, { _tag: "signed-out", ended: true }],
-        saved: false,
-      });
+      expect(ended).toEqual([{ _tag: "signed-out" }, ada, { _tag: "signed-out", ended: true }]);
       expect(next.signedIn).toBe(true);
     });
 
