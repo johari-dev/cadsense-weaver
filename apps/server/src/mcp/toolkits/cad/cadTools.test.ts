@@ -134,6 +134,7 @@ const connect = Effect.fn("connect")(function* (
                   onshapePath,
                   synced: "same",
                   storedAt: null,
+                  partsWithoutShape: 0,
                   localRevision,
                   milestoneId: null,
                 })),

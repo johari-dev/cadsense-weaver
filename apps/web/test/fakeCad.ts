@@ -250,6 +250,7 @@ export interface CadWorld {
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
+  readonly partsWithoutShape: number;
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
@@ -304,6 +305,7 @@ const statusOf = ({
   draftEditedAt,
   syncing,
   shapeStoredAt,
+  partsWithoutShape,
 }: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
     onshape: draft.manifest && {
@@ -318,6 +320,7 @@ const statusOf = ({
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
     shapeStoredAt,
+    partsWithoutShape,
   },
   syncing,
 });
@@ -332,6 +335,7 @@ const EMPTY: CadWorld = {
   milestones: [],
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
+  partsWithoutShape: 0,
   assembly: null,
   placing: null,
   bought: null,

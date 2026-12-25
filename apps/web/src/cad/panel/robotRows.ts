@@ -175,3 +175,10 @@ export function noteOf(
   if (state === "hidden") return state;
   return loaded === "waiting" ? "loading" : null;
 }
+
+/** How many parts belong on screen, and are not there because Onshape gave no shape for them. */
+export const countShapeless = ({ pieces }: CadAssembly, status: CadAssemblyStatus) =>
+  pieces.filter(
+    (piece) =>
+      piece.kind === "part" && piece.state === "shown" && noteOf(piece, status) === "no-shape",
+  ).length;

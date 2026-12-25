@@ -280,7 +280,7 @@ scenario("L7 L8 a part that cannot be read or has no shape is not in the list", 
     onshape.shape = new OnshapeTooLargeError({ limitBytes: 1 });
     assert.strictEqual(yield* load, "OnshapeTooLargeError");
     onshape.shape = false;
-    assert.strictEqual(yield* load, "no-such-part");
+    assert.strictEqual(yield* load, "no-shape");
     onshape.shape = true;
     for (const [status, reason] of [
       [403, "not-a-part-studio"],

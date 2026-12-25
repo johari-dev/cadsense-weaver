@@ -185,6 +185,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                 onshapePath,
                 synced,
                 storedAt: null,
+                partsWithoutShape: 0,
                 localRevision: saved.get(threadId)?.revision ?? null,
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),

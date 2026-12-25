@@ -35,6 +35,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { layerAssetRoute } from "../../http.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { edgesFromFaces } from "./readTessellation.ts";
 import * as CadModels from "./CadModels.ts";
 import recordedEdges from "./fixtures/repeated-part-edges.json" with { type: "json" };
 import {
@@ -459,6 +460,111 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("works the lines out from the faces when Onshape did not give the edges", () =>
+    Effect.gen(function* () {
+      const facesGlb = yield* recordedGlb;
+      /** Each part's lines: how many, how long together, and how far they reach. */
+      const linesOf = Effect.fnUntraced(function* (name: string, edgesJson: Uint8Array | null) {
+        const { relativeUrl } = yield* save(name, { facesGlb, edgesJson });
+        const { bytes } = yield* download(relativeUrl);
+        return drawn(bytes).map(({ part, edges }) => {
+          const points = edges.flatMap((edge) => edge.points);
+          return {
+            partId: part.partId,
+            ids: new Set(part.edgeIds.map((id) => id === "")),
+            length: edges
+              .flatMap(({ points: all }) =>
+                all.slice(1).map((point, at) => [all[at]!, point] as const),
+              )
+              .reduce((sum, [a, b]) => sum + Math.hypot(...a.map((v, axis) => v - b[axis]!)), 0),
+            reach: [0, 1, 2].flatMap((axis) => {
+              const along = points.map((point) => point[axis]!);
+              return [Math.min(...along), Math.max(...along)];
+            }),
+          };
+        });
+      });
+      const theirs = yield* linesOf("edges", recordedEdgesJson);
+      const ours = yield* linesOf("no edges", null);
+      expect(ours.map(({ partId }) => partId)).toEqual(theirs.map(({ partId }) => partId));
+      for (const [index, { ids, length, reach }] of ours.entries()) {
+        expect(ids).toEqual(new Set([true]));
+        expect(length / theirs[index]!.length).toBeCloseTo(1, 2);
+        for (const [at, end] of reach.entries())
+          expect(end).toBeCloseTo(theirs[index]!.reach[at]!, 5);
+      }
+      // The same when it names the parts and leaves out their edges.
+      const { errorEnum, bodies } = recordedEdges;
+      const edgesJson = bytesOf({ errorEnum, bodies: bodies.map(({ id }) => ({ id })) });
+      const { modelId } = yield* save("edges left out", { facesGlb, edgesJson });
+      expect(modelId).toBe((yield* read("no edges")).modelId);
+    }).pipe(Effect.scoped),
+  );
+
+  it("ends a worked-out edge at a corner, also where one face is on both sides of it", () => {
+    // A sheet of one face, 3 by 2, and a round one.
+    const sheet = {
+      positions: [0, 0, 0, 3, 0, 0, 3, 2, 0, 0, 2, 0],
+      indices: [0, 1, 2, 0, 2, 3],
+    };
+    const steps = 48;
+    const rim = Array.from({ length: steps }, (_, at) => (at / steps) * 2 * Math.PI);
+    const disc = {
+      positions: [0, 0, 0, ...rim.flatMap((angle) => [Math.cos(angle), Math.sin(angle), 0])],
+      indices: rim.flatMap((_, at) => [0, at + 1, ((at + 1) % steps) + 1]),
+    };
+    const edgesOf = ({ positions, indices }: typeof sheet) => {
+      const faceEnds = [indices.length];
+      const { points, ends } = edgesFromFaces({ positions, indices, faceEnds });
+      return ends.map((end, at) => {
+        const start = at === 0 ? 0 : ends[at - 1]!;
+        return Array.from({ length: end - start }, (_, i) =>
+          points.slice((start + i) * 3, (start + i + 1) * 3),
+        );
+      });
+    };
+    const sides = edgesOf(sheet).map(([from, to, ...more]) => {
+      expect(more).toEqual([]);
+      return Math.hypot(...from!.map((v, axis) => v - to![axis]!));
+    });
+    expect(sides.toSorted((a, b) => a - b)).toEqual([2, 2, 3, 3]);
+    expect(edgesOf(disc).map((points) => points.length)).toEqual([steps + 1]);
+  });
+
+  it.effect("does not trust a shape that parts were missing from, or that nobody counted", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const threadId = thread("missing");
+      const drop = (partsWithoutShape: number | null) =>
+        models.dropSynced({ threadId, base, partsWithoutShape });
+      yield* drop(35);
+      const missing = { onshapePath: null, synced: "other", storedAt: null };
+      expect(yield* models.shapesOf(threadId, base)).toMatchObject({
+        ...missing,
+        partsWithoutShape: 35,
+      });
+      // The count is of that version alone.
+      const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
+      expect((yield* models.shapesOf(threadId, later)).partsWithoutShape).toBe(0);
+      yield* drop(null);
+      expect(yield* models.shapesOf(threadId, base)).toMatchObject({
+        ...missing,
+        partsWithoutShape: 0,
+      });
+      yield* drop(0);
+      expect((yield* models.shapesOf(threadId, base)).synced).toBe("same");
+      const folder = path.join(stateDir, "cad-models", "threads");
+      const [record] = yield* fs.readDirectory(folder);
+      const file = path.join(folder, record!);
+      const { partsWithoutShape: _, ...older } = JSON.parse(yield* fs.readFileString(file));
+      yield* fs.writeFileString(file, JSON.stringify(older));
+      expect(yield* models.shapesOf(threadId, base)).toMatchObject(missing);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("gives the same file whatever order Onshape lists the same parts in", () =>
     Effect.gen(function* () {
       const parts = ["A", "B", "C"].map((id, at): SyntheticPart => ({
@@ -647,10 +753,10 @@ it.layer(layerTest)("CadModels", (it) => {
       const models = yield* CadModels.CadModels;
       yield* saveRecorded("drop synced");
       const branch = yield* saveRecorded("drop synced", { source: batch("one") });
-      yield* models.dropSynced({ threadId: thread("drop synced"), base });
+      yield* models.dropSynced({ threadId: thread("drop synced"), base, partsWithoutShape: 0 });
       expect(yield* reasonOf(read("drop synced"))).toBe("no-model");
       expect((yield* read("drop synced", batch("one"))).modelId).toBe(branch.modelId);
-      yield* models.dropSynced({ threadId: thread("never had one"), base });
+      yield* models.dropSynced({ threadId: thread("never had one"), base, partsWithoutShape: 0 });
     }),
   );
 
@@ -676,7 +782,7 @@ it.layer(layerTest)("CadModels", (it) => {
           expect(shapes).toMatchObject({ synced: "other", onshapePath: null });
         }
         // A part that was to be started here, and the copy is still the one before.
-        yield* models.dropSynced({ threadId, base: null });
+        yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0 });
         expect(yield* matchOf(null)).toBe("same");
         expect(yield* matchOf(base)).toBe("other");
       }),
@@ -754,12 +860,13 @@ it.layer(layerTest)("CadModels", (it) => {
 
       expect(yield* saveLocal((yield* models.shapesOf(threadId, base)).onshapePath)).toBe(true);
       expect((yield* models.shapesOf(threadId, base)).localRevision).toBe(3);
-      yield* models.dropSynced({ threadId, base });
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0 });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect(yield* models.shapesOf(threadId, base)).toEqual({
         onshapePath: null,
         synced: "same",
         storedAt: expect.any(String),
+        partsWithoutShape: 0,
         localRevision: null,
         milestoneId: null,
       });

@@ -105,6 +105,7 @@ const connect = Effect.fn("connect")(function* (
     /** The branch's model, as `CadModels` would keep it. */
     branch: null as OnshapeMicroversionId | null,
     synced,
+    partsWithoutShape: 0,
     batch: null as CadBatch | null,
     /** Runs before a draft is read, as another holder of its lock would. */
     beforeRead: Effect.void as Effect.Effect<void>,
@@ -176,7 +177,15 @@ const connect = Effect.fn("connect")(function* (
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
             dropLocal: () => Effect.die("unused"),
-            shapesOf: () => Effect.die("unused"),
+            shapesOf: () =>
+              Effect.succeed({
+                onshapePath: null,
+                synced: "same",
+                storedAt: null,
+                partsWithoutShape: world.partsWithoutShape,
+                localRevision: null,
+                milestoneId: null,
+              }),
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
@@ -922,6 +931,10 @@ live("says that there is no shape yet, and what the draft would add", () =>
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("had no parts when it was synced");
     expect(result.content[0]?.text).toContain('Edited "Plate"');
+    world.partsWithoutShape = 35;
+    const missing = (yield* call()).content[0]?.text;
+    expect(missing).toContain("lists 35 parts in this Part Studio and gave no shape");
+    expect(missing).not.toContain("had no parts");
   }),
 );
 

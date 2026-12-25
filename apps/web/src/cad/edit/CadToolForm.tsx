@@ -35,6 +35,7 @@ export const TOOL_PROMPTS = {
 
 export const TOOL_PROBLEMS = {
   "pick-edge": msg("Pick an edge or a face first."),
+  "edge-without-name": msg("Onshape did not name this edge. Pick a face beside it."),
   "pick-flat-face": msg("Pick a flat face."),
   "slanted-face": msg("Holes only go on level or upright faces for now. This one is slanted."),
   size: msg("Type a size."),

@@ -395,6 +395,28 @@ it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () =>
   expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
 });
 
+it("R5.19 says how many parts Onshape gave no shape for, and asks again with a click", async () => {
+  const whole = robot({ shapes: ["ready", "empty", "ready"] });
+  await using app = await openRobot({ assembly: whole });
+  const count = PIECES.filter(
+    ({ shape, state }) => shape?.source === BOLT && state === "shown",
+  ).length;
+  const says = (parts: number) =>
+    new RegExp(`${parts} parts? (is|are) not shown: Onshape gave no shape`);
+  await expect.element(page.getByRole("alert")).toMatchTextContent(says(count));
+  await shot("robot-without-shapes");
+  await button("Try again").click();
+  expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
+  // A file that lacks one part counts too, but asking again would bring nothing new.
+  const { status, pieces } = robot();
+  const lacking = { ...status, robot: { ...status.robot!, missing: ["bumper"] } };
+  await act(() => app.cad.set({ assembly: { pieces, status: lacking } }));
+  await expect.element(page.getByRole("alert")).toMatchTextContent(says(1));
+  await expect.element(button("Try again")).not.toBeInTheDocument();
+  await act(() => app.cad.set({ assembly: robot() }));
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
 it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {
   const before = robot();
   await using app = await openRobot({ assembly: before });

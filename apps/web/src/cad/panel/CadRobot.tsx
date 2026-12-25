@@ -37,7 +37,7 @@ import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
-import { countParts, noteOf, pickedPart } from "./robotRows";
+import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -358,7 +358,13 @@ function OpenedRobot(props: {
   const notes = (
     <>
       {status.isLoading ? <LoadingTag status={status} /> : null}
-      <Notices status={status} isDone={isDone} phase={phase} actions={actions}>
+      <Notices
+        status={status}
+        withoutShape={isListCurrent ? countShapeless(assembly, status) : 0}
+        isDone={isDone}
+        phase={phase}
+        actions={actions}
+      >
         {session?._tag === "signed-out" ? <SignInButton /> : null}
       </Notices>
       {measuring && viewer !== null ? (
@@ -701,18 +707,20 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
 /** Whatever keeps the robot from being whole, and the way on. */
 function Notices(props: {
   readonly status: CadAssemblyStatus;
+  /** How many parts belong on screen, and Onshape gave no shape for. */
+  readonly withoutShape: number;
   readonly isDone: boolean;
   readonly phase: CadModelPhase;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { status, actions, isDone } = props;
+  const { status, actions, isDone, withoutShape } = props;
   const gt = useGT();
   const messages = useMessages();
   const { all } = progressOf(status);
   const loaded = status.shapes.filter((state) => state === "ready" || state === "empty").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
-  const canGoOn = !status.isLoading && (!isDone || failed > 0);
+  const canGoOn = !status.isLoading && (!isDone || failed > 0 || status.shapes.includes("empty"));
   const lines = [
     status.isLoading || isDone
       ? null
@@ -733,11 +741,20 @@ function Notices(props: {
             other: part`${{ count: failed }} kinds of parts could not be loaded.`,
           },
         )}`,
+    status.isLoading || withoutShape === 0
+      ? null
+      : gt`${plural(
+          { count: withoutShape },
+          {
+            one: part`${{ count: withoutShape }} part is not shown: Onshape gave no shape for it.`,
+            other: part`${{ count: withoutShape }} parts are not shown: Onshape gave no shape for them.`,
+          },
+        )}`,
     status.isDrawingBroken
       ? gt`The parts could not be put together on this computer. Sync to try again.`
       : null,
     props.phase === "failed" ? gt`The model could not be shown.` : null,
-    isDone && status.robot === null && !status.isDrawingBroken && failed === 0
+    isDone && status.robot === null && !status.isDrawingBroken && failed === 0 && withoutShape === 0
       ? gt`Nothing in this assembly has a shape to show.`
       : null,
   ].filter((line) => line !== null);

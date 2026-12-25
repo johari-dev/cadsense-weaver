@@ -89,6 +89,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "has-configurations",
     "of-this-document",
     "no-such-part",
+    "no-shape",
     "too-many-parts",
 
     "assembly-elsewhere",
@@ -145,6 +146,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This part is in the assembly's own document, so it is not a bought one.";
       case "no-such-part":
         return "This link leads to no solid part.";
+      case "no-shape":
+        return "Onshape lists this part and gave no shape for it. Trying again later can help.";
       case "too-many-parts":
         return "Too many parts are loaded already. Remove some first.";
 
@@ -340,6 +343,8 @@ export const CadLocalCopyStatus = Schema.Struct({
        * here, or from before this was noted.
        */
       shapeStoredAt: Schema.NullOr(Schema.String),
+      /** How many parts Onshape lists and gave no shape for. Missing from an older server. */
+      partsWithoutShape: Schema.optionalKey(NonNegativeInt),
     }),
   ),
   /** The copy is being imported, synced or started. */
