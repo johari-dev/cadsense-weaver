@@ -105,6 +105,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   const { environmentId, threadId } = props.threadRef;
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   const requested = useRef(request);
+  /** Counts the times the user asked for it again after it failed. */
+  const [attempt, setAttempt] = useState(0);
   const [reported, setReported] = useState<{
     readonly request: string;
     readonly state: CadModelState;
@@ -155,7 +157,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   useLayoutEffect(() => {
     requested.current = request;
     show();
-  }, [request]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another attempt asks for the same again
+  }, [request, attempt]);
 
   return (
     <div className="relative size-full overflow-hidden">
@@ -164,6 +167,9 @@ export function CadModelView<Source extends CadShownSource, Facts>(
         state.phase,
         state.phase === "live" ? state.viewer : null,
         isShown ? props.facts : (reported?.onScreen ?? null),
+        state.phase === "failed"
+          ? { error: state.error, retry: () => setAttempt(attempt + 1) }
+          : null,
       )}
     </div>
   );

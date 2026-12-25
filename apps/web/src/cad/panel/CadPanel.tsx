@@ -10,6 +10,8 @@ import {
   type CadModelSource,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
@@ -30,6 +32,7 @@ import {
   useEnvironmentQuery,
   useEnvironmentQueryData,
 } from "../../state/query";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -40,7 +43,7 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
-import { cadFailureText } from "./cadErrorText";
+import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
   type CadShape,
@@ -70,7 +73,12 @@ import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
 import { useRobotOrPart } from "./robotOrPart";
 import { SignInButton } from "./SignInButton";
-import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
+import {
+  type CadModelFailure,
+  type CadModelPhase,
+  cadPanelSlots,
+  type CadShapeFacts,
+} from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, useCadActions } from "./useCadActions";
 
@@ -361,7 +369,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         revision={modelRevision(source, copy, batch)}
         facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
       >
-        {(phase, viewer, visibleShape) => (
+        {(phase, viewer, visibleShape, failure) => (
           <OpenedPartStudio
             key={threadKey}
             threadRef={threadRef}
@@ -371,6 +379,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             localCopy={localCopy}
             batchQuery={batchQuery}
             phase={phase}
+            failure={failure}
             viewer={viewer}
             source={source}
             hasRow={row !== null}
@@ -585,6 +594,7 @@ function OpenedPartStudio(props: {
   readonly localCopy: EnvironmentQueryView<CadLocalCopyStatus>;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   readonly source: CadModelSource;
   /** The row of shapes is there, so a label says which one is on screen. */
@@ -769,7 +779,9 @@ function OpenedPartStudio(props: {
   const notes = (
     <>
       <ModelNote
+        threadRef={threadRef}
         phase={phase}
+        failure={props.failure}
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
         isUnbuilt={
@@ -1065,7 +1077,9 @@ function isLoading(phase: CadModelPhase): boolean {
 
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly source: CadModelSource;
   /** How many Onshape lists and gave no shape for, at the last sync. */
   readonly partsWithoutShape: number;
@@ -1073,6 +1087,7 @@ function ModelNote(props: {
   readonly isUnbuilt: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   switch (props.phase) {
     case "loading":
       return (
@@ -1088,9 +1103,17 @@ function ModelNote(props: {
       );
     case "failed":
       return (
-        <p role="alert" className={CAD_NOTE_CLASS}>
-          <T>The model could not be shown. Your draft is safe.</T>
-        </p>
+        <div className={cn(CAD_NOTE_CLASS, "flex flex-col items-center gap-2")}>
+          <p role="alert">
+            <T>The model could not be shown.</T> {modelFailureText(props.failure?.error, messages)}{" "}
+            <T>Your draft is safe.</T>
+          </p>
+          {props.failure ? (
+            <div className="pointer-events-auto">
+              <RetryButton onClick={props.failure.retry} />
+            </div>
+          ) : null}
+        </div>
       );
     case "empty":
       if (props.source._tag === "synced" && props.partsWithoutShape > 0)
@@ -1110,10 +1133,7 @@ function ModelNote(props: {
           {props.source._tag === "batch" ? (
             <T>There is no model of your changes to show. The check still counts.</T>
           ) : props.isUnbuilt ? (
-            <T>
-              Nothing built yet. Tell the agent what to make. The model appears here once there is
-              something to see. To open a Part Studio instead, start a new thread.
-            </T>
+            <NothingBuilt threadRef={props.threadRef} />
           ) : (
             <T>There is no model to show yet.</T>
           )}
@@ -1122,6 +1142,26 @@ function ModelNote(props: {
     case "live":
       return null;
   }
+}
+
+/** As the list of threads says it, but not while the agent only waits for its turn. */
+function isAtWork(shell: EnvironmentThreadShell | null): boolean {
+  if (shell === null || shell.runtime?.status === "queued" || shell.runtime?.status === "waiting")
+    return false;
+  const status = resolveThreadListStatus(shell);
+  return status === "preparing" || status === "working";
+}
+
+function NothingBuilt(props: { readonly threadRef: ScopedThreadRef }) {
+  const isAgentWorking = useQuietThreadShellSelector(props.threadRef, isAtWork);
+  return isAgentWorking ? (
+    <T>The agent is working. The model appears here once there is something to see.</T>
+  ) : (
+    <T>
+      Nothing built yet. Tell the agent what to make. The model appears here once there is something
+      to see. To open a Part Studio instead, start a new thread.
+    </T>
+  );
 }
 
 /** Compares what Onshape rebuilt on the temporary branch with the version last synced. */

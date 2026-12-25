@@ -8,7 +8,13 @@ import { CadServerLostError } from "./downloadModel";
 import { createGpuModels, type ModelFile } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
 import type { CadPictureSource, CadShownSource } from "../panel/slots";
-import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
+import {
+  type CadCamera,
+  type CadViewer,
+  CadViewerError,
+  type CadViewerFailure,
+  isCadViewerError,
+} from "../viewer/cadViewerTypes";
 
 /** One model that a panel asked for. */
 export interface CadModelRequest {
@@ -53,6 +59,12 @@ const RETRY_MS = 500;
 const MAX_LOST_DOWNLOADS = 3;
 /** A viewer that replaced a lost one must draw for this long, or another would go the same way. */
 const REPEATED_LOSS_MS = 60_000;
+/** After these, asking the same viewer again would be, or may be, in vain. */
+const NEEDS_NEW_VIEWER: ReadonlySet<CadViewerFailure> = new Set([
+  "unsupported",
+  "out-of-memory",
+  "unexpected",
+]);
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
 
@@ -129,18 +141,25 @@ export function createCadModelStore(input: CadModelStoreInput) {
     readonly models: ReturnType<typeof createGpuModels>;
   }> | null = null;
 
+  /** The next model gets a new one, with nothing on the graphics card yet. */
+  const dropViewer = () => {
+    const dropped = loadedViewer;
+    loadedViewer = null;
+    void dropped?.then(({ viewer }) => {
+      viewer.dispose();
+      viewer.canvas.remove();
+    });
+  };
   const getViewer = () => {
     if (loadedViewer) return loadedViewer;
     const created = input.createViewer().then((viewer) => {
       viewer.canvas.style.visibility = "hidden";
       viewer.onLost(() => {
         if (loadedViewer !== created) return;
-        loadedViewer = null;
-        viewer.dispose();
-        viewer.canvas.remove();
+        dropViewer();
         const isRepeated = performance.now() - drawingSince < REPEATED_LOSS_MS;
         drawingSince = Infinity;
-        if (isRepeated) panels.at(-1)?.fail(new Error("The CAD viewer keeps stopping."));
+        if (isRepeated) panels.at(-1)?.fail(new CadViewerError({ reason: "lost" }));
         else panels.at(-1)?.resume();
       });
       return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
@@ -379,6 +398,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       attempt.abort();
       hideLive();
       setStill(null);
+      // One that never started stays that way, and a full card may have room without the other models.
+      if (isCadViewerError(error) && NEEDS_NEW_VIEWER.has(error.reason)) dropViewer();
       onState({ phase: "failed", error });
     };
     const run = () => {

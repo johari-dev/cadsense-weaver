@@ -6,7 +6,12 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import type { CadCamera, CadViewer } from "../viewer/cadViewerTypes";
+import {
+  type CadCamera,
+  type CadViewer,
+  CadViewerError,
+  type CadViewerFailure,
+} from "../viewer/cadViewerTypes";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
@@ -40,7 +45,12 @@ const view = (azimuth: number): CadCamera => ({
 });
 
 /** Paints each model as one color. A download's bytes are the color's name. */
-function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => boolean) {
+function createFakeViewer(
+  sizes: ReadonlyMap<string, number>,
+  diesOnLoad: () => boolean,
+  /** What every load ends with, for as long as this viewer lives. */
+  refusal: CadViewerFailure | null,
+) {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "display:block;width:100%;height:100%";
   [canvas.width, canvas.height] = [40, 30];
@@ -85,6 +95,7 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
         queueMicrotask(fake.lose);
         throw new Error("lost");
       }
+      if (refusal !== null) throw new CadViewerError({ reason: refusal });
       for (let frames = 0; frames < 4; frames += 1) await frame();
       const color = new TextDecoder().decode(bytes).trim() as Color;
       const gpuBytes = sizes.get(modelId) ?? bytes.byteLength;
@@ -177,8 +188,11 @@ async function setUp(options: { readonly limit?: number } = {}) {
   document.body.append(host);
   const viewers: Array<ReturnType<typeof createFakeViewer>> = [];
   const fakeSizes = new Map<string, number>();
-  /** What goes wrong: every viewer dies on its first model, or this many downloads lose the server. */
-  const broken = { viewer: false, downloads: 0 };
+  /**
+   * What goes wrong: every viewer dies on its first model, or each new one takes no models, or this
+   * many downloads lose the server.
+   */
+  const broken = { viewer: false, refusal: null as CadViewerFailure | null, downloads: 0 };
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
   let holdDownloads: Promise<void> = Promise.resolve();
@@ -186,7 +200,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const createStore = () =>
     createCadModelStore({
       createViewer: async () => {
-        const fake = createFakeViewer(fakeSizes, () => broken.viewer);
+        const fake = createFakeViewer(fakeSizes, () => broken.viewer, broken.refusal);
         viewers.push(fake);
         return fake.viewer;
       },
@@ -773,7 +787,30 @@ it("gives up on a viewer that keeps dying after it has drawn", async () => {
   app.fake.lose();
   expect(app.states.at(-1)).toBe("failed");
   expect(app.seen()).toBe(null);
+  // The user asks for it again.
+  app.show(synced);
+  await app.until("live");
+  expect(app.seen()).toBe("red");
+  expect(app.viewers.length).toBe(3);
 });
+
+it.each(["unsupported", "out-of-memory", "unexpected"] as const)(
+  "tries again with a new viewer after one that was %s",
+  async (refusal) => {
+    await using app = await setUp();
+    app.models.set("a", "red");
+    app.broken.refusal = refusal;
+    app.open("a");
+    await app.until("failed");
+    app.broken.refusal = null;
+    app.show(synced);
+    await app.until("live");
+    expect(app.seen()).toBe("red");
+    expect(app.viewers.length).toBe(2);
+    // The one before it is gone from the page.
+    expect(app.host.querySelectorAll("canvas").length).toBe(1);
+  },
+);
 
 it("keeps a view chosen while loading when the turned model is dropped after the upload", async () => {
   await using app = await setUp({ limit: MODEL_BYTES * 2 });

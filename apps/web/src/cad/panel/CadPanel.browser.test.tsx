@@ -43,12 +43,14 @@ import {
   answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  noteAgent,
   streamReply,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import { CadServerLostError } from "../store/downloadModel";
+import { type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,
@@ -65,7 +67,9 @@ import {
 vi.setConfig({ testTimeout: 60_000 });
 
 /** How far the stand-in for the viewer has come. */
-const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
+const usePhase = create<{ readonly phase: CadModelPhase; readonly error?: unknown }>(() => ({
+  phase: "live",
+}));
 
 const renders: Array<string> = [];
 
@@ -75,7 +79,7 @@ const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> a
 /** Stands where the viewer will be: a plate that says which version it shows. */
 function StandInModel({ source, facts, children }: CadModelSlotProps) {
   renders.push(source._tag);
-  const { phase } = usePhase();
+  const { phase, error } = usePhase();
   const drawn = phase === "live" || phase === "still";
   return (
     <>
@@ -104,6 +108,7 @@ function StandInModel({ source, facts, children }: CadModelSlotProps) {
         phase,
         phase === "live" ? viewer : null,
         phase === "live" || phase === "still" ? facts : null,
+        phase === "failed" ? { error, retry: () => usePhase.setState({ phase: "live" }) } : null,
       )}
     </>
   );
@@ -120,7 +125,7 @@ const StandInEditLayer = ({ readOnly, notes, toolbar }: CadEditSlotProps) => (
 
 /** The panel as it ships, with the stand-in in the viewer's slot. */
 function fillSlots(): Disposable {
-  usePhase.setState({ phase: "live" });
+  usePhase.setState({ phase: "live", error: undefined });
   const shipped = { ...cadPanelSlots };
   Object.assign(cadPanelSlots, {
     Model: StandInModel,
@@ -537,6 +542,7 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
     show: {},
     phase: "failed",
     says: "The model could not be shown. Your draft is safe.",
+    next: "Try again",
   },
   {
     name: "viewing",
@@ -668,7 +674,8 @@ const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
 
 it("starts a part signed in or not", async () => {
-  using _environment = installFakeEnvironment([thread]);
+  const sideChat = { ...threadWithHistory("thread-aside", 1), sideChatOf: thread.id };
+  using _environment = installFakeEnvironment([thread, sideChat]);
   using _slots = fillSlots();
   using cad = installFakeCad({ session: { _tag: "signed-out" } });
   await using _app = await openPanel(WIDE);
@@ -695,6 +702,62 @@ it("starts a part signed in or not", async () => {
   await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();
   await page.screenshot({ path: "__screenshots__/cad-panel/new-part-empty.png" });
+
+  // It has been told already, and would only wonder about a second request.
+  await act(() => noteAgent(thread.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  await expect.element(page.getByText(/Nothing built yet/)).not.toBeInTheDocument();
+  await page.screenshot({ path: "__screenshots__/cad-panel/new-part-agent-working.png" });
+  for (const other of ["user_input", "command", "queued"] as const) {
+    await act(() => noteAgent(thread.id, other));
+    await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+    await act(() => noteAgent(thread.id, "running"));
+    await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  }
+  // A side chat at work changes nothing, until the user has to answer there.
+  await act(() => noteAgent(sideChat.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  await act(() => noteAgent(sideChat.id, "command"));
+  await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+  await act(() => noteAgent(sideChat.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+});
+
+const WHY_NOT_SHOWN = [
+  [new CadViewerError({ reason: "unsupported" }), /3D graphics \(WebGL 2\) did not work/],
+  [new CadViewerError({ reason: "invalid-model" }), /Weaver could not read its file\./],
+  [new CadViewerError({ reason: "out-of-memory" }), /does not have enough free memory/],
+  [new CadViewerError({ reason: "lost" }), /The 3D graphics stopped more than once\./],
+  [new CadServerLostError(), /Loading it broke off several times\./],
+  [new CadRequestError({ reason: "storage-failed" }), /could not read or save the local copy/],
+] as const;
+
+it("says why the model could not be shown, and shows it again on request", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ session: signedIn, draft });
+  await using _app = await openPanel(WIDE);
+  const note = page.getByRole("alert").filter({ hasText: "The model could not be shown." });
+  for (const [error, says] of WHY_NOT_SHOWN) {
+    await act(() => usePhase.setState({ phase: "failed", error }));
+    await expect.element(note).toMatchTextContent(says);
+    await expect.element(note).toMatchTextContent(/Your draft is safe\.$/);
+  }
+  await page.screenshot({ path: "__screenshots__/cad-panel/model-failed-why.png" });
+  // Nobody knows what this one means, so nothing is made up.
+  for (const error of [new Error("A bug."), new CadViewerError({ reason: "unexpected" })]) {
+    await act(() => usePhase.setState({ error }));
+    await expect
+      .element(note)
+      .toHaveTextContent("The model could not be shown. Your draft is safe.");
+  }
+
+  button("Try again").element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(note).not.toBeInTheDocument();
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(cad.calls).toEqual([]);
 });
 
 it("sends a new part to the link the user gives, as it is on screen then", async () => {
@@ -1891,4 +1954,19 @@ it("does not call a merge failed when only its answer was lost", async () => {
 
   await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
   await expect.element(page.getByText("This cannot be cancelled.")).toBeVisible();
+});
+
+// At the end, because after two losses in a row the app waits before it connects again, and a click
+// in a scenario after this one would come too soon.
+it("does not say that the agent works while nobody knows", async () => {
+  using _environment = installFakeEnvironment([{ ...thread, agent: "running" }]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({ session: signedIn, draft: newPart(11, []) });
+  usePhase.setState({ phase: "empty" });
+  await using _app = await openPanel(WIDE);
+  const working = page.getByText(/^The agent is working\./);
+  await expect.element(working).toBeVisible();
+  socket.drop();
+  await expect.element(working).not.toBeInTheDocument();
+  await expect.element(working).toBeVisible();
 });

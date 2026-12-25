@@ -4,9 +4,12 @@ import * as Schema from "effect/Schema";
 import { msg, part, plural } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { CadServerLostError } from "../store/downloadModel";
+import { isCadViewerError } from "../viewer/cadViewerTypes";
 import { cadPanelSlots } from "./slots";
 
 const isCadError = Schema.is(CadError);
+const isServerLost = Schema.is(CadServerLostError);
 
 function requestErrorText(reason: CadRequestError["reason"], resolve: MessageResolver): string {
   switch (reason) {
@@ -200,3 +203,25 @@ export const cadFailureText = (error: unknown, resolve: MessageResolver): string
   isCadError(error)
     ? cadErrorText(error, resolve)
     : (errorDisplayMessage(error, resolve) ?? resolve(msg("Something went wrong. Try again.")));
+
+/** Why a model cannot be shown, in the user's language. Null when nobody knows. */
+export function modelFailureText(error: unknown, resolve: MessageResolver): string | null {
+  if (isCadError(error)) return cadErrorText(error, resolve);
+  if (isServerLost(error)) return resolve(msg("Loading it broke off several times."));
+  if (!isCadViewerError(error)) return null;
+  switch (error.reason) {
+    case "unsupported":
+      return resolve(msg("3D graphics (WebGL 2) did not work on this device."));
+    case "invalid-model":
+      return resolve(msg("Weaver could not read its file."));
+    case "out-of-memory":
+      return resolve(msg("The graphics card does not have enough free memory for it."));
+    case "lost":
+      return resolve(msg("The 3D graphics stopped more than once."));
+    case "unexpected":
+    case "not-loaded":
+    case "superseded":
+    case "disposed":
+      return null;
+  }
+}
