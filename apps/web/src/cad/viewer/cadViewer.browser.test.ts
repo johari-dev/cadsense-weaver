@@ -1608,12 +1608,13 @@ it("follows a part's points while exploded, also into another version", async ()
   await until(() => expect(viewer.project([0, 0, 0], "near")).toBeNull());
 });
 
+type Cover = [red: number, green: number, blue: number, cover: number];
 /** Red, green, blue and how much of the page is covered, at a spot given in CSS pixels. */
 function coverAt({ canvas }: CadViewer, x: number, y: number) {
   const data = pixels(canvas, canvas.width, canvas.height);
   const ratio = canvas.width / 400;
   const at = (Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4;
-  return Array.from(data.slice(at, at + 4)) as [number, number, number, number];
+  return Array.from(data.slice(at, at + 4)) as Cover;
 }
 
 it("fades parts that are not in focus, which still hide what is behind them", async () => {
@@ -1665,6 +1666,71 @@ it("fades parts that are not in focus, which still hide what is behind them", as
   await until(() => expect(coverAt(viewer, newSide, 150)[3]).toBeLessThan(110));
   await viewer.show("cubes", FRONT_CAMERA);
   expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE);
+});
+
+it("draws every part in one light material as clay, except for colors that mean something", async () => {
+  const BLACK: CadColor = [20, 20, 22, 255];
+  const GLASS: CadColor = [20, 20, 220, 90];
+  using opened = await openCubes([
+    { id: "near", at: [0, 0, 0], color: BLACK },
+    { id: "beside", at: [0.02, 0, 0], color: GREEN, paint: [{ face: FRONT, color: RED }] },
+    { id: "glass", at: [-0.02, 0, 0], color: GLASS },
+  ]);
+  const { viewer, picks } = opened;
+  const [middle, right, left] = [0, 0.018, -0.018].map((at) => 200 + at * PIXELS_PER_METER) as [
+    number,
+    number,
+    number,
+  ];
+  const spots = () => [middle, right, left].map((x) => coverAt(viewer, x, 160));
+  const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  const [plain, before] = [spots(), shot()];
+  expect(plain[0]![0]).toBeLessThan(60);
+  expect(viewer.isClay()).toBe(false);
+  expect((await viewer.capture())!.inColor).toBeNull();
+
+  viewer.setClay(true);
+  await until(() => expect(coverAt(viewer, middle, 160)[0]).toBeGreaterThan(120));
+  const [black, painted, glass] = spots() as [Cover, Cover, Cover];
+  // Both solid ones the same light gray, whatever they are painted with.
+  for (const channel of [0, 1, 2] as const) {
+    expect(Math.abs(black[channel] - painted[channel])).toBeLessThan(12);
+    expect(Math.abs(black[channel] - black[0])).toBeLessThan(30);
+  }
+  expect(glass[3]).toBeLessThan(200);
+  expect(Math.abs(glass[0] - glass[2])).toBeLessThan(40);
+
+  // Pictures are of what is on screen, with one in color beside it.
+  const { width, height } = viewer.canvas;
+  const clay = shot();
+  const taken = (await viewer.capture())!;
+  expect(changed(pixels(taken.image, width, height), clay)).toBeLessThan(SAME_PICTURE);
+  expect(changed(pixels(taken.inColor!, width, height), before)).toBeLessThan(SAME_PICTURE);
+  expect(changed(shot(), clay)).toBeLessThan(SAME_PICTURE);
+
+  await click(viewer, middle, 160);
+  await until(() =>
+    expect(picks.select).toHaveBeenLastCalledWith(expect.objectContaining({ partId: "near" })),
+  );
+  await userEvent.unhover(viewer.canvas);
+  viewer.select(["near"]);
+  await until(() => expect(hueAt(viewer, middle, 160)).toBe("blue"));
+  viewer.select([]);
+  viewer.setFocus({ clear: ["near"], marked: ["beside"] });
+  await until(() => {
+    const [red, green, blue] = coverAt(viewer, right, 160);
+    expect(red).toBeGreaterThan(green * 1.2);
+    expect(green).toBeGreaterThan(blue * 1.2);
+  });
+  viewer.setFocus(null);
+
+  // A setting of the viewer, so the next model has it too.
+  await viewer.load("next", cubes([{ id: "next", at: [0, 0, 0], color: BLACK }]));
+  await viewer.show("next", FRONT_CAMERA);
+  expect(coverAt(viewer, middle, 160)[0]).toBeGreaterThan(120);
+  await viewer.show("cubes", FRONT_CAMERA);
+  viewer.setClay(false);
+  await until(() => expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE));
 });
 
 it("puts parts at other places as if the file had them there", async () => {

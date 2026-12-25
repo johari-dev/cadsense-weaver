@@ -71,8 +71,9 @@ let canvas: OffscreenCanvas;
 let size = { width: 0, height: 0, ratio: 1 };
 let suspended = false;
 let pickMode: CadPickMode = "geometry";
+let clay = false;
 
-interface Shown extends CadScene {
+interface Shown extends Omit<CadScene, "clay"> {
   readonly modelId: string;
   /** With its parts at `places`. */
   readonly model: CadGpuModel;
@@ -88,7 +89,7 @@ let shown: Shown | null = null;
 let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas:
-  | (Omit<CadScene, "highlights"> &
+  | (Omit<CadScene, "highlights" | "clay"> &
       Pick<Shown, "modelId" | "model"> & { readonly size: typeof size })
   | null = null;
 /** Where the camera is headed. The scene's own camera follows it. */
@@ -171,7 +172,7 @@ function onFrame(now: number) {
   if (dirty) {
     dirty = false;
     try {
-      renderer.draw(shown.model, shown, size);
+      renderer.draw(shown.model, { ...shown, clay }, size);
     } catch (cause) {
       const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
       if (!showing && !outOfMemory) throw cause;
@@ -442,18 +443,20 @@ function answer(message: CadViewerCall) {
       const { modelId, camera, highlights, section, places } = shown;
       const { hovered, selected, hint, looks } = highlights;
       const plain = { ...shown, section: null, highlights: NO_HIGHLIGHTS };
-      renderer.draw(models.get(modelId)!, plain, size);
-      const captured = createImageBitmap(canvas);
+      const taken = (clay ? [true, false] : [false]).map((clay) => {
+        renderer!.draw(models.get(modelId)!, { ...plain, clay }, size);
+        return createImageBitmap(canvas);
+      });
       // Put the live picture back in the same task, so the one of the whole model never shows.
-      if (section || places || hovered || selected.length > 0 || hint || looks)
-        renderer.draw(shown.model, shown, size);
+      if (clay || section || places || hovered || selected.length > 0 || hint || looks)
+        renderer.draw(shown.model, { ...shown, clay }, size);
       // While suspended it can be ahead of the last frame.
       reportPicture(shown);
       if (suspended) renderer.freeTargets();
-      return void captured.then(
-        (image) => post({ type: "answer", call, output: { image, camera } }, [image]),
-        fail(call),
-      );
+      return void Promise.all(taken).then((images) => {
+        const [image, inColor] = images as [ImageBitmap, ImageBitmap?];
+        post({ type: "answer", call, output: { image, inColor: inColor ?? null, camera } }, images);
+      }, fail(call));
     }
   }
 }
@@ -517,6 +520,9 @@ function receive(message: CadViewerMessage) {
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
+    case "clay":
+      clay = message.on;
+      return requestFrame();
     case "pickMode":
       pickMode = message.mode;
       hoverPending = true;

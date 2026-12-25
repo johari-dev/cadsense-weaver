@@ -1,16 +1,18 @@
 import { LRUCache } from "../../lib/lruCache";
-import type { CadCamera } from "../viewer/cadViewerTypes";
+import type { CadCamera, CadCapture } from "../viewer/cadViewerTypes";
 import type { EncodedStill, EncodeRequest } from "./encodeStill.worker";
 
 /** The last view of a thread's model, at full quality, with what it takes to show it live again. */
 export interface CadStill {
   readonly modelId: string;
   readonly camera: CadCamera;
+  /** Whether it was taken in the clay view, and not in the parts' own colors. */
+  readonly isClay: boolean;
   /** Already painted, so putting it in the page shows it in that same frame. */
   readonly picture: HTMLCanvasElement;
 }
 
-/** A small picture of just the model, for the row of shapes. */
+/** A small picture of just the model in its own colors, for the row of shapes. */
 export interface CadTile {
   readonly modelId: string;
   readonly tile: Blob;
@@ -23,6 +25,8 @@ interface StoredStill {
   readonly image: Blob;
   /** Missing in stills from before the row of shapes. */
   readonly tile?: Blob;
+  /** Missing in stills from before the clay view, which are all in color. */
+  readonly isClay?: boolean;
   readonly savedAt: number;
 }
 
@@ -77,7 +81,7 @@ function getEncoder() {
 }
 
 /** In a worker, because reading a picture back from a busy graphics card can take a tenth of a second. */
-async function encode(picture: HTMLCanvasElement) {
+async function encode(picture: HTMLCanvasElement, inColor: ImageBitmap | null) {
   const image = await createImageBitmap(picture);
   const { worker, waiting } = getEncoder();
   const { port1, port2 } = new MessageChannel();
@@ -93,7 +97,8 @@ async function encode(picture: HTMLCanvasElement) {
       finish(data),
     );
     port1.start();
-    worker.postMessage({ image, answer: port2 } satisfies EncodeRequest, [image, port2]);
+    const transfer = [image, port2, ...(inColor ? [inColor] : [])];
+    worker.postMessage({ image, inColor, answer: port2 } satisfies EncodeRequest, transfer);
   });
 }
 
@@ -133,6 +138,7 @@ export function createCadStills() {
     const still: CadStill = {
       modelId: stored.modelId,
       camera: stored.camera,
+      isClay: stored.isClay ?? false,
       picture: paint(await createImageBitmap(stored.image)),
     };
     // A newer view may have been captured while this one was decoding.
@@ -178,15 +184,16 @@ export function createCadStills() {
       );
     },
 
-    put: async (key: string, modelId: string, camera: CadCamera, image: ImageBitmap) => {
-      const still: CadStill = { modelId, camera, picture: paint(image) };
+    put: async (key: string, modelId: string, { camera, image, inColor }: CadCapture) => {
+      const isClay = inColor !== null;
+      const still: CadStill = { modelId, camera, isClay, picture: paint(image) };
       memory.set(key, still, decodedBytes(still));
-      const encoded = await attempt(encode(still.picture));
+      const encoded = await attempt(encode(still.picture, inColor));
       // Newer views make this one pointless to keep.
       if (!encoded || memory.get(key) !== still) return;
       tiles.set(key, { modelId, tile: encoded.tile });
       for (const report of watchers.get(key) ?? []) report();
-      await attempt(write({ key, modelId, camera, ...encoded, savedAt: Date.now() }));
+      await attempt(write({ key, modelId, camera, isClay, ...encoded, savedAt: Date.now() }));
     },
 
     /** Calls `report` after each new tile for this key, until the returned function is called. */

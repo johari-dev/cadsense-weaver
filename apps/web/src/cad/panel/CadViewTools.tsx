@@ -1,5 +1,11 @@
 import { T, useGT, useMessages, msg } from "gt-react";
-import { MaximizeIcon, Rotate3dIcon, RulerIcon, SquareSplitHorizontalIcon } from "lucide-react";
+import {
+  ContrastIcon,
+  MaximizeIcon,
+  Rotate3dIcon,
+  RulerIcon,
+  SquareSplitHorizontalIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -8,6 +14,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { ModelAnchor } from "../edit/ModelAnchor";
+import { useClayView } from "../clayView";
 import type { CadMeasurement, CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { CAD_SURFACE_CLASS } from "./surface";
 
@@ -33,6 +40,7 @@ export function CadViewTools(props: {
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
+  const [clay, setClay] = useClayView(viewer);
   return (
     <>
       <SharedTooltipTrigger
@@ -64,6 +72,22 @@ export function CadViewTools(props: {
             onClick={() => props.onCut(!cutting)}
           >
             <SquareSplitHorizontalIcon aria-hidden />
+          </Button>
+        }
+      />
+      <SharedTooltipTrigger
+        label={gt`Clay view`}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            disabled={disabled}
+            aria-label={gt`Clay view`}
+            aria-pressed={clay}
+            data-pressed={clay ? "" : undefined}
+            onClick={() => setClay(!clay)}
+          >
+            <ContrastIcon aria-hidden />
           </Button>
         }
       />

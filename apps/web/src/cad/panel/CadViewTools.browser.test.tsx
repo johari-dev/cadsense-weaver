@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -203,6 +203,39 @@ it.each([
   await expect.element(page.getByRole("menuitem", { name: "Isometric" })).toBeVisible();
   await page.screenshot({ path: `__screenshots__/cad-panel/tools-views-${label}.png` });
 });
+
+it.each([
+  ["narrow", 380],
+  ["wide", 760],
+] as const)(
+  "shows the model in clay until it is turned off, also next time, %s",
+  async (label, width) => {
+    onTestFinished(() => localStorage.removeItem("t3code:cad-clay-view"));
+    /** How far a spot on top of the block is from gray. */
+    const colorfulness = (app: Awaited<ReturnType<typeof openBlock>>) => {
+      const { red, green, blue } = app.colorAt([0.03, 0.02, 0.015]);
+      return Math.max(red, green, blue) - Math.min(red, green, blue);
+    };
+    const clay = button("Clay view");
+    {
+      await using app = await openBlock(width);
+      await app.lookFromTop();
+      await expect.element(clay).toHaveAttribute("aria-pressed", "false");
+      const before = app.colorAt([0.03, 0.02, 0.015]);
+      await clay.click();
+      await expect.element(clay).toHaveAttribute("aria-pressed", "true");
+      await vi.waitFor(() => expect(app.shown.viewer!.isClay()).toBe(true), SLOW);
+      await vi.waitFor(() => expect(app.colorAt([0.03, 0.02, 0.015])).not.toEqual(before), SLOW);
+      expect(colorfulness(app)).toBeLessThan(30);
+      await app.panel.screenshot({ path: `__screenshots__/cad-panel/clay-${label}.png` });
+    }
+    await using app = await openBlock(width);
+    await expect.element(clay).toHaveAttribute("aria-pressed", "true");
+    expect(app.shown.viewer!.isClay()).toBe(true);
+    await clay.click();
+    await vi.waitFor(() => expect(app.shown.viewer!.isClay()).toBe(false), SLOW);
+  },
+);
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.
 it.each([
