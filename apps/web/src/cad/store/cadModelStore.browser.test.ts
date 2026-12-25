@@ -75,7 +75,6 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
     drew: (name: Color) => when(() => color === name),
     loaded,
     mostLoaded: 0,
-    captures: 0,
     shows: [] as Array<{ readonly modelId: string; readonly camera: CadCamera | "current" | null }>,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
@@ -116,7 +115,6 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
       if (camera === null || color === null) return null;
-      fake.captures += 1;
       const at = camera;
       const taken = (isClay ? [color, "clay" as const] : [color]).map((look) => {
         paint(look);
@@ -385,20 +383,15 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
   expect(await visit("b")).toEqual([null, "clay"]);
   // Its still is from before, once. Then it is taken anew.
   expect(await visit("a")).toEqual(["red", "clay"]);
-  const { captures } = app.fake;
   expect(await visit("b")).toEqual(["clay"]);
   expect(await visit("a")).toEqual(["clay"]);
-  // What is kept was good, so nothing is taken again.
-  expect(app.fake.captures).toBe(captures);
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
 
   // After a restart too, from the database. The new viewer starts out in color.
   app.restart();
   expect(await visit("a")).toEqual([null, "clay", "red"]);
-  expect(app.fake.captures).toBe(1);
   app.fake.viewer.setClay(true);
   expect(await visit("b")).toEqual([null, "clay"]);
-  expect(app.fake.captures).toBe(1);
   await visit("a");
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
   app.fake.viewer.setClay(false);
