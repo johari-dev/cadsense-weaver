@@ -753,7 +753,8 @@ robotTest(
   "L17 a shape that the user loaded stays with the chat through syncs and other robots",
   (world) =>
     Effect.gen(function* () {
-      const { fs, fileOf } = world;
+      const { fs, fileOf, onshape } = world;
+      onshape.assemblies[SECOND] = [{ name: "Only", tab: ARM }];
       const assemblies = yield* world.start;
       yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
       const { sources } = (yield* assemblies.read({ threadId })).assembly;
