@@ -1339,7 +1339,7 @@ it("sends a number that was still being typed, and nothing when an agent was fas
     expect(sent(app, "apply")).toMatchObject([{ input: { placing: { revision: 8 } } }]),
   );
   // The new number is no reason to forget what became of the send.
-  await expect.element(page.getByText(/^The draft changed/)).toBeVisible();
+  await expect.element(page.getByText(/The draft changed a moment ago/)).toBeVisible();
   app.cad.refuse(null);
 
   app.cad.refuseNextPlacing();
