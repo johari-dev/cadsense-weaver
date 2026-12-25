@@ -1,10 +1,11 @@
 import type { CadBoughtPart } from "@t3tools/contracts";
+
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
-import { type BoughtParts, boughtId, boughtLabel } from "./boughtParts";
+import { type BoughtParts, boughtId } from "./boughtParts";
 import { AskAgent } from "./CadBatchCard";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
@@ -13,7 +14,10 @@ import { CAD_SURFACE_CLASS } from "./surface";
 /** Where the user loads a part of another document, above the list. Nobody else can. */
 export function AddBoughtPart(props: {
   readonly bought: BoughtParts;
-  readonly onLoaded: (id: string) => void;
+  /** The one that is picked in the list. */
+  readonly picked: string | null;
+  /** With the one that was picked at the click. */
+  readonly onLoaded: (id: string, before: string | null) => void;
 }) {
   const { bought, onLoaded } = props;
   const { choice, failure, isLoading } = bought;
@@ -22,10 +26,11 @@ export function AddBoughtPart(props: {
   const [url, setUrl] = useState("");
   const [titleId, errorId] = [useId(), useId()];
   const load = async (link: string, partId?: CadBoughtPart["partId"]) => {
+    const before = props.picked;
     const part = await bought.load(link, partId);
     if (part === null) return;
     setUrl("");
-    onLoaded(boughtId(part));
+    onLoaded(boughtId(part), before);
   };
   return (
     <form
@@ -88,12 +93,17 @@ export function AddBoughtPart(props: {
 /** One that was picked in the list, and the two ways to put it on the robot. */
 export function BoughtPartCard(props: {
   readonly part: CadBoughtPart;
+  /** What agents call it. */
+  readonly label: string;
   readonly canPlace: boolean;
+  /** Why it could not be removed, null when nothing went wrong. */
+  readonly failure: unknown;
   readonly onPlace: () => void;
   readonly onForget: () => void;
 }) {
   const { part } = props;
   const gt = useGT();
+  const messages = useMessages();
   return (
     <div
       className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-wrap items-center gap-2 px-3 py-2")}
@@ -103,10 +113,15 @@ export function BoughtPartCard(props: {
         <p className="text-muted-foreground">
           {gt`From another document, version ${{ version: part.version }}. It never changes by itself.`}
         </p>
+        {props.failure === null ? null : (
+          <p role="alert" className="text-destructive-foreground">
+            {cadFailureText(props.failure, messages)}
+          </p>
+        )}
       </div>
       <AskAgent
         isOfOtherPart={false}
-        text={`${gt`Place this bought part on the robot: ${{ name: boughtLabel(part) }}`} `}
+        text={`${gt`Place this bought part on the robot: ${{ name: props.label }}`} `}
       />
       <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
         <T>Place it myself</T>

@@ -234,7 +234,8 @@ const make = Effect.gen(function* () {
         : versions.find(({ id }) => id === link.versionId);
     if (version === undefined)
       return yield* refuse(link.versionId === null ? "no-version" : "not-a-part-studio");
-    // The newest one can be of a branch that the user has never seen, and nothing in the link tells.
+    // The newest one can be of a branch that the user has never seen. A branch without a version of its own is
+    // not noticed, because nothing recorded says which version a workspace is from.
     if (link.versionId === null && !isInOneLine(versions, version))
       return yield* refuse("versions-on-branches");
     const tabs = yield* get(accountId, `${document}/v/${version.id}/elements`).pipe(

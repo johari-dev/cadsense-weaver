@@ -1576,6 +1576,33 @@ it("L18 says of a bought part that it is not placed only when that is known, and
   expect(page.getByText("No part has this name.").elements()).toEqual([]);
 });
 
+it("picks a loaded part only if the user has gone on to nothing else, and says if it cannot be removed", async () => {
+  const url = "https://cad.onshape.com/documents/one";
+  await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  const picked = page.getByText(/^From another document, version/);
+  // What was picked is taken back, so nothing is.
+  await app.click("placed-1");
+  await button("Take back").click();
+  await field.fill(url);
+  await button("Load").click();
+  await expect.element(picked).toBeVisible();
+  app.cad.refuseNextForget();
+  await list.getByRole("button", { name: "Close" }).click();
+  await button("Remove from list").click();
+  await expect.element(page.getByRole("alert").first()).toBeVisible();
+  await button("Remove from list").click();
+  await expect.element(picked).not.toBeInTheDocument();
+  // An arrow in the hand stays there.
+  await button(/parts$/).click();
+  await app.click("placed-2");
+  await field.fill(url);
+  await button("Load").click();
+  await expect.element(field).toHaveValue("");
+  await expect.element(slider("Up")).toBeVisible();
+  expect(picked.elements()).toEqual([]);
+});
+
 it("names what a merge would do besides, and what looks different in Onshape", async () => {
   const world = sendable(BRACES);
   const batch = sentBatch(world, {

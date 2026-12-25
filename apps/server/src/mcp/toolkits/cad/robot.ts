@@ -431,8 +431,10 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
               placing.on,
             ).map(({ label, part }) => ({ name: label, part }))
           : [];
-        // Loaded ones first, because the user has just chosen them, and there are few.
-        const bodies = [...loaded, ...(robot.made ?? []).filter(({ part }) => part !== null)];
+        // Each with a limit of its own, or a long list of the ones would hide the others.
+        const own = (robot.made ?? []).filter(({ part }) => part !== null);
+        const bodies = [...loaded.slice(-MAX_BODIES), ...own.slice(0, MAX_BODIES)];
+        const more = loaded.length + own.length - bodies.length;
         // The picture has the shape from before the rebuild, whose sizes would lead to wrong places.
         const isOld = new Set<string>(
           placing.parts.flatMap(({ placedId, part }) =>
@@ -468,7 +470,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
           // An empty list would say that the part makes nothing.
           ...(options.canPlace &&
             (!isRebuilding || bodies.length > 0) && {
-              canPlace: bodies.slice(0, MAX_BODIES).map(({ name }) => quotedName(name)),
+              canPlace: bodies.map(({ name }) => quotedName(name)),
             }),
           notes: [
             ...warningsOf(robot),
@@ -487,9 +489,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
               : [
                   "Your part is still being rebuilt, so what it makes is not in `canPlace` now. Read the robot again later.",
                 ]),
-            ...(bodies.length > MAX_BODIES
-              ? [`${bodies.length - MAX_BODIES} more parts can be placed by their name.`]
-              : []),
+            ...(more > 0 ? [`${more} more parts can be placed by their name.`] : []),
             ...placing.movedTooLate
               .slice(0, MAX_PLACED_LINES)
               .map(
