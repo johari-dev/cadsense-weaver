@@ -4339,6 +4339,24 @@
   "eac3fdbd54f6745c": "Weaver is reading it from Onshape.",
   "832d82ca1ef04aae": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.",
   "4c889dc7c72a6eb9": "Onshape link",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape gave no shape for the ",
+          ["count"],
+          " part of this Part Studio. Sync to ask again."
+        ],
+        "other": [
+          "Onshape gave no shape for the ",
+          ["count"],
+          " parts of this Part Studio. Sync to ask again."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Paste an Onshape link",
   "dc738e49cbd17de8": ["There are several parts in version ", ["version"], ". Which one?"],
   "3de520a53632486c": [
@@ -4633,6 +4651,16 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part is not shown: Onshape gave no shape for it."],
+        "other": [["count"], " parts are not shown: Onshape gave no shape for them."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "The parts could not be put together on this computer. Sync to try again.",
   "9b724fe5f9568900": "The model could not be shown.",
   "eabfd405fc468135": "Nothing in this assembly has a shape to show.",
@@ -4705,6 +4733,7 @@
   "dd48e6152babdaaa": "Weaver cannot place a part with configurations yet.",
   "4b9d8dc58f13d8b9": "This part is in the robot's own document. Open it in Weaver, then place it from there.",
   "4a508aee7d0f917f": "This link leads to no solid part.",
+  "a72aa7bf25ceea93": "Onshape lists this part and gave no shape for it. Trying again later can help.",
   "37dd9dea6e1d89c8": "Too many parts are loaded already. Remove some first.",
   "7e5779564397cc1f": "The robot is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
@@ -7838,6 +7867,7 @@
   "3fffa7ab4089a713": "This feature has no sizes to type.",
   "507903ff9c26a4c0": "Weaver does not know this feature type, so some of these may not be in use.",
   "070a97557729ad69": "The model still shows the old shape. It updates after Apply.",
+  "4ace8febc4d333dc": "Onshape did not name this edge. Pick a face beside it.",
   "a0508f4bffb5b320": "Not known which feature made this face",
   "18f83bc13e9f8871": "Show features",
   "06c6bebd20ef472a": "Features that made this face",
@@ -7962,6 +7992,7 @@
   "a2577356bd3ed178": "Click the edges or faces to round.",
   "653bd187ad170b53": "Click the edges or faces to chamfer.",
   "031e2b72bdb876fe": "Pick an edge or a face first.",
+  "0b9c006714366f4f": "Onshape did not name this edge. Pick a face beside it.",
   "88b4cfb6148a827a": "Pick a flat face.",
   "ef9138f769e7b5f4": "Holes only go on level or upright faces for now. This one is slanted.",
   "3d45cbd996d32d2a": "Type a size.",

@@ -3,8 +3,10 @@ import { type CadShapePlace, OnshapeFeature } from "@t3tools/contracts";
 import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
 
+import { writeModelFile } from "../models/writeModelFile.ts";
 import { makeBuilder } from "./buildDraft.ts";
 import { differingPlaces } from "./differingPlaces.ts";
+import { shapeDifference } from "./shapeDifference.ts";
 
 // Failures these guard against: a difference that is not found, or said to be at another place, of
 // another size or the other way round; one hole that counts as many, or two as one; a whole face marked
@@ -224,9 +226,27 @@ it("finds a hole in the middle of a face, also in a thin sheet", async () => {
   }
 });
 
-it("says where, also when the surface is the same and only what is in it is not", async () => {
-  const solid = await shapeOf(...PLATE);
-  const bytes = Buffer.from(solid);
+it("finds a small hole in a large thin sheet, also beside a larger one", async () => {
+  const sheet = extruded("sheet", box("side", [-500, -250], [500, 250]), 0.3);
+  const cut = (name: string, x: number, diameter: number) =>
+    extruded(name, [circle("c", [x, 0], diameter)], 0.3, "REMOVE");
+  const here = await shapeOf(...sheet);
+  const small = cut("small", 0, 3);
+  for (const others of [[], cut("large", 100, 20)]) {
+    const { places, placeCount } = placesOf(here, await shapeOf(...sheet, ...others, ...small));
+    assert.strictEqual(placeCount, others.length === 0 ? 1 : 2);
+    const place = places.at(-1)!;
+    assert.deepEqual(inMillimeters(place).middle.slice(0, 2), [0, 0]);
+    assert.closeTo((place.max[0] - place.min[0]) * 1000, 3, 0.2);
+    assert.closeTo(place.off * 1000, 1.5, 0.3);
+    assert.strictEqual(place.material, "less");
+    assert.deepEqual(place.featureIds.map(String), ["small"]);
+  }
+});
+
+/** The same file, whose first part is said to be a surface and no solid. */
+const skinOf = (model: Uint8Array) => {
+  const bytes = Buffer.from(model);
   const start = 8 + bytes.readUInt32LE(4);
   const header = bytes.subarray(8, start).toString().trimEnd();
   const hollow = header.replace('"isSolid":true', '"isSolid":false');
@@ -234,12 +254,80 @@ it("says where, also when the surface is the same and only what is in it is not"
   const padded = hollow.padEnd(Math.ceil(hollow.length / 4) * 4);
   const lead = Buffer.from(bytes.subarray(0, 8));
   lead.writeUInt32LE(padded.length, 4);
-  const skin = Buffer.concat([lead, Buffer.from(padded), bytes.subarray(start)]);
+  return Buffer.concat([lead, Buffer.from(padded), bytes.subarray(start)]);
+};
 
-  const { places, placeCount } = placesOf(solid, skin);
-  assert.strictEqual(placeCount, 1);
-  assert.deepEqual(inMillimeters(places[0]!), { middle: [0, 0, 3], size: [120, 80, 6] });
-  assert.strictEqual(places[0]!.material, "other");
+it("names the whole part when only what is in it differs, whatever edges it has", async () => {
+  const block = (name: string) => extruded(name, box(name, [30, 0], [40, 10]), 10);
+  for (const [other, middle, size_] of [
+    [PLATE, [0, 0, 3], [120, 80, 6]],
+    [extruded("rod", [circle("c", [0, 0], 30)], 50), [0, 0, 25], [30, 30, 50]],
+  ] as const) {
+    const solid = await shapeOf(...other, ...(other === PLATE ? [] : block("beside")));
+    const { places, placeCount } = placesOf(solid, skinOf(solid));
+    assert.strictEqual(placeCount, 1);
+    assert.deepEqual(inMillimeters(places[0]!), { middle: [...middle], size: [...size_] });
+    assert.strictEqual(places[0]!.material, "other");
+  }
+});
+
+it("does not call it another shape when only the lines on a flat side are others", () => {
+  /** A block whose upper side is one face, or two beside each other. */
+  const block = (cuts: ReadonlyArray<number>) => {
+    const [deep, high] = [0.02, 0.01];
+    const along = [0, ...cuts, 0.05];
+    type Corner = readonly [number, number, number];
+    const top = along.slice(1).map((to, index): ReadonlyArray<Corner> => {
+      const from = along[index]!;
+      return [
+        [from, 0, high],
+        [to, 0, high],
+        [to, deep, high],
+        [from, deep, high],
+      ];
+    });
+    const [low, up] = [0, high].map((z): ReadonlyArray<Corner> => [
+      [0, 0, z],
+      [0.05, 0, z],
+      [0.05, deep, z],
+      [0, deep, z],
+    ]) as [ReadonlyArray<Corner>, ReadonlyArray<Corner>];
+    const sides = [0, 1, 2, 3].map((at) => {
+      const next = (at + 1) % 4;
+      return [low[at]!, low[next]!, up[next]!, up[at]!];
+    });
+    const normals: ReadonlyArray<Corner> = [
+      ...top.map((): Corner => [0, 0, 1]),
+      [0, 0, -1],
+      [0, -1, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+      [-1, 0, 0],
+    ];
+    const faces = [...top, low.toReversed(), ...sides];
+    const edges = faces.flatMap((face) => face.map((from, at) => [from, face[(at + 1) % 4]!]));
+    const body = {
+      id: "block",
+      name: "Block",
+      faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
+      positions: faces.flat(2),
+      normals: faces.flatMap((face, at) => face.flatMap(() => normals[at]!)),
+      faceVertexEnds: faces.map((_, at) => (at + 1) * 4),
+      indices: faces.flatMap((_, at) => [0, 1, 2, 0, 2, 3].map((corner) => at * 4 + corner)),
+      faceEnds: faces.map((_, at) => (at + 1) * 6),
+    };
+    const lines = {
+      ids: edges.map((_, edge) => `E${edge}`),
+      points: edges.flat(2),
+      ends: edges.map((_, edge) => (edge + 1) * 2),
+    };
+    const details = { partColors: {}, solidParts: { block: true }, faceFeatureIds: {} };
+    return writeModelFile([body], new Map([["block", lines]]), details);
+  };
+  const [whole, split] = [block([]), block([0.03])];
+  assert.isString(shapeDifference(split, whole));
+  assert.isNull(differingPlaces(split, whole));
+  assert.isNull(differingPlaces(whole, split));
 });
 
 it("finds what became of several parts, and leaves the others out", async () => {

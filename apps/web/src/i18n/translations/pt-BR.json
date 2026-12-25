@@ -4396,6 +4396,24 @@
   "eac3fdbd54f6745c": "O Weaver está lendo do Onshape.",
   "832d82ca1ef04aae": "Cole o link de um Part Studio ou de uma montagem. As alterações em uma peça ficam aqui até você aplicá-las.",
   "4c889dc7c72a6eb9": "Link do Onshape",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "O Onshape não forneceu nenhuma forma para a ",
+          ["count"],
+          " peça deste Part Studio. Sincronize para pedir de novo."
+        ],
+        "other": [
+          "O Onshape não forneceu nenhuma forma para as ",
+          ["count"],
+          " peças deste Part Studio. Sincronize para pedir de novo."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Cole um link do Onshape",
   "dc738e49cbd17de8": ["Há várias peças na versão ", ["version"], ". Qual delas?"],
   "3de520a53632486c": ["De outro documento, versão ", ["version"], ". Ela nunca muda sozinha."],
@@ -4679,6 +4697,16 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça não aparece: o Onshape não forneceu nenhuma forma para ela."],
+        "other": [["count"], " peças não aparecem: o Onshape não forneceu nenhuma forma para elas."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Não foi possível juntar as peças neste computador. Sincronize para tentar novamente.",
   "9b724fe5f9568900": "Não foi possível mostrar o modelo.",
   "eabfd405fc468135": "Nada nesta montagem tem uma forma para mostrar.",
@@ -4750,6 +4778,7 @@
   "dd48e6152babdaaa": "O Weaver ainda não consegue colocar peças com configurações.",
   "4b9d8dc58f13d8b9": "Esta peça está no próprio documento do robô. Abra-a no Weaver e coloque-a de lá.",
   "4a508aee7d0f917f": "Este link não leva a nenhuma peça sólida.",
+  "a72aa7bf25ceea93": "O Onshape lista esta peça, mas não forneceu nenhuma forma para ela. Tentar mais tarde pode ajudar.",
   "37dd9dea6e1d89c8": "Já há peças demais carregadas. Remova algumas primeiro.",
   "7e5779564397cc1f": "O robô está em outro documento do Onshape, diferente do da sua peça. O Weaver só pode enviar os dois juntos quando estão no mesmo.",
   "26b505531753470b": "Abra primeiro um Part Studio nesta thread.",
@@ -7930,6 +7959,7 @@
   "3fffa7ab4089a713": "Este recurso não tem medidas para digitar.",
   "507903ff9c26a4c0": "O Weaver não conhece este tipo de recurso, então algumas destas medidas podem não estar em uso.",
   "070a97557729ad69": "O modelo ainda mostra a forma antiga. Ele é atualizado depois de aplicar.",
+  "4ace8febc4d333dc": "O Onshape não nomeou esta aresta. Escolha uma face ao lado.",
   "a0508f4bffb5b320": "Não se sabe qual recurso criou esta face",
   "18f83bc13e9f8871": "Mostrar recursos",
   "06c6bebd20ef472a": "Recursos que criaram esta face",
@@ -8054,6 +8084,7 @@
   "a2577356bd3ed178": "Clique nas arestas ou faces para arredondar.",
   "653bd187ad170b53": "Clique nas arestas ou faces para chanfrar.",
   "031e2b72bdb876fe": "Escolha primeiro uma aresta ou face.",
+  "0b9c006714366f4f": "O Onshape não nomeou esta aresta. Escolha uma face ao lado.",
   "88b4cfb6148a827a": "Escolha uma face plana.",
   "ef9138f769e7b5f4": "Por enquanto, furos só vão em faces horizontais ou verticais. Esta é inclinada.",
   "3d45cbd996d32d2a": "Digite uma medida.",

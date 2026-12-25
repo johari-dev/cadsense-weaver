@@ -55,6 +55,7 @@ export type FeatureToolKind = FeatureTool["kind"];
 /** Why a click was not used, or what is still missing. The panel words each one. */
 export type ToolProblem =
   | "pick-edge"
+  | "edge-without-name"
   | "pick-flat-face"
   | "slanted-face"
   | "size"
@@ -98,6 +99,8 @@ export const pickWithTool = (
 ): FeatureTool | { readonly problem: ToolProblem } => {
   if (tool.kind === "fillet" || tool.kind === "chamfer") {
     if (pick.kind === "part") return { problem: "pick-edge" };
+    // Saved in a feature, an empty id would name nothing in Onshape.
+    if (pick.id === "") return { problem: "edge-without-name" };
     const others = tool.picks.filter(({ id }) => id !== pick.id);
     return {
       ...tool,

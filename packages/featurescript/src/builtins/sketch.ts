@@ -13,7 +13,8 @@ import {
 } from "../geometry/Sketch.ts";
 import { checkConstraint, solveConstraints } from "../geometry/SketchSolver.ts";
 import type { Entity } from "../geometry/Model.ts";
-import { ShapeSet, subShapes, type Oc, type Shape } from "../geometry/occt.ts";
+import { seamCuts } from "../geometry/Query.ts";
+import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsBuiltin, FsMap, untag, type FsValue } from "../runtime/Value.ts";
@@ -205,7 +206,11 @@ export function ownerPlane(
 }
 
 /** The edges, by entity id, of the solid or surface face a sketch is drawn on; none on a plane. */
-function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): ReadonlyMap<string, Shape> {
+function outlineOf(
+  oc: Oc,
+  model: ModelContext,
+  on: readonly Entity[],
+): Pick<Sketch, "outline" | "unsure"> {
   const outline = new Map<string, Shape>();
   for (const face of on) {
     if (face.type !== "FACE" || face.construction) continue;
@@ -215,7 +220,32 @@ function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): Readonly
       if (entity.type === "EDGE" && entity.body === face.body && edges.has(entity.shape))
         outline.set(entity.id, entity.shape);
   }
-  return outline;
+  const faces = on.filter(({ type, construction }) => type === "FACE" && !construction);
+  const drawn = faces.some(({ sketch }) => sketch !== null);
+  const holed = faces
+    .map(({ shape }) => shape)
+    .filter((shape) => subShapes(oc, shape, "WIRE").length > 1);
+  const cuts = faces.flatMap((face) => {
+    const body = model.geometry.entities.get(face.body);
+    const curved = [...outline.values()].some(
+      (edge) => curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Line",
+    );
+    if (!body || !curved) return [];
+    const seams = seamCuts(oc, body, true);
+    return subShapes(oc, face.shape, "VERTEX")
+      .filter((vertex) => seams.has(vertex))
+      .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
+  });
+  return {
+    outline,
+    unsure: {
+      ...(drawn && {
+        all: "Whether Onshape draws the outline of another sketch's region into a sketch isn't known.",
+      }),
+      holed,
+      cuts,
+    },
+  };
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */
@@ -432,20 +462,20 @@ export const SKETCH_BUILTINS = {
     model.noteStart(id);
     const drawnOn = sketchPlane(call, plane);
     const on = definition.getField("planeReference");
-    const outline =
+    const drawnInto =
       on !== undefined && untag(definition.getField("disableImprinting")) !== true
         ? outlineOf(oc, model, resolve(call, model, oc, on))
-        : new Map<string, Shape>();
+        : { outline: new Map<string, Shape>(), unsure: {} };
     // A feature pattern draws its repeats on the original's plane, for this to move into place.
     const given = definition.getField("transform");
     const repeated = given !== undefined && model.patternInstances.length > 0;
     const move = repeated ? toTrsf(call, oc, given) : null;
-    if (move && (move.IsNegative() || outline.size))
+    if (move && (move.IsNegative() || drawnInto.outline.size))
       return call.unsupported(
         "Repeating a sketch in a mirror, or one drawn on a part's face, is not supported locally yet.",
       );
     const sketch = new Sketch(idOf(id), move ? movedPlane(oc, move, drawnOn) : drawnOn, {
-      outline,
+      ...drawnInto,
       repeated,
     });
     return new FsBuiltin<SketchHandle>({ sketch, model });
